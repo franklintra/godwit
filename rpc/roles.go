@@ -16,7 +16,8 @@ const (
 // drafts (their own header fields included, which core holds to
 // mail.CheckHeaders: none that sets addresses, threading, the date or the
 // content, nor one that redirects replies, receipts or bounces, so a draft
-// still goes only where its recipients say), and RequestMCPSend, whose
+// still goes only where its recipients say; a read receipt request goes back
+// to the sending account's own address only), and RequestMCPSend, whose
 // outcome core decides by the user's 通过 MCP 发送 setting. Nothing else
 // sends, and nothing here deletes, changes accounts, address books, settings,
 // extensions or model services, decides approvals or downloads attachments.
