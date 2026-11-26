@@ -50,6 +50,8 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 	bDraft := must(t)(e.Svc.NewDraft(ctx, b.ID, "new", 0)).(core.Draft)
 	bDraft.To, bDraft.Subject = []string{"zq7@leak.example"}, "Zq7 draft"
 	bDraft = must(t)(e.Svc.SaveDraft(ctx, bDraft)).(core.Draft)
+	bIdentity := must(t)(e.Svc.AddIdentity(ctx, b.ID, core.IdentityInput{Name: "Zq7 Alias", Email: "zq7i@leak.example"})).(core.Identity)
+	aDraft := must(t)(e.Svc.NewDraft(ctx, a.ID, "new", 0)).(core.Draft)
 	// One book bound to B, one standalone that names A's bare sender.
 	for acc, card := range map[int64][2]string{b.ID: {"Zq7 Bound", "zq7b@leak.example"}, 0: {"Zq7 Carol", "carol@example.com"}} {
 		srv := e.StartCardDAV(t)
@@ -191,6 +193,12 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 			func(w bool) []any {
 				return []any{core.Draft{AccountID: c.ID, Mode: "reply", SourceMessageID: pick(w, cArchived.ID), Subject: "edited"}}
 			},
+		},
+		"ListIdentities": {func(w bool) []any { return []any{pick(w, b.ID)} }, func(bool) []any { return []any{0} }},
+		"SetDraftFrom": {
+			func(w bool) []any { return []any{pick(w, bDraft.ID), pick(w, b.ID), pick(w, bIdentity.ID), rev()} },
+			// A's own draft sent as B's identity would show its address.
+			func(w bool) []any { return []any{aDraft.ID, a.ID, pick(w, bIdentity.ID), revOf(aDraft.ID)} },
 		},
 		"AddAttachmentAt": {
 			func(w bool) []any { return []any{pick(w, bDraft.ID), rev(), img, true} },

@@ -9,6 +9,7 @@ AddAccount
 AddAddressBook
 AddAttachment
 AddAttachmentAt
+AddIdentity
 AddLocalArchive
 AddMCPServer
 AddModelService
@@ -102,6 +103,7 @@ ListApprovals
 ListConversations
 ListDrafts
 ListFolders
+ListIdentities
 ListLabels
 ListMCPServers
 ListMessages
@@ -162,6 +164,7 @@ RemoveAccount
 RemoveAddressBook
 RemoveAttachment
 RemoveAttachmentAt
+RemoveIdentity
 RemoveMCPServer
 RemoveModelFiles
 RemoveModelService
@@ -207,6 +210,7 @@ SendRevision
 SetAddressBookCollectionEnabled
 SetConversationModel
 SetDraftAccount
+SetDraftFrom
 SetDraftModel
 SetDraftSignature
 SetFlags
@@ -256,6 +260,7 @@ UnsubscribeMethod
 UntrustImageSender
 UpdateAccount
 UpdateAddressBookAuth
+UpdateIdentity
 UpdateLabel
 UpdateMCPServer
 UpdateModelService

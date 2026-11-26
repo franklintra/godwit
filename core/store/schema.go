@@ -920,6 +920,22 @@ var Migrations = [][]string{{
 	`CREATE TRIGGER mcp_scope_own_folder BEFORE INSERT ON mcp_scope
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
+}, {
+	// 发件身份 (ADR 0047): the other names and addresses an account sends as
+	// (a Gmail send-as address, a shared mailbox, a second name on the same
+	// address). signature_id NULL writes with the account's signature;
+	// is_default marks the one new mail starts from, none the account's own.
+	// A draft's identity_id NULL sends as the account itself.
+	`CREATE TABLE identities (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		name TEXT NOT NULL DEFAULT '',
+		email TEXT NOT NULL,
+		reply_to TEXT NOT NULL DEFAULT '',
+		signature_id INTEGER REFERENCES signatures(id) ON DELETE SET NULL,
+		is_default INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(account_id, email, name))`,
+	`ALTER TABLE drafts ADD COLUMN identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's
