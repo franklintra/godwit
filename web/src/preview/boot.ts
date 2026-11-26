@@ -65,7 +65,7 @@ const pages: Record<string, { states: string[]; entry: () => Promise<unknown>; s
       let followed = false;
       const body = () => (revision > 1 || withBody ? fx.compose(mode, true).body : "");
       const changed = (): BodyChange => {
-        const { accounts, signatures, from, quote, to, cc, bcc, replyTo, subject } = fx.compose(
+        const { accounts, signatures, from, identity, quote, to, cc, bcc, replyTo, subject } = fx.compose(
           mode,
           true,
         );
@@ -79,6 +79,7 @@ const pages: Record<string, { states: string[]; entry: () => Promise<unknown>; s
           accounts,
           signatures,
           from,
+          identity,
           quote,
           to,
           cc,
