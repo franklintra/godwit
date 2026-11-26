@@ -22,6 +22,13 @@ type Attachment struct {
 	Size     int    `json:"size"`
 }
 
+// Header is a header field the draft adds to its message (core.Draft.Headers).
+type Header struct {
+	// Name and Value are the field as sent.
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // ComposeState is what a compose page shows when it opens.
 type ComposeState struct {
 	// DraftID is the window's draft; Accounts are the senders to pick from.
@@ -49,6 +56,9 @@ type ComposeState struct {
 	// the Body's cid: sources (core.Service.DraftImageFiles).
 	Attachments []Attachment      `json:"attachments"`
 	Images      map[string]string `json:"images"`
+	// Headers are the draft's own header fields, shown read-only: the page
+	// saves without them, and core keeps them.
+	Headers []Header `json:"headers"`
 	// Revision is what the next save must pass; Theme styles the page.
 	Revision int64 `json:"revision"`
 	Theme    Theme `json:"theme"`
