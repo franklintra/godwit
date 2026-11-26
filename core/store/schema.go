@@ -920,6 +920,18 @@ var Migrations = [][]string{{
 	`CREATE TRIGGER mcp_scope_own_folder BEFORE INSERT ON mcp_scope
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
+}, {
+	// OpenPGP through the user's GnuPG (ADR 0046): the secret key an account
+	// signs with (its fingerprint; '' none) and its defaults for new drafts,
+	// and a draft's own choices, NULL while it follows its account's.
+	// openpgp_encrypt is off, auto or on.
+	`CREATE TABLE account_openpgp (
+		account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+		key_fpr TEXT NOT NULL DEFAULT '',
+		sign INTEGER NOT NULL DEFAULT 0,
+		encrypt INTEGER NOT NULL DEFAULT 0)`,
+	`ALTER TABLE drafts ADD COLUMN openpgp_sign INTEGER`,
+	`ALTER TABLE drafts ADD COLUMN openpgp_encrypt TEXT`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's
