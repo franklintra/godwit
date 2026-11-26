@@ -624,6 +624,45 @@ func TestMCPAddDraftImage(t *testing.T) {
 	assert.Equal(t, rpc.CodeForbidden, re.Code)
 }
 
+// create_draft and update_draft take header fields as an object, stored
+// by name; update_draft's replace them all, {} removes them, and a field
+// Godwit writes is refused without echoing its value.
+func TestMCPDraftHeaders(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	cs, _ := bridge(t, e)
+	got := ok(t, cs, "create_draft", map[string]any{"account_id": acc.ID, "to": []string{"bob@example.com"}, "subject": "Plans", "body": "Hi",
+		"headers": map[string]string{"X-Example-Session": "abc", "X-Agent": "planner"}})
+	assert.Contains(t, got, `field="header">X-Agent: planner</untrusted_email>`)
+	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	d := ds[0]
+	assert.Equal(t, []mail.Header{{Name: "X-Agent", Value: "planner"}, {Name: "X-Example-Session", Value: "abc"}}, d.Headers)
+
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "subject": "Plans, again"})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Len(t, d.Headers, 2, "left out: kept")
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]string{"X-Example-Session": "def"}})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []mail.Header{{Name: "X-Example-Session", Value: "def"}}, d.Headers)
+
+	text, isErr := call(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]string{"Bcc": "eve@example.com"}})
+	assert.True(t, isErr)
+	assert.Contains(t, text, `header "Bcc"`)
+	assert.NotContains(t, text, "eve@example.com")
+	text, isErr = call(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]any{"X-A": 1}})
+	assert.True(t, isErr)
+	assert.Equal(t, "invalid argument: headers (expected object of up to 32 strings)", text)
+
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]string{}})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Empty(t, d.Headers)
+}
+
 func TestMCPUpdateDraftStale(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	ctx := t.Context()
