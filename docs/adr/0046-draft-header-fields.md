@@ -17,13 +17,14 @@ status: proposed
   - 拒绝：Godwit 自己写的字段（From、To、Cc、Bcc、Subject、Date、Message-ID、In-Reply-To、References、MIME-Version、`Content-*`、`X-Godwit-*`），中继和签名方加的字段（Received、Return-Path、`Resent-*`、DKIM-Signature、`ARC-*`、Authentication-Results、Received-SPF），Autocrypt 和 OpenPGP（回复用哪把钥匙加密），以及每一个会让邮件去往收件人之外地址的字段：Sender、Reply-To、Mail-Reply-To、Mail-Followup-To、Disposition-Notification-To、Return-Receipt-To、Errors-To。
   - 被拒的字段让保存失败，返回带类型的 `*mail.HeaderError`（错误 code `invalid_header`，detail 为 `{Name, Problem}`），错误里从不回显值。
 - **Reply-To 仍是草稿的 `ReplyTo`。** 它是撰写窗口显示、可以编辑的地址；再开一条设置它的路，程序就能设一个窗口不当作回复地址显示的值。
+- **被拒的字段里，有正当用途的改成草稿字段。** `Draft.ReadReceipt` 请求已读回执（Disposition-Notification-To），只发回 From 地址，没有调用方能指定回执去哪里。密送和回复地址就是草稿的 `Bcc` 和 `ReplyTo`，`godwit mcp` 的草稿工具现在用 `bcc` 和 `reply_to` 设置它们。每个批准界面都列出密送、回复地址和已读回执。
 - **`mailto:` 链接只保留 `X-*`、Keywords 和 Comments。** RFC 6068 允许任何字段，但网页上或邮件列表 List-Unsubscribe 里的链接是陌生人的，它的查询串常带着并非邮件头的跟踪参数（`utm_source=…`），RFC 6068 第 6 节也提醒不要照单全收。给草稿打标记的程序用 `X-`。过滤后再走同样的检查，值里埋的链接引用和主题里的一样被解除。
 - **发送时字段值和草稿的其他文本一样处理：** 链接引用展开，脱敏占位符换回原值（[0025](0025-mask-at-cloud-egress.md)）；有占位符换不回来就不发送。
 - **用户在每个决定发送的地方都看得到它们：** 撰写窗口字段下方折叠的「附加邮件头（n）」一行（只读），草稿文件夹「批准并发送」的右侧，MCP 发送确认，以及 `godwit mcp` 的 `show_draft` 卡片。
 
 ## 外发
 
-没有新的外发。头字段只随用户自己发出、批准（批准并发送、MCP 发送确认）或在「通过 MCP 发送」下允许（[0023](0023-mcp-send-setting.md)）的发送一起走，去往那次发送列出的收件人。拒绝列表去掉了所有会让邮件本身，或者对它的回复、回执、退信去往批准界面没列出的地址的字段。`SaveDraft` 本来就在 `full` 和 `mcp` 里；`godwit mcp` 的 `create_draft` 和 `update_draft` 多了可选的 `headers`，工具描述写明了它们。
+没有新的外发。头字段只随用户自己发出、批准（批准并发送、MCP 发送确认）或在「通过 MCP 发送」下允许（[0023](0023-mcp-send-setting.md)）的发送一起走，去往那次发送列出的收件人。拒绝列表去掉了所有会让邮件本身，或者对它的回复、回执、退信去往批准界面没列出的地址的字段。`SaveDraft` 本来就在 `full` 和 `mcp` 里；`godwit mcp` 的 `create_draft` 和 `update_draft` 多了可选的 `headers`、`bcc`、`reply_to` 和 `request_read_receipt`，工具描述写明了它们。
 
 ## Considered Options
 
