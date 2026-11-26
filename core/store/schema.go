@@ -920,6 +920,12 @@ var Migrations = [][]string{{
 	`CREATE TRIGGER mcp_scope_own_folder BEFORE INSERT ON mcp_scope
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
+}, {
+	// A draft's format: 'html' (multipart/alternative) or 'plain' (text/plain,
+	// format=flowed). An account's compose_format is what its new drafts
+	// start in: '' follows Settings.ComposeFormat.
+	`ALTER TABLE drafts ADD COLUMN format TEXT NOT NULL DEFAULT 'html'`,
+	`ALTER TABLE accounts ADD COLUMN compose_format TEXT NOT NULL DEFAULT ''`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's
