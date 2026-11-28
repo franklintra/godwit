@@ -336,3 +336,15 @@ func TestBodiesGmailMerge(t *testing.T) {
 	assert.NotEmpty(t, after.Text)
 	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM message_bodies"))
 }
+
+// The batch size follows the time the last batch took: smaller after a
+// slow one, at least one row; doubled after a quick one the byte bound did
+// not cut, at most rewriteMaxRows.
+func TestNextBatchRows(t *testing.T) {
+	assert.Equal(t, 16, nextBatchRows(32, store.BatchResult{Rows: 32}, 2*rewriteBudget))
+	assert.Equal(t, 1, nextBatchRows(2, store.BatchResult{Rows: 2}, 10*rewriteBudget))
+	assert.Equal(t, 64, nextBatchRows(32, store.BatchResult{Rows: 32, Bytes: 1000}, rewriteBudget/4))
+	assert.Equal(t, 32, nextBatchRows(32, store.BatchResult{Rows: 32, Bytes: rewriteBytes}, rewriteBudget/4), "the byte bound cut it")
+	assert.Equal(t, 32, nextBatchRows(32, store.BatchResult{Rows: 10}, rewriteBudget/4), "fewer rows were left")
+	assert.Equal(t, rewriteMaxRows, nextBatchRows(rewriteMaxRows, store.BatchResult{Rows: rewriteMaxRows}, time.Millisecond))
+}

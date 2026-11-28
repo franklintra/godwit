@@ -73,7 +73,7 @@ rule "never a numbered fork migration" still holds: a rewrite has a name, not a 
   that an upstream migration redefined comes back. On a database that is up to date it only reads
   `sqlite_master` and `meta`.
 - `Backfill` moves data in the background (`core/forkrewrite.go`, started next to `startReclaim`), one
-  short transaction per batch (about 50 ms or 2 MB). It pauses while the volume has less than 512 MB free.
+  short transaction per batch (about 30 ms or 2 MB, then a 30 ms pause). It pauses while the volume has less than 512 MB free.
   It records its state in `meta` under `fork.<name>` (`moving`, then `done`) and its position under
   `fork.<name>.cursor`. Each batch leaves the database correct: a crash or a quit between two batches loses
   nothing, and the next start goes on. Readers work during the backfill.

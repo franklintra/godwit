@@ -15,10 +15,10 @@ import (
 // carries at most rewriteBytes of data; the row count adapts to the time
 // the last batch took.
 const (
-	rewriteBudget  = 50 * time.Millisecond
+	rewriteBudget  = 30 * time.Millisecond
 	rewriteBytes   = 2 << 20
 	rewriteMaxRows = 256
-	rewritePause   = 25 * time.Millisecond // between two batches: other statements run
+	rewritePause   = 30 * time.Millisecond // between two batches: other statements run
 	rewriteRetry   = time.Minute           // after an error, or while the disk is full
 	rewriteMinFree = 512 << 20             // the move needs about one batch and the WAL: stop well before full
 )
