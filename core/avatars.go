@@ -285,11 +285,12 @@ func (s *Service) ContactAvatars(ctx context.Context, addrs []string) ([]Avatar,
 }
 
 // contactAvatarsAtOnce bounds the addresses ContactAvatars resolves at
-// once. A remote avatar (BIMI, favicon, Gravatar) waits on the network, and
-// each address's few statements queue on the database behind other work:
-// one address after another made the call wait as long as the twelve calls
-// it replaces together (perfbench window, during a sync).
-const contactAvatarsAtOnce = 16
+// once. A remote avatar (BIMI, favicon, Gravatar) waits on the network, so
+// one address after another would add up those waits; but each address's
+// statements also queue on the database, ahead of what the user waits for
+// next (perfbench: 16 at once made a new message wait longer under memory
+// pressure, and did not make the call faster than 4).
+const contactAvatarsAtOnce = 4
 
 // avatarLeftRoles are the folders whose mail ContactAvatar does not take a
 // sender's avatar from.
