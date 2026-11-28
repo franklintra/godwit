@@ -25,7 +25,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
-	"github.com/godwit-email/godwit/core/events"
 	gomail "github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
@@ -62,25 +61,23 @@ type readerPane struct {
 	barBottom float32                  // the floating reply bar's height as the last frame laid it out: the messages end above it
 	pane      ui.Rect                  // the messages' scroll box as the last frame laid it out, in the window: the bars float at its top and bottom
 
-	getThread  func(ctx context.Context, id int64) (core.Thread, error)                        // tests wrap it
-	openThread func(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error) // tests wrap it
-	getMessage func(ctx context.Context, id int64, remote bool) (core.Message, error)          // tests wrap it
-	getAvatar  func(context.Context, int64, bool) (core.Avatar, error)                         // tests wrap it
-	runSkill   func(ctx context.Context, name string, t core.Target) (<-chan ai.Event, error)  // tests wrap it
-	cardsFn    func(ctx context.Context, messageID int64) ([]core.Card, error)                 // tests wrap it
+	getThread  func(ctx context.Context, id int64) (core.Thread, error)                       // tests wrap it
+	getMessage func(ctx context.Context, id int64, remote bool) (core.Message, error)         // tests wrap it
+	getAvatar  func(context.Context, int64, bool) (core.Avatar, error)                        // tests wrap it
+	runSkill   func(ctx context.Context, name string, t core.Target) (<-chan ai.Event, error) // tests wrap it
+	cardsFn    func(ctx context.Context, messageID int64) ([]core.Card, error)                // tests wrap it
 	tagsFn     func(ctx context.Context, messageID int64) ([]core.Tag, error)
 	quickFn    func(ctx context.Context, messageID int64) ([]core.QuickReply, error) // tests wrap it
 	gistFn     func(ctx context.Context, messageID int64) (string, error)            // tests wrap it
 	skillsFn   func(ctx context.Context) ([]core.SkillInfo, error)                   // tests wrap it
 	actionsFn  func(ctx context.Context, kind string) ([]core.ActionInfo, error)     // tests wrap it
 
+	openThread func(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error) // tests wrap it
 	// seed is the body an open read with its thread (OpenThread), for
 	// loadBody to take instead of reading it again; set only while the
 	// open's result is applied.
 	seed *core.OpenedThread
-	// pre are the next and previous rows' opens, read while the reader is
-	// idle (prefetch), by route key.
-	pre map[[2]int64]*prefetched
+	pre  prefetchState // the next and previous rows' opens, read ahead (reader_prefetch.go)
 }
 
 // session is the thread, or message, the pane shows: from the route naming
@@ -482,9 +479,8 @@ func (r *reader) load(k [2]int64) {
 			}
 			r.whenPainted(opens, run)
 		}
-		r.markReadHere(unread)
+		r.markRead(unread) // at once, as before: a move before the paint still marks it read
 		after(func() {
-			r.sendRead(unread)
 			r.startAI()
 			if opening {
 				r.loadWhy()
@@ -497,13 +493,6 @@ func (r *reader) load(k [2]int64) {
 // markRead flags msgs \Seen: one call per account, chained after the
 // account's earlier writes.
 func (r *reader) markRead(msgs []core.MessageSummary) {
-	r.sendRead(msgs)
-	r.markReadHere(msgs)
-}
-
-// sendRead writes msgs \Seen: one call per account, chained after the
-// account's earlier writes.
-func (r *reader) sendRead(msgs []core.MessageSummary) {
 	a := r.p.a
 	byAcc := map[int64][]int64{}
 	for _, m := range msgs {
@@ -516,11 +505,6 @@ func (r *reader) sendRead(msgs []core.MessageSummary) {
 			return a.svc.SetFlags(ctx, ids, []string{`\Seen`}, nil)
 		}, a.toastErr)
 	}
-}
-
-// markReadHere shows msgs read in the reader at once, before sendRead
-// writes it.
-func (r *reader) markReadHere(msgs []core.MessageSummary) {
 	for i, m := range r.msgs {
 		if !isSeen(m) && slices.ContainsFunc(msgs, func(u core.MessageSummary) bool { return u.ID == m.ID }) {
 			r.msgs[i].Flags = append(slices.Clone(m.Flags), `\Seen`)
@@ -3302,132 +3286,4 @@ func rawMessage(ctx context.Context, svc Service, id int64) ([]byte, error) {
 	}
 	defer os.Remove(path)
 	return os.ReadFile(path)
-}
-
-// prefetched is the open (OpenThread) of a row beside the one shown, read
-// while the reader is idle, so that moving to it shows it with no read
-// first, as keyboard navigation in a mail app should.
-type prefetched struct {
-	read latest
-	ot   *core.OpenedThread // nil until read
-	at   time.Time          // when it was read, by the App's clock
-	// changed are the messages events named while it was read: its answer
-	// is dropped if it holds one, as it may predate the change.
-	changed []int64
-}
-
-// prefetchKeep is how long a prefetched open may show: an event that
-// touches its thread drops it sooner (prefetchEvent).
-const prefetchKeep = time.Minute
-
-// rowRoute is the reader's key for a list row: a thread, or a message in its thread.
-func rowRoute(it mailItem) [2]int64 {
-	if it.Thread {
-		return [2]int64{it.ID, 0}
-	}
-	return [2]int64{it.Msg.ThreadID, it.ID}
-}
-
-// prefetch reads the opens of the rows just before and after the one shown,
-// at most two, and drops the others. It runs once the shown thread's body
-// has painted and the calls beside it have started.
-func (r *reader) prefetch() {
-	p := r.p
-	if p == nil || p.a.route.Page != PageMail || r.next != ([2]int64{}) || r.key[0] == 0 {
-		return
-	}
-	rows := p.shown()
-	at := slices.IndexFunc(rows, func(it mailItem) bool { return rowRoute(it) == r.key })
-	want := map[[2]int64]bool{}
-	for _, i := range []int{at + 1, at - 1} {
-		if at >= 0 && i >= 0 && i < len(rows) {
-			want[rowRoute(rows[i])] = true
-		}
-	}
-	for k, pf := range r.pre {
-		if !want[k] {
-			pf.read.Stop()
-			delete(r.pre, k)
-		}
-	}
-	for _, k := range slices.SortedFunc(maps.Keys(want), func(a, b [2]int64) int { return cmp.Compare(a[0], b[0]) }) {
-		if r.pre[k] != nil {
-			continue
-		}
-		if r.pre == nil {
-			r.pre = map[[2]int64]*prefetched{}
-		}
-		pf, open, a := &prefetched{}, r.openThread, p.a
-		r.pre[k] = pf
-		var ot core.OpenedThread
-		pf.read.Run(a, func(ctx context.Context) (err error) {
-			ot, err = open(ctx, k[0], k[1])
-			return err
-		}, func(err error) {
-			if r.pre[k] != pf {
-				return
-			}
-			if err != nil || slices.ContainsFunc(ot.Thread.Messages, func(m core.MessageSummary) bool { return slices.Contains(pf.changed, m.ID) }) {
-				delete(r.pre, k)
-				return
-			}
-			pf.ot, pf.at, pf.changed = &ot, a.clock.Now(), nil
-		})
-	}
-}
-
-// takePrefetched is k's prefetched open, if read and still fresh, taken out
-// of the prefetched ones. A navigation stops the reads still under way.
-func (r *reader) takePrefetched(k [2]int64) *core.OpenedThread {
-	var got *core.OpenedThread
-	if pf := r.pre[k]; pf != nil && pf.ot != nil && r.p.a.clock.Now().Sub(pf.at) < prefetchKeep {
-		got = pf.ot
-	}
-	delete(r.pre, k)
-	for k, pf := range r.pre {
-		if pf.ot == nil {
-			pf.read.Stop()
-			delete(r.pre, k)
-		}
-	}
-	return got
-}
-
-// dropPrefetched drops every prefetched open and stops their reads.
-func (r *reader) dropPrefetched() {
-	for k, pf := range r.pre {
-		pf.read.Stop()
-		delete(r.pre, k)
-	}
-}
-
-// prefetchEvent drops the prefetched opens ev may have changed: those of
-// the threads it names or holding the messages it names, every one when
-// it names none. A read under way is dropped when it lands holding one of
-// the messages named meanwhile.
-func (r *reader) prefetchEvent(ev events.Event) {
-	if len(r.pre) == 0 {
-		return
-	}
-	switch ev.Type {
-	case events.SyncStarted, events.SyncFailed, events.RunsChanged, events.MCPSendsChanged, events.ImportProgress,
-		events.OutboxChanged, events.DraftConflict, events.SkillsChanged, events.ModelsChanged, events.MCPChanged:
-		return // nothing an open reads
-	}
-	if len(ev.ThreadIDs) == 0 && len(ev.MessageIDs) == 0 {
-		r.dropPrefetched()
-		return
-	}
-	for k, pf := range r.pre {
-		switch {
-		case slices.Contains(ev.ThreadIDs, k[0]):
-			pf.read.Stop()
-			delete(r.pre, k)
-		case pf.ot == nil:
-			pf.changed = append(pf.changed, ev.MessageIDs...)
-		case slices.ContainsFunc(pf.ot.Thread.Messages, func(m core.MessageSummary) bool { return slices.Contains(ev.MessageIDs, m.ID) }):
-			pf.read.Stop()
-			delete(r.pre, k)
-		}
-	}
 }

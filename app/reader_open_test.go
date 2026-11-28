@@ -172,10 +172,10 @@ func (h *harness) settleOpen() {
 	}
 }
 
-// Opening a mail makes one call before its body paints (OpenThread); what
-// shows beside the body (its read flag, reply date, cards, tags, skills,
-// avatar, unsubscribe) is read once it has painted, and ImagesAllowed is
-// asked only within the open.
+// Opening a mail makes one read before its body paints (OpenThread), then
+// writes its read flag at once (SetFlags), as before; what shows beside
+// the body (reply date, cards, tags, skills, avatar, unsubscribe) is read
+// once it has painted, and ImagesAllowed is asked only within the open.
 func TestReaderOpenOneCallBeforePaint(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	a := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "First thread", "first body"))
@@ -193,12 +193,13 @@ func TestReaderOpenOneCallBeforePaint(t *testing.T) {
 		h.tt.Frame()
 		time.Sleep(2 * time.Millisecond)
 	}
-	if got := rec.take(); !slices.Equal(got, []string{"OpenThread"}) {
-		t.Fatalf("calls before the body painted: %v, want [OpenThread]", got)
+	h.until("the read flag written", func() bool { return slices.Contains(rec.seen(), "SetFlags") })
+	if got := rec.take(); !slices.Equal(got, []string{"OpenThread", "SetFlags"}) {
+		t.Fatalf("calls before the body painted: %v, want [OpenThread SetFlags]", got)
 	}
 	h.app.BodyHeight(vb, b.ID, 120)
 	h.app.BodyPainted(vb, b.ID)
-	want := []string{"SetFlags", "ThreadDeadline", "PluginCards", "PluginTags", "ListSkills", "ListActions", "UnsubscribeMethod"}
+	want := []string{"ThreadDeadline", "PluginCards", "PluginTags", "ListSkills", "ListActions", "UnsubscribeMethod"}
 	h.until("the calls beside the body", func() bool {
 		got := rec.seen()
 		return !slices.ContainsFunc(want, func(m string) bool { return !slices.Contains(got, m) }) &&
@@ -217,7 +218,8 @@ func TestReaderOpenOneCallBeforePaint(t *testing.T) {
 }
 
 // A page that never paints (a background window) does not hold what shows
-// beside it for ever: it is read after sideCallsWait.
+// beside it for ever: it is read after sideCallsWait. The read flag does
+// not wait for the paint.
 func TestReaderOpenSideCallsWithoutPaint(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	a := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "First thread", "first body"))
@@ -225,17 +227,40 @@ func TestReaderOpenSideCallsWithoutPaint(t *testing.T) {
 	h.plat.paintBody = nil
 	h.app.mail.open([]mailItem{{ID: a.ThreadID, Thread: true}}, 0)
 	h.until("the body read", func() bool { b := h.app.mail.reader.bodies[a.ID]; return b != nil && b.ready })
+	h.until("the read flag written", func() bool { return slices.Contains(rec.seen(), "SetFlags") })
 	h.drain()
-	if slices.Contains(rec.seen(), "SetFlags") {
-		t.Fatalf("read flag written before the paint: %v", rec.seen())
+	if slices.Contains(rec.seen(), "ThreadDeadline") {
+		t.Fatalf("reply date read before the paint: %v", rec.seen())
 	}
 	h.advance(sideCallsWait)
-	h.until("the read flag written", func() bool { return slices.Contains(rec.seen(), "SetFlags") })
+	h.until("the reply date read", func() bool { return slices.Contains(rec.seen(), "ThreadDeadline") })
+}
+
+// A mail the user leaves before its body paints (a fast keyboard move)
+// is still marked read on the server, as the reader shows it read.
+func TestReaderMoveBeforePaintMarksRead(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	a := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "First thread", "first body"))
+	b := h.deliverOne(accs[0], coretest.Msg("carol@example.com", accs[0].Email, "Second thread", "second body"))
+	rec := recordOpens(h)
+	h.plat.paintBody = nil
+	h.app.mail.open([]mailItem{{ID: a.ThreadID, Thread: true}}, 0)
+	h.until("the first body read", func() bool { bd := h.app.mail.reader.bodies[a.ID]; return bd != nil && bd.ready })
+	switchTo(h, b.ThreadID)
+	h.until("the second thread shown", func() bool { return h.app.mail.reader.key[0] == b.ThreadID && h.app.mail.reader.loaded })
+	h.until("the first mail seen on the server", func() bool {
+		m, err := h.app.svc.GetMessage(context.Background(), a.ID, false)
+		return err == nil && slices.Contains(m.Flags, `\Seen`)
+	})
+	if n := slices.Index(rec.seen(), "SetFlags"); n < 0 {
+		t.Fatalf("no read flag written: %v", rec.seen())
+	}
 }
 
 // The next row's open is read while the reader is idle: moving to it shows
-// its body with no call before the paint. An event naming its thread drops
-// it, as does any event naming nothing.
+// its body with no call before the paint. The row ahead is read first,
+// the row behind once the reader has rested prefetchIdle, one at a time.
+// An event naming its thread drops it, as does any event naming nothing.
 func TestReaderPrefetchedNextPaintsWithoutCall(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	for _, s := range []string{"One", "Two", "Three"} {
@@ -249,39 +274,45 @@ func TestReaderPrefetchedNextPaintsWithoutCall(t *testing.T) {
 	h.settleOpen()
 	h.post(r.prefetch) // again, should a refresh have dropped what the paint prefetched
 	next := rowRoute(rows[1])
-	h.until("the next row prefetched", func() bool { pf := r.pre[next]; return pf != nil && pf.ot != nil })
-	if len(r.pre) != 1 { // the first row has no row before it
-		t.Fatalf("prefetched %v", r.pre)
+	h.until("the next row prefetched", func() bool { pf := r.pre.opens[next]; return pf != nil && pf.ot != nil })
+	if len(r.pre.opens) != 1 { // the first row has no row before it
+		t.Fatalf("prefetched %v", r.pre.opens)
 	}
 
 	rec := recordOpens(h)
 	h.plat.paintBody = nil
 	p.open(rows, 1)
 	h.until("the next body made", func() bool { return r.key == next && r.loaded && h.plat.view(r.newestID()) != nil })
-	if got := rec.take(); len(got) != 0 {
-		t.Fatalf("calls before a prefetched body painted: %v", got)
+	if got := rec.take(); slices.ContainsFunc(got, func(m string) bool { return m != "SetFlags" }) {
+		t.Fatalf("reads before a prefetched body painted: %v", got)
 	}
 	v := h.plat.view(r.newestID())
 	h.app.BodyHeight(v, r.newestID(), 80)
 	h.app.BodyPainted(v, r.newestID())
 	h.until("the calls beside it", func() bool { return slices.Contains(rec.seen(), "ThreadDeadline") })
 
-	// Its neighbours are read in turn; an event on one drops it.
+	// The row ahead (below: the user went down) is read at once, alone.
+	ahead, behind := rowRoute(rows[2]), rowRoute(rows[0])
+	h.until("the row ahead prefetched", func() bool { pf := r.pre.opens[ahead]; return pf != nil && pf.ot != nil })
+	if r.pre.opens[behind] != nil {
+		t.Fatalf("the row behind read before the reader rested: %v", r.pre.opens)
+	}
+	// The row behind once the reader has rested.
+	h.advance(prefetchIdle)
 	h.until("both neighbours prefetched", func() bool {
-		return len(r.pre) == 2 && r.pre[rowRoute(rows[0])] != nil && r.pre[rowRoute(rows[2])] != nil &&
-			r.pre[rowRoute(rows[0])].ot != nil && r.pre[rowRoute(rows[2])].ot != nil
+		return len(r.pre.opens) == 2 && r.pre.opens[behind] != nil && r.pre.opens[behind].ot != nil && r.pre.opens[ahead].ot != nil
 	})
-	r.prefetchEvent(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{rowRoute(rows[2])[0]}})
-	if r.pre[rowRoute(rows[2])] != nil || r.pre[rowRoute(rows[0])] == nil {
-		t.Fatalf("an event on one thread left %v", r.pre)
+	r.prefetchEvent(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{ahead[0]}})
+	if r.pre.opens[ahead] != nil || r.pre.opens[behind] == nil {
+		t.Fatalf("an event on one thread left %v", r.pre.opens)
 	}
 	r.prefetchEvent(events.Event{Type: events.SyncStarted})
-	if len(r.pre) != 1 {
+	if len(r.pre.opens) != 1 {
 		t.Fatal("a sync's start dropped a prefetched open")
 	}
 	r.prefetchEvent(events.Event{Type: events.MessagesChanged})
-	if len(r.pre) != 0 {
-		t.Fatalf("an event naming nothing left %v", r.pre)
+	if len(r.pre.opens) != 0 {
+		t.Fatalf("an event naming nothing left %v", r.pre.opens)
 	}
 }
 
