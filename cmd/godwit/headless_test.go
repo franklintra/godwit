@@ -1517,6 +1517,7 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 		t.Fatalf("events outside mail read: folders %v, codes %d", f, c)
 	}
 
+	post(func() { tray.lastFull = load.Now() }) // no full read due in this step: the steps advance load
 	// A burst of one account's mail events within the interval: one read, of
 	// that account only, after the interval.
 	if err := env.Svc.SetFlags(context.Background(), firstMessage(t, env.Svc, a.ID), []string{`\Seen`}, nil); err != nil {
@@ -1540,7 +1541,9 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 		t.Fatalf("unread %d, old sum %d", n, oldTrayUnread(t, env.Svc))
 	}
 
-	// New mail reads the codes; an event naming no account reads every account.
+	post(func() { tray.lastFull = load.Now() }) // no full read due in this step: the steps advance load
+	// New mail reads the codes and its account's count; an event naming no
+	// account (the security scan) reads nothing.
 	env.Deliver(t, b.ID, "INBOX", coretest.Msg("z@example.com", b.Email, "three", "3"))
 	tray.HandleEvent(events.Event{Type: events.MessageReceived, AccountID: b.ID})
 	tray.HandleEvent(events.Event{Type: events.MessagesChanged})
@@ -1550,11 +1553,60 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 		return ok && n == 2
 	})
 	f, c = svc.counts()
-	if f[a.ID] == before[a.ID] || f[b.ID] == before[b.ID] || f[b.ID] > before[b.ID]+2 || c == codes || c > codes+2 {
+	if f[a.ID] != before[a.ID] || f[b.ID] == before[b.ID] || f[b.ID] > before[b.ID]+2 || c == codes || c > codes+2 {
 		t.Fatalf("new mail and an unnamed change read folders %v, codes %d", f, c)
 	}
 	if n, _ := sink.LastUnread(); n != oldTrayUnread(t, env.Svc) {
 		t.Fatalf("unread %d, old sum %d", n, oldTrayUnread(t, env.Svc))
+	}
+
+	// Events naming no account alone read nothing.
+	before, codes = svc.counts()
+	tray.HandleEvent(events.Event{Type: events.MessagesChanged})
+	tray.HandleEvent(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{1}})
+	load.Advance(trayLoadEvery)
+	time.Sleep(50 * time.Millisecond)
+	if f, c := svc.counts(); !maps.Equal(f, before) || c != codes {
+		t.Fatalf("unnamed events read: folders %v, codes %d", f, c)
+	}
+
+	// A change whose event the bus dropped: once trayFullEvery has passed,
+	// the next read reads every account, and the count is right again.
+	if err := env.Svc.SetFlags(context.Background(), firstMessage(t, env.Svc, b.ID), []string{`\Seen`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	load.Advance(trayFullEvery)
+	tray.HandleEvent(events.Event{Type: events.MessagesChanged, AccountID: a.ID})
+	waitCond(t, "unread=1 after a full read", func() bool {
+		load.Advance(trayLoadEvery)
+		n, ok := sink.LastUnread()
+		return ok && n == 1
+	})
+	if f, _ := svc.counts(); f[b.ID] == before[b.ID] {
+		t.Fatalf("the full read skipped account %d: folders %v", b.ID, f)
+	}
+	if n, _ := sink.LastUnread(); n != oldTrayUnread(t, env.Svc) {
+		t.Fatalf("unread %d, old sum %d", n, oldTrayUnread(t, env.Svc))
+	}
+
+	// An account removed: a read of another account drops its count.
+	if err := env.Svc.RemoveAccount(context.Background(), b.ID); err != nil {
+		t.Fatal(err)
+	}
+	tray.HandleEvent(events.Event{Type: events.MessagesChanged, AccountID: a.ID})
+	waitCond(t, "unread=0 without the removed account", func() bool {
+		load.Advance(trayLoadEvery)
+		n, ok := sink.LastUnread()
+		return ok && n == 0
+	})
+	if n := oldTrayUnread(t, env.Svc); n != 0 {
+		t.Fatalf("old sum %d after the removal", n)
+	}
+	tray.dirtyMu.Lock()
+	_, kept := tray.inbox[b.ID]
+	tray.dirtyMu.Unlock()
+	if kept {
+		t.Fatalf("the removed account's count is kept: %v", tray.inbox)
 	}
 
 	// Its own settings: the badge follows UnreadInMenuBar.
