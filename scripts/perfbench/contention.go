@@ -23,7 +23,7 @@ import (
 // splits each call's database time into waiting for the one SQLite
 // connection and running.
 func runContention(ctx context.Context, o *opener, mail *loopMail, nmsg, boots int, prefix string, rep *report) error {
-	b, err := startBackend(o.bin, o.data, o.env, o.group, true)
+	b, err := startBackend(o.bin, o.data, withTray(o.env), o.group, true)
 	if err != nil {
 		return err
 	}
@@ -87,9 +87,6 @@ func runContention(ctx context.Context, o *opener, mail *loopMail, nmsg, boots i
 			}
 		}()
 		return nil
-	}
-	if err := loop("perfbench-tray", time.Second, func(c *uiclient.Client) { trayRound(ctx, c) }); err != nil {
-		return err
 	}
 	if err := loop("perfbench-probe", 250*time.Millisecond, func(c *uiclient.Client) {
 		t := time.Now()

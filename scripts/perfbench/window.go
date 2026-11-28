@@ -83,7 +83,7 @@ type windowOpts struct {
 
 func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta, wo windowOpts, prefix string, rep *report) error {
 	rounds := wo.rounds
-	b, err := startBackend(o.bin, o.data, o.env, o.group, true)
+	b, err := startBackend(o.bin, o.data, withTray(o.env), o.group, true)
 	if err != nil {
 		return err
 	}
@@ -178,26 +178,6 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 				d.frame()
 			}
 			time.Sleep(16 * time.Millisecond)
-		}
-	}()
-	tray, _, err := b.dialUI(ctx, time.Minute, nil, "perfbench-tray")
-	if err != nil {
-		close(stop)
-		wg.Wait()
-		d.close()
-		return err
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer tray.Close()
-		for {
-			trayRound(ctx, tray)
-			select {
-			case <-stop:
-				return
-			case <-time.After(time.Second):
-			}
 		}
 	}()
 	end := func() {
@@ -365,6 +345,7 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 		sTo := time.Now()
 		spans = append(spans, probeSpan{"scroll", sFrom, sTo})
 		rep.add(prefix+".scroll_ms", "ms", "lower", fmt.Sprintf("during sync: %d consecutive mails opened, %s each once shown, until the last call of the last answered", scrollN, scrollDwell), ms(sTo.Sub(sFrom)))
+		rep.add(prefix+".scroll_work_ms", "ms", "lower", fmt.Sprintf("during sync: scroll_ms less the %d dwells of %s: the time the mails' calls added", scrollN, scrollDwell), ms(sTo.Sub(sFrom)-scrollN*scrollDwell))
 		failed := map[string]int{}
 		for _, m := range opened {
 			rep.add(prefix+".open.all_ms", "ms", "lower", "during sync, scrolling: selection to the last of the mail's calls answered (deadline, cards, avatar, unsubscribe, OpenPGP...)", ms(m.all))
@@ -483,14 +464,10 @@ func keepFile(src, dst string) error {
 	return copyFile(src, dst)
 }
 
-// trayRound is one of the menu-bar tray's loads (its readSnapshot).
-func trayRound(ctx context.Context, c *uiclient.Client) {
-	c.GetSettings(ctx)
-	accs, _ := c.ListAccounts(ctx)
-	for _, a := range accs {
-		c.ListFolders(ctx, a.ID)
-	}
-	c.RecentSignInCodes(ctx, time.Now())
+// withTray is env with the backend's own menu-bar tray on
+// (cmd/godwit/perftray.go): its reads are the tray's real ones.
+func withTray(env []string) []string {
+	return append(slices.Clone(env), "GODWIT_PERF_TRAY=1")
 }
 
 // shapeForWindow makes the run's copy look like Franklin's database where

@@ -221,7 +221,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 	}
 	waitCtx, stopWait := context.WithCancel(ctx)
 	defer stopWait()
-	shutdown, code := startHeadlessServer(ctx, dataDir, stderr, lang, reg, nil, stopWait, uiStarted)
+	shutdown, code := startHeadlessServer(ctx, dataDir, stderr, lang, reg, perfTrayDesktop(), stopWait, uiStarted)
 	if shutdown == nil {
 		return code
 	}
