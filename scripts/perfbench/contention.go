@@ -16,14 +16,13 @@ import (
 
 // runContention reproduces what Franklin's Mac showed: the window opening
 // while the backend is busy. A new account's initial sync writes (the
-// loopback IMAP server's folder), the menu-bar tray's loads repeat (its
-// readSnapshot: GetSettings, ListAccounts, ListFolders per account,
-// RecentSignInCodes), a probe times ListAccounts every 250 ms, and the
+// loopback IMAP server's folder), the backend runs its own menu-bar tray
+// (withTray), a probe times ListAccounts every 250 ms, and the
 // interface opens boots times against the running backend. The SQL trace
 // splits each call's database time into waiting for the one SQLite
 // connection and running.
 func runContention(ctx context.Context, o *opener, mail *loopMail, nmsg, boots int, prefix string, rep *report) error {
-	b, err := startBackend(o.bin, o.data, o.env, o.group, true)
+	b, err := startBackend(o.bin, o.data, withTray(o.env), o.group, true)
 	if err != nil {
 		return err
 	}
@@ -88,16 +87,6 @@ func runContention(ctx context.Context, o *opener, mail *loopMail, nmsg, boots i
 		}()
 		return nil
 	}
-	tray, _, err := b.dialUI(ctx, time.Minute, nil, "perfbench-tray")
-	if err != nil {
-		return err
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer tray.Close()
-		runTray(ctx, tray, stop)
-	}()
 	if err := loop("perfbench-probe", 250*time.Millisecond, func(c *uiclient.Client) {
 		t := time.Now()
 		if _, err := c.ListAccounts(ctx); err == nil {

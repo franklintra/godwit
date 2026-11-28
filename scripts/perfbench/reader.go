@@ -11,19 +11,25 @@ import (
 	"github.com/godwit-email/godwit/uiclient"
 )
 
-// This file replays what the interface's reader and the backend's tray ask
-// (app/reader.go, cmd/godwit/headless.go), for the window and contention
-// parts: one OpenThread before a mail shows, the calls beside it after, the
-// next and previous mails' opens read ahead, and the tray's coalesced reads.
+// This file replays what the interface's reader asks (app/reader.go,
+// app/reader_prefetch.go) for the window part: one OpenThread before a
+// mail shows, its read flag at once, the calls beside it once it has
+// painted, and the rows beside it read ahead one at a time. It is a model
+// of the reader: the reader's page needs WebKit, which Linux does not
+// have. The tray is not modelled: the backend runs its own (withTray).
 
-// prefetcher replays the reader's prefetch: the opens of the rows beside
-// the one shown, at most two, read once it shows; an open taken is shown
-// with no call when its read has finished, and the reads still under way
-// stop. Events drop what they may have changed, as prefetchEvent does.
+// prefetcher replays the reader's prefetch: once a mail shows, the open
+// of the row ahead (the way the user goes), then, once that is read and
+// the user has rested prefetchRest, the open of the row behind; one read
+// at a time. An open taken is shown with no call when its read has
+// finished; a move stops the reads under way and the wait. Events drop
+// what they may have changed, as prefetchEvent does.
 type prefetcher struct {
-	c   *uiclient.Client
-	mu  sync.Mutex
-	pre map[int64]*benchPrefetch // by thread
+	c    *uiclient.Client
+	mu   sync.Mutex
+	pre  map[int64]*benchPrefetch // by thread
+	gen  int                      // bumped by each want and take: a stale step does nothing
+	rest *time.Timer
 }
 
 type benchPrefetch struct {
@@ -32,23 +38,55 @@ type benchPrefetch struct {
 	changed []int64            // messages events named while it was read
 }
 
+// prefetchRest is how long the reader rests on a mail before it reads the
+// row behind it (prefetchIdle in app/reader_prefetch.go).
+const prefetchRest = time.Second
+
 func newPrefetcher(c *uiclient.Client) *prefetcher {
 	return &prefetcher{c: c, pre: map[int64]*benchPrefetch{}}
 }
 
-// want reads the opens of threads, dropping the others.
+// want reads the opens of threads in turn (the row ahead first), dropping
+// the others.
 func (p *prefetcher) want(ctx context.Context, threads ...int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.gen++
+	if p.rest != nil {
+		p.rest.Stop()
+		p.rest = nil
+	}
 	for tid, pf := range p.pre {
 		if !slices.Contains(threads, tid) {
 			pf.cancel()
 			delete(p.pre, tid)
 		}
 	}
-	for _, tid := range threads {
+	p.next(ctx, p.gen, slices.Clone(threads), time.Now())
+}
+
+// next starts the first of queue not read yet, unless a read is under way.
+// The second one waits for prefetchRest after from. p.mu is held.
+func (p *prefetcher) next(ctx context.Context, gen int, queue []int64, from time.Time) {
+	if gen != p.gen {
+		return
+	}
+	for _, pf := range p.pre {
+		if pf.ot == nil {
+			return // one read at a time: the one under way calls next when it lands
+		}
+	}
+	for n, tid := range queue {
 		if tid == 0 || p.pre[tid] != nil {
 			continue
+		}
+		if wait := time.Until(from.Add(prefetchRest)); n > 0 && wait > 0 {
+			p.rest = time.AfterFunc(wait, func() {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				p.next(ctx, gen, queue, from)
+			})
+			return
 		}
 		rctx, cancel := context.WithCancel(ctx)
 		pf := &benchPrefetch{cancel: cancel}
@@ -62,10 +100,12 @@ func (p *prefetcher) want(ctx context.Context, threads ...int64) {
 			}
 			if err != nil || slices.ContainsFunc(ot.Thread.Messages, func(m core.MessageSummary) bool { return slices.Contains(pf.changed, m.ID) }) {
 				delete(p.pre, tid)
-				return
+			} else {
+				pf.ot = &ot
 			}
-			pf.ot = &ot
+			p.next(ctx, gen, queue, from)
 		}()
+		return
 	}
 }
 
@@ -73,6 +113,11 @@ func (p *prefetcher) want(ctx context.Context, threads ...int64) {
 func (p *prefetcher) take(tid int64) (core.OpenedThread, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.gen++
+	if p.rest != nil {
+		p.rest.Stop()
+		p.rest = nil
+	}
 	pf := p.pre[tid]
 	delete(p.pre, tid)
 	for id, o := range p.pre {
@@ -139,17 +184,23 @@ type mailOpen struct {
 	prefetched    bool          // shown from a prefetched open, with no call
 }
 
+// benchPaint stands for the time the reader's page takes to paint a body
+// once it is read (WebKit, on the Mac): the calls beside the body wait for
+// the paint (whenPainted in app/reader.go).
+const benchPaint = 50 * time.Millisecond
+
 // openMail asks what the reader asks when a row is selected
 // (app/reader.go): its open (OpenThread), or nothing when pf holds it read
-// ahead. Once the body shows (the page paints within a frame or two), the
-// calls beside it start: the read flag (SetFlags), the skill menu
-// (ListSkills, ListActions), the reply date (ThreadDeadline; ViewWhy only in
-// a saved view), cards and tags, how it unsubscribes, OpenPGP and the
-// avatar (SenderAvatar, the open's ImagesAllowed reused; ListAddressBooks
-// first when images ask). It returns when the body is read, as the reader
-// switches then; the rest goes on, and done gets its times once all
-// answered. Models are off: no summary, gist or quick replies.
-func openMail(ctx context.Context, c *uiclient.Client, pf *prefetcher, tid int64, done func(mailOpen)) (thread, shown time.Duration, err error) {
+// ahead; then at once the read flag (SetFlags). Once the body has painted
+// (benchPaint), the calls beside it start: the skill menu (ListSkills,
+// ListActions), the reply date (ThreadDeadline; ViewWhy only in a saved
+// view), cards and tags, how it unsubscribes, OpenPGP and the avatar
+// (SenderAvatar, the open's ImagesAllowed reused; ListAddressBooks first
+// when images ask), and the prefetch of near (the row ahead first). It
+// returns when the body is read, as the reader switches then; the rest
+// goes on, and done gets its times once all answered. Models are off: no
+// summary, gist or quick replies.
+func openMail(ctx context.Context, c *uiclient.Client, pf *prefetcher, tid int64, near []int64, done func(mailOpen)) (thread, shown time.Duration, err error) {
 	t0 := time.Now()
 	ot, hit := pf.take(tid)
 	if !hit {
@@ -188,35 +239,41 @@ func openMail(ctx context.Context, c *uiclient.Client, pf *prefetcher, tid int64
 	if len(unread) > 0 {
 		call("SetFlags", func() error { return c.SetFlags(ctx, unread, []string{`\Seen`}, nil) })
 	}
-	call("ListSkills", func() error { _, err := c.ListSkills(ctx); return err })
-	call("ListActions", func() error { _, err := c.ListActions(ctx, "message"); return err })
-	call("ThreadDeadline", func() error {
-		t := time.Now()
-		_, err := c.ThreadDeadline(ctx, tid)
-		mu.Lock()
-		deadline = time.Since(t)
-		mu.Unlock()
-		return err
-	})
-	call("PluginCards", func() error { _, err := c.PluginCards(ctx, last); return err })
-	call("PluginTags", func() error { _, err := c.PluginTags(ctx, last); return err })
-	call("avatar", func() error {
-		if !ot.ImagesAllowed {
-			books, err := c.ListAddressBooks(ctx)
-			if err != nil {
-				return err
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		time.Sleep(benchPaint)
+		call("ListSkills", func() error { _, err := c.ListSkills(ctx); return err })
+		call("ListActions", func() error { _, err := c.ListActions(ctx, "message"); return err })
+		call("ThreadDeadline", func() error {
+			t := time.Now()
+			_, err := c.ThreadDeadline(ctx, tid)
+			mu.Lock()
+			deadline = time.Since(t)
+			mu.Unlock()
+			return err
+		})
+		call("PluginCards", func() error { _, err := c.PluginCards(ctx, last); return err })
+		call("PluginTags", func() error { _, err := c.PluginTags(ctx, last); return err })
+		call("avatar", func() error {
+			if !ot.ImagesAllowed {
+				books, err := c.ListAddressBooks(ctx)
+				if err != nil {
+					return err
+				}
+				if !slices.ContainsFunc(books, func(ab core.AddressBook) bool {
+					return slices.ContainsFunc(ab.Collections, func(col core.AddressBookCollection) bool { return col.Enabled && col.CardCount > 0 })
+				}) {
+					return nil
+				}
 			}
-			if !slices.ContainsFunc(books, func(ab core.AddressBook) bool {
-				return slices.ContainsFunc(ab.Collections, func(col core.AddressBookCollection) bool { return col.Enabled && col.CardCount > 0 })
-			}) {
-				return nil
-			}
-		}
-		_, err := c.SenderAvatar(ctx, last, false)
-		return err
-	})
-	call("UnsubscribeMethod", func() error { _, err := c.UnsubscribeMethod(ctx, last); return err })
-	call("OpenPGPMessage", func() error { _, err := c.OpenPGPMessage(ctx, last); return err })
+			_, err := c.SenderAvatar(ctx, last, false)
+			return err
+		})
+		call("UnsubscribeMethod", func() error { _, err := c.UnsubscribeMethod(ctx, last); return err })
+		call("OpenPGPMessage", func() error { _, err := c.OpenPGPMessage(ctx, last); return err })
+		pf.want(ctx, near...)
+	}()
 	go func() {
 		wg.Wait()
 		done(mailOpen{all: time.Since(t0), deadline: deadline, failed: failed, prefetched: hit})
@@ -228,85 +285,8 @@ type errNoMessages int64
 
 func (e errNoMessages) Error() string { return "the thread has no message to open" }
 
-// trayEvery is the backend tray's shortest time between two reads
-// (trayLoadEvery in cmd/godwit/headless.go).
-const trayEvery = 2 * time.Second
-
-// runTray replays the backend's tray (cmd/godwit/headless.go) on c until
-// stop closes: a full read at start, then on mail events and settings at
-// most one read per trayEvery, of the settings when they changed, of the
-// inbox count of the accounts the events name (every account for an event
-// naming none), and of the sign-in codes after new mail.
-func runTray(ctx context.Context, c *uiclient.Client, stop <-chan struct{}) {
-	ch, unsub := c.Subscribe()
-	defer unsub()
-	type owed struct {
-		settings, codes, all bool
-		accounts             map[int64]bool
-	}
-	known := map[int64]bool{}
-	read := func(d owed) {
-		if d.settings {
-			c.GetSettings(ctx)
-		}
-		if d.all || len(d.accounts) > 0 {
-			accs, _ := c.ListAccounts(ctx)
-			for _, a := range accs {
-				if d.all || d.accounts[a.ID] || !known[a.ID] {
-					c.ListFolders(ctx, a.ID)
-					known[a.ID] = true
-				}
-			}
-		}
-		if d.codes {
-			c.RecentSignInCodes(ctx, time.Now())
-		}
-	}
-	read(owed{settings: true, all: true, codes: true})
-	last := time.Now()
-	var d owed
-	var due <-chan time.Time
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ctx.Done():
-			return
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			mail := func(codes bool) {
-				d.codes = d.codes || codes
-				if ev.AccountID == 0 {
-					d.all = true
-				} else {
-					if d.accounts == nil {
-						d.accounts = map[int64]bool{}
-					}
-					d.accounts[ev.AccountID] = true
-				}
-			}
-			switch ev.Type {
-			case events.MessageReceived:
-				mail(true)
-			case events.MessagesChanged, events.SyncFinished:
-				mail(false)
-			case events.SettingsChanged:
-				d.settings, d.all = true, true
-			case events.PluginsChanged:
-				d.codes = true
-			default:
-				continue
-			}
-			if due == nil {
-				due = time.After(max(0, time.Until(last.Add(trayEvery))))
-			}
-		case <-due:
-			due = nil
-			last = time.Now()
-			read(d)
-			d = owed{}
-		}
-	}
+// withTray is env with the backend's own menu-bar tray on
+// (cmd/godwit/perftray.go): its reads are the tray's real ones.
+func withTray(env []string) []string {
+	return append(slices.Clone(env), "GODWIT_PERF_TRAY=1")
 }

@@ -59,8 +59,8 @@ const (
 // writes, and he switches views, opens a new message and scrolls past
 // senders' avatars, and scrolls through his mail. A new account's initial
 // sync writes (the loopback IMAP folder), the App stays attached and
-// reloads on every mail event as the main window does, the tray reads on
-// mail events (runTray), and between short pauses a user connection does what the window
+// reloads on every mail event as the main window does, the backend runs
+// its own menu-bar tray (withTray), and between short pauses a user connection does what the window
 // asks on a click: ListThreads of the unified inbox, the largest INBOX and
 // starred, ViewContents of the reply-based view; NewDraft then the compose
 // page's Load (webui, as the compose window calls it); ContactAvatars for a
@@ -84,7 +84,7 @@ type windowOpts struct {
 
 func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta, wo windowOpts, prefix string, rep *report) error {
 	rounds := wo.rounds
-	b, err := startBackend(o.bin, o.data, o.env, o.group, true)
+	b, err := startBackend(o.bin, o.data, withTray(o.env), o.group, true)
 	if err != nil {
 		return err
 	}
@@ -182,19 +182,6 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 			}
 			time.Sleep(16 * time.Millisecond)
 		}
-	}()
-	tray, _, err := b.dialUI(ctx, time.Minute, nil, "perfbench-tray")
-	if err != nil {
-		close(stop)
-		wg.Wait()
-		d.close()
-		return err
-	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer tray.Close()
-		runTray(ctx, tray, stop)
 	}()
 	end := func() {
 		close(stop)
@@ -325,8 +312,18 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 		var opened []mailOpen
 		var openMu sync.Mutex
 		for j, tid := range scroll[r*scrollN : (r+1)*scrollN] {
+			// once it shows, the reader reads ahead the row below (the way
+			// the user goes), then the row above when he rests
+			i := r*scrollN + j
+			var near []int64
+			if i+1 < len(scroll) {
+				near = append(near, scroll[i+1])
+			}
+			if i > 0 {
+				near = append(near, scroll[i-1])
+			}
 			trail.Add(1)
-			th, shown, err := openMail(ctx, user, pf, tid, func(m mailOpen) {
+			th, shown, err := openMail(ctx, user, pf, tid, near, func(m mailOpen) {
 				openMu.Lock()
 				opened = append(opened, m)
 				openMu.Unlock()
@@ -340,22 +337,13 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 			}
 			rep.add(prefix+".open.thread_ms", "ms", "lower", "during sync, scrolling: selection to the thread read (OpenThread, or a prefetched open)", ms(th))
 			rep.add(prefix+".message_open_ms", "ms", "lower", "during sync, scrolling: selection to the newest message's body read, when the reader switches (OpenThread, or none for a prefetched open)", ms(shown))
-			// shown: the reader reads the opens of the rows beside it
-			i := r*scrollN + j
-			var near []int64
-			if i+1 < len(scroll) {
-				near = append(near, scroll[i+1])
-			}
-			if i > 0 {
-				near = append(near, scroll[i-1])
-			}
-			pf.want(ctx, near...)
 			time.Sleep(scrollDwell)
 		}
 		trail.Wait()
 		sTo := time.Now()
 		spans = append(spans, probeSpan{"scroll", sFrom, sTo})
 		rep.add(prefix+".scroll_ms", "ms", "lower", fmt.Sprintf("during sync: %d consecutive mails opened, %s each once shown, until the last call of the last answered", scrollN, scrollDwell), ms(sTo.Sub(sFrom)))
+		rep.add(prefix+".scroll_work_ms", "ms", "lower", fmt.Sprintf("during sync: scroll_ms less the %d dwells of %s: the time the mails' calls added", scrollN, scrollDwell), ms(sTo.Sub(sFrom)-scrollN*scrollDwell))
 		failed := map[string]int{}
 		hits := 0
 		for _, m := range opened {
@@ -678,4 +666,3 @@ func listThreadIDs(ctx context.Context, c *uiclient.Client, n int) ([]int64, err
 	}
 	return out[:n], nil
 }
-
