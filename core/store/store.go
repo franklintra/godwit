@@ -265,15 +265,12 @@ const autoVacuumIncremental = 2
 
 // Reclaim thresholds, as Codex's: free pages are given back once they are at
 // least reclaimMin and reclaimShare of the file, down to what keeps
-// reclaimKeep (or reclaimKeepShare, at most reclaimKeepMax) free for reuse,
-// reclaimBatch pages a time. The cap keeps a large file from holding
-// hundreds of MB free after the fork compressed its bodies.
+// reclaimKeep (or reclaimKeepShare) free for reuse, reclaimBatch pages a time.
 const (
 	reclaimMin       = 64 << 20
 	reclaimShare     = 0.25
 	reclaimKeep      = 16 << 20
 	reclaimKeepShare = 0.10
-	reclaimKeepMax   = 64 << 20
 	reclaimBatch     = 64
 )
 
@@ -286,18 +283,10 @@ func (db *DB) pageCounts(ctx context.Context) (size, free, total int64, err erro
 	return Int(rows.Values[0][0]), Int(rows.Values[0][1]), Int(rows.Values[0][2]), nil
 }
 
-// reclaimKeepPages is how many free pages Reclaim leaves for reuse.
-func reclaimKeepPages(size, total int64) int64 {
-	if size == 0 {
-		return 0
-	}
-	return max(reclaimKeep/size, min(int64(float64(total)*reclaimKeepShare), reclaimKeepMax/size))
-}
-
 // Reclaim gives free pages back to the file system, a batch at a time, when
 // enough of the file is free; it stops at ctx's end. It first compresses
-// the mail bodies stored since the last pass (fork.bodies_zstd). While
-// that rewrite runs, it does neither: the rewrite gives its pages back.
+// the mail bodies queued since the last pass (fork.bodies_zstd). While
+// that rewrite runs, it does neither: the rewrite does both.
 func (db *DB) Reclaim(ctx context.Context) error {
 	if state, err := db.RewriteState(ctx, zstdName); err != nil || state == RewriteMoving {
 		return err
@@ -312,7 +301,7 @@ func (db *DB) Reclaim(ctx context.Context) error {
 	if size == 0 || total == 0 || free*size < reclaimMin || float64(free)/float64(total) < reclaimShare {
 		return nil
 	}
-	keep := reclaimKeepPages(size, total)
+	keep := max(reclaimKeep/size, int64(float64(total)*reclaimKeepShare))
 	for n := free - keep; n > 0 && ctx.Err() == nil; n -= reclaimBatch {
 		if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", min(n, reclaimBatch))); err != nil {
 			return err

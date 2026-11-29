@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/store"
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,6 +98,14 @@ func movedDB(t *testing.T, n int) (string, map[int64]body) {
 	require.Equal(t, store.RewriteDone, state(t, db))
 	require.NoError(t, db.Close())
 	return path, want
+}
+
+// countArgs is countOf with arguments.
+func countArgs(t *testing.T, db *store.DB, sql string, args ...any) int64 {
+	t.Helper()
+	rows, err := db.Query(ctx, sql, args...)
+	require.NoError(t, err, sql)
+	return store.Int(rows.Values[0][0])
 }
 
 func blobs(t *testing.T, db *store.DB) int64 {
@@ -203,15 +212,15 @@ func TestBodiesZstdKilled(t *testing.T) {
 		// differs from round to round.
 		raw, err := sqlite.Open(ctx, path, sqlite.OpenOptions{ReadOnly: true})
 		require.NoError(t, err)
-		cursor := func() int64 {
-			rows, err := raw.Query(ctx, "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'fork.bodies_zstd.cursor'")
+		compressed := func() int64 {
+			rows, err := raw.Query(ctx, "SELECT count(*) FROM message_bodies WHERE typeof(body_html) = 'blob'")
 			if err != nil || len(rows.Values) == 0 {
 				return 0
 			}
 			return store.Int(rows.Values[0][0])
 		}
-		from, start := cursor(), time.Now()
-		for cursor() <= from {
+		from, start := compressed(), time.Now()
+		for compressed() <= from {
 			require.Less(t, time.Since(start), 30*time.Second, "the child compresses nothing")
 			time.Sleep(time.Millisecond)
 		}
@@ -236,7 +245,9 @@ func TestBodiesZstdKilled(t *testing.T) {
 }
 
 // A body that changes between a batch's read and its write is kept: the
-// batch writes each row only if it still holds what it read.
+// batch writes each row only if it still holds what it read, and the id
+// stays queued (its seq moved), so the next batch compresses the newer
+// body.
 func TestBodiesZstdKeepsConcurrentChange(t *testing.T) {
 	path, want := movedDB(t, 14)
 	db := openPath(t, path)
@@ -255,17 +266,26 @@ func TestBodiesZstdKeepsConcurrentChange(t *testing.T) {
 			exec(t, db, "UPDATE message_bodies SET body_html = ? WHERE message_id = ?", changed, target)
 		}
 	})
-	runRewrite(t, db, zstdRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
+	kind := func() string {
+		rows, err := db.Query(ctx, "SELECT typeof(body_html) FROM message_bodies WHERE message_id = ?", target)
+		require.NoError(t, err)
+		return store.Str(rows.Values[0][0])
+	}
+	res, err := zstdRewrite(t).Backfill(ctx, db, store.Batch{Rows: 50, Bytes: 8 << 20})
+	require.NoError(t, err)
+	require.True(t, res.More)
+	require.True(t, once, "the batch read the queued bodies")
 	b := want[target]
 	b[1] = changed
 	want[target] = b
 	assert.Equal(t, want, helperBodies(t, db), "the newer body is kept, the others compressed")
-	assert.Equal(t, "text", func() string {
-		rows, err := db.Query(ctx, "SELECT typeof(body_html) FROM message_bodies WHERE message_id = ?", target)
-		require.NoError(t, err)
-		return store.Str(rows.Values[0][0])
-	}())
+	assert.Equal(t, "text", kind())
 	assert.Positive(t, blobs(t, db))
+	assert.Equal(t, int64(1), countArgs(t, db, "SELECT count(*) FROM message_bodies_plain WHERE message_id = ?", target), "it stays queued")
+	runRewrite(t, db, zstdRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
+	assert.Equal(t, "blob", kind(), "the next batch compresses the newer body")
+	assert.Equal(t, want, helperBodies(t, db))
+	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM message_bodies_plain"))
 }
 
 // Mail stored after the rewrite is done stays plain until a later pass:
@@ -306,19 +326,82 @@ func TestBodiesZstdLaterPasses(t *testing.T) {
 		return rows.Values[0][0]
 	}()))
 
-	// The body move starts over (an upstream migration redefined one of
-	// its triggers): its rows may land before the cursor.
-	exec(t, db, "DROP TRIGGER messages_au")
-	exec(t, db, upstreamAU(t))
+	// The body move starts over (stock Godwit ran without the safety
+	// triggers and stored a body inline, for a message below every
+	// cursor): the move's write is queued, the compression waits for the
+	// move, then compresses it.
+	for _, tr := range []string{"messages_body_move", "messages_body_move_au"} {
+		exec(t, db, "DROP TRIGGER "+tr)
+	}
+	low := countOf(t, db, "SELECT min(message_id) FROM message_bodies")
+	exec(t, db, "UPDATE messages SET body_html = ? WHERE id = ?", html, low)
 	require.NoError(t, db.Close())
 	db = openPath(t, path)
 	assert.Equal(t, store.RewriteMoving, state(t, db))
-	assert.Equal(t, store.RewriteMoving, zstdState(t, db))
-	assert.Equal(t, int64(0), countOf(t, db, "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'fork.bodies_zstd.cursor'"))
 	res, err := zstdRewrite(t).Backfill(ctx, db, store.Batch{Rows: 50, Bytes: 8 << 20})
 	require.NoError(t, err)
 	assert.False(t, res.More, "it waits for the move")
+	runRewrite(t, db, bodiesRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
+	assert.Equal(t, "text", kind(low), "the move stores it plain")
+	assert.Positive(t, countArgs(t, db, "SELECT count(*) FROM message_bodies_plain WHERE message_id = ?", low), "and queues it")
+	require.NoError(t, db.Close())
+	db = openPath(t, path)
 	assert.Equal(t, store.RewriteMoving, zstdState(t, db))
+	runRewrite(t, db, zstdRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
+	assert.Equal(t, "blob", kind(low))
+	assert.Equal(t, store.RewriteDone, zstdState(t, db))
+}
+
+// Every plain HTML body written after the rewrite is queued, whatever its
+// id and whichever path wrote it: a later update of an old message's body
+// (a body fetched after its headers), an upsert, an inline write that the
+// safety trigger moves, a new message. Small bodies are not. Reclaim
+// compresses the queue and empties it.
+func TestBodiesZstdQueuesEveryWrite(t *testing.T) {
+	path, _ := movedDB(t, 35)
+	db := openPath(t, path)
+	runRewrite(t, db, zstdRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
+	require.Equal(t, store.RewriteDone, zstdState(t, db))
+	require.Zero(t, countOf(t, db, "SELECT count(*) FROM message_bodies_plain"))
+	html := func(tag string) string {
+		return "<div>" + strings.Repeat(tag+" written after the rewrite, a long html body ", 40) + "</div>"
+	}
+	ids := func(q string) []int64 {
+		rows, err := db.Query(ctx, q)
+		require.NoError(t, err)
+		var out []int64
+		for _, r := range rows.Values {
+			out = append(out, store.Int(r[0]))
+		}
+		return out
+	}
+	low := ids("SELECT message_id FROM message_bodies ORDER BY message_id LIMIT 3")
+	require.Len(t, low, 3)
+	want := map[int64]string{}
+	exec(t, db, "UPDATE message_bodies SET body_html = ? WHERE message_id = ?", html("update"), low[0])
+	want[low[0]] = html("update")
+	exec(t, db, "INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (?, 'x', ?) ON CONFLICT(message_id) DO UPDATE SET body_html = excluded.body_html", low[1], html("upsert"))
+	want[low[1]] = html("upsert")
+	exec(t, db, "UPDATE messages SET body_html = ? WHERE id = ?", html("inline"), low[2])
+	want[low[2]] = html("inline")
+	newID := countOf(t, db, "SELECT max(id) FROM messages") + 1
+	exec(t, db, "INSERT INTO messages(id, account_id, subject) VALUES (?, 1, 'new')", newID)
+	exec(t, db, "INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (?, 'y', ?)", newID, html("new"))
+	want[newID] = html("new")
+	exec(t, db, "UPDATE message_bodies SET body_html = '<p>small</p>' WHERE message_id = (SELECT max(message_id) FROM message_bodies WHERE message_id < ?)", newID)
+
+	assert.Equal(t, int64(len(want)), countOf(t, db, "SELECT count(*) FROM message_bodies_plain"), "each plain write is queued, the small one is not")
+	require.NoError(t, db.Reclaim(ctx))
+	for id, h := range want {
+		rows, err := db.Query(ctx, "SELECT typeof(b.body_html), "+store.BodyHTMLSQL("m")+" FROM messages m JOIN message_bodies b ON b.message_id = m.id WHERE m.id = ?", id)
+		require.NoError(t, err)
+		require.Len(t, rows.Values, 1)
+		assert.Equal(t, "blob", store.Str(rows.Values[0][0]), "message %d", id)
+		assert.Equal(t, h, store.BodyString(rows.Values[0][1]), "message %d", id)
+	}
+	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM message_bodies_plain"))
+	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM messages WHERE body_html IS NOT NULL"), "nothing stays inline")
+	ftsIntact(t, db)
 }
 
 // After the compress phase the rewrite gives the freed pages back in
@@ -393,12 +476,23 @@ func TestBodiesZstdUndo(t *testing.T) {
 	assert.Equal(t, want, readBodies(t, db), "plain values, no helper needed")
 	assert.Empty(t, zstdState(t, db))
 	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM meta WHERE key LIKE 'fork.bodies_zstd%'"))
+	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM sqlite_master WHERE name LIKE 'message_bodies_zstd%' OR name = 'message_bodies_plain'"), "no queue, no trigger")
 	require.NoError(t, db.Close())
 
-	db = openPath(t, path) // the fork again
+	db = openPath(t, path) // the fork again: the feed queues the plain rows
 	assert.Equal(t, store.RewriteMoving, zstdState(t, db))
+	assert.Equal(t, countOf(t, db, "SELECT max(message_id) FROM message_bodies"),
+		countOf(t, db, "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'fork.bodies_zstd.end'"))
+	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM message_bodies_plain"))
 	runRewrite(t, db, zstdRewrite(t), store.Batch{Rows: 8, Bytes: 1 << 20}, nil)
 	require.Positive(t, blobs(t, db))
+	html := int64(0)
+	for _, b := range want {
+		if s, ok := b[1].(string); ok && len(s) >= 128 {
+			html++
+		}
+	}
+	assert.Equal(t, html, blobs(t, db), "the feed saw every row")
 	require.NoError(t, bodiesRewrite(t).Undo(ctx, db, nil))
 	require.NoError(t, db.Close())
 
@@ -419,5 +513,25 @@ func TestBodyString(t *testing.T) {
 	assert.Equal(t, "raw", store.BodyString([]byte("raw")))
 	bad := []byte{0x28, 0xB5, 0x2F, 0xFD, 1, 2, 3}
 	assert.Equal(t, string(bad), store.BodyString(bad))
+	assert.Equal(t, string(bad), store.BodyString(string(bad)))
 	assert.Equal(t, "42", store.BodyString(int64(42)))
+	enc, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	html := "<p>" + strings.Repeat("a frame read back ", 30) + "</p>"
+	frame := enc.EncodeAll([]byte(html), nil)
+	assert.Equal(t, html, store.BodyString(frame))
+	assert.Equal(t, html, store.BodyString(string(frame)), "a driver that returns BLOBs as strings")
+}
+
+// The sqlite plugin returns a BLOB column as []byte and a TEXT one as
+// string: BodyString relies on it to tell a frame from plain HTML.
+func TestBodiesZstdColumnTypes(t *testing.T) {
+	path, _ := movedDB(t, 14)
+	db := openPath(t, path)
+	runRewrite(t, db, zstdRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
+	rows, err := db.Query(ctx, "SELECT body_html, body_text FROM message_bodies WHERE typeof(body_html) = 'blob' AND typeof(body_text) = 'text' LIMIT 1")
+	require.NoError(t, err)
+	require.Len(t, rows.Values, 1)
+	assert.IsType(t, []byte(nil), rows.Values[0][0])
+	assert.IsType(t, "", rows.Values[0][1])
 }

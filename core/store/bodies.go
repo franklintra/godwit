@@ -36,7 +36,7 @@ func BodyHTMLSQL(a string) string {
 // bodies_zstd.go), else the value as it is. Every Go read of a body goes
 // through it, so the stored form changes no reader.
 func BodyString(v any) string {
-	if b, ok := v.([]byte); ok && isZstd(b) {
+	if b, ok := blobBytes(v); ok {
 		return decodeBody(b)
 	}
 	return Str(v)

@@ -81,7 +81,7 @@ func rewritePhase(ctx context.Context, db *sqlite.DB) (string, error) {
 		return phaseMove, nil
 	case len(store.ForkRewrites) < 2 || store.Str(v[1]) == store.RewriteDone:
 		return phaseDone, nil
-	case store.Str(v[2]) != "":
+	case store.Str(v[2]) == "1": // zstdFed; "2" is a later pass that only compresses
 		return phaseReclaim, nil
 	}
 	return phaseCompress, nil
