@@ -374,7 +374,7 @@ func TestBodiesUndo(t *testing.T) {
 	require.NoError(t, err)
 	for _, row := range rows.Values {
 		name := store.Str(row[0])
-		assert.NotContains(t, []string{"message_bodies_ai", "message_bodies_au", "messages_body_move", "messages_body_move_au"}, name)
+		assert.NotContains(t, []string{"message_bodies_ai", "message_bodies_au", "messages_body_move", "messages_body_move_au", "messages_bodies_ad"}, name)
 		if name == "messages_au" || name == "messages_ai" {
 			assert.True(t, sameSQL(upstreamTrigger(t, name), store.Str(row[1])), "upstream's %s", name)
 		}
@@ -441,6 +441,23 @@ func TestBodiesSafetyTriggers(t *testing.T) {
 	assert.Zero(t, match("charlie"))
 	ftsIntact(t, db)
 
+	// The sync writers' path: the body first, then its message at the id
+	// SQLite would give it; the index row is written once, with the body.
+	exec(t, db, "INSERT INTO messages(id, account_id, subject, from_addr) VALUES (9, 1, 'gone', 'g@y.z')")
+	exec(t, db, "DELETE FROM messages WHERE id = 9") // AUTOINCREMENT: 9 is not given again
+	res, err := db.Transaction(ctx, []sqlite.Statement{
+		{SQL: store.InsertBodyFirst, Args: []any{"echo text", "<p>echo</p>"}},
+		{SQL: "INSERT INTO threads(account_id, subject, last_date) VALUES (1, 'x', 0)"},
+		{SQL: "INSERT INTO messages(id, account_id, thread_id, subject, from_addr) VALUES (" + store.NewMessageID + ", 1, last_insert_rowid(), 'first', 'f@y.z')"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), res[0].LastInsertID)
+	assert.Equal(t, int64(10), res[2].LastInsertID, "the message takes its body's id")
+	assert.Equal(t, res[1].LastInsertID, countOf(t, db, "SELECT thread_id FROM messages WHERE id = 10"), "the thread insert after the body is still last_insert_rowid()")
+	onePlace(t, db, map[int64]body{1: {"bravo content", "<p>beta</p>"}, 2: {"delta text", nil}, 10: {"echo text", "<p>echo</p>"}})
+	assert.Equal(t, int64(1), match("echo AND first"), "indexed with its body")
+	ftsIntact(t, db)
+
 	exec(t, db, "DELETE FROM messages WHERE id = 1")
 	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM message_bodies WHERE message_id = 1"), "the body goes with its message")
 	assert.Zero(t, match("bravo"))
@@ -474,8 +491,9 @@ func TestBodiesInlineOverStaleRow(t *testing.T) {
 	ftsIntact(t, db)
 }
 
-// The cost of the safety triggers against the sync writers' path, per
-// message, in time and WAL bytes. GODWIT_BODY_WRITECOST=1 runs it; it
+// The cost of each write path per message, in time and WAL bytes: stock
+// Godwit's inline insert, the sync writers' (body first), the message
+// before its body, and the safety triggers. GODWIT_BODY_WRITECOST=1 runs it; it
 // only reports.
 func TestBodyWriteCost(t *testing.T) {
 	if os.Getenv("GODWIT_BODY_WRITECOST") == "" {
@@ -487,7 +505,7 @@ func TestBodyWriteCost(t *testing.T) {
 	const n = 1500
 	all := store.ForkRewrites
 	defer func() { store.ForkRewrites = all }()
-	for _, path := range []string{"stock", "direct", "safety"} {
+	for _, path := range []string{"stock", "first", "direct", "safety"} {
 		store.ForkRewrites = all
 		if path == "stock" { // stock Godwit: inline bodies, upstream's triggers
 			store.ForkRewrites = nil
@@ -516,7 +534,12 @@ func TestBodyWriteCost(t *testing.T) {
 		for i := range n {
 			var stmts []sqlite.Statement
 			switch path {
-			case "direct": // the sync writers': the message, then its body
+			case "first": // the sync writers': the body, then its message
+				stmts = []sqlite.Statement{
+					{SQL: store.InsertBodyFirst, Args: []any{text, html}},
+					{SQL: "INSERT INTO messages(id, account_id, subject, from_addr) VALUES (" + store.NewMessageID + ", 1, ?, 'x@y.z')", Args: []any{fmt.Sprint("s", i)}},
+				}
+			case "direct": // the message, then its body: two writes of the index row
 				stmts = []sqlite.Statement{
 					{SQL: "INSERT INTO messages(account_id, subject, from_addr) VALUES (1, ?, 'x@y.z')", Args: []any{fmt.Sprint("s", i)}},
 					{SQL: "INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (last_insert_rowid(), ?, ?)", Args: []any{text, html}},
@@ -528,10 +551,72 @@ func TestBodyWriteCost(t *testing.T) {
 			require.NoError(t, err)
 		}
 		took := time.Since(start)
-		fi, err := os.Stat(filepath.Join(dir, "godwit.db-wal"))
-		require.NoError(t, err)
+		wal := int64(-1024 * n) // -1 KB: no WAL file (a checkpoint ran)
+		if fi, err := os.Stat(filepath.Join(dir, "godwit.db-wal")); err == nil {
+			wal = fi.Size()
+		}
 		t.Logf("%s path: %.2f ms and %.1f KB of WAL per message (%d messages, body %d KB)", path,
-			float64(took.Microseconds())/1000/n, float64(fi.Size())/1024/n, n, (len(text)+len(html))/1024)
+			float64(took.Microseconds())/1000/n, float64(wal)/1024/n, n, (len(text)+len(html))/1024)
 		require.NoError(t, db.Close())
 	}
+}
+
+// No batch reads more than moveSpan ids of messages: ids with a gap far
+// larger than that move, and the pass that checks reads the table in
+// short steps. The cursor never passes a row that holds a body inline.
+func TestBodiesMoveSpans(t *testing.T) {
+	path, want := stockDB(t, 21)
+	db := openPath(t, path)
+	exec(t, db, "DROP TRIGGER messages_body_move") // so these stay inline
+	for _, id := range []int64{50_000, 50_001, 120_000} {
+		exec(t, db, "INSERT INTO messages(id, account_id, subject, from_addr, body_text) VALUES (?, 1, 's', 'x@y.z', ?)", id, fmt.Sprint("far ", id))
+		want[id] = body{fmt.Sprint("far ", id), nil}
+	}
+	require.NoError(t, db.Close())
+	db = openPath(t, path) // the trigger comes back, the move starts over
+	r := bodiesRewrite(t)
+	batches, empty := 0, 0
+	for {
+		res, err := r.Backfill(ctx, db, store.Batch{Rows: 4, Bytes: 1 << 20})
+		require.NoError(t, err)
+		onePlace(t, db, want)
+		if !res.More {
+			break
+		}
+		batches++
+		if res.Rows == 0 {
+			empty++
+		}
+		require.Less(t, batches, 500)
+	}
+	assert.Equal(t, store.RewriteDone, state(t, db))
+	assert.Zero(t, countOf(t, db, "SELECT count(*) FROM messages WHERE body_text IS NOT NULL OR body_html IS NOT NULL"))
+	// Two passes over 120,000 ids in steps of 4,096: about 30 steps each.
+	assert.Greater(t, empty, 50, "the passes step through the gaps")
+	ftsIntact(t, db)
+}
+
+// The fork reads bodies only through BodyTextSQL, so an upstream migration
+// that reads or rebuilds from messages.body_text or body_html would see
+// NULL for moved mail (FORK.md, "Fork rewrites"). These are the upstream
+// statements that name the columns today. A new one fails here: check it,
+// patch it if it reads moved bodies, then add it.
+func TestUpstreamBodyColumns(t *testing.T) {
+	known := []string{
+		"0: CREATE TABLE messages (",
+		"0: CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN",
+		"0: CREATE TRIGGER messages_au AFTER UPDATE OF subject, from_addr, body_text ON messages BEGIN",
+		"0: CREATE TABLE drafts (",
+	}
+	re := regexp.MustCompile(`\bbody_(text|html)\b`)
+	var got []string
+	for i, m := range store.Migrations {
+		for _, st := range m {
+			if re.MatchString(st) {
+				first, _, _ := strings.Cut(strings.TrimSpace(st), "\n")
+				got = append(got, fmt.Sprintf("%d: %s", i, strings.TrimSpace(first)))
+			}
+		}
+	}
+	assert.Equal(t, known, got, "an upstream migration names messages' body columns: see FORK.md, Fork rewrites")
 }

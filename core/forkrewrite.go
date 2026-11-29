@@ -13,12 +13,13 @@ import (
 // the background after Open, one short transaction at a time, so a click
 // waits for at most one batch. A batch aims at rewriteBudget of work and
 // carries at most rewriteBytes of data; the row count adapts to the time
-// the last batch took.
+// the last batch took. The pause after a batch is at least as long as the
+// batch, so the move never holds the connection more than half the time.
 const (
-	rewriteBudget  = 30 * time.Millisecond
+	rewriteBudget  = 20 * time.Millisecond
 	rewriteBytes   = 2 << 20
 	rewriteMaxRows = 256
-	rewritePause   = 30 * time.Millisecond // between two batches: other statements run
+	rewritePause   = 30 * time.Millisecond // the least pause between two batches: other statements run
 	rewriteRetry   = time.Minute           // after an error, or while the disk is full
 	rewriteMinFree = 512 << 20             // the move needs about one batch and the WAL: stop well before full
 )
@@ -95,7 +96,7 @@ func (s *Service) runRewrite(ctx context.Context, r store.ForkRewrite) {
 			return
 		}
 		rows = nextBatchRows(rows, res, took)
-		if !sleepCtx(ctx, rewritePause) {
+		if !sleepCtx(ctx, max(rewritePause, took)) {
 			return
 		}
 	}

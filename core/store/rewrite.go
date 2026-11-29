@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -147,14 +146,4 @@ func triggerStmts(want []forkTrigger, have map[string]string) []sqlite.Statement
 // setMeta is the statement that sets meta key to value.
 func setMeta(key string, value any) sqlite.Statement {
 	return sqlite.Statement{SQL: "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", Args: []any{key, value}}
-}
-
-// metaInt is meta key as an integer, 0 when absent.
-func (db *DB) metaInt(ctx context.Context, key string) (int64, error) {
-	rows, err := db.Query(ctx, "SELECT value FROM meta WHERE key = ?", key)
-	if err != nil || len(rows.Values) == 0 {
-		return 0, err
-	}
-	n, _ := strconv.ParseInt(Str(rows.Values[0][0]), 10, 64)
-	return n, nil
 }
