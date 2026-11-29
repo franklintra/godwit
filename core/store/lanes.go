@@ -341,6 +341,7 @@ type conn struct {
 	kind        connKind
 	busyTimeout time.Duration // how long a statement retries SQLITE_BUSY (retryBusy)
 	busy        bool          // sched.mu: a caller holds it
+	since       atomic.Int64  // unix ns the running statement started, 0 when none (readers)
 	busyWaits   atomic.Int64  // statements that met SQLITE_BUSY
 	busyNanos   atomic.Int64  // time they spent retrying
 	execNanos   atomic.Int64  // time statements held it
@@ -629,11 +630,13 @@ func (l *lanes) read(ctx context.Context, lane Lane, method, sql string, args []
 		l.onReader(c.name, sql)
 	}
 	run := time.Now()
+	c.since.Store(run.UnixNano())
 	_, err = l.retryBusy(ctx, c, sql, func() error {
 		var e error
 		rows, e = c.db.Query(ctx, sql, args...)
 		return e
 	})
+	c.since.Store(0)
 	rs.release(c)
 	now := time.Now()
 	c.execNanos.Add(int64(now.Sub(run)))

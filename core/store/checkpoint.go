@@ -25,10 +25,10 @@ import (
 //     checkpoint on W, at Background priority: it waits for the clicks
 //     in flight like any Background statement (backgroundYield).
 //   - When it could not copy every frame and the WAL holds more than
-//     walHoldAt, B is held for one statement (the coordinator takes it at
-//     the front of B's queue), U too if it is free, and PASSIVE is tried
-//     again a few times while the other readers' statements end. Writes
-//     go on.
+//     walHoldAt, B and U are held for one statement each (the coordinator
+//     takes them at the front of their queues), and PASSIVE is tried
+//     again a few times while the interactive readers' short statements
+//     end. Writes go on.
 //   - Writes that never pause still keep every reader's snapshot a little
 //     behind the WAL's end, so PASSIVE cannot finish beside a reader that
 //     loops, whatever its lane. Above walSoftRestartAt, W is held instead
@@ -39,7 +39,9 @@ import (
 //     RESTART succeeds as soon as the statements already running end,
 //     and the next write starts the WAL from its beginning. A statement
 //     longer than that (a scan of seconds) lets the WAL grow until it
-//     ends.
+//     ends: when a reader's statement has already run softRestartWait,
+//     or a RESTART failed in the last softRestartPause, the coordinator
+//     does not hold the writes for nothing.
 //   - Above walRestartAt (a safety net that should not fire), the same
 //     with restartFor.
 //   - After idleAfter with no statement, and at Close, TRUNCATE empties the
@@ -56,6 +58,7 @@ const (
 	holdWait         = 2 * time.Second
 	softRestartWait  = 100 * time.Millisecond
 	softRestartFor   = 250 * time.Millisecond
+	softRestartPause = 5 * time.Second
 	restartPause     = 10 * time.Millisecond
 	restartFor       = 2 * time.Second
 	idleAfter        = 30 * time.Second
@@ -69,6 +72,7 @@ type checkpointer struct {
 	softRestartAt int64
 	restartAt     int64
 	pageSize      int64
+	softAfter     time.Time // no soft RESTART before (after one failed)
 
 	stop chan struct{}
 	done chan struct{}
@@ -184,29 +188,45 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 		slog.Default().Warn("the WAL passed its hard limit; checkpoint RESTART with the writes held",
 			"wal_mb", wal>>20, "done", r.complete(), "lanes", l.busySummary())
 	case wal > ck.softRestartAt:
-		l.restart(ctx, softRestartWait, softRestartFor)
+		// Futile beside a statement that already ran longer than the
+		// RESTART may wait (a scan of seconds): the WAL grows until it
+		// ends, and the writes need not wait meanwhile.
+		if time.Now().Before(ck.softAfter) || l.oldestRead() > softRestartWait {
+			return
+		}
+		if !l.restart(ctx, softRestartWait, softRestartFor).complete() {
+			ck.softAfter = time.Now().Add(softRestartPause)
+		}
 	}
 }
 
-// holdReaders holds B for one statement (the coordinator goes first in
-// its queue and waits for the statement running there), and U if it is
-// free (a badge scan there can last seconds), and tries PASSIVE a few
-// times while the other readers' statements end. Writes go on; once the
-// WAL passes ck.softRestartAt it stops, for the caller's RESTART.
+// holdReaders holds B and U for one statement each (the coordinator goes
+// first in their queues and waits, at most holdWait, for the statements
+// running there), and tries PASSIVE a few times while the interactive
+// readers' statements end. Writes go on; once the WAL passes
+// ck.softRestartAt it stops, for the caller's RESTART.
 func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer) (ckResult, error) {
 	rs := l.readers.Load()
 	if rs == nil {
 		return ckResult{busy: 1}, nil
 	}
 	hctx, cancel := context.WithTimeout(ctx, holdWait)
-	b, err := rs.acquire(hctx, laneHold, func(c *conn) bool { return c == rs.b })
+	uc := make(chan *conn, 1)
+	go func() {
+		u, _ := rs.acquire(hctx, laneHold, func(c *conn) bool { return c == rs.u })
+		uc <- u
+	}()
+	b, _ := rs.acquire(hctx, laneHold, func(c *conn) bool { return c == rs.b })
+	u := <-uc
 	cancel()
-	if err != nil {
-		return ckResult{busy: 1}, nil
+	var held []*conn
+	for _, c := range []*conn{b, u} {
+		if c != nil {
+			held = append(held, c)
+		}
 	}
-	held := []*conn{b}
-	if u := rs.tryAcquire(func(c *conn) bool { return c == rs.u }); u != nil {
-		held = append(held, u)
+	if len(held) == 0 {
+		return ckResult{busy: 1}, nil
 	}
 	defer func() {
 		for _, c := range held {
@@ -214,6 +234,7 @@ func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer) (ckResult, er
 		}
 	}()
 	var r ckResult
+	var err error
 	for i := 0; i < holdTries; i++ {
 		if r, err = l.checkpoint(ctx, "PASSIVE", false); err != nil || r.complete() || r.log*ck.pageSize > ck.softRestartAt {
 			break
@@ -273,6 +294,22 @@ func (l *lanes) truncateIdle() (tried, ok bool) {
 	defer l.wq.release(w)
 	r, err := l.checkpoint(context.Background(), "TRUNCATE", true)
 	return true, err == nil && r.complete()
+}
+
+// oldestRead is how long the oldest statement running on a reader has
+// run (0 with none).
+func (l *lanes) oldestRead() time.Duration {
+	rs := l.readers.Load()
+	if rs == nil {
+		return 0
+	}
+	var d time.Duration
+	for _, c := range rs.conns {
+		if t := c.since.Load(); t != 0 {
+			d = max(d, time.Since(time.Unix(0, t)))
+		}
+	}
+	return d
 }
 
 // busySummary is each connection's run time and busy-handler counters

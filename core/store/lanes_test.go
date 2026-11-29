@@ -644,6 +644,46 @@ func TestTruncateAtIdleAndClose(t *testing.T) {
 	require.NoError(t, db.Close(), "a second Close is harmless")
 }
 
+// The soft RESTART does not hold the writes beside a reader statement that
+// cannot end in time: it tries once while that statement is young, then
+// waits softRestartPause; once the statement is old it does not try.
+func TestSoftRestartBesideLongRead(t *testing.T) {
+	db := openLanesDB(t)
+	readersOf(t, db)
+	db.lanes.stopCheckpointer()
+	ck := &checkpointer{holdAt: 0, softRestartAt: 0, restartAt: 1 << 40, pageSize: 4096}
+	_, err := db.Execute(t.Context(), "INSERT INTO t(x) VALUES (0)")
+	require.NoError(t, err)
+	long, cancel := context.WithCancel(WithLane(context.Background(), Interactive, "Long"))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// It reads t first, so it holds a snapshot until it ends.
+		db.Query(long, "SELECT (SELECT count(*) FROM t) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c))")
+	}()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return db.lanes.oldestRead() > 0 }, time.Second, time.Millisecond)
+	time.Sleep(10 * time.Millisecond) // past its read of t
+	// A frame past the reader's snapshot: PASSIVE cannot finish.
+	_, err = db.Execute(t.Context(), "INSERT INTO t(x) VALUES (1)")
+	require.NoError(t, err)
+
+	start := time.Now()
+	db.lanes.checkpointAfterCommits(ck)
+	assert.GreaterOrEqual(t, time.Since(start), softRestartFor-20*time.Millisecond, "a young statement: one try")
+	assert.True(t, ck.softAfter.After(time.Now()), "a failed RESTART pauses the next")
+	start = time.Now()
+	db.lanes.checkpointAfterCommits(ck)
+	assert.Less(t, time.Since(start), softRestartWait, "paused")
+
+	ck.softAfter = time.Time{}
+	require.Eventually(t, func() bool { return db.lanes.oldestRead() > softRestartWait }, time.Second, time.Millisecond)
+	start = time.Now()
+	db.lanes.checkpointAfterCommits(ck)
+	assert.Less(t, time.Since(start), softRestartWait, "an old statement: no try")
+	assert.True(t, ck.softAfter.IsZero())
+}
+
 // The idle TRUNCATE takes no connection a statement holds: while one
 // statement outlasts the idle time, interactive reads answer at once
 // (it used to take I0 and I1, then wait up to 2 s for the busy one).
