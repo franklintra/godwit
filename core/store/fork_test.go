@@ -220,3 +220,46 @@ func TestForkScanIndexes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), store.Int(rows.Values[0][0]), "the rebuilt index holds the list mail")
 }
+
+// The starred indexes (starred-indexes) are built on a database that has
+// mail, hold the starred mail only (and its unread part), follow flag
+// changes, and one dropped comes back.
+func TestForkStarredIndexes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "godwit.db")
+	db, err := store.Open(t.Context(), path)
+	require.NoError(t, err)
+	_, err = db.Execute(t.Context(), "INSERT INTO accounts(id, email) VALUES (1, 'me@example.com')")
+	require.NoError(t, err)
+	_, err = db.Execute(t.Context(), `INSERT INTO messages(id, account_id, thread_id, flags) VALUES
+		(1, 1, NULL, ''), (2, 1, NULL, '\Seen'), (3, 1, NULL, '\Flagged'), (4, 1, NULL, '\Seen \Flagged'), (5, 1, NULL, '\Answered \Flagged')`)
+	require.NoError(t, err)
+	for _, ix := range []string{"messages_flagged", "messages_flagged_unseen"} {
+		_, err = db.Execute(t.Context(), "DROP INDEX "+ix)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	db, err = store.Open(t.Context(), path)
+	require.NoError(t, err)
+	defer db.Close()
+	assert.Contains(t, indexSQL(t, db, "messages_flagged"), `messages(account_id, thread_id, message_id, flags) WHERE instr(flags, '\Flagged') > 0`)
+	assert.Contains(t, indexSQL(t, db, "messages_flagged_unseen"), `messages(account_id, message_id, flags) WHERE instr(flags, '\Seen') = 0 AND instr(flags, '\Flagged') > 0`)
+	ids := func(q string) []int64 {
+		t.Helper()
+		rows, err := db.Query(t.Context(), q)
+		require.NoError(t, err)
+		var out []int64
+		for _, r := range rows.Values {
+			out = append(out, store.Int(r[0]))
+		}
+		return out
+	}
+	flagged := `SELECT id FROM messages INDEXED BY messages_flagged WHERE instr(flags, '\Flagged') > 0 ORDER BY id`
+	unseen := `SELECT id FROM messages INDEXED BY messages_flagged_unseen WHERE instr(flags, '\Seen') = 0 AND instr(flags, '\Flagged') > 0 ORDER BY id`
+	assert.Equal(t, []int64{3, 4, 5}, ids(flagged), "the rebuilt index holds the starred mail")
+	assert.Equal(t, []int64{3, 5}, ids(unseen), "and its unread part")
+	_, err = db.Execute(t.Context(), `UPDATE messages SET flags = CASE id WHEN 1 THEN '\Flagged' WHEN 3 THEN '\Seen \Flagged' WHEN 5 THEN '' ELSE flags END`)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{1, 3, 4}, ids(flagged))
+	assert.Equal(t, []int64{1}, ids(unseen))
+}

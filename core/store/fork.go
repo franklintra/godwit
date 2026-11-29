@@ -162,6 +162,23 @@ var ForkMigrations = []ForkMigration{{
 		// Content-ID first: GROUP BY cid reads the index, not the images.
 		`CREATE INDEX signature_images_cid ON signature_images(cid, content_type)`,
 	},
+}, {
+	Name: "starred-indexes",
+	Stmts: []string{
+		// Starred mail only: the starred thread lists read the threads of
+		// their mail from it, not the message rows of every thread. It
+		// holds what notPurgedCond reads (account_id and message_id; id is
+		// the rowid) and flags, so the lists read no message row. A query
+		// uses it only when its WHERE holds this term as written,
+		// instr(m.flags, '\Flagged') > 0. account_id leads, so one
+		// account's starred list reads that account's entries only.
+		// Building it reads every message's flags once.
+		`CREATE INDEX messages_flagged ON messages(account_id, thread_id, message_id, flags) WHERE instr(flags, '\Flagged') > 0`,
+		// Unread starred mail only, with what StarredCounts reads: its
+		// WHERE holds both terms as written, so the badges count from this
+		// index alone.
+		`CREATE INDEX messages_flagged_unseen ON messages(account_id, message_id, flags) WHERE instr(flags, '\Seen') = 0 AND instr(flags, '\Flagged') > 0`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.
