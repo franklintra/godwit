@@ -22,34 +22,53 @@ import (
 //   - W keeps wal_autocheckpoint = 1000 and gets journal_size_limit =
 //     32 MiB, which cuts the file back after a restart.
 //   - After commits (at most once per checkpointEvery), a PASSIVE
-//     checkpoint on W. It never blocks anyone.
+//     checkpoint on W, at Background priority: it waits for the clicks
+//     in flight like any Background statement (backgroundYield).
 //   - When it could not copy every frame and the WAL holds more than
 //     walHoldAt, B is held for one statement (the coordinator takes it at
-//     the front of B's queue) and PASSIVE is tried again a few times while
-//     the interactive readers' short statements end. Writes go on.
-//   - Above walRestartAt (a safety net that should not fire), W is held
-//     as well and RESTART is tried for up to restartFor.
+//     the front of B's queue), U too if it is free, and PASSIVE is tried
+//     again a few times while the other readers' statements end. Writes
+//     go on.
+//   - Writes that never pause still keep every reader's snapshot a little
+//     behind the WAL's end, so PASSIVE cannot finish beside a reader that
+//     loops, whatever its lane. Above walSoftRestartAt, W is held instead
+//     (after at most softRestartWait for its statement in flight) for at
+//     most softRestartFor and RESTART is tried: with no commit, a
+//     statement that starts reads up to the WAL's last frame, and one
+//     that starts after the copy reads the database file alone, so
+//     RESTART succeeds as soon as the statements already running end,
+//     and the next write starts the WAL from its beginning. A statement
+//     longer than that (a scan of seconds) lets the WAL grow until it
+//     ends.
+//   - Above walRestartAt (a safety net that should not fire), the same
+//     with restartFor.
 //   - After idleAfter with no statement, and at Close, TRUNCATE empties the
-//     file.
+//     file. At idle it takes every connection only if each is free, so it
+//     never makes a reader wait.
 
 const (
-	checkpointEvery = time.Second
-	walHoldAt       = 16 << 20
-	walRestartAt    = 256 << 20
-	holdTries       = 5
-	holdPause       = 20 * time.Millisecond
-	holdWait        = 2 * time.Second
-	restartFor      = 2 * time.Second
-	idleAfter       = 30 * time.Second
+	checkpointEvery  = time.Second
+	walHoldAt        = 16 << 20
+	walSoftRestartAt = 48 << 20
+	walRestartAt     = 256 << 20
+	holdTries        = 5
+	holdPause        = 20 * time.Millisecond
+	holdWait         = 2 * time.Second
+	softRestartWait  = 100 * time.Millisecond
+	softRestartFor   = 250 * time.Millisecond
+	restartPause     = 10 * time.Millisecond
+	restartFor       = 2 * time.Second
+	idleAfter        = 30 * time.Second
 )
 
 // checkpointer is the coordinator's goroutine and its settings (tests
 // shorten them).
 type checkpointer struct {
-	every, idle time.Duration
-	holdAt      int64
-	restartAt   int64
-	pageSize    int64
+	every, idle   time.Duration
+	holdAt        int64
+	softRestartAt int64
+	restartAt     int64
+	pageSize      int64
 
 	stop chan struct{}
 	done chan struct{}
@@ -68,8 +87,8 @@ func (l *lanes) startCheckpointer(pageSize int64) {
 	if pageSize <= 0 {
 		pageSize = 4096
 	}
-	ck := &checkpointer{every: checkpointEvery, idle: idleAfter, holdAt: walHoldAt, restartAt: walRestartAt,
-		pageSize: pageSize, stop: make(chan struct{}), done: make(chan struct{})}
+	ck := &checkpointer{every: checkpointEvery, idle: idleAfter, holdAt: walHoldAt, softRestartAt: walSoftRestartAt,
+		restartAt: walRestartAt, pageSize: pageSize, stop: make(chan struct{}), done: make(chan struct{})}
 	l.ck = ck
 	go l.checkpointLoop(ck)
 }
@@ -103,16 +122,17 @@ func (l *lanes) checkpointLoop(ck *checkpointer) {
 			continue
 		}
 		if !truncated && time.Since(time.Unix(0, l.active.Load())) >= ck.idle {
-			// Once per idle spell, done or not: the next commit allows another.
-			l.truncateIdle()
-			truncated = true
+			// Once per idle spell, done or not: the next commit allows
+			// another. A connection still held (one statement can outlast
+			// the idle time) means a try at the next tick.
+			truncated, _ = l.truncateIdle()
 		}
 	}
 }
 
-// checkpoint runs PRAGMA wal_checkpoint(mode) on W, holding W's admission
-// at lane: Background for the routine PASSIVE, laneHold when the caller
-// already holds W.
+// checkpoint runs PRAGMA wal_checkpoint(mode) on W: with holdingW, as the
+// caller already holds W's admission; else after W's admission at
+// Background, yielding to the clicks in flight first (the routine PASSIVE).
 func (l *lanes) checkpoint(ctx context.Context, mode string, holdingW bool) (ckResult, error) {
 	sql := "PRAGMA wal_checkpoint(" + mode + ")"
 	run := func() (ckResult, error) {
@@ -136,6 +156,7 @@ func (l *lanes) checkpoint(ctx context.Context, mode string, holdingW bool) (ckR
 	if holdingW {
 		return run()
 	}
+	yieldToUI(ctx)
 	c, err := l.wq.acquire(ctx, Background, anyConn)
 	if err != nil {
 		return ckResult{}, err
@@ -151,35 +172,62 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 	if err != nil || r.complete() || r.log*ck.pageSize <= ck.holdAt {
 		return
 	}
+	if r.log*ck.pageSize <= ck.softRestartAt {
+		if r, err = l.holdReaders(ctx, ck); err != nil || r.complete() {
+			return
+		}
+	}
+	// Still behind: hold the writes for a moment and restart the WAL.
+	switch wal := r.log * ck.pageSize; {
+	case wal > ck.restartAt:
+		r = l.restart(ctx, holdWait, restartFor)
+		slog.Default().Warn("the WAL passed its hard limit; checkpoint RESTART with the writes held",
+			"wal_mb", wal>>20, "done", r.complete(), "lanes", l.busySummary())
+	case wal > ck.softRestartAt:
+		l.restart(ctx, softRestartWait, softRestartFor)
+	}
+}
+
+// holdReaders holds B for one statement (the coordinator goes first in
+// its queue and waits for the statement running there), and U if it is
+// free (a badge scan there can last seconds), and tries PASSIVE a few
+// times while the other readers' statements end. Writes go on; once the
+// WAL passes ck.softRestartAt it stops, for the caller's RESTART.
+func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer) (ckResult, error) {
 	rs := l.readers.Load()
 	if rs == nil {
-		return
+		return ckResult{busy: 1}, nil
 	}
-	// Hold B for one statement: the coordinator goes first in its queue
-	// and waits for the statement running there.
 	hctx, cancel := context.WithTimeout(ctx, holdWait)
 	b, err := rs.acquire(hctx, laneHold, func(c *conn) bool { return c == rs.b })
 	cancel()
 	if err != nil {
-		return
+		return ckResult{busy: 1}, nil
 	}
+	held := []*conn{b}
+	if u := rs.tryAcquire(func(c *conn) bool { return c == rs.u }); u != nil {
+		held = append(held, u)
+	}
+	defer func() {
+		for _, c := range held {
+			rs.release(c)
+		}
+	}()
+	var r ckResult
 	for i := 0; i < holdTries; i++ {
-		if r, err = l.checkpoint(ctx, "PASSIVE", false); err != nil || r.complete() {
+		if r, err = l.checkpoint(ctx, "PASSIVE", false); err != nil || r.complete() || r.log*ck.pageSize > ck.softRestartAt {
 			break
 		}
 		time.Sleep(holdPause)
 	}
-	if err == nil && !r.complete() && r.log*ck.pageSize > ck.restartAt {
-		r = l.restart(ctx)
-	}
-	rs.release(b)
+	return r, err
 }
 
-// restart is the safety net past walRestartAt, with B held by the caller:
-// it holds W too, so no write appends meanwhile, and tries RESTART until
-// the interactive readers' snapshots have moved past the WAL.
-func (l *lanes) restart(ctx context.Context) ckResult {
-	hctx, cancel := context.WithTimeout(ctx, holdWait)
+// restart holds W, so no write appends meanwhile, and tries RESTART for up
+// to d, until the statements running on the readers have ended. It waits
+// up to wait for W's statement in flight.
+func (l *lanes) restart(ctx context.Context, wait, d time.Duration) ckResult {
+	hctx, cancel := context.WithTimeout(ctx, wait)
 	w, err := l.wq.acquire(hctx, laneHold, anyConn)
 	cancel()
 	if err != nil {
@@ -188,49 +236,43 @@ func (l *lanes) restart(ctx context.Context) ckResult {
 	defer l.wq.release(w)
 	start := time.Now()
 	var r ckResult
-	for time.Since(start) < restartFor {
-		if r, err = l.checkpoint(ctx, "RESTART", true); err != nil || r.complete() {
-			break
+	for {
+		if r, err = l.checkpoint(ctx, "RESTART", true); err != nil || r.complete() || time.Since(start)+restartPause > d {
+			return r
 		}
-		time.Sleep(holdPause)
+		time.Sleep(restartPause)
 	}
-	slog.Default().Warn("the WAL passed its hard limit; checkpoint RESTART with the writes held",
-		"wal_mb", r.log*l.ck.pageSize>>20, "done", r.complete(), "took", time.Since(start).Round(time.Millisecond), "lanes", l.busySummary())
-	return r
 }
 
 // truncateIdle empties the WAL file when nothing has run for a while: it
-// holds every connection (they are idle) and runs TRUNCATE. It reports
-// whether the file was emptied.
-func (l *lanes) truncateIdle() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), holdWait)
-	defer cancel()
+// takes every connection, only if each is free (a statement may still run
+// past the idle time: the coordinator never makes a caller wait for it),
+// and runs TRUNCATE. tried is false when a connection was held; ok
+// reports whether the file was emptied.
+func (l *lanes) truncateIdle() (tried, ok bool) {
 	var held []*conn
 	rs := l.readers.Load()
-	if rs != nil {
-		for _, c := range rs.conns {
-			got, err := rs.acquire(ctx, laneHold, func(x *conn) bool { return x == c })
-			if err != nil {
-				for _, h := range held {
-					rs.release(h)
-				}
-				return false
-			}
-			held = append(held, got)
-		}
-	}
 	defer func() {
 		for _, h := range held {
 			rs.release(h)
 		}
 	}()
-	w, err := l.wq.acquire(ctx, laneHold, anyConn)
-	if err != nil {
-		return false
+	if rs != nil {
+		for _, c := range rs.conns {
+			got := rs.tryAcquire(func(x *conn) bool { return x == c })
+			if got == nil {
+				return false, false
+			}
+			held = append(held, got)
+		}
+	}
+	w := l.wq.tryAcquire(anyConn)
+	if w == nil {
+		return false, false
 	}
 	defer l.wq.release(w)
 	r, err := l.checkpoint(context.Background(), "TRUNCATE", true)
-	return err == nil && r.complete()
+	return true, err == nil && r.complete()
 }
 
 // busySummary is each connection's run time and busy-handler counters

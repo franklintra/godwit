@@ -106,7 +106,7 @@ func TestRouting(t *testing.T) {
 		conn string // "" = the writer
 	}{
 		{lane(ctx, Interactive), "SELECT count(*) FROM t", "I0"},
-		{lane(ctx, UIBackground), "SELECT count(*) FROM t", "B"},
+		{lane(ctx, UIBackground), "SELECT count(*) FROM t", "U"},
 		{lane(ctx, Background), "SELECT count(*) FROM t", "B"},
 		{ctx, "SELECT count(*) FROM t", "B"}, // no mark: Background
 		{lane(ctx, Interactive), "PRAGMA user_version", ""},
@@ -191,7 +191,10 @@ func fakeConns(names ...string) (*sched, map[string]*conn) {
 	m := map[string]*conn{}
 	for _, n := range names {
 		k := connI
-		if n == "B" {
+		switch n {
+		case "U":
+			k = connU
+		case "B":
 			k = connB
 		}
 		c := &conn{name: n, kind: k}
@@ -263,6 +266,60 @@ func TestSchedPriorityAndBorrowing(t *testing.T) {
 	s.release(b)
 }
 
+// UIBackground takes U, else an idle B, and never I; Background never
+// takes U; Interactive borrows U before B when both I are held.
+func TestSchedUILane(t *testing.T) {
+	ctx := t.Context()
+	s, c := fakeConns("I0", "I1", "U", "B")
+	take := func(l Lane) *conn {
+		t.Helper()
+		got, err := s.acquire(ctx, l, wantFor(l))
+		require.NoError(t, err)
+		return got
+	}
+	u := take(UIBackground)
+	assert.Equal(t, c["U"], u)
+	b := take(UIBackground)
+	assert.Equal(t, c["B"], b, "U held: an idle B")
+	s.release(b)
+	assert.Equal(t, c["B"], take(Background))
+	s.release(c["B"])
+	s.release(u)
+
+	// U held by a slow badge scan, B by the sync: a third reader of
+	// either lane waits, while a click still takes I.
+	u, b = take(UIBackground), take(Background)
+	short, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	_, err := s.acquire(short, UIBackground, wantFor(UIBackground))
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	i0 := take(Interactive)
+	assert.Equal(t, c["I0"], i0)
+	s.release(b)
+	s.release(u)
+
+	// Both I held: Interactive borrows U first, then B.
+	i1 := take(Interactive)
+	assert.Equal(t, "U", take(Interactive).name)
+	assert.Equal(t, "B", take(Interactive).name)
+	// A Background waiter gets B back, never U.
+	got := make(chan *conn, 1)
+	go func() {
+		g, err := s.acquire(ctx, Background, wantFor(Background))
+		assert.NoError(t, err)
+		got <- g
+	}()
+	waitQueued(t, s, 1)
+	s.release(c["U"])
+	assert.Equal(t, 1, s.queued(), "U freed: the Background waiter stays")
+	s.release(c["B"])
+	assert.Equal(t, c["B"], <-got)
+	s.release(c["B"])
+	s.release(i0)
+	s.release(i1)
+	assert.NotNil(t, s.tryAcquire(anyConn))
+}
+
 // A waiter whose ctx ends leaves the queue, and a connection handed to it
 // as it ends goes to the next waiter.
 func TestSchedCancelledWaiterLeaves(t *testing.T) {
@@ -302,8 +359,9 @@ func TestSchedCancelledWaiterLeaves(t *testing.T) {
 	s.release(b)
 }
 
-// A Background statement waits for interactive calls in flight, at most
-// backgroundYield; with none in flight, it does not wait.
+// A Background statement waits, at most backgroundYield, while an
+// interactive call in flight asks the database for something; with no
+// call in flight, or one busy elsewhere, it does not wait.
 func TestYieldIsBounded(t *testing.T) {
 	start := time.Now()
 	yieldToUI(t.Context())
@@ -311,12 +369,32 @@ func TestYieldIsBounded(t *testing.T) {
 
 	call, end := context.WithCancel(t.Context())
 	WithLane(call, Interactive, "GetThread")
+	time.Sleep(backgroundYield + 10*time.Millisecond)
+	start = time.Now()
+	yieldToUI(t.Context())
+	assert.Less(t, time.Since(start), 10*time.Millisecond, "a call that asks nothing of the database")
+
+	// A statement of the call waits for its connection: the yield lasts
+	// its bound, never more.
+	got := uiAsk()
 	start = time.Now()
 	yieldToUI(t.Context())
 	d := time.Since(start)
 	assert.GreaterOrEqual(t, d, backgroundYield-5*time.Millisecond)
 	assert.Less(t, d, backgroundYield+40*time.Millisecond, "the yield never passes its bound (plus timer slack)")
+	got()
 
+	// It got its connection a moment ago: the yield lasts until
+	// backgroundYield after the ask at most, for the call's next statement.
+	time.Sleep(backgroundYield + 10*time.Millisecond)
+	uiAsk()()
+	start = time.Now()
+	yieldToUI(t.Context())
+	d = time.Since(start)
+	assert.Greater(t, d, backgroundYield/2)
+	assert.Less(t, d, backgroundYield+40*time.Millisecond)
+
+	uiAsk()()
 	go func() { time.Sleep(10 * time.Millisecond); end() }()
 	start = time.Now()
 	yieldToUI(t.Context())
@@ -463,8 +541,8 @@ func TestRetryBusy(t *testing.T) {
 // restartCheckpointer runs db's coordinator with shorter intervals.
 func restartCheckpointer(db *DB, every, idle time.Duration) {
 	db.lanes.stopCheckpointer()
-	ck := &checkpointer{every: every, idle: idle, holdAt: walHoldAt, restartAt: walRestartAt,
-		pageSize: 4096, stop: make(chan struct{}), done: make(chan struct{})}
+	ck := &checkpointer{every: every, idle: idle, holdAt: walHoldAt, softRestartAt: walSoftRestartAt,
+		restartAt: walRestartAt, pageSize: 4096, stop: make(chan struct{}), done: make(chan struct{})}
 	db.lanes.ck = ck
 	go db.lanes.checkpointLoop(ck)
 }
@@ -477,10 +555,21 @@ func walSize(path string) int64 {
 	return fi.Size()
 }
 
-// The WAL stays bounded while a reader loops ~50 ms statements on B and
-// the writer commits: the coordinator holds B for one statement and the
-// checkpoint completes (perf/store-readers2 grew it to 1.2 GB).
+// The WAL stays bounded while a reader loops ~50 ms statements and the
+// writer commits without a pause, whatever the reader's lane: on B the
+// coordinator holds B for one statement and the checkpoint completes; on
+// I or U it holds W for a moment and RESTARTs (perf/store-readers2 grew
+// it to 1.2 GB; without the coordinator this test reaches 171 MB).
 func TestWALBoundedBesideReader(t *testing.T) {
+	for _, l := range []Lane{Background, UIBackground, Interactive} {
+		t.Run(l.String(), func(t *testing.T) {
+			// No Done channel: the reader does not count as a click in flight.
+			walBesideReader(t, WithLane(context.Background(), l, "Test"))
+		})
+	}
+}
+
+func walBesideReader(t *testing.T, readCtx context.Context) {
 	path := filepath.Join(t.TempDir(), "godwit.db")
 	db, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -504,7 +593,7 @@ func TestWALBoundedBesideReader(t *testing.T) {
 			default:
 			}
 			// About 50 ms, one snapshot of big for all of it.
-			if _, err := db.Query(ctx, "SELECT (SELECT count(*) FROM big) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) SELECT x FROM c))"); err != nil {
+			if _, err := db.Query(readCtx, "SELECT (SELECT count(*) FROM big) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) SELECT x FROM c))"); err != nil {
 				t.Error(err)
 				return
 			}
@@ -553,6 +642,38 @@ func TestTruncateAtIdleAndClose(t *testing.T) {
 	require.NoError(t, db.Close())
 	assert.Zero(t, walSize(path), "TRUNCATE at close")
 	require.NoError(t, db.Close(), "a second Close is harmless")
+}
+
+// The idle TRUNCATE takes no connection a statement holds: while one
+// statement outlasts the idle time, interactive reads answer at once
+// (it used to take I0 and I1, then wait up to 2 s for the busy one).
+func TestIdleTruncateNeverWaits(t *testing.T) {
+	for _, l := range []Lane{Background, UIBackground, Interactive} {
+		t.Run(l.String(), func(t *testing.T) {
+			db := openLanesDB(t)
+			readersOf(t, db)
+			restartCheckpointer(db, 10*time.Millisecond, 100*time.Millisecond)
+			long, cancel := context.WithCancel(WithLane(context.Background(), l, "Long"))
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				db.Query(long, "SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c)")
+			}()
+			defer func() { cancel(); <-done }()
+			time.Sleep(250 * time.Millisecond) // past the idle time: the coordinator tries each tick
+			var worst time.Duration
+			for range 20 {
+				start := time.Now()
+				_, err := db.Query(lane(t.Context(), Interactive), "SELECT count(*) FROM t")
+				require.NoError(t, err)
+				worst = max(worst, time.Since(start))
+				time.Sleep(15 * time.Millisecond)
+			}
+			assert.Less(t, worst, 100*time.Millisecond, "worst interactive read")
+			tried, _ := db.lanes.truncateIdle()
+			assert.False(t, tried, "a connection is held")
+		})
+	}
 }
 
 // Close closes the readers before the writer, and a read after Close fails

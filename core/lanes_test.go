@@ -30,8 +30,8 @@ func holdLane(t *testing.T, s *Service, ctx context.Context) {
 }
 
 // The interface's calls run on their own readers (ADR 0052): while a
-// background scan holds B, a window's calls still answer, and the write a
-// click makes (SetFlags) is seen by the next GetThread.
+// background scan holds B, a window's calls and its badges still answer,
+// and the write a click makes (SetFlags) is seen by the next GetThread.
 func TestInteractiveReadsBesideBackground(t *testing.T) {
 	e := newSyncEnv(t)
 	e.put(t, "INBOX", msg("lanes@x"))
@@ -60,11 +60,22 @@ func TestInteractiveReadsBesideBackground(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, th.Messages[0].Flags, `\Flagged`)
 
-	// A badge read (UIBackground) waits for B, which the scan holds.
-	short, stop2 := context.WithTimeout(store.WithLane(ui, store.UIBackground, "SavedViews"), 200*time.Millisecond)
+	// A badge read (UIBackground) answers on U while the scan holds B.
+	badge := store.WithLane(ui, store.UIBackground, "SavedViews")
+	quickBadge, stop2 := context.WithTimeout(badge, 3*time.Second)
 	defer stop2()
+	_, err = e.s.SavedViews(quickBadge)
+	require.NoError(t, err)
+
+	// With a slow badge scan on U as well, it queues for U or B, and a
+	// click still answers on I.
+	holdLane(t, e.s, store.WithLane(bg, store.UIBackground, "StarredCounts"))
+	short, stop3 := context.WithTimeout(badge, 200*time.Millisecond)
+	defer stop3()
 	_, err = e.s.SavedViews(short)
-	assert.ErrorIs(t, err, context.DeadlineExceeded, "UIBackground queues for B")
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "UIBackground queues for U or B")
+	_, err = e.s.GetThread(quick, page.Items[0].ID)
+	require.NoError(t, err)
 }
 
 // A Wit run started from the window is the backend's work: its reads take
