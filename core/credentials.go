@@ -242,7 +242,7 @@ func (s *Service) credentialsUpdated(ctx context.Context, id int64, g *auth.Gran
 	s.credMu.Lock()
 	defer s.credMu.Unlock()
 	s.newCredentials(id, g)
-	_, err := s.db.Execute(context.WithoutCancel(ctx),
+	_, err := s.execAccount(context.WithoutCancel(ctx), id,
 		"UPDATE accounts SET status = 'ok', status_detail = '', smtp_reauth = 0 WHERE id = ?", id)
 	s.wakeWorker(id)
 	return err
@@ -260,7 +260,7 @@ func (s *Service) secret(ctx context.Context, acc Account, ver uint64) (string, 
 	case err != nil:
 		return "", errors.Join(err, s.setStatus(ctx, acc.ID, "error", "keychain_unavailable"))
 	}
-	if _, err := s.db.Execute(ctx, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'error'", acc.ID); err != nil {
+	if _, err := s.execAccount(ctx, acc.ID, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'error'", acc.ID); err != nil {
 		return "", err
 	}
 	return v, nil
@@ -428,7 +428,7 @@ func (s *Service) graphToken(ctx context.Context, acc Account) (string, uint64, 
 	cancel()
 	if errors.Is(err, backend.ErrAuthFailed) {
 		return "", 0, errors.Join(err, s.ifCurrent(acc.ID, ver, func() error {
-			_, err := s.db.Execute(ctx, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", acc.ID)
+			_, err := s.execAccount(ctx, acc.ID, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ? AND smtp_reauth = 0", acc.ID)
 			return err
 		}))
 	}
