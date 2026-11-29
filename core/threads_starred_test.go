@@ -80,8 +80,8 @@ func assertStarredListsMatch(t *testing.T, s *Service) {
 	}
 }
 
-// assertStarredCountsMatch holds StarredCounts to the query it had before
-// messages_unseen, reading the message rows.
+// assertStarredCountsMatch holds StarredCounts to its query read from the
+// message rows (NOT INDEXED), so the answer does not depend on an index.
 func assertStarredCountsMatch(t *testing.T, s *Service) {
 	t.Helper()
 	old, err := s.db.Query(t.Context(), `SELECT account_id, count(*) FROM messages m NOT INDEXED
@@ -199,9 +199,9 @@ func TestStarredPlans(t *testing.T) {
 			assert.NotRegexp(t, `(SCAN|SEARCH) m\b( USING INDEX| USING INTEGER|$|\n)`, p, "no message row")
 		}
 	}
-	// StarredCounts' query, as core/service.go writes it
-	p := plan(t, s, `SELECT m.account_id, count(*) FROM messages m
-		WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND `+notPurgedCond+` GROUP BY m.account_id`)
+	// StarredCounts' own query: a change of its spelling fails here
+	p := plan(t, s, starredCountsSQL)
 	t.Logf("StarredCounts:\n%s", p)
 	assert.Contains(t, p, "COVERING INDEX messages_flagged_unseen")
+	assert.NotRegexp(t, `(SCAN|SEARCH) m\b( USING INDEX| USING INTEGER|$|\n)`, p, "no message row")
 }
