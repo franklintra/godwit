@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	netmail "net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,14 +101,11 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 
 	// Immediately mark any excluded folders (sent, drafts, trash) as scanned neutral if not already.
 	now := time.Now().Unix()
-	_, err = s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
-		WHERE security_scanned_at = 0
-		  AND NOT `+securityEligible, now)
-	if err != nil {
+	if err := s.settleExcludedSecurity(ctx, now); err != nil {
 		return 0, err
 	}
 
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim FROM messages m
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim, m.account_id, m.thread_id FROM messages m
 		WHERE m.security_scanned_at = 0
 		  AND NOT `+shownIn("(SELECT id FROM folders WHERE role IN ('sent', 'drafts', 'trash'))")+`
 		ORDER BY m.date DESC, m.id DESC LIMIT ?`, securityBatch)
@@ -251,10 +249,79 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		if res[1].Changes > 0 {
 			completed++
 			s.notifyHooks()
-			s.bus.Publish(events.Event{Type: events.MessagesChanged})
+			s.bus.Publish(scannedEvent(store.Int(r[4]), []int64{id}, []int64{store.Int(r[5])}))
 		}
 	}
 	return completed, scanErr
+}
+
+// securityQueueChunk is how many queued messages one statement of
+// settleExcludedSecurity reads (ADR 0052: Background statements stay short).
+const securityQueueChunk = 256
+
+// settleExcludedSecurity marks the queued messages (security_scanned_at = 0)
+// that show only in excluded folders (sent, drafts, trash) as scanned
+// neutral, as one UPDATE over the queue did. The queue can hold the whole
+// mailbox after a rescan, so it is read in keyset chunks of
+// securityQueueChunk ids, and only the excluded rows are written, in
+// batches of at most 100, each still guarded by the queue and folder
+// conditions. Their MessagesChanged carries their ids.
+func (s *Service) settleExcludedSecurity(ctx context.Context, now int64) error {
+	type row struct{ id, account, thread int64 }
+	var excluded []row
+	err := store.Chunks(ctx, s.db, 0, securityQueueChunk, func(after int64, limit int) (string, []any) {
+		return `SELECT id, account_id, thread_id, NOT ` + securityEligible + ` FROM messages
+			WHERE id IN (SELECT q.id FROM messages q WHERE q.security_scanned_at = 0 AND q.id > ? ORDER BY q.id LIMIT ?) ORDER BY id`, []any{after, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		for _, v := range rows.Values {
+			if store.Int(v[3]) != 0 {
+				excluded = append(excluded, row{store.Int(v[0]), store.Int(v[1]), store.Int(v[2])})
+			}
+		}
+		return store.Int(rows.Values[len(rows.Values)-1][0]), nil
+	})
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(excluded, 100) {
+		ids := make([]any, len(batch))
+		for i, r := range batch {
+			ids[i] = r.id
+		}
+		res, err := s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
+			WHERE id IN (`+placeholders(len(ids))+`) AND security_scanned_at = 0 AND NOT `+securityEligible, append([]any{now}, ids...)...)
+		if err != nil {
+			return err
+		}
+		if res.Changes == 0 {
+			continue
+		}
+		// One event per account, with the batch's ids: a row the guard
+		// skipped is reported too, which only makes a refresh read it again.
+		byAccount := map[int64][2][]int64{}
+		var order []int64
+		for _, r := range batch {
+			e, ok := byAccount[r.account]
+			if !ok {
+				order = append(order, r.account)
+			}
+			e[0] = append(e[0], r.id)
+			if r.thread != 0 {
+				e[1] = append(e[1], r.thread)
+			}
+			byAccount[r.account] = e
+		}
+		for _, a := range order {
+			s.bus.Publish(scannedEvent(a, byAccount[a][0], byAccount[a][1]))
+		}
+	}
+	return nil
+}
+
+// scannedEvent is the MessagesChanged of security fields written for the
+// messages ids, of threads tids, of one account.
+func scannedEvent(account int64, ids, tids []int64) events.Event {
+	return events.Event{Type: events.MessagesChanged, AccountID: account, MessageIDs: ids, ThreadIDs: slices.Compact(slices.Sorted(slices.Values(tids)))}
 }
 
 // ErrSecurityScanBusy prevents a second request from resetting an active queue.
