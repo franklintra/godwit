@@ -688,6 +688,41 @@ func TestSoftRestartBesideLongRead(t *testing.T) {
 	assert.True(t, ck.softAfter.IsZero())
 }
 
+// A click's write does not wait out the soft RESTART: the coordinator lets
+// go of W as soon as an interactive statement waits for it.
+func TestSoftRestartYieldsToClick(t *testing.T) {
+	db := openLanesDB(t)
+	readersOf(t, db)
+	db.lanes.stopCheckpointer()
+	ck := &checkpointer{holdAt: 0, softRestartAt: 0, restartAt: 1 << 40, pageSize: 4096}
+	_, err := db.Execute(t.Context(), "INSERT INTO t(x) VALUES (0)")
+	require.NoError(t, err)
+	long, cancel := context.WithCancel(WithLane(context.Background(), Interactive, "Long"))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		db.Query(long, "SELECT (SELECT count(*) FROM t) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c))")
+	}()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return db.lanes.oldestRead() > 0 }, time.Second, time.Millisecond)
+	time.Sleep(10 * time.Millisecond)
+	_, err = db.Execute(t.Context(), "INSERT INTO t(x) VALUES (1)")
+	require.NoError(t, err)
+
+	click := make(chan time.Duration, 1)
+	go func() {
+		time.Sleep(40 * time.Millisecond) // the RESTART holds W by then
+		start := time.Now()
+		_, err := db.Execute(lane(context.Background(), Interactive), "INSERT INTO t(x) VALUES (2)")
+		assert.NoError(t, err)
+		click <- time.Since(start)
+	}()
+	start := time.Now()
+	db.lanes.checkpointAfterCommits(ck)
+	assert.Less(t, time.Since(start), softRestartFor, "the RESTART gave up early")
+	assert.Less(t, <-click, 100*time.Millisecond, "the click's write")
+}
+
 // While the WAL cannot restart, Background writes wait before they start,
 // longer past walPauseLongAt; Background reads and the interface's writes
 // never do.

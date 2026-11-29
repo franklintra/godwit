@@ -41,7 +41,9 @@ import (
 //     longer than that (a scan of seconds) lets the WAL grow until it
 //     ends: when a reader's statement has already run softRestartWait,
 //     or a RESTART failed in the last softRestartPause, the coordinator
-//     does not hold the writes for nothing.
+//     does not hold the writes for nothing. Nor does it while a click
+//     asks the database for something (uiDemand), and it lets go of W
+//     as soon as an interactive statement waits.
 //   - Above walRestartAt (a safety net that should not fire), the same
 //     with restartFor.
 //   - So the WAL's size still depends on the longest reader statement
@@ -202,7 +204,7 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 	// Still behind: hold the writes for a moment and restart the WAL.
 	switch wal := r.log * ck.pageSize; {
 	case wal > ck.restartAt:
-		r = l.restart(ctx, holdWait, restartFor)
+		r = l.restart(ctx, holdWait, restartFor, false)
 		slog.Default().Warn("the WAL passed its hard limit; checkpoint RESTART with the writes held",
 			"wal_mb", wal>>20, "done", r.complete(), "lanes", l.busySummary())
 	case wal > ck.softRestartAt:
@@ -210,10 +212,12 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 		// Futile beside a statement that already ran longer than the
 		// RESTART may wait (a scan of seconds): the WAL grows until it
 		// ends, and the writes need not wait meanwhile.
-		if time.Now().Before(ck.softAfter) || l.oldestRead() > softRestartWait {
+		// Nor while a click asks the database for something: its write
+		// would wait behind the hold.
+		if time.Now().Before(ck.softAfter) || l.oldestRead() > softRestartWait || uiDemand() {
 			return
 		}
-		if rr = l.restart(ctx, softRestartWait, softRestartFor); rr.complete() {
+		if rr = l.restart(ctx, softRestartWait, softRestartFor, true); rr.complete() {
 			r = rr
 		} else {
 			ck.softAfter = time.Now().Add(softRestartPause)
@@ -288,8 +292,9 @@ func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer) (ckResult, er
 
 // restart holds W, so no write appends meanwhile, and tries RESTART for up
 // to d, until the statements running on the readers have ended. It waits
-// up to wait for W's statement in flight.
-func (l *lanes) restart(ctx context.Context, wait, d time.Duration) ckResult {
+// up to wait for W's statement in flight. With yield it gives up as soon
+// as an interactive statement waits for a connection.
+func (l *lanes) restart(ctx context.Context, wait, d time.Duration, yield bool) ckResult {
 	hctx, cancel := context.WithTimeout(ctx, wait)
 	w, err := l.wq.acquire(hctx, laneHold, anyConn)
 	cancel()
@@ -301,6 +306,9 @@ func (l *lanes) restart(ctx context.Context, wait, d time.Duration) ckResult {
 	var r ckResult
 	for {
 		if r, err = l.checkpoint(ctx, "RESTART", true); err != nil || r.complete() || time.Since(start)+restartPause > d {
+			return r
+		}
+		if yield && uiWaiting.Load() > 0 {
 			return r
 		}
 		time.Sleep(restartPause)
