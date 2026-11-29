@@ -4,6 +4,7 @@
 # by the ui role (full_methods.txt + ui_methods.txt).
 # TestInteractiveMethodsPinned fails until rpcbind.interactiveMethods matches.
 AccountIcon
+AccountOpenPGP
 AddAttachment
 AddAttachmentAt
 AllAccountLabels
@@ -14,6 +15,7 @@ Delete
 DeleteConversation
 DeleteDraftIfEmpty
 Find
+GetConversation
 GetDraft
 GetMessage
 GetMessageLazyImages
@@ -24,12 +26,15 @@ InlineImagesStream
 LabelModelReady
 ListAccounts
 ListAddressBooks
+ListApprovals
+ListConversations
 ListIdentities
 ListLabels
 ListMessages
 ListOutbox
 ListSignatures
 ListThreads
+ListTranslators
 MessageLabels
 ModelName
 Move
@@ -41,6 +46,7 @@ OpenDraft
 OpenPGPMessage
 PluginCards
 PluginTags
+ReadingLanguage
 RemoveAttachment
 RemoveAttachmentAt
 SaveDraft

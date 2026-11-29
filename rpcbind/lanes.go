@@ -32,6 +32,10 @@ var interactiveMethods = map[string]bool{
 	"DeleteDraftIfEmpty": true, "AddAttachment": true, "AddAttachmentAt": true, "RemoveAttachment": true,
 	"RemoveAttachmentAt": true, "SetDraftAccount": true, "SetDraftFrom": true, "ListOutbox": true,
 	"Find": true, "SignatureShown": true,
+	// The compose page's Load also reads the Wit panel and OpenPGP state
+	// (webui witInfo, openpgpOf): on B these queued behind badge scans.
+	"ListTranslators": true, "ReadingLanguage": true, "ListConversations": true, "GetConversation": true,
+	"ListApprovals": true, "AccountOpenPGP": true,
 	// Clicks that change a mail.
 	"SetFlags": true, "Move": true, "MoveFrom": true, "MoveToRole": true, "ArchiveThreads": true,
 	"ArchiveMessages": true, "Delete": true, "DeleteConversation": true, "SetLabel": true,
