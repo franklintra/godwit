@@ -723,19 +723,47 @@ func dropOrphans(ctx context.Context, db *store.DB, accountID int64, ids []int64
 				OR EXISTS (SELECT 1 FROM folders WHERE account_id = messages.account_id AND role = 'all'))`
 		args = append(args, anys(r.expunged)...)
 	}
-	gone, tids, err := doomed(ctx, db, where, args...)
+	gone, tidOf, err := doomedRows(ctx, db, where, args...)
 	if err != nil || len(gone) == 0 {
 		return err
 	}
-	files, err := db.Query(ctx, "SELECT cache_path FROM attachments WHERE cache_path IS NOT NULL AND message_id IN ("+marks(len(gone))+")", anys(gone)...)
+	// Short transactions of at most deleteBatch messages: each delete also
+	// removes the message's FTS row, attachments and locations, and one
+	// long transaction holds the writer the user's own writes wait for.
+	// The last batch also deletes every empty thread of the account, as one
+	// transaction did; a batch that fails leaves the earlier ones committed,
+	// and the next round's stray check finds the rest.
+	for i := 0; i < len(gone); i += deleteBatch {
+		j := min(i+deleteBatch, len(gone))
+		if err := dropBatch(ctx, db, accountID, gone[i:j], tidOf[i:j], j == len(gone), r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropBatch deletes the messages ids, of threads tidOf (0: none), with
+// their threads left empty, or with last every empty thread of the account.
+func dropBatch(ctx context.Context, db *store.DB, accountID int64, ids, tidOf []int64, last bool, r *result) error {
+	var tids []int64
+	for _, t := range tidOf {
+		if t != 0 {
+			tids = append(tids, t)
+		}
+	}
+	files, err := db.Query(ctx, "SELECT cache_path FROM attachments WHERE cache_path IS NOT NULL AND message_id IN ("+marks(len(ids))+")", anys(ids)...)
 	if err != nil {
 		return err
 	}
-	hashes, err := db.Query(ctx, "SELECT content_hash FROM messages WHERE content_hash IS NOT NULL AND id IN ("+marks(len(gone))+")", anys(gone)...)
+	hashes, err := db.Query(ctx, "SELECT content_hash FROM messages WHERE content_hash IS NOT NULL AND id IN ("+marks(len(ids))+")", anys(ids)...)
 	if err != nil {
 		return err
 	}
-	stmts := append([]sqlite.Statement{{SQL: "DELETE FROM messages WHERE id IN (" + marks(len(gone)) + ")", Args: anys(gone)}}, tidyThreads(accountID, tids)...)
+	tidy := tidyThreadsOf(tids)
+	if last {
+		tidy = tidyThreads(accountID, tids)
+	}
+	stmts := append([]sqlite.Statement{{SQL: "DELETE FROM messages WHERE id IN (" + marks(len(ids)) + ")", Args: anys(ids)}}, tidy...)
 	if len(hashes.Values) > 0 {
 		_, err = db.DurableTransaction(ctx, stmts)
 	} else {
@@ -744,29 +772,58 @@ func dropOrphans(ctx context.Context, db *store.DB, accountID int64, ids []int64
 	if err != nil {
 		return err
 	}
-	r.gone(gone, tids)
+	r.gone(ids, tids)
 	for _, h := range hashes.Values {
 		r.dropped = append(r.dropped, store.Str(h[0]))
 	}
 	for _, p := range files.Values {
-		os.Remove(store.Str(p[0])) // best effort, see above
+		os.Remove(store.Str(p[0])) // best effort, see dropOrphans
 	}
 	return nil
 }
 
+// tidyThreadsOf is tidyThreads for the threads tids only: it deletes those
+// left without messages and recomputes last_date of the others.
+func tidyThreadsOf(tids []int64) []sqlite.Statement {
+	tids = slices.Compact(slices.Sorted(slices.Values(tids)))
+	if len(tids) == 0 {
+		return nil
+	}
+	out := []sqlite.Statement{{
+		SQL:  "DELETE FROM threads WHERE id IN (" + marks(len(tids)) + ") AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = threads.id)",
+		Args: anys(tids),
+	}}
+	for _, t := range tids {
+		out = append(out, sqlite.Statement{
+			SQL:  "UPDATE threads SET last_date = (SELECT max(date) FROM messages WHERE thread_id = threads.id) WHERE id = ?",
+			Args: []any{t},
+		})
+	}
+	return out
+}
+
 // doomed returns the IDs and thread IDs of the messages matching where.
 func doomed(ctx context.Context, db *store.DB, where string, args ...any) (ids, tids []int64, err error) {
+	ids, tidOf, err := doomedRows(ctx, db, where, args...)
+	for _, t := range tidOf {
+		if t != 0 {
+			tids = append(tids, t)
+		}
+	}
+	return ids, tids, err
+}
+
+// doomedRows returns the IDs of the messages matching where and, at the same
+// index, each one's thread ID (0: none).
+func doomedRows(ctx context.Context, db *store.DB, where string, args ...any) (ids, tidOf []int64, err error) {
 	rows, err := db.Query(ctx, "SELECT id, thread_id FROM messages WHERE "+where, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, v := range rows.Values {
-		ids = append(ids, store.Int(v[0]))
-		if t := store.Int(v[1]); t != 0 {
-			tids = append(tids, t)
-		}
+		ids, tidOf = append(ids, store.Int(v[0])), append(tidOf, store.Int(v[1]))
 	}
-	return ids, tids, nil
+	return ids, tidOf, nil
 }
 
 // twinKey is what a claim tells copies apart by: Message-ID and size.
