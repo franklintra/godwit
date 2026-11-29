@@ -459,9 +459,11 @@ func wantFor(lane Lane) func(*conn) bool {
 // Reader settings (ADR 0052). SQLite drops a reader's page cache whenever
 // another connection has committed, which a sync does every few
 // milliseconds, so a large reader cache buys nothing and costs RSS; the
-// OS page cache serves the rest. mmap pages would count in RSS.
+// OS page cache serves the rest. U and B mostly scan, so they keep half
+// of an interactive reader's cache. mmap pages would count in RSS.
 const (
 	readerCacheKiB     = 1024
+	scanCacheKiB       = 512
 	interactiveBusyFor = 2 * time.Second
 	uiBusyFor          = 5 * time.Second
 	backgroundBusyFor  = 5 * time.Second
@@ -489,6 +491,10 @@ type lanes struct {
 	off     bool // closed, not WAL, or opening failed: reads stay on W
 
 	commits atomic.Uint64 // writes on W, for the checkpoint coordinator
+	// walStuck is the WAL's size in bytes when the coordinator's last
+	// checkpoint could not copy every frame, 0 when it could
+	// (checkpoint.go, writePause).
+	walStuck atomic.Int64
 	active  atomic.Int64  // unix ns of the last statement on any connection
 
 	slowMu sync.Mutex
@@ -565,10 +571,12 @@ func (l *lanes) openReaders() (*readerSet, error) {
 		return nil, err
 	}
 	for _, spec := range []struct {
-		name string
-		kind connKind
-		busy time.Duration
-	}{{"I0", connI, interactiveBusyFor}, {"I1", connI, interactiveBusyFor}, {"U", connU, uiBusyFor}, {"B", connB, backgroundBusyFor}} {
+		name  string
+		kind  connKind
+		busy  time.Duration
+		cache int
+	}{{"I0", connI, interactiveBusyFor, readerCacheKiB}, {"I1", connI, interactiveBusyFor, readerCacheKiB},
+		{"U", connU, uiBusyFor, scanCacheKiB}, {"B", connB, backgroundBusyFor, scanCacheKiB}} {
 		// No busy wait in SQLite: retryBusy waits in Go, cancelable and counted.
 		db, err := sqlite.Open(ctx, l.path, sqlite.OpenOptions{ReadOnly: true, BusyTimeout: -1})
 		if err != nil {
@@ -576,7 +584,7 @@ func (l *lanes) openReaders() (*readerSet, error) {
 		}
 		c := &conn{db: db, name: spec.name, kind: spec.kind, busyTimeout: spec.busy}
 		opened = append(opened, c)
-		for _, p := range []string{"PRAGMA cache_size = -" + strconv.Itoa(readerCacheKiB), "PRAGMA mmap_size = 0"} {
+		for _, p := range []string{"PRAGMA cache_size = -" + strconv.Itoa(spec.cache), "PRAGMA mmap_size = 0"} {
 			if _, err := l.retryBusy(ctx, c, p, func() error { _, err := db.Query(ctx, p); return err }); err != nil {
 				return fail(err)
 			}
@@ -660,6 +668,9 @@ func (l *lanes) onW(ctx context.Context, kind, sql string, write bool, fn func()
 	lane, _ := LaneOf(ctx)
 	if lane == Background {
 		yieldToUI(ctx)
+		if write {
+			l.writePause(ctx)
+		}
 	}
 	start := time.Now()
 	var got func()

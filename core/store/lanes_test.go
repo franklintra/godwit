@@ -147,7 +147,11 @@ func TestReaderSettings(t *testing.T) {
 	for _, c := range readersOf(t, db).conns {
 		rows, err := c.db.Query(t.Context(), "PRAGMA cache_size")
 		require.NoError(t, err)
-		assert.EqualValues(t, -readerCacheKiB, Int(rows.Values[0][0]), c.name)
+		want := readerCacheKiB
+		if c.kind != connI {
+			want = scanCacheKiB
+		}
+		assert.EqualValues(t, -want, Int(rows.Values[0][0]), c.name)
 		rows, err = c.db.Query(t.Context(), "PRAGMA mmap_size")
 		require.NoError(t, err)
 		assert.EqualValues(t, 0, Int(rows.Values[0][0]), c.name)
@@ -682,6 +686,40 @@ func TestSoftRestartBesideLongRead(t *testing.T) {
 	db.lanes.checkpointAfterCommits(ck)
 	assert.Less(t, time.Since(start), softRestartWait, "an old statement: no try")
 	assert.True(t, ck.softAfter.IsZero())
+}
+
+// While the WAL cannot restart, Background writes wait before they start,
+// longer past walPauseLongAt; Background reads and the interface's writes
+// never do.
+func TestWritePause(t *testing.T) {
+	db := openLanesDB(t)
+	db.lanes.stopCheckpointer()
+	timed := func(ctx context.Context, write bool) time.Duration {
+		t.Helper()
+		start := time.Now()
+		var err error
+		if write {
+			_, err = db.Execute(ctx, "INSERT INTO t(x) VALUES (1)")
+		} else {
+			_, err = db.Query(ctx, "SELECT count(*) FROM t")
+		}
+		require.NoError(t, err)
+		return time.Since(start)
+	}
+	bg := context.Background()
+	assert.Less(t, timed(bg, true), walPauseShort, "no pressure")
+	db.lanes.walStuck.Store(walSoftRestartAt + 1)
+	assert.GreaterOrEqual(t, timed(bg, true), walPauseShort)
+	assert.Less(t, timed(bg, false), walPauseShort, "a read")
+	assert.Less(t, timed(lane(bg, Interactive), true), walPauseShort, "a click")
+	assert.Less(t, timed(lane(bg, UIBackground), true), walPauseShort, "the interface")
+	db.lanes.walStuck.Store(walPauseLongAt + 1)
+	assert.GreaterOrEqual(t, timed(bg, true), walPauseLong)
+	short, cancel := context.WithTimeout(bg, 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	db.Execute(short, "INSERT INTO t(x) VALUES (1)")
+	assert.Less(t, time.Since(start), walPauseShort, "the pause ends with ctx")
 }
 
 // The idle TRUNCATE takes no connection a statement holds: while one

@@ -44,6 +44,12 @@ import (
 //     does not hold the writes for nothing.
 //   - Above walRestartAt (a safety net that should not fire), the same
 //     with restartFor.
+//   - So the WAL's size still depends on the longest reader statement
+//     (the real database has scans of 20 to 30 s) times the write rate.
+//     While the last checkpoint could not copy every frame, Background
+//     writes slow down: each waits walPauseShort past walSoftRestartAt
+//     and walPauseLong past walPauseLongAt (writePause). Clicks and the
+//     interface's writes never wait for it.
 //   - After idleAfter with no statement, and at Close, TRUNCATE empties the
 //     file. At idle it takes every connection only if each is free, so it
 //     never makes a reader wait.
@@ -59,6 +65,9 @@ const (
 	softRestartWait  = 100 * time.Millisecond
 	softRestartFor   = 250 * time.Millisecond
 	softRestartPause = 5 * time.Second
+	walPauseLongAt   = 96 << 20
+	walPauseShort    = 50 * time.Millisecond
+	walPauseLong     = 200 * time.Millisecond
 	restartPause     = 10 * time.Millisecond
 	restartFor       = 2 * time.Second
 	idleAfter        = 30 * time.Second
@@ -172,7 +181,16 @@ func (l *lanes) checkpoint(ctx context.Context, mode string, holdingW bool) (ckR
 // checkpointAfterCommits is the coordinator's step after W committed.
 func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 	ctx := context.Background()
-	r, err := l.checkpoint(ctx, "PASSIVE", false)
+	var r ckResult
+	var err error
+	defer func() {
+		if err != nil || r.complete() || r.log < 0 {
+			l.walStuck.Store(0)
+		} else {
+			l.walStuck.Store(r.log * ck.pageSize)
+		}
+	}()
+	r, err = l.checkpoint(ctx, "PASSIVE", false)
 	if err != nil || r.complete() || r.log*ck.pageSize <= ck.holdAt {
 		return
 	}
@@ -188,15 +206,39 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 		slog.Default().Warn("the WAL passed its hard limit; checkpoint RESTART with the writes held",
 			"wal_mb", wal>>20, "done", r.complete(), "lanes", l.busySummary())
 	case wal > ck.softRestartAt:
+		var rr ckResult
 		// Futile beside a statement that already ran longer than the
 		// RESTART may wait (a scan of seconds): the WAL grows until it
 		// ends, and the writes need not wait meanwhile.
 		if time.Now().Before(ck.softAfter) || l.oldestRead() > softRestartWait {
 			return
 		}
-		if !l.restart(ctx, softRestartWait, softRestartFor).complete() {
+		if rr = l.restart(ctx, softRestartWait, softRestartFor); rr.complete() {
+			r = rr
+		} else {
 			ck.softAfter = time.Now().Add(softRestartPause)
 		}
+	}
+}
+
+// writePause is a Background write's wait while the WAL cannot restart
+// (walStuck): none below walSoftRestartAt, then walPauseShort, then
+// walPauseLong past walPauseLongAt.
+func (l *lanes) writePause(ctx context.Context) {
+	var d time.Duration
+	switch n := l.walStuck.Load(); {
+	case n > walPauseLongAt:
+		d = walPauseLong
+	case n > walSoftRestartAt:
+		d = walPauseShort
+	default:
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
 	}
 }
 
@@ -293,6 +335,9 @@ func (l *lanes) truncateIdle() (tried, ok bool) {
 	}
 	defer l.wq.release(w)
 	r, err := l.checkpoint(context.Background(), "TRUNCATE", true)
+	if err == nil && r.complete() {
+		l.walStuck.Store(0)
+	}
 	return true, err == nil && r.complete()
 }
 
