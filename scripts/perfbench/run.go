@@ -243,7 +243,11 @@ func run(ctx context.Context, c runConfig) error {
 			return err
 		}
 		if c.want("open") {
+			if rdb != nil { // the last warm opening's SQL trace (statement starts, no values)
+				o.warmSQL = filepath.Join(c.root, "results", fmt.Sprintf("%s-%s-open-warm-sql.tsv", slugify(c.label), started.UTC().Format("20060102-150405")))
+			}
 			cold, warm, order, last, err := runOpenings(ctx, o, c.runs, "open", rep)
+			o.warmSQL = ""
 			if err != nil {
 				return err
 			}
@@ -327,7 +331,7 @@ func run(ctx context.Context, c runConfig) error {
 		if err != nil {
 			return err
 		}
-		if err := runKillMove(ctx, o, []time.Duration{30 * time.Second, 30 * time.Second}, rep); err != nil {
+		if err := runKillMove(ctx, o, []time.Duration{30 * time.Second, 60 * time.Second}, rep); err != nil {
 			return fmt.Errorf("killmove: %w", err)
 		}
 	}
