@@ -491,11 +491,12 @@ type lanes struct {
 	off     bool // closed, not WAL, or opening failed: reads stay on W
 
 	commits atomic.Uint64 // writes on W, for the checkpoint coordinator
+	active  atomic.Int64  // unix ns of the last statement on any connection
+
 	// walStuck is the WAL's size in bytes when the coordinator's last
 	// checkpoint could not copy every frame, 0 when it could
 	// (checkpoint.go, writePause).
 	walStuck atomic.Int64
-	active  atomic.Int64  // unix ns of the last statement on any connection
 
 	slowMu sync.Mutex
 	slow   map[string]bool // statement texts logged as slow
