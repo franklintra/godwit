@@ -484,7 +484,7 @@ func (r *reader) load(k [2]int64) {
 			r.startAI()
 			if opening {
 				r.loadWhy()
-				r.prefetch()
+				r.prefetchSoon()
 			}
 		})
 	})

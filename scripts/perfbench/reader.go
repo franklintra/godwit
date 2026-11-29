@@ -51,6 +51,11 @@ func newPrefetcher(c *uiclient.Client) *prefetcher {
 func (p *prefetcher) want(ctx context.Context, threads ...int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.wantLocked(ctx, threads)
+}
+
+// wantLocked is want with p.mu held.
+func (p *prefetcher) wantLocked(ctx context.Context, threads []int64) {
 	p.gen++
 	if p.rest != nil {
 		p.rest.Stop()
@@ -64,6 +69,29 @@ func (p *prefetcher) want(ctx context.Context, threads ...int64) {
 	}
 	p.next(ctx, p.gen, slices.Clone(threads), time.Now())
 }
+
+// wantAfter is want once d has passed, unless the user moved first (take
+// or want): prefetchAfterPaint in app/reader_prefetch.go, so the calls
+// beside the body reach the database first.
+func (p *prefetcher) wantAfter(ctx context.Context, d time.Duration, threads ...int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.rest != nil {
+		p.rest.Stop()
+	}
+	gen := p.gen
+	p.rest = time.AfterFunc(d, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if gen == p.gen {
+			p.rest = nil
+			p.wantLocked(ctx, threads)
+		}
+	})
+}
+
+// benchPrefetchAfter is prefetchAfterPaint in app/reader_prefetch.go.
+const benchPrefetchAfter = 100 * time.Millisecond
 
 // next starts the first of queue not read yet, unless a read is under way.
 // The second one waits for prefetchRest after from. p.mu is held.
@@ -196,7 +224,8 @@ const benchPaint = 50 * time.Millisecond
 // ListActions), the reply date (ThreadDeadline; ViewWhy only in a saved
 // view), cards and tags, how it unsubscribes, OpenPGP and the avatar
 // (SenderAvatar, the open's ImagesAllowed reused; ListAddressBooks first
-// when images ask), and the prefetch of near (the row ahead first). It
+// when images ask); benchPrefetchAfter later, the prefetch of near (the
+// row ahead first). It
 // returns when the body is read, as the reader switches then; the rest
 // goes on, and done gets its times once all answered. Models are off: no
 // summary, gist or quick replies.
@@ -272,7 +301,7 @@ func openMail(ctx context.Context, c *uiclient.Client, pf *prefetcher, tid int64
 		})
 		call("UnsubscribeMethod", func() error { _, err := c.UnsubscribeMethod(ctx, last); return err })
 		call("OpenPGPMessage", func() error { _, err := c.OpenPGPMessage(ctx, last); return err })
-		pf.want(ctx, near...)
+		pf.wantAfter(ctx, benchPrefetchAfter, near...)
 	}()
 	go func() {
 		wg.Wait()

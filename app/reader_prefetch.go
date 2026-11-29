@@ -31,6 +31,7 @@ type prefetchState struct {
 	from  time.Time                // when the shown body painted, by the App's clock
 	reads int                      // reads started since from
 	rest  func()                   // stops the wait before the row behind is read
+	start func()                   // stops the wait before the prefetch starts (prefetchSoon)
 	last  [2]int64                 // the thread prefetch last ran beside: which way the user goes
 }
 
@@ -41,6 +42,33 @@ const prefetchKeep = time.Minute
 // prefetchIdle is how long the reader rests on a mail before it reads the
 // row behind it: the row ahead, the way the user goes, is read at once.
 const prefetchIdle = time.Second
+
+// prefetchAfterPaint is how long after a body painted the prefetch starts:
+// the calls beside the body (its reply date, cards, avatar) reach the
+// database first, so the prefetch does not hold up what shows now.
+const prefetchAfterPaint = 100 * time.Millisecond
+
+// prefetchSoon runs prefetch prefetchAfterPaint from now, unless the reader
+// moves first. The wait holds the thread's key, not its session: a session
+// switched away from is let go at once.
+func (r *reader) prefetchSoon() {
+	ps, k := &r.pre, r.key
+	ps.stopStart()
+	ps.start = r.p.a.after(prefetchAfterPaint, func() {
+		ps.start = nil
+		if r.key == k && r.loaded {
+			r.prefetch()
+		}
+	})
+}
+
+// stopStart stops the wait before the prefetch starts.
+func (ps *prefetchState) stopStart() {
+	if ps.start != nil {
+		ps.start()
+		ps.start = nil
+	}
+}
 
 // rowRoute is the reader's key for a list row: a thread, or a message in its thread.
 func rowRoute(it mailItem) [2]int64 {
@@ -53,8 +81,8 @@ func rowRoute(it mailItem) [2]int64 {
 // prefetch reads the opens of the rows just after and before the one
 // shown, at most two, and drops the others: first the row ahead (below,
 // or above when the user came up), then, once that is read and the reader
-// has rested prefetchIdle, the row behind. It runs once the shown thread's
-// body has painted and the calls beside it have started.
+// has rested prefetchIdle, the row behind. It runs prefetchAfterPaint
+// after the shown thread's body has painted (prefetchSoon).
 func (r *reader) prefetch() {
 	p := r.p
 	if p == nil || p.a.route.Page != PageMail || r.next != ([2]int64{}) || r.key[0] == 0 {
@@ -62,6 +90,7 @@ func (r *reader) prefetch() {
 	}
 	ps := &r.pre
 	ps.stopRest()
+	ps.stopStart()
 	ps.queue, ps.reads = nil, 0
 	rows := p.shown()
 	at := slices.IndexFunc(rows, func(it mailItem) bool { return rowRoute(it) == r.key })
@@ -160,6 +189,7 @@ func (r *reader) takePrefetched(k [2]int64) *core.OpenedThread {
 		}
 	}
 	ps.stopRest()
+	ps.stopStart()
 	ps.queue = nil
 	return got
 }

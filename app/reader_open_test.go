@@ -291,8 +291,13 @@ func TestReaderPrefetchedNextPaintsWithoutCall(t *testing.T) {
 	h.app.BodyPainted(v, r.newestID())
 	h.until("the calls beside it", func() bool { return slices.Contains(rec.seen(), "ThreadDeadline") })
 
-	// The row ahead (below: the user went down) is read at once, alone.
+	// The row ahead (below: the user went down) is read once the calls
+	// beside the body have gone first, alone.
 	ahead, behind := rowRoute(rows[2]), rowRoute(rows[0])
+	if len(r.pre.opens) != 0 {
+		t.Fatalf("prefetched before the calls beside the body: %v", r.pre.opens)
+	}
+	h.advance(prefetchAfterPaint)
 	h.until("the row ahead prefetched", func() bool { pf := r.pre.opens[ahead]; return pf != nil && pf.ot != nil })
 	if r.pre.opens[behind] != nil {
 		t.Fatalf("the row behind read before the reader rested: %v", r.pre.opens)
