@@ -163,6 +163,22 @@ func (p *prefetcher) take(tid int64) (core.OpenedThread, bool) {
 	return *pf.ot, true
 }
 
+// stop drops every open and stops the reads and waits: the user left the
+// reader (the reader's sync with no thread, dropPrefetched).
+func (p *prefetcher) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gen++
+	if p.rest != nil {
+		p.rest.Stop()
+		p.rest = nil
+	}
+	for tid, pf := range p.pre {
+		pf.cancel()
+		delete(p.pre, tid)
+	}
+}
+
 // event drops what ev may have changed.
 func (p *prefetcher) event(ev events.Event) {
 	switch ev.Type {

@@ -340,6 +340,7 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 			time.Sleep(scrollDwell)
 		}
 		trail.Wait()
+		pf.stop() // the next probe switches the view: the reader shows no thread
 		sTo := time.Now()
 		spans = append(spans, probeSpan{"scroll", sFrom, sTo})
 		rep.add(prefix+".scroll_ms", "ms", "lower", fmt.Sprintf("during sync: %d consecutive mails opened, %s each once shown, until the last call of the last answered", scrollN, scrollDwell), ms(sTo.Sub(sFrom)))

@@ -234,6 +234,9 @@ func (r *reader) sync(reread bool) {
 	if a.route.Page != PageMail {
 		k = [2]int64{}
 	}
+	if k[0] == 0 {
+		r.dropPrefetched() // the user left the reader: its neighbours' opens are not wanted
+	}
 	switch {
 	case r.prev != nil && k == r.prev.key:
 		// Back to the thread still on screen: abandon only the unseen work.

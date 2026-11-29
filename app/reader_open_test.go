@@ -328,3 +328,32 @@ func (r *reader) newestID() int64 {
 	}
 	return 0
 }
+
+// Leaving the reader (a view switch with no thread shown) stops the
+// prefetch: what it read is dropped and the row behind is not read.
+func TestReaderLeaveStopsPrefetch(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	for _, s := range []string{"One", "Two", "Three"} {
+		h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, s, s+" body"))
+	}
+	p, r := h.app.mail, h.app.mail.reader
+	h.waitMail("three rows", func() bool { return len(p.shown()) == 3 })
+	rows := p.shown()
+	p.open(rows, 1)
+	h.until("the open painted", func() bool { b := r.bodies[r.newestID()]; return b != nil && b.shown })
+	h.settleOpen()
+	h.advance(prefetchAfterPaint)
+	h.until("the row ahead prefetched", func() bool { pf := r.pre.opens[rowRoute(rows[2])]; return pf != nil && pf.ot != nil })
+
+	rec := recordOpens(h)
+	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.until("the reader closed", func() bool { return r.key == [2]int64{} })
+	if len(r.pre.opens) != 0 {
+		t.Fatalf("prefetched opens kept after leaving the reader: %v", r.pre.opens)
+	}
+	h.advance(prefetchIdle)
+	h.drain()
+	if slices.Contains(rec.seen(), "OpenThread") {
+		t.Fatalf("prefetch read after leaving the reader: %v", rec.seen())
+	}
+}
