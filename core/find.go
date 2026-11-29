@@ -94,8 +94,57 @@ func (s *Service) findMail(ctx context.Context, q FindQuery) (FindGroup[MessageS
 	if err != nil {
 		return FindGroup[MessageSummary]{}, err
 	}
+	if recentFind(q) {
+		// The newest mail of all accounts: no index orders every account's
+		// mail by date, so the one query would read and sort every message
+		// row. Each account's newest walk messages_account_date and stop at
+		// the limit, and the newest of those are the newest of all.
+		ids, err := s.newestByAccount(ctx, q,
+			"SELECT m.id FROM messages m WHERE "+cond+" AND m.account_id = ? ORDER BY m.date DESC, m.id DESC LIMIT ?", args)
+		if err != nil {
+			return FindGroup[MessageSummary]{}, err
+		}
+		// cond again: a message that changed since is left out, not shown
+		cond, args = "m.id IN (SELECT value FROM json_each(?)) AND "+cond, append([]any{ids}, args...)
+	}
 	items, err := s.searchMessages(ctx, cond, args, q.Limit)
 	return FindGroup[MessageSummary]{Items: items, Total: int(store.Int(rows.Values[0][0]))}, err
+}
+
+// recentFind reports whether q asks for what is recent: no text, no
+// filter (an account is not a filter).
+func recentFind(q FindQuery) bool {
+	return strings.TrimSpace(q.Text) == "" && !q.Filtered()
+}
+
+// newestByAccount runs query, which ends in "AND m.account_id = ? ORDER BY
+// <a total order> LIMIT ?", for q's account (each account for 0) with q's
+// limit, and returns every ID it found as a JSON array. The first limit of
+// all in that order are among them, so a query of these IDs in the same
+// order and limit gives what one query of every account would.
+func (s *Service) newestByAccount(ctx context.Context, q FindQuery, query string, args []any) (string, error) {
+	accounts := []int64{q.AccountID}
+	if q.AccountID == 0 {
+		rows, err := s.db.Query(ctx, "SELECT id FROM accounts ORDER BY id") // messages.account_id references it
+		if err != nil {
+			return "", err
+		}
+		accounts = accounts[:0]
+		for _, r := range rows.Values {
+			accounts = append(accounts, store.Int(r[0]))
+		}
+	}
+	var ids []int64
+	for _, acc := range accounts {
+		rows, err := s.db.Query(ctx, query, append(slices.Clone(args), acc, clampLimit(q.Limit))...)
+		if err != nil {
+			return "", err
+		}
+		for _, r := range rows.Values {
+			ids = append(ids, store.Int(r[0]))
+		}
+	}
+	return intList(ids), nil
 }
 
 // findAttachments matches the filenames of attachments that are not part of
@@ -104,12 +153,24 @@ func (s *Service) findAttachments(ctx context.Context, q FindQuery) (FindGroup[F
 	fcond, fargs := searchFilter(q.SearchQuery)
 	cond := `a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
 	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
-	from := " FROM attachments a JOIN messages m ON m.id = a.message_id WHERE " + cond
-	n, err := s.db.Query(ctx, "SELECT count(*)"+from, args...)
+	from := " FROM attachments a JOIN messages m ON m.id = a.message_id WHERE "
+	n, err := s.db.Query(ctx, "SELECT count(*)"+from+cond, args...)
 	if err != nil {
 		return FindGroup[FoundAttachment]{}, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT a.id, a.filename, a.content_type, a.size, m.id, m.subject, m.from_addr, m.date"+from+
+	if recentFind(q) {
+		// The newest attachments of all accounts, as findMail's newest
+		// mail: per account, its mail newest first (messages first, so
+		// messages_account_date gives the order) and each message's
+		// attachments, until the limit.
+		ids, err := s.newestByAccount(ctx, q, "SELECT a.id FROM messages m CROSS JOIN attachments a ON a.message_id = m.id WHERE "+
+			cond+" AND m.account_id = ? ORDER BY m.date DESC, a.id DESC LIMIT ?", args)
+		if err != nil {
+			return FindGroup[FoundAttachment]{}, err
+		}
+		cond, args = "a.id IN (SELECT value FROM json_each(?)) AND "+cond, append([]any{ids}, args...)
+	}
+	rows, err := s.db.Query(ctx, "SELECT a.id, a.filename, a.content_type, a.size, m.id, m.subject, m.from_addr, m.date"+from+cond+
 		" ORDER BY m.date DESC, a.id DESC LIMIT ?", append(args, clampLimit(q.Limit))...)
 	if err != nil {
 		return FindGroup[FoundAttachment]{}, err

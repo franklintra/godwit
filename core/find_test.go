@@ -1,12 +1,15 @@
 package core
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/core/internal/testmail"
+	"github.com/godwit-email/godwit/core/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -291,4 +294,133 @@ func TestFindAndCompleteCardDAVContacts(t *testing.T) {
 	comp, err = e.s.CompleteContacts(bg, "   ", 10)
 	require.NoError(t, err)
 	assert.Empty(t, comp)
+}
+
+// oldRecentFind is what Find's mail and attachments groups were before
+// newestByAccount: one query of every account, newest first.
+func oldRecentFind(t *testing.T, s *Service, q FindQuery) (FindGroup[MessageSummary], FindGroup[FoundAttachment]) {
+	t.Helper()
+	fcond, fargs := searchFilter(q.SearchQuery)
+	n, err := s.db.Query(t.Context(), "SELECT count(*) FROM messages m WHERE 1 AND "+fcond, fargs...)
+	require.NoError(t, err)
+	items, err := s.searchMessages(t.Context(), "1 AND "+fcond, fargs, q.Limit)
+	require.NoError(t, err)
+	mail := FindGroup[MessageSummary]{Items: items, Total: int(store.Int(n.Values[0][0]))}
+
+	from := ` FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
+	args := append([]any{likeArg("")}, fargs...)
+	n, err = s.db.Query(t.Context(), "SELECT count(*)"+from, args...)
+	require.NoError(t, err)
+	rows, err := s.db.Query(t.Context(), "SELECT a.id, a.filename, a.content_type, a.size, m.id, m.subject, m.from_addr, m.date"+from+
+		" ORDER BY m.date DESC, a.id DESC LIMIT ?", append(args, clampLimit(q.Limit))...)
+	require.NoError(t, err)
+	att := FindGroup[FoundAttachment]{Items: []FoundAttachment{}, Total: int(store.Int(n.Values[0][0]))}
+	for _, r := range rows.Values {
+		att.Items = append(att.Items, FoundAttachment{
+			AttachmentInfo: AttachmentInfo{ID: store.Int(r[0]), Filename: store.Str(r[1]), ContentType: store.Str(r[2]), Size: int(store.Int(r[3]))},
+			MessageID:      store.Int(r[4]), Subject: store.Str(r[5]), From: store.Str(r[6]), Date: time.Unix(store.Int(r[7]), 0),
+		})
+	}
+	return mail, att
+}
+
+// addRandomAttachments gives countsStore's mail attachments (inline or
+// not, some with no filename), and some mail no date.
+func addRandomAttachments(t *testing.T, s *Service, seed uint64) {
+	t.Helper()
+	r := rand.New(rand.NewPCG(seed, 13))
+	rows, err := s.db.Query(t.Context(), "SELECT id FROM messages ORDER BY id")
+	require.NoError(t, err)
+	for _, row := range rows.Values {
+		id := store.Int(row[0])
+		if r.IntN(25) == 0 {
+			_, err := s.db.Execute(t.Context(), "UPDATE messages SET date = NULL WHERE id = ?", id)
+			require.NoError(t, err)
+		}
+		for range r.IntN(4) {
+			var name any = fmt.Sprintf("f%d.pdf", r.IntN(100))
+			if r.IntN(10) == 0 {
+				name = nil
+			}
+			_, err := s.db.Execute(t.Context(), "INSERT INTO attachments(message_id, filename, content_type, size, inline) VALUES (?, ?, 'application/pdf', 10, ?)",
+				id, name, r.IntN(3) == 0)
+			require.NoError(t, err)
+		}
+	}
+}
+
+// With nothing typed, Find reads each account's newest mail and
+// attachments and keeps the newest of those. Its groups equal the one
+// query of every account it replaced, on countsStore's mailbox (ties on
+// the date, mail with no date, deletes waiting or done, server copies of
+// drafts, an account with no mail), for each kind, account and limit,
+// before and after random flag changes, deletes and new attachments.
+func TestFindRecentMatchesOneQuery(t *testing.T) {
+	flagSets := []string{"", `\Seen`, `\Flagged`, `\Seen \Flagged`}
+	for seed := range uint64(5) {
+		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
+			s := countsStore(t, seed)
+			_, err := s.db.Execute(t.Context(), `INSERT INTO accounts(id, email) VALUES (4, 'd@x')`)
+			require.NoError(t, err)
+			addRandomAttachments(t, s, seed)
+			check := func() {
+				t.Helper()
+				for _, acc := range []int64{0, 1, 2, 3, 4} {
+					for _, limit := range []int{0, 1, 3, 7, 200} {
+						for _, kind := range []string{"", "mail", "attachment"} {
+							q := FindQuery{SearchQuery: SearchQuery{AccountID: acc, Text: " "}, Kind: kind, Limit: limit}
+							got, err := s.Find(t.Context(), q)
+							require.NoError(t, err)
+							mail, att := oldRecentFind(t, s, q)
+							if kind != "attachment" {
+								require.Equal(t, mail, got.Mail, "mail, account %d, limit %d", acc, limit)
+							}
+							if kind != "mail" {
+								require.Equal(t, att, got.Attachments, "attachments, account %d, limit %d", acc, limit)
+							}
+						}
+					}
+				}
+			}
+			check()
+			r := rand.New(rand.NewPCG(seed, 17))
+			rows, err := s.db.Query(t.Context(), "SELECT id, account_id FROM messages ORDER BY id")
+			require.NoError(t, err)
+			for _, row := range rows.Values {
+				id, acc := store.Int(row[0]), store.Int(row[1])
+				switch r.IntN(10) {
+				case 0:
+					_, err = s.db.Execute(t.Context(), "UPDATE messages SET flags = ? WHERE id = ?", flagSets[r.IntN(len(flagSets))], id)
+				case 1:
+					_, err = s.db.Execute(t.Context(), "INSERT INTO ops(account_id, message_id, kind, state) VALUES (?, ?, 'purge', 'pending')", acc, id)
+				case 2:
+					_, err = s.db.Execute(t.Context(), "DELETE FROM messages WHERE id = ?", id)
+				case 3:
+					_, err = s.db.Execute(t.Context(), "UPDATE messages SET date = date + 3600 WHERE id = ?", id)
+				}
+				require.NoError(t, err)
+			}
+			addRandomAttachments(t, s, seed+100)
+			check()
+		})
+	}
+}
+
+// Each account's newest mail and attachments walk messages_account_date
+// and stop at the limit: no scan or sort of every message.
+func TestFindRecentPlans(t *testing.T) {
+	s := countsStore(t, 1)
+	fcond, fargs := searchFilter(SearchQuery{})
+	p := plan(t, s, "SELECT m.id FROM messages m WHERE 1 AND "+fcond+" AND m.account_id = ? ORDER BY m.date DESC, m.id DESC LIMIT ?", append(fargs, 1, 3)...)
+	t.Logf("newest mail of an account:\n%s", p)
+	assert.Contains(t, p, "messages_account_date")
+	assert.NotContains(t, p, "TEMP B-TREE")
+	p = plan(t, s, `SELECT a.id FROM messages m CROSS JOIN attachments a ON a.message_id = m.id WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND `+
+		fcond+" AND m.account_id = ? ORDER BY m.date DESC, a.id DESC LIMIT ?", append([]any{likeArg("")}, append(fargs, 1, 3)...)...)
+	t.Logf("newest attachments of an account:\n%s", p)
+	assert.Contains(t, p, "messages_account_date")
+	assert.Contains(t, p, "attachments_message")
+	assert.NotContains(t, p, "TEMP B-TREE FOR ORDER BY", "at most a sort of one date's attachments")
+	p = plan(t, s, "SELECT count(*) FROM messages m WHERE 1 AND "+fcond, fargs...)
+	t.Logf("count of all mail:\n%s", p)
 }
