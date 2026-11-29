@@ -594,6 +594,7 @@ type backendTray struct {
 	closed       bool
 	lastLoad     time.Time   // the last read's start, by loadClock
 	lastFull     time.Time   // the start of the last read of every account, by loadClock
+	lastMail     time.Time   // when a read last owed new mail (trayDirty.received), by clock
 	loadWait     func() bool // stops the timer of a read held back by trayLoadEvery
 }
 
@@ -854,7 +855,13 @@ func (t *backendTray) requestLoad() {
 		return
 	}
 	d := t.owed()
-	if d.empty() {
+	if d.received {
+		t.lastMail = t.clock.Now()
+	}
+	if d.codesMaybe && (len(t.codes) > 0 || !t.lastMail.IsZero() && t.clock.Now().Sub(t.lastMail) < signInCodeAge) {
+		d.codes = true // a code may have come under Codes, or left the inbox
+	}
+	if !d.reads() {
 		return
 	}
 	t.stopCodesTimer()

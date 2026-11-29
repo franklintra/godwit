@@ -1560,6 +1560,19 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 		t.Fatalf("unread %d, old sum %d", n, oldTrayUnread(t, env.Svc))
 	}
 
+	// A label change soon after new mail reads the codes again (the
+	// classifier may have put the new mail under Codes), and no count.
+	before, codes = svc.counts()
+	tray.HandleEvent(events.Event{Type: events.LabelsChanged})
+	waitCond(t, "codes read after a label change", func() bool {
+		load.Advance(trayLoadEvery)
+		_, c := svc.counts()
+		return c > codes
+	})
+	if f, c := svc.counts(); !maps.Equal(f, before) || c != codes+1 {
+		t.Fatalf("a label change read folders %v, codes %d (was %d)", f, c, codes)
+	}
+
 	// Events naming no account alone read nothing.
 	before, codes = svc.counts()
 	tray.HandleEvent(events.Event{Type: events.MessagesChanged})
