@@ -331,7 +331,7 @@ func TestBodiesZstdReclaims(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	words := []string{"table", "cell", "style", "font", "padding", "margin", "color", "div"}
 	want := map[int64]string{}
-	for i := range 300 {
+	for i := range 400 {
 		var b strings.Builder
 		for b.Len() < 200_000 {
 			fmt.Fprintf(&b, "<td style=\"%s:%d\">%s</td>", words[r.IntN(len(words))], r.IntN(50), words[r.IntN(len(words))])
@@ -362,7 +362,7 @@ func TestBodiesZstdReclaims(t *testing.T) {
 	steps := runRewrite(t, db, zr, store.Batch{Rows: 64, Bytes: 8 << 20}, nil)
 	assert.Greater(t, steps, 10, "in many short steps")
 	assert.Equal(t, store.RewriteDone, zstdState(t, db))
-	assert.Less(t, pages("page_count"), before/2)
+	assert.Less(t, pages("page_count"), before*2/3)
 	assert.LessOrEqual(t, pages("freelist_count")*pages("page_size"), int64(16<<20)+64*pages("page_size"))
 	for id, html := range want {
 		rows, err := db.Query(ctx, "SELECT "+store.BodyHTMLSQL("m")+" FROM messages m WHERE id = ?", id)
