@@ -32,9 +32,15 @@ func BodyHTMLSQL(a string) string {
 }
 
 // BodyString is a body value as SQL returned it (BodyTextSQL, BodyHTMLSQL):
-// "" for NULL. Every Go read of a body goes through it, so a later change
-// of the stored form (compression) changes no reader.
-func BodyString(v any) string { return Str(v) }
+// "" for NULL, the plain text of a compressed body (a zstd BLOB, see
+// bodies_zstd.go), else the value as it is. Every Go read of a body goes
+// through it, so the stored form changes no reader.
+func BodyString(v any) string {
+	if b, ok := v.([]byte); ok && isZstd(b) {
+		return decodeBody(b)
+	}
+	return Str(v)
+}
 
 const bodiesTable = `CREATE TABLE message_bodies (
 	message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -211,7 +217,12 @@ func moveBodies(ctx context.Context, db *DB, b Batch) (BatchResult, error) {
 // Godwit's (upstream's messages_au, no message_bodies), in batches that
 // each leave every body in one place. A crash leaves state "undoing": the
 // next fork-undo goes on, the next fork Open moves the bodies again.
+// Compressed bodies (fork.bodies_zstd) are decompressed first.
 func undoBodies(ctx context.Context, db *DB, progress func(moved int)) error {
+	// Stock Godwit reads plain bodies only: decompress first.
+	if err := undoZstd(ctx, db, nil); err != nil {
+		return fmt.Errorf("decompress the bodies: %w", err)
+	}
 	have, err := db.schemaSQL(ctx, []string{"message_bodies"})
 	if err != nil {
 		return err

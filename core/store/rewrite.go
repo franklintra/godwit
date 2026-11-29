@@ -54,8 +54,9 @@ type ForkRewrite struct {
 	Undo     func(ctx context.Context, db *DB, progress func(moved int)) error // back to stock Godwit's layout (godwit fork-undo)
 }
 
-// ForkRewrites run after ForkMigrations, in order.
-var ForkRewrites = []ForkRewrite{bodiesRewrite}
+// ForkRewrites run after ForkMigrations, in order: a rewrite may build on
+// the ones before it (bodies_zstd compresses what bodies moved).
+var ForkRewrites = []ForkRewrite{bodiesRewrite, bodiesZstdRewrite}
 
 // ensureRewrites runs every rewrite's Ensure: the tail of applyFork.
 func (db *DB) ensureRewrites(ctx context.Context) error {
