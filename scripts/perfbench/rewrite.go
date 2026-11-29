@@ -29,11 +29,16 @@ import (
 // rewriteWatch samples a copy while its rewrites run: their state, the
 // WAL's size, the main file's size. Its connection runs one short
 // statement at a time, so it holds no snapshot that would stop a
-// checkpoint.
+// checkpoint. It notes when each phase (rewritePhase) is first seen, the
+// WAL's peak in each, and the pages at the start of each.
 type rewriteWatch struct {
 	db      *sqlite.DB
 	path    string
 	walPeak int64
+	phase   string
+	at      map[string]time.Time
+	walBy   map[string]int64
+	pagesAt map[string][2]int64 // page_count and freelist_count, bytes
 }
 
 func watchRewrites(ctx context.Context, path string) (*rewriteWatch, error) {
@@ -41,22 +46,64 @@ func watchRewrites(ctx context.Context, path string) (*rewriteWatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &rewriteWatch{db: db, path: path}, nil
+	return &rewriteWatch{db: db, path: path, at: map[string]time.Time{}, walBy: map[string]int64{}, pagesAt: map[string][2]int64{}}, nil
+}
+
+// The phases of the fork rewrites, in order: the body move (fork.bodies),
+// the compression of the HTML bodies, the reclaim of the pages it freed
+// (both fork.bodies_zstd), then done.
+const (
+	phaseMove     = "move"
+	phaseCompress = "compress"
+	phaseReclaim  = "reclaim"
+	phaseDone     = "done"
+)
+
+var phases = []string{phaseMove, phaseCompress, phaseReclaim, phaseDone}
+
+// rewritePhase is the copy's phase, read from meta.
+func rewritePhase(ctx context.Context, db *sqlite.DB) (string, error) {
+	r, err := db.Query(ctx, `SELECT
+		(SELECT value FROM meta WHERE key = 'fork.bodies'),
+		(SELECT value FROM meta WHERE key = 'fork.bodies_zstd'),
+		(SELECT value FROM meta WHERE key = 'fork.bodies_zstd.reclaim')`)
+	if err != nil {
+		return "", err
+	}
+	v := r.Values[0]
+	for _, rw := range store.ForkRewrites {
+		if rw.Name != "bodies" && rw.Name != "bodies_zstd" {
+			return "", fmt.Errorf("perfbench does not know the phases of fork rewrite %s", rw.Name)
+		}
+	}
+	switch {
+	case store.Str(v[0]) != store.RewriteDone:
+		return phaseMove, nil
+	case len(store.ForkRewrites) < 2 || store.Str(v[1]) == store.RewriteDone:
+		return phaseDone, nil
+	case store.Str(v[2]) != "":
+		return phaseReclaim, nil
+	}
+	return phaseCompress, nil
 }
 
 // poll samples the WAL and says whether every rewrite is done.
 func (w *rewriteWatch) poll(ctx context.Context) (bool, error) {
-	w.walPeak = max(w.walPeak, fileSize(w.path+"-wal"))
-	for _, r := range store.ForkRewrites {
-		rows, err := w.db.Query(ctx, "SELECT value FROM meta WHERE key = ?", "fork."+r.Name)
-		if err != nil {
-			return false, err
-		}
-		if len(rows.Values) == 0 || store.Str(rows.Values[0][0]) != store.RewriteDone {
-			return false, nil
+	wal := fileSize(w.path + "-wal")
+	w.walPeak = max(w.walPeak, wal)
+	ph, err := rewritePhase(ctx, w.db)
+	if err != nil {
+		return false, err
+	}
+	if _, seen := w.at[ph]; !seen {
+		w.at[ph] = time.Now()
+		if r, err := w.db.Query(ctx, "SELECT (SELECT page_count FROM pragma_page_count) * (SELECT page_size FROM pragma_page_size), (SELECT freelist_count FROM pragma_freelist_count) * (SELECT page_size FROM pragma_page_size)"); err == nil {
+			w.pagesAt[ph] = [2]int64{store.Int(r.Values[0][0]), store.Int(r.Values[0][1])}
 		}
 	}
-	return true, nil
+	w.phase = ph
+	w.walBy[ph] = max(w.walBy[ph], wal)
+	return ph == phaseDone, nil
 }
 
 func (w *rewriteWatch) close() { w.db.Close() }
@@ -94,15 +141,42 @@ func waitRewrites(ctx context.Context, b *backend, w *rewriteWatch, limit time.D
 
 // recordMove adds a move's numbers under prefix: its time, the WAL's peak,
 // and the main file's growth from before to after (the backend stopped,
-// its WAL folded in).
-func recordMove(rep *report, prefix string, took time.Duration, walPeak, before, after int64) {
-	rep.add(prefix+".time_to_done_s", "s", "lower", "backend start to every fork rewrite done (the body move), the interface idle", took.Seconds())
-	rep.add(prefix+".wal_peak_mb", "MB", "lower", "largest WAL seen during the move (sampled every 250 ms)", float64(walPeak)/1e6)
-	rep.add(prefix+".file_growth_mb", "MB", "lower", "main file after the move minus the copy before its first open", float64(after-before)/1e6)
+// its WAL folded in); then the time, the WAL's peak and the pages at the
+// start of each phase the watcher saw (move, compress, reclaim).
+func recordMove(rep *report, prefix string, start, stop time.Time, w *rewriteWatch, before, after int64) {
+	took := stop.Sub(start)
+	rep.add(prefix+".time_to_done_s", "s", "lower", "backend start to every fork rewrite done (the body move, the compression, the reclaim), the interface idle", took.Seconds())
+	rep.add(prefix+".wal_peak_mb", "MB", "lower", "largest WAL seen during the rewrites (sampled every 250 ms)", float64(w.walPeak)/1e6)
+	rep.add(prefix+".file_growth_mb", "MB", "lower", "main file after the rewrites minus the copy before its first open", float64(after-before)/1e6)
+	rep.add(prefix+".file_after_mb", "MB", "lower", "main file after the rewrites (the backend stopped)", float64(after)/1e6)
 	if before > 0 {
 		rep.add(prefix+".file_growth_pct", "%", "lower", "the same, in % of the copy", 100*float64(after-before)/float64(before))
 	}
-	log.Printf("%s: done in %s, WAL peak %.0f MB, file %.0f -> %.0f MB", prefix, took.Round(time.Second), float64(walPeak)/1e6, float64(before)/1e6, float64(after)/1e6)
+	for i, ph := range phases[:len(phases)-1] {
+		at, seen := w.at[ph]
+		if !seen {
+			continue
+		}
+		if i == 0 {
+			at = start
+		}
+		end := stop
+		for _, next := range phases[i+1:] {
+			if t, ok := w.at[next]; ok {
+				end = t
+				break
+			}
+		}
+		rep.add(prefix+"."+ph+"_s", "s", "lower", "time in the "+ph+" phase (first seen to the next phase's first sight, sampled every 250 ms)", end.Sub(at).Seconds())
+		rep.add(prefix+"."+ph+"_wal_peak_mb", "MB", "lower", "largest WAL seen in the "+ph+" phase", float64(w.walBy[ph])/1e6)
+	}
+	for _, ph := range []string{phaseReclaim, phaseDone} {
+		if p, ok := w.pagesAt[ph]; ok {
+			rep.add(prefix+".pages_at_"+ph+"_mb", "MB", "lower", "page_count x page_size when the "+ph+" phase was first seen (the compression's result before the reclaim, then after it)", float64(p[0])/1e6)
+			rep.add(prefix+".free_at_"+ph+"_mb", "MB", "lower", "freelist pages x page_size when the "+ph+" phase was first seen", float64(p[1])/1e6)
+		}
+	}
+	log.Printf("%s: done in %s, WAL peak %.0f MB, file %.0f -> %.0f MB", prefix, took.Round(time.Second), float64(w.walPeak)/1e6, float64(before)/1e6, float64(after)/1e6)
 }
 
 // premove runs the build on the copy without the interface until every
@@ -119,14 +193,14 @@ func premove(ctx context.Context, o *opener, before int64, rep *report, prefix s
 		b.stop()
 		return err
 	}
-	err = waitRewrites(ctx, b, w, 30*time.Minute, nil)
-	took := time.Since(b.start)
+	err = waitRewrites(ctx, b, w, 60*time.Minute, nil)
+	end := time.Now()
 	w.close()
 	b.stop()
 	if err != nil {
 		return fmt.Errorf("%s: %w", prefix, err)
 	}
-	recordMove(rep, prefix, took, w.walPeak, before, fileSize(path))
+	recordMove(rep, prefix, b.start, end, w, before, fileSize(path))
 	return nil
 }
 
@@ -174,21 +248,34 @@ func runMigrate(ctx context.Context, o *opener, before int64, rep *report) error
 		time.Sleep(200 * time.Millisecond)
 		return nil
 	}
-	err = waitRewrites(ctx, b, w, 30*time.Minute, func() error { return open("migrate.during") })
-	took := time.Since(b.start)
+	// The move's probes keep their name (migrate.during); the compression's
+	// and the reclaim's are migrate.compress and migrate.reclaim.
+	opens := map[string]int{}
+	err = waitRewrites(ctx, b, w, 60*time.Minute, func() error {
+		name := "migrate.during"
+		if w.phase == phaseCompress || w.phase == phaseReclaim {
+			name = "migrate." + w.phase
+		}
+		opens[name]++
+		return open(name)
+	})
+	end := time.Now()
 	opened := n
 	w.close()
 	if err != nil {
 		return err
 	}
-	rep.add("migrate.during.opens", "count", "higher", "mails opened during the move", float64(opened))
+	rep.add("migrate.during.opens", "count", "higher", "mails opened during the rewrites", float64(opened))
+	for name, k := range opens {
+		rep.add(name+".count", "count", "higher", "mails opened in this phase", float64(k))
+	}
 	for range max(opened, 20) {
 		if err := open("migrate.after"); err != nil {
 			return err
 		}
 	}
 	b.stop()
-	recordMove(rep, "migrate", took, w.walPeak, before, fileSize(path))
+	recordMove(rep, "migrate", b.start, end, w, before, fileSize(path))
 	return nil
 }
 
@@ -215,6 +302,13 @@ func hashBodies(ctx context.Context, db *sqlite.DB) (bodyHashes, error) {
 		if r[1] != nil || r[2] != nil {
 			out.WithBody++
 		}
+		// the bodies as the readers see them: a compressed HTML body
+		// (fork.bodies_zstd) hashes as its plain text
+		for i := 1; i <= 2; i++ {
+			if r[i] != nil {
+				r[i] = store.BodyString(r[i])
+			}
+		}
 	}); err != nil {
 		return out, err
 	}
@@ -239,6 +333,7 @@ func hashBodies(ctx context.Context, db *sqlite.DB) (bodyHashes, error) {
 }
 
 // hashPages hashes q's rows page by page; q takes the last first column.
+// each, when not nil, sees (and may change) a row before it is hashed.
 func hashPages(ctx context.Context, db *sqlite.DB, q string, h hash.Hash, each func([]any)) error {
 	last := int64(math.MinInt64)
 	for {
@@ -247,7 +342,6 @@ func hashPages(ctx context.Context, db *sqlite.DB, q string, h hash.Hash, each f
 			return err
 		}
 		for _, row := range r.Values {
-			hashRow(h, row)
 			if each != nil {
 				each(row)
 			}
@@ -285,6 +379,57 @@ func hashRow(h hash.Hash, row []any) {
 			h.Write(x)
 		}
 	}
+}
+
+// killInPhase starts the backend, waits until the copy is in phase ph,
+// then after, and kills it (SIGKILL). reached is false when the phase was
+// over before the backend reached it or before the kill.
+func killInPhase(ctx context.Context, o *opener, path, ph string, after time.Duration) (reached bool, err error) {
+	b, err := startBackend(o.bin, o.data, o.env, o.group, false)
+	if err != nil {
+		return false, err
+	}
+	defer b.cleanup()
+	kill := func() {
+		syscall.Kill(-b.pid, syscall.SIGKILL)
+		<-b.exited
+	}
+	w, err := watchRewrites(ctx, path)
+	if err != nil {
+		kill()
+		return false, err
+	}
+	defer w.close()
+	order := map[string]int{}
+	for i, p := range phases {
+		order[p] = i
+	}
+	end := time.Now().Add(60 * time.Minute)
+	for {
+		if _, err := w.poll(ctx); err != nil {
+			kill()
+			return false, err
+		}
+		if order[w.phase] >= order[ph] {
+			break
+		}
+		select {
+		case err := <-b.exited:
+			return false, fmt.Errorf("backend exited (%v); log:\n%s", err, redact(tail(b.logPath, 20)))
+		case <-time.After(250 * time.Millisecond):
+		}
+		if time.Now().After(end) {
+			kill()
+			return false, fmt.Errorf("phase %s not reached after an hour", ph)
+		}
+	}
+	reached = w.phase == ph
+	time.Sleep(after)
+	if _, err := w.poll(ctx); err == nil && w.phase != ph {
+		reached = false
+	}
+	kill()
+	return reached, nil
 }
 
 // movePlaces checks the copy after a kill: rows with a body in both
@@ -367,6 +512,34 @@ func runKillMove(ctx context.Context, o *opener, kills []time.Duration, rep *rep
 		rep.add(fmt.Sprintf("killmove.kill%d.both", i+1), "rows", "lower", "messages with a body in both places after the kill", float64(both))
 		rep.add(fmt.Sprintf("killmove.kill%d.lost", i+1), "rows", "lower", "messages whose body is in neither place after the kill", float64(pre.WithBody-placed))
 	}
+	// Then one kill a few seconds into the compression and one into the
+	// reclaim (fork.bodies_zstd): every body still reads as before.
+	for i, ph := range []string{phaseCompress, phaseReclaim} {
+		k := len(kills) + i + 1
+		reached, err := killInPhase(ctx, o, path, ph, 5*time.Second)
+		if err != nil {
+			return fmt.Errorf("kill in the %s phase: %w", ph, err)
+		}
+		pass(fmt.Sprintf("kill%d.in_%s", k, ph), "the kill came during the "+ph+" phase (0: the phase was over before it)", reached)
+		both, placed, err := movePlaces(ctx, path, false)
+		pass(fmt.Sprintf("kill%d.integrity", k), "after SIGKILL 5 s into the "+ph+" phase: quick_check ok", err == nil)
+		if err != nil && both == 0 && placed == 0 {
+			return err
+		}
+		pass(fmt.Sprintf("kill%d.one_place", k), "after the kill: no body in both places, none in neither", both == 0 && placed == pre.WithBody)
+		if ph == phaseCompress {
+			db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
+			if err != nil {
+				return err
+			}
+			mid, err := hashBodies(ctx, db)
+			db.Close()
+			if err != nil {
+				return fmt.Errorf("hash after the kill: %w", err)
+			}
+			pass(fmt.Sprintf("kill%d.bodies_sha3", k), "after the kill in the compression: SHA3 of every body as the readers see it (store.BodyString) equal to the one before", mid.Bodies == pre.Bodies)
+		}
+	}
 	b, err := startBackend(o.bin, o.data, o.env, o.group, false)
 	if err != nil {
 		return err
@@ -377,7 +550,7 @@ func runKillMove(ctx context.Context, o *opener, kills []time.Duration, rep *rep
 		b.cleanup()
 		return err
 	}
-	err = waitRewrites(ctx, b, w, 30*time.Minute, nil)
+	err = waitRewrites(ctx, b, w, 60*time.Minute, nil)
 	w.close()
 	b.stop()
 	b.cleanup()
