@@ -239,7 +239,8 @@ func TestRefChunksPlan(t *testing.T) {
 			plan = append(plan, store.Str(v[3]))
 		}
 		joined := strings.Join(plan, "\n")
-		assert.Regexp(t, `SEARCH l USING (COVERING )?INDEX sqlite_autoindex_message_locations\w* \(folder_id=\? AND server_ref[<>]\?\)`, joined)
+		// IS NOT NULL can show as the range's other bound (server_ref>?).
+		assert.Regexp(t, `SEARCH l USING (COVERING )?INDEX sqlite_autoindex_message_locations\w* \(folder_id=\? AND server_ref[<>]\?( AND server_ref[<>]\?)?\)`, joined)
 		assert.NotContains(t, joined, "TEMP B-TREE", joined)
 	}
 }
