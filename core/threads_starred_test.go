@@ -15,14 +15,14 @@ import (
 )
 
 // The starred thread lists read their threads from messages_flagged and
-// StarredCounts counts from messages_flagged_unseen (starred-indexes).
+// StarredCounts counts from it too (starred-index).
 // These tests hold them to the pages and numbers of the queries they
 // replaced, on countsStore's mailbox (read, unread and starred mail,
 // threads with no date, deletes waiting or done, server copies of drafts),
 // before and after random flag changes and deletes, which the partial
 // indexes must follow.
 
-// oldStarredPage is ListThreads's query before starred-indexes: every
+// oldStarredPage is ListThreads's query before starred-index: every
 // thread, newest first, with a message of the view. NOT INDEXED reads the
 // message rows, so the answer does not depend on the new indexes.
 func oldStarredPage(t *testing.T, s *Service, v View, cursor string, n int) []int64 {
@@ -186,7 +186,7 @@ func TestStarredListLeavesOutCopiesAndPurges(t *testing.T) {
 }
 
 // The starred lists read their threads from messages_flagged and the
-// starred counts from messages_flagged_unseen, without a message row:
+// starred counts their unread mail, without a message row:
 // without sqlite_stat1 the planner decides on the schema alone, so the
 // plans here are the plans on a large store. SQLite uses a partial index
 // only when the query's WHERE holds its terms as written, so these plans
@@ -207,7 +207,7 @@ func TestStarredPlans(t *testing.T) {
 	// spelling there fails here
 	p := plan(t, s, starredCountsSource(t))
 	t.Logf("StarredCounts:\n%s", p)
-	assert.Contains(t, p, "COVERING INDEX messages_flagged_unseen")
+	assert.Regexp(t, `COVERING INDEX messages_flagged\b`, p, "the unread starred mail from the index alone")
 	assert.NotRegexp(t, `(SCAN|SEARCH) m\b( USING INDEX| USING INTEGER|$|\n)`, p, "no message row")
 }
 
