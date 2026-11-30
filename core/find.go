@@ -154,7 +154,16 @@ func (s *Service) findAttachments(ctx context.Context, q FindQuery) (FindGroup[F
 	cond := `a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
 	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
 	from := " FROM attachments a JOIN messages m ON m.id = a.message_id WHERE "
-	n, err := s.db.Query(ctx, "SELECT count(*)"+from+cond, args...)
+	count := "SELECT count(*)" + from + cond
+	if !q.Filtered() {
+		// No filter: the condition on the mail is notPurgedCond (and the
+		// account), which an index holds. The join would read the message
+		// row of every attachment (3.7 s on the real database copy); the
+		// IN reads the IDs of the mail from that index once. m.id is the
+		// key, so the count is the same.
+		count = `SELECT count(*) FROM attachments a WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND a.message_id IN (SELECT m.id FROM messages m WHERE ` + fcond + ")"
+	}
+	n, err := s.db.Query(ctx, count, args...)
 	if err != nil {
 		return FindGroup[FoundAttachment]{}, err
 	}

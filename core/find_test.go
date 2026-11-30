@@ -297,7 +297,8 @@ func TestFindAndCompleteCardDAVContacts(t *testing.T) {
 }
 
 // oldRecentFind is what Find's mail and attachments groups were before
-// newestByAccount: one query of every account, newest first.
+// newestByAccount: one query of every account, newest first. Its mail
+// group holds for blank text only; its attachments group for any text.
 func oldRecentFind(t *testing.T, s *Service, q FindQuery) (FindGroup[MessageSummary], FindGroup[FoundAttachment]) {
 	t.Helper()
 	fcond, fargs := searchFilter(q.SearchQuery)
@@ -308,7 +309,7 @@ func oldRecentFind(t *testing.T, s *Service, q FindQuery) (FindGroup[MessageSumm
 	mail := FindGroup[MessageSummary]{Items: items, Total: int(store.Int(n.Values[0][0]))}
 
 	from := ` FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
-	args := append([]any{likeArg("")}, fargs...)
+	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
 	n, err = s.db.Query(t.Context(), "SELECT count(*)"+from, args...)
 	require.NoError(t, err)
 	rows, err := s.db.Query(t.Context(), "SELECT a.id, a.filename, a.content_type, a.size, m.id, m.subject, m.from_addr, m.date"+from+
@@ -383,6 +384,17 @@ func TestFindRecentMatchesOneQuery(t *testing.T) {
 				}
 			}
 			check()
+			// typed text: the attachments' count reads the mail's IDs
+			// from an index, not each attachment's message row
+			for _, acc := range []int64{0, 2} {
+				for _, text := range []string{"f1", "f99.pdf", "zz"} {
+					q := FindQuery{SearchQuery: SearchQuery{AccountID: acc, Text: text}, Kind: "attachment", Limit: 5}
+					got, err := s.Find(t.Context(), q)
+					require.NoError(t, err)
+					_, att := oldRecentFind(t, s, q)
+					require.Equal(t, att, got.Attachments, "attachments %q, account %d", text, acc)
+				}
+			}
 			r := rand.New(rand.NewPCG(seed, 17))
 			rows, err := s.db.Query(t.Context(), "SELECT id, account_id FROM messages ORDER BY id")
 			require.NoError(t, err)
@@ -423,4 +435,9 @@ func TestFindRecentPlans(t *testing.T) {
 	assert.NotContains(t, p, "TEMP B-TREE FOR ORDER BY", "at most a sort of one date's attachments")
 	p = plan(t, s, "SELECT count(*) FROM messages m WHERE 1 AND "+fcond, fargs...)
 	t.Logf("count of all mail:\n%s", p)
+	p = plan(t, s, `SELECT count(*) FROM attachments a WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND a.message_id IN (SELECT m.id FROM messages m WHERE `+
+		fcond+")", append([]any{likeArg("")}, fargs...)...)
+	t.Logf("count of the attachments:\n%s", p)
+	assert.Regexp(t, `SCAN m USING COVERING INDEX`, p, "the mail's IDs from an index")
+	assert.NotRegexp(t, `(SCAN|SEARCH) m\b( USING INDEX| USING INTEGER|$|\n)`, p, "no message row")
 }
