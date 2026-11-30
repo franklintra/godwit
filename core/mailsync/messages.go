@@ -267,11 +267,23 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 		len(msgs), strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
 	// One transaction per deleteBatch messages: each message's ops, delete
 	// and settle commit together, so a failed batch leaves the next round
-	// its messages, still awaiting their claim.
+	// its messages, still awaiting their claim. Each batch tidies its own
+	// threads; the last also deletes every empty thread of the account, as
+	// the single transaction did.
+	done := 0
+	defer func() {
+		if done > 0 { // the committed batches' messages are in conflict now
+			r.conflicts = append(r.conflicts, msg)
+		}
+	}()
 	for batch := range slices.Chunk(msgs, deleteBatch) {
 		ids, tids, err := doomed(ctx, db, unlocated+" AND id IN ("+marks(len(batch))+")", batch...)
 		if err != nil {
 			return err
+		}
+		tidy := tidyThreadsOf(tids)
+		if done+len(batch) == len(msgs) {
+			tidy = tidyThreads(accountID, tids)
 		}
 		stmts := []sqlite.Statement{
 			opsTo(opConflict, fromUnfinished, "last_error = ?", "message_id IN ("+marks(len(batch))+")", append([]any{msg}, batch...)...),
@@ -280,12 +292,12 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 		for _, m := range batch {
 			stmts = append(stmts, settle(store.Int(m))...)
 		}
-		if _, err := db.Transaction(ctx, append(stmts, tidyThreads(accountID, tids)...)); err != nil {
+		if _, err := db.Transaction(ctx, append(stmts, tidy...)); err != nil {
 			return err
 		}
+		done += len(batch)
 		r.gone(ids, tids)
 	}
-	r.conflicts = append(r.conflicts, msg)
 	return nil
 }
 
@@ -353,26 +365,35 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 	// can change thousands of rows, and one transaction would hold the
 	// writer that the user's own writes wait for. Each message's statements
 	// stay in one transaction. A batch that fails leaves the earlier ones
-	// committed: their events go out, and a location dropped there leaves its
-	// message to the stray check at the round's end (dropOrphans).
+	// committed: their events go out, and their messages whose location
+	// went wait as below (with a stable identity) or for the stray check at
+	// the next complete round's end (dropOrphans).
 	var vanished []int64
+	var werr error
 	for batch := range slices.Chunk(changes, deleteBatch) {
 		var stmts []sqlite.Statement
-		var changed, tids []int64
+		var changed, tids, gone []int64
 		for _, c := range batch {
 			stmts = append(stmts, c.stmts...)
 			changed, tids = append(changed, c.id), append(tids, c.tids...)
 			if c.vanish {
-				vanished = append(vanished, c.id)
+				gone = append(gone, c.id)
 			}
 		}
-		if _, err := db.Transaction(ctx, stmts); err != nil {
-			return err
+		if _, werr = db.Transaction(ctx, stmts); werr != nil {
+			break
 		}
+		vanished = append(vanished, gone...)
 		r.gone(changed, tids)
 	}
 	if f.role == "trash" || f.role == "junk" { // Gmail keeps no other label on binned mail
 		r.expunged = append(r.expunged, vanished...)
+	}
+	if werr != nil {
+		if stable { // only queued for the round's end: no write
+			_ = r.orphan(ctx, db, stable, accountID, vanished)
+		}
+		return werr
 	}
 	return r.orphan(ctx, db, stable, accountID, vanished)
 }
