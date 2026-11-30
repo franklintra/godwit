@@ -39,6 +39,11 @@ func TestMigrationLinkedMailboxes(t *testing.T) {
 	require.Len(t, rows.Values, 1)
 	require.Nil(t, rows.Values[0][0])
 	require.Equal(t, "off", store.Str(rows.Values[0][1]))
+	_, err = db.Execute(t.Context(), "INSERT INTO drafts(id,account_id,mode,body_html,updated_at) VALUES (1,1,'reply','',1)")
+	require.NoError(t, err)
+	rows, err = db.Query(t.Context(), "SELECT group_cc FROM drafts WHERE id = 1")
+	require.NoError(t, err)
+	require.Equal(t, "", store.Str(rows.Values[0][0]), "a draft's group Cc: none")
 
 	_, err = db.Execute(t.Context(), "UPDATE accounts SET parent_id = 1 WHERE id = 2")
 	require.NoError(t, err)
