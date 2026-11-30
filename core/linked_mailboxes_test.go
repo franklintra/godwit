@@ -138,13 +138,14 @@ func TestIdentityMailboxView(t *testing.T) {
 		require.NoError(t, err)
 		return threadIDs(t, p)
 	}
+	hidden := 0
 	unread := func() (inboxUnread int, mailbox int) {
 		t.Helper()
 		fs, err := e.s.ListFolders(bg, e.acc.ID)
 		require.NoError(t, err)
 		for _, f := range fs {
 			if f.ID == inbox {
-				inboxUnread = f.Unread
+				inboxUnread, hidden = f.Unread, f.MailboxUnread
 			}
 		}
 		m, err := e.s.MailboxUnread(bg)
@@ -157,6 +158,7 @@ func TestIdentityMailboxView(t *testing.T) {
 	in, n := unread()
 	assert.Equal(t, 6, in)
 	assert.Equal(t, 4, n, "the mailbox counts every unread message of its conversations")
+	assert.Zero(t, hidden)
 	msgs, err := e.s.ListMessages(bg, mb, "", 50)
 	require.NoError(t, err)
 	assert.Len(t, msgs.Items, 4)
@@ -169,6 +171,7 @@ func TestIdentityMailboxView(t *testing.T) {
 	in, n = unread()
 	assert.Equal(t, 2, in)
 	assert.Equal(t, 4, n)
+	assert.Equal(t, 4, hidden, "the inbox tells how much it left out, for the unified count")
 	msgs, err = e.s.ListMessages(bg, View{FolderID: inbox}, "", 50)
 	require.NoError(t, err)
 	assert.Len(t, msgs.Items, 2, "the flat list leaves them out too")

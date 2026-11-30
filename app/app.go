@@ -465,21 +465,10 @@ func (a *App) load() {
 				if f.Role == "junk" || f.Role == "trash" { // as the sidebar's folder rows count
 					continue
 				}
-				unread[acc.ID] += f.Unread
+				unread[acc.ID] += f.Unread + f.MailboxUnread // an only identity's mail counts too (ADR 0055)
 				if f.Role == "inbox" {
-					inbox += f.Unread
+					inbox += f.Unread + f.MailboxUnread
 				}
-			}
-		}
-		if identsRead { // an identity's mail that left its inbox (Mailbox only) still counts (ADR 0055)
-			mailboxes, err := a.svc.MailboxUnread(ctx)
-			if err != nil {
-				return err
-			}
-			for _, acc := range accs {
-				n := onlyMailboxUnread(idents, mailboxes, acc.ID)
-				unread[acc.ID] += n
-				inbox += n
 			}
 		}
 		return nil

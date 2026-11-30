@@ -459,10 +459,9 @@ func (p *mailPage) childrenUnread(children []core.Account) int {
 	for _, acc := range children {
 		for _, f := range p.folders[acc.ID] {
 			if f.Role != "junk" && f.Role != "trash" {
-				n += f.Unread
+				n += f.Unread + f.MailboxUnread
 			}
 		}
-		n += onlyMailboxUnread(p.a.identities, p.mailboxUnread, acc.ID)
 	}
 	return n
 }

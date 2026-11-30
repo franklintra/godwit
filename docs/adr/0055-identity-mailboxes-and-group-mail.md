@@ -48,12 +48,13 @@ inbox too. A conversation belongs to the mailbox as a whole: the answer the
 other side sends to the user alone stays with it. Archive, read, star and
 the rest act as from the inbox. With `only`, those conversations leave the
 account's inbox view (`ListThreads`, `ListMessages`, 全部已读) and its
-unread count (`ListFolders`); with `also` they stay there too.
+unread count (`ListFolders`' `Unread`); with `also` they stay there too.
 
 **The unified inbox keeps them.** 全部收件箱 shows every inbox's mail,
-including an `only` mailbox's, and counts it (the app adds
-`MailboxUnread` of `only` identities to the inbox counts, so the badge and
-the unified count agree). An `only` mailbox is then the same thing as an
+including an `only` mailbox's, and counts it: `ListFolders` moves the
+inbox's unread mail of `only` identities from `Folder.Unread` to
+`Folder.MailboxUnread`, which the unified count, the app badge and the
+tray add back, so they agree. An `only` mailbox is then the same thing as an
 attached account (ADR 0054) from the sidebar's point of view: its own row,
 out of its parent's inbox, in the unified inbox.
 

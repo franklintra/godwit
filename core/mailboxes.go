@@ -294,9 +294,10 @@ func (s *Service) mailboxUnread(ctx context.Context, accountID int64, inboxes []
 	return int(store.Int(rows.Values[0][0])), nil
 }
 
-// hideMailboxUnread takes out of the account's inbox counts in fs the
-// unread mail of its identities whose Mailbox is only: their row counts it
-// (MailboxUnread). It reads nothing for an account without one.
+// hideMailboxUnread moves, in the account's inbox counts in fs, the unread
+// mail of its identities whose Mailbox is only from Unread to
+// MailboxUnread: their row counts it. It reads nothing for an account
+// without one.
 func (s *Service) hideMailboxUnread(ctx context.Context, accountID int64, fs []Folder) error {
 	only, err := s.mailboxAddrs(ctx, accountID, MailboxOnly)
 	if err != nil || len(only) == 0 {
@@ -314,7 +315,8 @@ func (s *Service) hideMailboxUnread(ctx context.Context, accountID int64, fs []F
 		if err != nil {
 			return err
 		}
-		fs[i].Unread = max(fs[i].Unread-n, 0)
+		n = min(n, fs[i].Unread)
+		fs[i].Unread, fs[i].MailboxUnread = fs[i].Unread-n, n
 	}
 	return nil
 }

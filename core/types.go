@@ -96,6 +96,10 @@ type Folder struct {
 	Delim         string // the server's hierarchy delimiter in Name, "" when flat
 	Unread        int
 	Total         int
+	// MailboxUnread is an inbox's unread mail that shows under the
+	// mailboxes of its account's identities whose Mailbox is only, left out
+	// of Unread (ADR 0055): the unified inbox counts it back.
+	MailboxUnread int
 }
 
 // ServerSettings replaces an account's username and servers. An empty

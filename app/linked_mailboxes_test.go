@@ -46,8 +46,7 @@ func TestSidebarAccountTree(t *testing.T) {
 	assert.Equal(t, []int64{0}, label(parentOptions(accs, accs[0])), "a parent stays top-level")
 }
 
-// An identity's mailbox row is named by its local part, and the unified
-// inbox counts the mail of only mailboxes back (ADR 0055).
+// An identity's mailbox row is named by its local part (ADR 0055).
 func TestSidebarMailboxes(t *testing.T) {
 	ids := []core.Identity{
 		{ID: 1, AccountID: 8, Email: "Contact@belcova.example", Mailbox: core.MailboxOnly},
@@ -55,9 +54,6 @@ func TestSidebarMailboxes(t *testing.T) {
 		{ID: 3, AccountID: 9, Email: "team@x.example", Mailbox: core.MailboxOnly},
 		{ID: 4, AccountID: 9, Email: "off@x.example", Mailbox: core.MailboxOff},
 	}
-	unread := map[int64]int{1: 3, 2: 5, 3: 7}
-	assert.Equal(t, 10, onlyMailboxUnread(ids, unread, 0))
-	assert.Equal(t, 3, onlyMailboxUnread(ids, unread, 8))
 	assert.Equal(t, "contact@", mailboxName(ids[0]))
 
 	a := &App{identities: ids}

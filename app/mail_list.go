@@ -671,21 +671,8 @@ func (p *mailPage) inboxUnread() int {
 	for _, fs := range p.folders {
 		for _, f := range fs {
 			if f.Role == "inbox" {
-				n += f.Unread
+				n += f.Unread + f.MailboxUnread
 			}
-		}
-	}
-	return n + onlyMailboxUnread(p.a.identities, p.mailboxUnread, 0)
-}
-
-// onlyMailboxUnread is the unread of the mailboxes of identities whose
-// Mailbox is only, of account acc (0: every account's): their mail leaves
-// the account's inbox count, and comes back in the unified inbox's.
-func onlyMailboxUnread(ids []core.Identity, unread map[int64]int, acc int64) int {
-	n := 0
-	for _, i := range ids {
-		if i.Mailbox == core.MailboxOnly && (acc == 0 || i.AccountID == acc) {
-			n += unread[i.ID]
 		}
 	}
 	return n
