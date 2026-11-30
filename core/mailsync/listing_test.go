@@ -478,6 +478,77 @@ func TestDropOrphansBatchesEqualOneTransaction(t *testing.T) {
 	}
 }
 
+// A message that gets a location back while the deletes run is kept, and so
+// are its original and its cached files; the rest of its batch goes, with
+// theirs.
+func TestDropOrphansKeepsRelocatedMessage(t *testing.T) {
+	ctx := t.Context()
+	db := chunkDB(t, 11, 700)
+	rows, err := db.Query(ctx, "SELECT message_id FROM message_locations WHERE folder_id = 10 AND server_ref IS NOT NULL ORDER BY message_id")
+	require.NoError(t, err)
+	var ids []int64
+	for _, v := range rows.Values {
+		ids = append(ids, store.Int(v[0]))
+	}
+	_, err = db.Execute(ctx, "DELETE FROM message_locations WHERE folder_id = 10")
+	require.NoError(t, err)
+	require.Greater(t, len(ids), 2*deleteBatch, "several batches")
+
+	// Before the second batch, a hashed message and one with a cached file
+	// of that batch get a location again.
+	var keep []int64
+	var keptFiles, goneFiles []string
+	calls := 0
+	BeforeDropBatch = func(batch []int64) {
+		if calls++; calls != 2 {
+			return
+		}
+		pick := func(q string) int64 {
+			rows, err := db.Query(ctx, q+" IN ("+marks(len(batch))+") LIMIT 1", anys(batch)...)
+			require.NoError(t, err)
+			require.NotEmpty(t, rows.Values)
+			return store.Int(rows.Values[0][0])
+		}
+		keep = []int64{pick("SELECT id FROM messages WHERE content_hash IS NOT NULL AND id"), pick("SELECT message_id FROM attachments WHERE message_id")}
+		for i, id := range keep {
+			_, err := db.Execute(ctx, "INSERT INTO message_locations(message_id, folder_id, shown, server_ref, entered_at) VALUES (?, 11, 1, ?, 0)", id, fmt.Sprintf("back-%d", i))
+			require.NoError(t, err)
+		}
+		files, err := db.Query(ctx, "SELECT message_id, cache_path FROM attachments WHERE message_id IN ("+marks(len(batch))+")", anys(batch)...)
+		require.NoError(t, err)
+		for _, v := range files.Values {
+			if slices.Contains(keep, store.Int(v[0])) {
+				keptFiles = append(keptFiles, store.Str(v[1]))
+			} else {
+				goneFiles = append(goneFiles, store.Str(v[1]))
+			}
+		}
+	}
+	t.Cleanup(func() { BeforeDropBatch = nil })
+	r := &result{}
+	require.NoError(t, dropOrphans(ctx, db, 1, ids, false, false, false, r))
+	require.GreaterOrEqual(t, calls, 3)
+
+	left, err := db.Query(ctx, "SELECT id FROM messages WHERE id IN ("+marks(len(ids))+") ORDER BY id", anys(ids)...)
+	require.NoError(t, err)
+	var got []int64
+	for _, v := range left.Values {
+		got = append(got, store.Int(v[0]))
+	}
+	assert.Equal(t, slices.Compact(slices.Sorted(slices.Values(keep))), got, "only the relocated messages stay")
+	for _, id := range keep {
+		assert.NotContains(t, r.dropped, fmt.Sprintf("h%d", id), "a kept message keeps its original")
+	}
+	assert.NotEmpty(t, r.dropped)
+	for _, f := range keptFiles {
+		assert.FileExists(t, f)
+	}
+	require.NotEmpty(t, goneFiles)
+	for _, f := range goneFiles {
+		assert.NoFileExists(t, f)
+	}
+}
+
 // The auth-results refresh asks the server, round after round, for the
 // refs the single statement picked: the newest 50 without results.
 func TestRefreshFolderChunkedEqualsOneStatement(t *testing.T) {
