@@ -201,6 +201,10 @@ func TestRefChunksEqualOneStatement(t *testing.T) {
 					got = append(got, rows...)
 					return true, nil
 				}))
+				if len(want.Values) == 0 { // an empty folder: no chunk at all
+					assert.Empty(t, got, "folder %d", f.id)
+					continue
+				}
 				assert.Equal(t, want.Values, got, "folder %d size %d desc %v", f.id, size, desc)
 
 				var head [][]any
