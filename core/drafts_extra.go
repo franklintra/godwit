@@ -129,6 +129,10 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 		return Draft{}, err
 	}
 	was := s.draftIdentity(ctx, d.IdentityID)
+	auto, err := s.draftGroupCc(ctx, id)
+	if err != nil {
+		return Draft{}, err
+	}
 	replyTo := d.ReplyTo
 	if wasReplyTo := identityReplyTo(was); replyTo == "" || mail.AddrKey(replyTo) == mail.AddrKey(wasReplyTo) {
 		replyTo = ""
@@ -138,12 +142,12 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	}
 	cc := d.Cc
 	if isReply(d.Mode) {
-		cc = switchGroupCc(d.To, d.Cc, was, to)
+		cc, auto = switchGroupCc(d.To, d.Cc, auto, to)
 	}
 	body := mail.SanitizeDraft(withSignature(d.HTML, sig, cids, st.SignatureDelimiter), cids)
-	r, err := s.db.Execute(ctx, `UPDATE drafts SET account_id = ?, identity_id = ?, reply_to = ?, cc_addrs = ?, body_html = ?, updated_at = ?,
+	r, err := s.db.Execute(ctx, `UPDATE drafts SET account_id = ?, identity_id = ?, reply_to = ?, cc_addrs = ?, group_cc = ?, body_html = ?, updated_at = ?,
 		revision = revision + 1, from_program = MAX(from_program, ?) WHERE id = ? AND revision = ?`,
-		accountID, nullID(identityID), replyTo, encodeList(cc), body, time.Now().Unix(), fromProgram(ctx), id, revision)
+		accountID, nullID(identityID), replyTo, encodeList(cc), auto, body, time.Now().Unix(), fromProgram(ctx), id, revision)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -153,6 +157,15 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	s.programChanged(ctx, nil)
 	s.draftChanged(ctx, id)
 	return s.GetDraft(ctx, id)
+}
+
+// draftGroupCc is the Cc address a From choice added to draft id (drafts.group_cc), "" for none.
+func (s *Service) draftGroupCc(ctx context.Context, id int64) (string, error) {
+	rows, err := s.db.Query(ctx, "SELECT group_cc FROM drafts WHERE id = ?", id)
+	if err != nil || len(rows.Values) == 0 {
+		return "", err
+	}
+	return store.Str(rows.Values[0][0]), nil
 }
 
 // draftIdentity is identity id, nil for none (0) or one gone.
