@@ -141,6 +141,10 @@ type FromChange struct {
 	// ReplyTo is the draft's stored Reply-To: the switch may have set the
 	// identity's, and the page then shows it.
 	ReplyTo string `json:"replyTo"`
+	// Cc is the draft's stored Cc: on a reply, the switch may have put the
+	// identity's group address in or taken the previous one's out (ADR
+	// 0055), and the page then shows it.
+	Cc []string `json:"cc"`
 }
 
 // AttachResult is the outcome of adding files: a partial success is no error.

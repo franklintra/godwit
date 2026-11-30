@@ -419,7 +419,7 @@ func (p *ComposePage) SetFrom(ctx context.Context, account, identity, revision i
 	}
 	s.adopt(d)
 	ch, err := changeOf(ctx, svc, d)
-	return FromChange{Change: ch, ReplyTo: d.ReplyTo}, err
+	return FromChange{Change: ch, ReplyTo: d.ReplyTo, Cc: d.Cc}, err
 }
 
 // SetOpenPGP sets whether the calling window's draft is signed and how it

@@ -649,6 +649,7 @@ test("account switch keeps body", async () => {
     signatureHtml: '<p>-- work</p><img src="data:image/png;base64,AAAA">',
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
     replyTo: "",
+    cc: [],
     openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
@@ -734,6 +735,7 @@ test("picking an identity sends as it, with its signature and Reply-To", async (
     signatureHtml: "<p>-- Belcova</p>",
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
     replyTo: "team@x.com",
+    cc: [],
     openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
@@ -746,6 +748,28 @@ test("picking an identity sends as it, with its signature and Reply-To", async (
   expect(await screen.findByRole("button", { name: "移除 team@x.com" })).toBeInTheDocument();
   await waitFor(() =>
     expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({ replyTo: "team@x.com" })),
+  );
+});
+
+test("picking an identity shown as a mailbox on a reply puts its group in Cc (ADR 0055)", async () => {
+  vi.mocked(api.setFrom).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- Belcova</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: ["contact@x.com"],
+    openpgp: { available: false, sign: false, encrypt: "off" },
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount("Belcova <contact@x.com>");
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(1, 5, 7));
+  // The Cc the switch set shows, and the next save keeps it.
+  expect(await screen.findByRole("button", { name: "移除 contact@x.com" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({ cc: ["contact@x.com"] })),
   );
 });
 
@@ -793,6 +817,7 @@ test("an account switch that conflicts reverts the pill", async () => {
     signatureHtml: "",
     updatedAt: 0,
     replyTo: "",
+    cc: [],
     openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);

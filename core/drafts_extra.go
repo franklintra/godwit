@@ -71,8 +71,10 @@ func (s *Service) SetDraftAccount(ctx context.Context, id, accountID, revision i
 // 0048). The body's signature becomes the identity's, or the account's
 // when the identity has none. The identity's Reply-To replaces the draft's
 // when the draft had none or the previous identity's; one the user typed
-// stays. Attachments and the reply's source stay, and the revision grows
-// by one. revision must be the stored one (ErrStaleDraft).
+// stays. On a reply, an identity shown as a mailbox puts its address in Cc,
+// and the previous one's leaves it (ADR 0055). Attachments and the reply's
+// source stay, and the revision grows by one. revision must be the stored
+// one (ErrStaleDraft).
 func (s *Service) SetDraftFrom(ctx context.Context, id, accountID, identityID, revision int64) (Draft, error) {
 	if err := s.auditMCPDraft(ctx, "SetDraftFrom", id); err != nil {
 		return Draft{}, err
@@ -126,17 +128,22 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	if err != nil {
 		return Draft{}, err
 	}
+	was := s.draftIdentity(ctx, d.IdentityID)
 	replyTo := d.ReplyTo
-	if was := s.identityReplyTo(ctx, d.IdentityID); replyTo == "" || mail.AddrKey(replyTo) == mail.AddrKey(was) {
+	if wasReplyTo := identityReplyTo(was); replyTo == "" || mail.AddrKey(replyTo) == mail.AddrKey(wasReplyTo) {
 		replyTo = ""
 		if to != nil {
 			replyTo = to.ReplyTo
 		}
 	}
+	cc := d.Cc
+	if isReply(d.Mode) {
+		cc = switchGroupCc(d.To, d.Cc, was, to)
+	}
 	body := mail.SanitizeDraft(withSignature(d.HTML, sig, cids, st.SignatureDelimiter), cids)
-	r, err := s.db.Execute(ctx, `UPDATE drafts SET account_id = ?, identity_id = ?, reply_to = ?, body_html = ?, updated_at = ?,
+	r, err := s.db.Execute(ctx, `UPDATE drafts SET account_id = ?, identity_id = ?, reply_to = ?, cc_addrs = ?, body_html = ?, updated_at = ?,
 		revision = revision + 1, from_program = MAX(from_program, ?) WHERE id = ? AND revision = ?`,
-		accountID, nullID(identityID), replyTo, body, time.Now().Unix(), fromProgram(ctx), id, revision)
+		accountID, nullID(identityID), replyTo, encodeList(cc), body, time.Now().Unix(), fromProgram(ctx), id, revision)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -148,13 +155,21 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	return s.GetDraft(ctx, id)
 }
 
-// identityReplyTo is identity id's Reply-To, "" for none or no identity.
-func (s *Service) identityReplyTo(ctx context.Context, id int64) string {
+// draftIdentity is identity id, nil for none (0) or one gone.
+func (s *Service) draftIdentity(ctx context.Context, id int64) *Identity {
 	if id == 0 {
-		return ""
+		return nil
 	}
 	i, err := s.identity(ctx, id, 0)
 	if err != nil {
+		return nil
+	}
+	return &i
+}
+
+// identityReplyTo is the identity's Reply-To, "" for none or no identity.
+func identityReplyTo(i *Identity) string {
+	if i == nil {
 		return ""
 	}
 	return i.ReplyTo
