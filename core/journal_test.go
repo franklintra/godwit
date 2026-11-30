@@ -373,7 +373,7 @@ func TestPublishSitesCarryIDs(t *testing.T) {
 		exec(t, "INSERT INTO threads(id, account_id, subject) VALUES (5, 1, 't')")
 		m := addMessage(t, s, "s", "a@x", "b", "", 1)
 		exec(t, "UPDATE messages SET thread_id = 5 WHERE id = ?", m)
-		l, err := s.CreateLabel(ctx, LabelInput{Name: "L"})
+		l, err := s.CreateLabel(ctx, LabelInput{Name: "L", Color: "gray", Icon: "folder-3"})
 		require.NoError(t, err)
 		d := published(t, func() { require.NoError(t, s.SetLabel(ctx, []int64{m}, l.ID, true)) })
 		assert.Equal(t, []int64{5}, d.Threads)

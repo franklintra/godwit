@@ -208,10 +208,21 @@ func (b *Bus) Publish(e Event) {
 			for i < len(s.q)-1 && kept(s.q[i].Type) {
 				i++
 			}
-			if slices.ContainsFunc(s.q, func(e Event) bool { return e.Type == Dropped }) {
+			// A marker can only sit in the kept head of the queue, before i.
+			if slices.ContainsFunc(s.q[:i], func(e Event) bool { return e.Type == Dropped }) {
 				s.q = slices.Delete(s.q, i, i+1)
 			} else {
+				// The marker takes the lost event's place, and the next
+				// event that may go makes room for it, so the queue stays
+				// within subscriberBuffer.
 				s.q[i] = Event{Type: Dropped}
+				j := i + 1
+				for j < len(s.q)-1 && kept(s.q[j].Type) {
+					j++
+				}
+				if j < len(s.q)-1 {
+					s.q = slices.Delete(s.q, j, j+1)
+				}
 			}
 		}
 		select {
