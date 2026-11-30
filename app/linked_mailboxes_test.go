@@ -35,6 +35,7 @@ func TestSidebarAccountTree(t *testing.T) {
 	}
 	assert.Equal(t, []int64{1, 2, 5, 6, 7}, accountIDs(topAccounts(accs)))
 	assert.Equal(t, []int64{4, 3}, accountIDs(childAccounts(accs, 1)))
+	assert.Empty(t, childAccounts(accs, 4), "an attached account nests nothing")
 	assert.Empty(t, childAccounts(accs, 2))
 
 	label := func(opts []kit.Option[int64]) []int64 {
@@ -108,4 +109,36 @@ func TestSidebarNestsAccountsAndMailboxes(t *testing.T) {
 	h.click("contact@")
 	h.until("the mailbox view", func() bool { return h.app.route.View == core.IdentityView(1) })
 	h.waitMail("its mail", func() bool { return len(h.items()) == 1 })
+
+	// Removed, its mailbox leaves the route and the history.
+	require.NoError(t, h.env.Svc.RemoveIdentity(ctx, 1))
+	h.waitMail("back to the inbox", func() bool { return h.app.route.View == core.View{Unified: "inbox"} })
+	assert.False(t, slices.ContainsFunc(h.app.history, func(r Route) bool { return r.View == core.IdentityView(1) }))
+}
+
+// A chain UpdateAccount refuses (A←B←C←D, written by hand) still shows
+// every account exactly once (ADR 0054).
+func TestSidebarAccountChainShowsOnce(t *testing.T) {
+	accs := []core.Account{{ID: 1}, {ID: 2, ParentID: 1}, {ID: 3, ParentID: 2}, {ID: 4, ParentID: 3}}
+	seen := map[int64]int{}
+	for _, top := range topAccounts(accs) {
+		seen[top.ID]++
+		for _, c := range childAccounts(accs, top.ID) {
+			seen[c.ID]++
+		}
+	}
+	assert.Equal(t, map[int64]int{1: 1, 2: 1, 3: 1, 4: 1}, seen)
+}
+
+// Sent leaves a list's mail that is in the inbox too out of what its
+// actions touch, as it leaves it out of its list (ADR 0055).
+func TestSentHidesListMail(t *testing.T) {
+	role := map[int64]string{1: "inbox", 2: "sent", 3: "all"}
+	group := core.MessageSummary{FolderIDs: []int64{1, 2, 3}, ListMail: true}
+	assert.True(t, sentHides(group, 2, role))
+	assert.False(t, sentHides(group, 1, role), "the inbox shows it")
+	archived := core.MessageSummary{FolderIDs: []int64{2, 3}, ListMail: true}
+	assert.False(t, sentHides(archived, 2, role), "out of the inbox, Sent lists it")
+	own := core.MessageSummary{FolderIDs: []int64{1, 2}}
+	assert.False(t, sentHides(own, 2, role))
 }

@@ -39,7 +39,9 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	verifyDKIM := mail.NeedsDKIMVerification(p.From, p.AuthenticationResults, p.DKIMSigned)
 	var secScanned any = nil
 
-	if f.role == "sent" || f.role == "drafts" {
+	// The user's own mail is not checked; a list's mail sent through their
+	// address, which Gmail files in Sent too (ADR 0055), is.
+	if f.role == "sent" && !listMail(a.selves, p.From, p.ReplyTo) || f.role == "drafts" {
 		secStatus = "neutral"
 		secReason = "unverified"
 		secScanned = time.Now().Unix()

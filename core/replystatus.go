@@ -207,10 +207,7 @@ func (p mailPeople) mine(m *logicalMail) bool {
 // 发件身份 addresses (a Google Group they answer as): its mail is written
 // to them, not to a list they read.
 func (p mailPeople) ownList(listID string) bool {
-	id := strings.ToLower(strings.TrimSpace(listID))
-	if i := strings.LastIndexByte(id, '<'); i >= 0 {
-		id = strings.TrimSuffix(id[i+1:], ">")
-	}
+	id := listIDOf(listID)
 	return id != "" && p.groups[id]
 }
 

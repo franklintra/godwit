@@ -550,6 +550,7 @@ func (a *App) load() {
 		}
 		if identsRead {
 			a.identities = idents
+			a.identitiesLoaded()
 		}
 		if booksRead {
 			a.addressBooks = addressBooks

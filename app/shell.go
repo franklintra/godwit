@@ -116,7 +116,7 @@ func (a *App) forward() {
 // setRoute shows r: results of queries for the old route are dropped, and
 // the page reads what it shows.
 func (a *App) setRoute(r Route) {
-	if a.goneLabel(r) || a.goneView(r) {
+	if a.goneLabel(r) || a.goneView(r) || a.goneMailbox(r) {
 		r = Route{Page: PageMail, View: core.View{Unified: "inbox"}}
 	}
 	a.mail.closeViewEditor()

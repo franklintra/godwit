@@ -172,6 +172,9 @@ var ForkMigrations = []ForkMigration{{
 		// An identity shown as a mailbox (ADR 0055): 'off', 'also' (a row of
 		// its own besides the inbox) or 'only' (its mail leaves the inbox).
 		`ALTER TABLE identities ADD COLUMN mailbox TEXT NOT NULL DEFAULT 'off'`,
+		// The Cc address a draft's From choice added for an identity shown as
+		// a mailbox ('' none), so switching From takes out only that one.
+		`ALTER TABLE drafts ADD COLUMN group_cc TEXT NOT NULL DEFAULT ''`,
 	},
 }}
 

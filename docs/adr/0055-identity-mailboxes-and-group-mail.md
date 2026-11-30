@@ -30,11 +30,21 @@ learnt from Sent, who the user wrote to), the security scanner's own-mail
 check, contacts (the user's mail "to" someone), quick replies and subject
 threading (the Reply-To is the real participant) now do too. A message From
 one of the user's addresses with someone else's Reply-To is *rewritten*:
-it is that person's, and Gmail's Sent label on it is ignored. Sent lists it
-only when it is not also in the inbox, the security scanner looks at mail
-in Sent that is in an inbox too, and a group whose List-ID is one of the
-user's identity addresses (`contact.company` for `contact@company`) is not
-"a list" to 回复状态, so its mail can wait for the user's answer.
+it is that person's, and Gmail's Sent label on it is ignored. Sent lists
+and counts it only when it is not also in the inbox, and an action taken
+from Sent (a whole conversation deleted there) leaves it alone
+(`MessageSummary.ListMail`). The security scanner looks at mail in Sent
+that is in an inbox too; sync no longer marks a list's mail it first finds
+in Sent as checked, and mail an older version marked so is queued again
+once per set of the user's addresses (meta `security_list_mail`), the
+user's own verdicts kept. A group whose List-ID is one of the user's
+identity addresses (`contact.company` for `contact@company`) is not "a
+list" to 回复状态, so its mail can wait for the user's answer when it is
+addressed to the group; mail only copied to the group stays like any Cc,
+which 回复状态 never counts. A reply picks its identity from the original
+From only for the user's own mail; a list's mail is answered from the
+address it was sent to (To, then Cc), then from the identity whose group
+it came through (List-ID).
 
 **An identity can show as a mailbox.** `identities.mailbox` is `off` (the
 default), `also` or `only`. When it is not off, the sidebar shows a row
@@ -44,7 +54,8 @@ under the account's inbox, named by the address's local part
 conversations with a message in the inbox that was sent to the identity's
 address (To or Cc, the exact address) or came through its group (List-ID
 equal to the address with `@` as `.`, as Google Groups names it), in the
-inbox too. A conversation belongs to the mailbox as a whole: the answer the
+inbox too. An address counts only as a whole recipient: not inside
+another's display name (`"Accounts <contact@company>" <billing@x>`). A conversation belongs to the mailbox as a whole: the answer the
 other side sends to the user alone stays with it. Archive, read, star and
 the rest act as from the inbox. With `only`, those conversations leave the
 account's inbox view (`ListThreads`, `ListMessages`, 全部已读) and its
@@ -62,9 +73,10 @@ out of its parent's inbox, in the unified inbox.
 as an identity whose mailbox is not off, its address goes into Cc unless
 To or Cc has it, so the group's other members see the answer; mail.
 ReplyRecipients still drops the user's addresses before that. `NewDraft`
-does it for a reply it starts, and `SetDraftFrom` (and `SetDraftAccount`)
-on a reply takes the previous identity's group address out of Cc and puts
-the new one's in. The compose window shows the new Cc
+does it for a reply it starts and records the address it added
+(`drafts.group_cc`); `SetDraftFrom` (and `SetDraftAccount`) on a reply
+takes out only that recorded address, unless the new identity is the same
+mailbox, and puts the new one's in. A Cc the user typed stays. The compose window shows the new Cc
 (`webui.FromChange.Cc`), and `create_draft` over MCP, which calls both,
 gets it as well; a `cc` it gives replaces it, as before.
 
@@ -84,18 +96,29 @@ gets it as well; a `cc` it gives replaces it, as before.
 ## Consequences
 
 - Schema (fork step `linked-mailboxes`): `identities.mailbox TEXT NOT NULL
-  DEFAULT 'off'`. No backfill: nothing is derived from it.
+  DEFAULT 'off'` and `drafts.group_cc TEXT NOT NULL DEFAULT ''`. No
+  backfill: nothing is derived from them.
 - Queries: an identity view is scoped to its account's threads
   (`threads_account_date`) and tests each candidate message with `instr`
-  on columns that come before the bodies; a folder view pays one lookup of
-  the folder's role and, only for an inbox with an `only` identity or for
-  Sent, one more condition on its own candidates. No list query scans
-  messages it did not scan before; `ListFolders` runs one count per inbox
-  only for accounts with an `only` identity.
+  on To and Cc (then List-ID); a folder view pays one lookup of the
+  folder's role and, only for an inbox with an `only` identity or for
+  Sent, one more condition on its own candidates. The counts
+  (`MailboxUnread`, `ListFolders`) read an account's unread inbox mail
+  (`messages_unseen` on the perf branch), then the inbox mail of those
+  conversations once, and match addresses in Go: their cost follows
+  unread mail, not the account's history, and only accounts with a
+  mailbox (an `only` one, for `ListFolders`) pay it. Sent's count reads
+  the account's unread mail in Sent and an inbox, only for an account with
+  identities.
+- An identity view whose mail is sparse in a large account walks that
+  account's conversations newest first until a page fills. An indexed key
+  per recipient, written at sync, would bound it; it is left for when a
+  real mailbox needs it.
 - Matching To and Cc reads the JSON lists as text: an address is matched
-  quoted (`"a@b"`) or in angle brackets, so `contact+managers@` is not
-  `contact@`. SQLite's `lower` folds ASCII only, so a non-ASCII address
-  differing in case does not match.
+  as a whole element (`"a@b"`) or as its closing angle-bracketed address,
+  as encoding/json escapes it, so `contact+managers@` is not `contact@`.
+  SQLite's `lower` folds ASCII only, so a non-ASCII address differing in
+  case does not match.
 - Contacts still gather received mail by From: a group's rewritten mail
   adds no contact for its Reply-To sender (it is not counted as the user's
   mail either). `firstTime` (MCP send confirmation) still treats mail From

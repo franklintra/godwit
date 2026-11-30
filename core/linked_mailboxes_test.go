@@ -223,6 +223,37 @@ func TestGroupMailIsNotOwn(t *testing.T) {
 	assert.Equal(t, ReplyStatusUnreplied, st.Kind, "the group's mail waits for the user's reply")
 	assert.Equal(t, ReplyStatusWaiting, e.replyOf(t, "mine@x").Kind, "the user's own mail waits for the other side")
 
+	// Sent counts what it lists: the user's own unread mail, not the group's.
+	fs, err := e.s.ListFolders(bg, e.acc.ID)
+	require.NoError(t, err)
+	for _, f := range fs {
+		if f.ID == sent {
+			assert.Equal(t, 1, f.Unread, "Sent's count leaves the group's mail out")
+		}
+	}
+
+	// The scanner looks at the group's mail, not at the user's own in Sent
+	// (securityEligible is one parenthesized condition).
+	notEligible := func(mid string) int {
+		return e.count(t, "SELECT count(*) FROM messages WHERE message_id = ? AND NOT "+securityEligible, mid)
+	}
+	assert.Equal(t, 0, notEligible("g@x"))
+	assert.Equal(t, 1, notEligible("mine@x"))
+	// Mail an older scanner left neutral unscanned is queued again, once per
+	// set of the user's addresses.
+	_, err = e.s.db.Execute(bg, "UPDATE messages SET security_status = 'neutral', security_reason = 'unverified', security_scanned_at = 1")
+	require.NoError(t, err)
+	require.NoError(t, e.s.requeueListMail(bg))
+	scanned := func(mid string) int {
+		return e.count(t, "SELECT count(*) FROM messages WHERE message_id = ? AND security_scanned_at > 0", mid)
+	}
+	assert.Zero(t, scanned("g@x"), "queued again")
+	assert.Equal(t, 1, scanned("mine@x"), "the user's own mail stays")
+	_, err = e.s.db.Execute(bg, "UPDATE messages SET security_scanned_at = 1")
+	require.NoError(t, err)
+	require.NoError(t, e.s.requeueListMail(bg))
+	assert.Equal(t, 1, scanned("g@x"), "once")
+
 	// Archived, it stays the sender's: Sent and All Mail are its folders now.
 	require.NoError(t, e.s.MoveToRole(bg, []int64{e.idOf(t, "g@x")}, "archive"))
 	all, err := e.s.ListThreads(bg, View{FolderID: e.folderID(t, testmail.GmailAllMail)}, "", 10)
@@ -316,4 +347,97 @@ func TestReplyKeepsGroupInCc(t *testing.T) {
 	d, err = e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "g@x"))
 	require.NoError(t, err)
 	assert.Empty(t, d.Cc)
+}
+
+// A list's mail through the user's address is answered from the address it
+// was sent to, else from the identity whose group it came through; From
+// counts only for the user's own mail (ADR 0055).
+func TestReplyIdentityOfListMail(t *testing.T) {
+	e := newSendEnv(t, false)
+	contact, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Belcova", Email: "contact@belcova.fr", Mailbox: MailboxOnly})
+	require.NoError(t, err)
+	sales, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Email: "sales@belcova.fr"})
+	require.NoError(t, err)
+	e.put(t, "INBOX", eml("to-sales@x", "'Paul' via Contact <contact@belcova.fr>", "sales@belcova.fr", "prix", day, "?",
+		"Reply-To: Paul <paul@client.example>", "Cc: contact@belcova.fr", "List-ID: <contact.belcova.fr>"))
+	e.put(t, "INBOX", eml("list@x", "'Qonto' via Contact <contact@belcova.fr>", "elie@belcova.fr", "facture", day, "?",
+		"Reply-To: Qonto <support@qonto.example>", "List-ID: Contact <contact.belcova.fr>"))
+	e.sync(t)
+
+	d, err := e.s.NewDraft(bg, e.acc.ID, "reply_all", e.idOf(t, "to-sales@x"))
+	require.NoError(t, err)
+	assert.Equal(t, sales.ID, d.IdentityID, "the address it was sent to, not the group's rewritten From")
+	assert.Equal(t, []string{"Paul <paul@client.example>"}, d.To)
+	assert.Empty(t, d.Cc, "sales@ shows no mailbox: the user's addresses leave as before")
+
+	d, err = e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "list@x"))
+	require.NoError(t, err)
+	assert.Equal(t, contact.ID, d.IdentityID, "the group it came through")
+	assert.Equal(t, []string{"Qonto <support@qonto.example>"}, d.To)
+	assert.Equal(t, []string{"contact@belcova.fr"}, d.Cc)
+}
+
+// A From switch takes out only the Cc it put in: one the user typed stays,
+// and switching to another identity of the same address with no mailbox
+// takes the group out (ADR 0055).
+func TestGroupCcProvenance(t *testing.T) {
+	e := newSendEnv(t, false)
+	contact, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Belcova", Email: "contact@belcova.fr", Mailbox: MailboxAlso})
+	require.NoError(t, err)
+	quiet, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Franklin", Email: "contact@belcova.fr"})
+	require.NoError(t, err)
+	e.put(t, "INBOX", eml("direct@x", "Paul <paul@client.example>", "alice@example.com", "hi", day, "hi"))
+	e.put(t, "INBOX", eml("g@x", "'Marie' via Contact <contact@belcova.fr>", "contact@belcova.fr", "devis", day, "?",
+		"Reply-To: Marie <marie@client.example>", "List-ID: <contact.belcova.fr>"))
+	e.sync(t)
+
+	// Typed by the user: it stays through the switches.
+	d, err := e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "direct@x"))
+	require.NoError(t, err)
+	require.Zero(t, d.IdentityID)
+	d.Cc = []string{"contact@belcova.fr"}
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, contact.ID, d.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"contact@belcova.fr"}, d.Cc)
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, 0, d.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"contact@belcova.fr"}, d.Cc, "the user's Cc stays")
+
+	// Added for the mailbox: an identity of the same address without one takes it out.
+	d, err = e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "g@x"))
+	require.NoError(t, err)
+	require.Equal(t, contact.ID, d.IdentityID)
+	require.Equal(t, []string{"contact@belcova.fr"}, d.Cc)
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, quiet.ID, d.Revision)
+	require.NoError(t, err)
+	assert.Empty(t, d.Cc)
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, contact.ID, d.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"contact@belcova.fr"}, d.Cc)
+}
+
+// A mailbox takes an address only as a whole recipient: not inside another
+// one's display name, and an address with & as encoding/json stores it.
+func TestMailboxMatchIsExact(t *testing.T) {
+	e := newSendEnv(t, false)
+	contact, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Email: "contact@belcova.fr", Mailbox: MailboxAlso})
+	require.NoError(t, err)
+	amp, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Email: "r&d@belcova.fr", Mailbox: MailboxAlso})
+	require.NoError(t, err)
+	e.put(t, "INBOX", eml("trap@x", "Bob <bob@example.com>", `"Accounts <contact@belcova.fr>" <billing@other.example>`, "trap", day, "x"))
+	e.put(t, "INBOX", eml("amp@x", "Bob <bob@example.com>", "R&D <r&d@belcova.fr>", "amp", day, "x"))
+	e.put(t, "INBOX", eml("ampbare@x", "Bob <bob@example.com>", "r&d@belcova.fr", "amp bare", day, "x"))
+	e.sync(t)
+	list := func(id int64) int {
+		p, err := e.s.ListThreads(bg, IdentityView(id), "", 10)
+		require.NoError(t, err)
+		return len(p.Items)
+	}
+	assert.Zero(t, list(contact.ID), "an address in a display name is not a recipient")
+	assert.Equal(t, 2, list(amp.ID))
+	n, err := e.s.MailboxUnread(bg)
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]int{contact.ID: 0, amp.ID: 2}, n, "the counts match as the lists do")
 }

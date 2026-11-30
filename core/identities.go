@@ -305,20 +305,27 @@ func (s *Service) defaultIdentity(ctx context.Context, accountID int64) (*Identi
 }
 
 // replyIdentity is the identity a reply to orig from acc is sent as, as
-// MailMate and Thunderbird pick it: the user's own mail (From one of the
-// account's addresses) keeps the identity it was sent from; other mail is
-// answered from the address it was sent to, To before Cc. On a match the
-// default identity wins, then the account's own address, then the identity
-// added first. Mail sent to none of them is answered from the default
-// identity, nil being the account's own address.
+// MailMate and Thunderbird pick it: the user's own mail (mail.FromSelf on
+// the account's addresses) keeps the identity it was sent from; other mail
+// is answered from the address it was sent to, To before Cc, then from the
+// identity whose group it came through (List-ID, ADR 0055). A list's mail
+// sent through the user's address (From theirs, Reply-To someone else's) is
+// other mail. On a match the default identity wins, then the account's own
+// address, then the identity added first. Mail sent to none of them is
+// answered from the default identity, nil being the account's own address.
 func replyIdentity(acc Account, ids []Identity, orig *mail.Parsed) *Identity {
 	var def *Identity
+	selves := []string{acc.Email}
 	for i := range ids {
 		if ids[i].IsDefault {
 			def = &ids[i]
 		}
+		selves = append(selves, ids[i].Email)
 	}
-	candidates := append([]string{orig.From}, append(slices.Clone(orig.To), orig.Cc...)...)
+	candidates := append(slices.Clone(orig.To), orig.Cc...)
+	if mail.FromSelf(orig.From, orig.ReplyTo, selves...) {
+		candidates = append([]string{orig.From}, candidates...)
+	}
 	own := mail.AddrKey(acc.Email)
 	for _, addr := range candidates {
 		k := mail.AddrKey(addr)
@@ -337,6 +344,20 @@ func replyIdentity(acc Account, ids []Identity, orig *mail.Parsed) *Identity {
 			return nil
 		}
 		return match[0]
+	}
+	if l := listIDOf(orig.ListID); l != "" {
+		var match []*Identity
+		for j := range ids {
+			if listKey(ids[j].Email) == l {
+				match = append(match, &ids[j])
+			}
+		}
+		if def != nil && slices.Contains(match, def) {
+			return def
+		}
+		if len(match) > 0 {
+			return match[0]
+		}
 	}
 	return def
 }

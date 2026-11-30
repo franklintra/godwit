@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -107,11 +108,32 @@ func listKey(addr string) string {
 	return local + "." + domain
 }
 
+// listIDOf is the list a List-ID header names, lowercased: the part in
+// angle brackets ("Contact <contact.example.com>": contact.example.com),
+// else the whole value.
+func listIDOf(h string) string {
+	id := strings.ToLower(strings.TrimSpace(h))
+	if i := strings.LastIndexByte(id, '<'); i >= 0 {
+		id = strings.TrimSuffix(id[i+1:], ">")
+	}
+	return strings.TrimSpace(id)
+}
+
+// jsonText is s as encoding/json writes it inside a JSON string, without
+// the quotes: <, > and & as \u003c, \u003e and \u0026.
+func jsonText(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b[1 : len(b)-1])
+}
+
 // mailboxMatch is the condition that messages alias a was sent to one of
 // addrs, in To or Cc, or through its mailing list (List-ID): never NULL.
-// to_addrs and cc_addrs are JSON lists of header addresses, so a bare
-// address is a JSON string of its own and a named one ends with it in angle
-// brackets, which encoding/json writes as \u003c and \u003e.
+// to_addrs and cc_addrs are JSON lists of header addresses, so the address
+// is one whole element ("a@b") or ends one in angle brackets (written
+// \u003ca@b\u003e by encoding/json, then the element's closing quote):
+// an address in a display name ("Accounts <a@b>" <c@d>) is neither, and
+// a@b is not xa@b. The List-ID must end with the list's id in brackets, or
+// be it. mailboxKeys is the same test in Go.
 func mailboxMatch(a string, addrs []string) (string, []any) {
 	var parts []string
 	var args []any
@@ -122,17 +144,36 @@ func mailboxMatch(a string, addrs []string) (string, []any) {
 		}
 		for _, col := range []string{"to_addrs", "cc_addrs"} {
 			parts = append(parts, "instr(lower("+a+"."+col+"), ?) > 0", "instr(lower("+a+"."+col+"), ?) > 0", "instr(lower("+a+"."+col+"), ?) > 0")
-			args = append(args, `"`+k+`"`, `\u003c`+k+`\u003e`, "<"+k+">")
+			args = append(args, `"`+jsonText(k)+`"`, jsonText("<"+k+">")+`"`, "<"+k+`>"`)
 		}
 		if l := listKey(k); l != "" {
-			parts = append(parts, "lower(trim("+a+".list_id)) = ?", "instr(lower("+a+".list_id), ?) > 0")
-			args = append(args, l, "<"+l+">")
+			parts = append(parts, "lower(trim("+a+".list_id)) = ?", "substr(lower(trim("+a+".list_id)), ?) = ?")
+			args = append(args, l, -len("<"+l+">"), "<"+l+">")
 		}
 	}
 	if len(parts) == 0 {
 		return "0", nil
 	}
 	return "COALESCE(" + strings.Join(parts, " OR ") + ", 0)", args
+}
+
+// mailboxKeys are the AddrKeys of a message's To and Cc (JSON lists) and
+// the list its List-ID names: what mailboxMatch tests, parsed.
+func mailboxKeys(to, cc, listID string) (map[string]bool, string) {
+	keys := map[string]bool{}
+	for _, h := range append(jsonList(to), jsonList(cc)...) {
+		if k := gomail.AddrKey(h); k != "" {
+			keys[k] = true
+		}
+	}
+	return keys, listIDOf(listID)
+}
+
+// inMailbox is whether a message with mailboxKeys keys and list belongs to
+// the mailbox of identity address addr.
+func inMailbox(keys map[string]bool, list, addr string) bool {
+	k := gomail.AddrKey(addr)
+	return k != "" && keys[k] || list != "" && list == listKey(k)
 }
 
 // shownInAs is shownIn on messages alias a.
@@ -282,42 +323,141 @@ func (s *Service) listCond(ctx context.Context, v View) (string, []any, int64, e
 	return cond, args, 0, nil
 }
 
-// mailboxUnread counts the account's unread mail shown in inbox folder
-// folderID whose conversation belongs to the mailbox of addrs.
-func (s *Service) mailboxUnread(ctx context.Context, accountID int64, inboxes []int64, folderID int64, addrs []string) (int, error) {
-	thread, args := mailboxThread(idList(inboxes), addrs)
-	rows, err := s.db.Query(ctx, `SELECT count(*) FROM messages m WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND `+
-		shownIn(idList([]int64{folderID}))+" AND "+notPurgedCond+" AND "+thread, append([]any{accountID}, args...)...)
-	if err != nil {
-		return 0, err
+// mailboxCounts reads, in one pass over the account's unread mail in its
+// inbox, the unread of each identity of ids shown as a mailbox (by
+// identity), and the unread each inbox folder leaves to identities whose
+// Mailbox is only (by folder): what MailboxUnread and ListFolders report.
+// It reads the unread inbox mail (messages_unseen), then once each the
+// inbox mail of their conversations, so its cost follows unread mail, not
+// the account's history.
+func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Identity) (map[int64]int, map[int64]int, error) {
+	var boxes []Identity
+	for _, i := range ids {
+		if i.AccountID == accountID && i.Mailbox != MailboxOff {
+			boxes = append(boxes, i)
+		}
 	}
-	return int(store.Int(rows.Values[0][0])), nil
+	perID, perFolder := map[int64]int{}, map[int64]int{}
+	if len(boxes) == 0 {
+		return perID, perFolder, nil
+	}
+	inboxes, err := s.inboxFolders(ctx, accountID)
+	if err != nil || len(inboxes) == 0 {
+		return perID, perFolder, err
+	}
+	in := idList(inboxes)
+	unread, err := s.db.Query(ctx, `SELECT m.id, COALESCE(m.thread_id, 0), m.to_addrs, m.cc_addrs, m.list_id,
+		(SELECT group_concat(l.folder_id) FROM message_locations l WHERE l.message_id = m.id AND l.shown AND l.folder_id IN `+in+`)
+		FROM messages m WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND `+shownIn(in)+" AND "+notPurgedCond, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The identities each conversation belongs to: any of its inbox messages
+	// sent to them. A message with no conversation stands alone.
+	matched := func(to, cc, list string) map[int64]bool {
+		keys, l := mailboxKeys(to, cc, list)
+		out := map[int64]bool{}
+		for _, i := range boxes {
+			if inMailbox(keys, l, i.Email) {
+				out[i.ID] = true
+			}
+		}
+		return out
+	}
+	byThread := map[int64]map[int64]bool{}
+	var threads []int64
+	for _, r := range unread.Values {
+		if t := store.Int(r[1]); t != 0 && byThread[t] == nil {
+			byThread[t] = map[int64]bool{}
+			threads = append(threads, t)
+		}
+	}
+	if len(threads) > 0 {
+		rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.to_addrs, m.cc_addrs, m.list_id FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND "+
+			shownIn(in), intList(threads))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, r := range rows.Values {
+			for id := range matched(store.Str(r[1]), store.Str(r[2]), store.Str(r[3])) {
+				byThread[store.Int(r[0])][id] = true
+			}
+		}
+	}
+	only := map[int64]bool{}
+	for _, i := range boxes {
+		only[i.ID] = i.Mailbox == MailboxOnly
+	}
+	for _, r := range unread.Values {
+		got := byThread[store.Int(r[1])]
+		if got == nil {
+			got = matched(store.Str(r[2]), store.Str(r[3]), store.Str(r[4]))
+		}
+		folders := scanFolderIDs(r[5])
+		hidden := false
+		for id := range got {
+			perID[id] += len(folders)
+			hidden = hidden || only[id]
+		}
+		if hidden {
+			for _, f := range folders {
+				perFolder[f]++
+			}
+		}
+	}
+	return perID, perFolder, nil
 }
 
 // hideMailboxUnread moves, in the account's inbox counts in fs, the unread
 // mail of its identities whose Mailbox is only from Unread to
-// MailboxUnread: their row counts it. It reads nothing for an account
+// MailboxUnread: their row counts it. It reads no mail for an account
 // without one.
 func (s *Service) hideMailboxUnread(ctx context.Context, accountID int64, fs []Folder) error {
-	only, err := s.mailboxAddrs(ctx, accountID, MailboxOnly)
-	if err != nil || len(only) == 0 {
+	ids, err := s.ListIdentities(ctx, accountID)
+	if err != nil || !slices.ContainsFunc(ids, func(i Identity) bool { return i.Mailbox == MailboxOnly }) {
+		return err
+	}
+	_, perFolder, err := s.mailboxCounts(ctx, accountID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range fs {
+		if fs[i].Role == "inbox" {
+			n := min(perFolder[fs[i].ID], fs[i].Unread)
+			fs[i].Unread, fs[i].MailboxUnread = fs[i].Unread-n, n
+		}
+	}
+	return nil
+}
+
+// hideListMailFromSent takes out of the account's Sent count in fs the
+// unread mail a list sent through one of its addresses that is in the
+// inbox too: Sent does not list it (folderCond). Only an account with
+// identities can have such mail; it reads its unread mail only.
+func (s *Service) hideListMailFromSent(ctx context.Context, accountID int64, fs []Folder) error {
+	sent, _, err := mailsync.RoleFolder(ctx, s.db, accountID, "sent")
+	if err != nil || sent == 0 {
+		return err
+	}
+	i := slices.IndexFunc(fs, func(f Folder) bool { return f.ID == sent })
+	if i < 0 || fs[i].Unread == 0 {
+		return nil
+	}
+	addrs, err := s.accountAddresses(ctx, accountID)
+	if err != nil || len(addrs) < 2 { // the account's own address alone: no identity
 		return err
 	}
 	inboxes, err := s.inboxFolders(ctx, accountID)
 	if err != nil {
 		return err
 	}
-	for i := range fs {
-		if fs[i].Role != "inbox" || fs[i].Unread == 0 {
-			continue
-		}
-		n, err := s.mailboxUnread(ctx, accountID, inboxes, fs[i].ID, only)
-		if err != nil {
-			return err
-		}
-		n = min(n, fs[i].Unread)
-		fs[i].Unread, fs[i].MailboxUnread = fs[i].Unread-n, n
+	rewritten, args := rewrittenSQL("m", addrs)
+	rows, err := s.db.Query(ctx, `SELECT count(*) FROM messages m WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND `+
+		shownIn(idList([]int64{sent}))+" AND "+shownIn(idList(inboxes))+" AND "+notPurgedCond+" AND "+rewritten, append([]any{accountID}, args...)...)
+	if err != nil {
+		return err
 	}
+	fs[i].Unread = max(fs[i].Unread-int(store.Int(rows.Values[0][0])), 0)
 	return nil
 }
 
@@ -330,27 +470,21 @@ func (s *Service) MailboxUnread(ctx context.Context) (map[int64]int, error) {
 		return nil, err
 	}
 	out := map[int64]int{}
-	inboxes := map[int64][]int64{}
+	done := map[int64]bool{}
 	for _, i := range ids {
-		if i.Mailbox == MailboxOff {
+		if i.Mailbox == MailboxOff || done[i.AccountID] {
 			continue
 		}
-		in, ok := inboxes[i.AccountID]
-		if !ok {
-			if in, err = s.inboxFolders(ctx, i.AccountID); err != nil {
-				return nil, err
-			}
-			inboxes[i.AccountID] = in
+		done[i.AccountID] = true
+		perID, _, err := s.mailboxCounts(ctx, i.AccountID, ids)
+		if err != nil {
+			return nil, err
 		}
-		n := 0
-		for _, f := range in {
-			k, err := s.mailboxUnread(ctx, i.AccountID, in, f, []string{i.Email})
-			if err != nil {
-				return nil, err
+		for _, j := range ids {
+			if j.AccountID == i.AccountID && j.Mailbox != MailboxOff {
+				out[j.ID] = perID[j.ID]
 			}
-			n += k
 		}
-		out[i.ID] = n
 	}
 	return out, nil
 }
@@ -404,20 +538,26 @@ func isReply(mode string) bool { return mode == "reply" || mode == "reply_all" }
 // groupCc is the Cc of a reply sent as id (nil: as the account's own
 // address): cc with the identity's address added when the identity is shown
 // as a mailbox, so the others who read its group see the answer (ADR 0055),
-// unless to or cc has it already.
-func groupCc(to, cc []string, id *Identity) []string {
+// unless to or cc has it already. added is the address it put there, ""
+// for none: the draft records it (drafts.group_cc), so a From switch takes
+// out only what it added.
+func groupCc(to, cc []string, id *Identity) (out []string, added string) {
 	if id == nil || id.Mailbox == MailboxOff || isOneOf(id.Email, to) || isOneOf(id.Email, cc) {
-		return cc
+		return cc, ""
 	}
-	return append(slices.Clone(cc), id.Email)
+	return append(slices.Clone(cc), id.Email), id.Email
 }
 
-// switchGroupCc is a reply's Cc when it changes from identity was to now
-// (nil: the account's own address): was's group address leaves it, as
-// groupCc put it there, and now's comes in (groupCc).
-func switchGroupCc(to, cc []string, was, now *Identity) []string {
-	if was != nil && was.Mailbox != MailboxOff && (now == nil || gomail.AddrKey(now.Email) != gomail.AddrKey(was.Email)) {
-		k := gomail.AddrKey(was.Email)
+// switchGroupCc is a reply's Cc when it is sent as now (nil: the account's
+// own address), auto being the address groupCc put in it before ("":
+// none): auto leaves Cc unless now still asks for it, and now's comes in
+// (groupCc). A Cc the user typed stays.
+func switchGroupCc(to, cc []string, auto string, now *Identity) (out []string, added string) {
+	k := gomail.AddrKey(auto)
+	if k != "" {
+		if now != nil && now.Mailbox != MailboxOff && gomail.AddrKey(now.Email) == k && isOneOf(auto, cc) {
+			return cc, auto // still the group's: it stays, still recorded
+		}
 		cc = slices.DeleteFunc(slices.Clone(cc), func(a string) bool { return gomail.AddrKey(a) == k })
 	}
 	return groupCc(to, cc, now)

@@ -1506,7 +1506,7 @@ func (p *settingsPage) mailboxSection(c *ui.Context, id int64) {
 // should one be stored).
 func parentOptions(accs []core.Account, acc core.Account) []kit.Option[int64] {
 	opts := []kit.Option[int64]{{Value: 0, Label: i18n.T("settings.account.parent.none")}}
-	hasChildren := len(childAccounts(accs, acc.ID)) > 0
+	hasChildren := len(attachedTo(accs, acc.ID)) > 0
 	for _, o := range accs {
 		if o.ID == acc.ID || isArchive(o) || (o.ParentID != 0 || hasChildren) && o.ID != acc.ParentID {
 			continue
@@ -1520,7 +1520,7 @@ func parentOptions(accs []core.Account, acc core.Account) []kit.Option[int64] {
 // is shown as in the sidebar.
 func (p *settingsPage) parentRow(c *ui.Context, acc core.Account) {
 	help := i18n.T("settings.account.parent.help")
-	if len(childAccounts(p.a.accounts, acc.ID)) > 0 {
+	if len(attachedTo(p.a.accounts, acc.ID)) > 0 {
 		help = i18n.T("settings.account.parent.has_children")
 	}
 	settingRow(c, i18n.T("settings.account.parent"), help, func() ui.Element {
