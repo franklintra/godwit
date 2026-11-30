@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -268,6 +269,7 @@ func TestReplyStatusReplying(t *testing.T) {
 	require.Equal(t, ReplyStatusUnreplied, e.replyOf(t, "elsewhere@x").Kind)
 	_, err = e.s.db.Execute(bg, `UPDATE messages SET flags = flags || ' \Answered' WHERE id = ?`, e.idOf(t, "elsewhere@x"))
 	require.NoError(t, err)
+	e.s.bus.Publish(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{e.threadOf(t, "elsewhere@x")}}) // as the sync that brings the flag does
 	assert.Empty(t, e.replyOf(t, "elsewhere@x").Kind)
 }
 
