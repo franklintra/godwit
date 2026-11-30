@@ -37,6 +37,8 @@ type opener struct {
 	env       []string
 	group     *pressureGroup // nil: no memory limit beyond the job's
 	settle    time.Duration
+	keepSQL   string // when set, each opening's SQL trace is copied there (the last one stays)
+	warmSQL   string // runOpenings: keepSQL for the warm openings
 }
 
 // open starts a backend (after dropping the data's and binary's cached
@@ -93,6 +95,11 @@ func (o *opener) open(ctx context.Context, cold, keep bool) (openResult, *backen
 		if s.Client == "perfbench-ui" {
 			r.SQLWait += s.Wait
 			r.SQLExec += s.Exec
+		}
+	}
+	if o.keepSQL != "" {
+		if err := keepFile(b.sqlPath, o.keepSQL); err != nil {
+			log.Printf("keep the SQL trace: %v", err)
 		}
 	}
 	if keep {
@@ -161,7 +168,12 @@ func runOpenings(ctx context.Context, o *opener, runs int, prefix string, rep *r
 	cold, warm = map[string][]float64{}, map[string][]float64{}
 	for i := range runs {
 		for _, isCold := range []bool{true, false} {
+			o.keepSQL = ""
+			if !isCold {
+				o.keepSQL = o.warmSQL
+			}
 			r, _, _, err := o.open(ctx, isCold, false)
+			o.keepSQL = ""
 			if err != nil {
 				return nil, nil, nil, nil, err
 			}
