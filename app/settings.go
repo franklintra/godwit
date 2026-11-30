@@ -523,6 +523,8 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 		pageHeading(c, pageName(sec), i18n.T("settings.remote_images.page.sub"))
 	case "network":
 		pageHeading(c, pageName(sec), i18n.T("settings.network.sub"))
+	case "simplelogin":
+		pageHeading(c, pageName(sec), i18n.T("settings.simplelogin.sub"))
 	default:
 		pageHeading(c, pageName(sec), i18n.T("settings.blocked.sub"))
 	}
@@ -538,6 +540,8 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 		p.trustedView(c)
 	case "network":
 		p.networkView(c)
+	case "simplelogin":
+		p.simpleLoginView(c)
 	default:
 		p.blockedView(c)
 	}
