@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -48,9 +49,10 @@ import (
 //   - So the WAL's size still depends on the longest reader statement
 //     (the real database has scans of 20 to 30 s) times the write rate.
 //     While the last checkpoint could not copy every frame, Background
-//     writes slow down: each waits walPauseShort past walSoftRestartAt
-//     and walPauseLong past walPauseLongAt (writePause). Clicks and the
-//     interface's writes never wait for it.
+//     writes slow down: each waits walPauseShort past walSoftRestartAt,
+//     and past walPauseLongAt until the WAL is unstuck, at most
+//     walPauseMax (writePause). Clicks and the interface's writes never
+//     wait for it.
 //   - After idleAfter with no statement, and at Close, TRUNCATE empties the
 //     file. At idle it takes every connection only if each is free, so it
 //     never makes a reader wait.
@@ -68,7 +70,7 @@ const (
 	softRestartPause = 5 * time.Second
 	walPauseLongAt   = 80 << 20
 	walPauseShort    = 50 * time.Millisecond
-	walPauseLong     = 200 * time.Millisecond
+	walPauseMax      = time.Second
 	restartPause     = 10 * time.Millisecond
 	restartFor       = 2 * time.Second
 	idleAfter        = 30 * time.Second
@@ -223,24 +225,46 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 }
 
 // writePause is a Background write's wait while the WAL cannot restart
-// (walStuck): none below walSoftRestartAt, then walPauseShort, then
-// walPauseLong past walPauseLongAt.
+// (walStuck), by the WAL file's size now: none below walSoftRestartAt,
+// walPauseShort below walPauseLongAt, and past it until the coordinator
+// unsticks the WAL, at most walPauseMax. A sync transaction can write
+// megabytes (a security pass rewrites whole rows), so past walPauseLongAt
+// the sync nearly stops until the long reader statement ends.
 func (l *lanes) writePause(ctx context.Context) {
-	var d time.Duration
-	switch n := l.walStuck.Load(); {
-	case n > walPauseLongAt:
-		d = walPauseLong
-	case n > walSoftRestartAt:
-		d = walPauseShort
-	default:
+	if l.walStuck.Load() == 0 {
 		return
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-	case <-ctx.Done():
+	size := l.walFileSize()
+	if size <= walSoftRestartAt {
+		return
 	}
+	d := walPauseShort
+	if size > walPauseLongAt {
+		d = walPauseMax
+	}
+	deadline := time.Now().Add(d)
+	for l.walStuck.Load() != 0 {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return
+		}
+		t := time.NewTimer(min(left, walPauseShort))
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
+	}
+}
+
+// walFileSize is the WAL file's size in bytes (0 when it cannot tell).
+func (l *lanes) walFileSize() int64 {
+	fi, err := os.Stat(l.path + "-wal")
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
 }
 
 // holdReaders holds B and U for one statement each (the coordinator goes
