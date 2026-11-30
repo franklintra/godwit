@@ -217,7 +217,7 @@ func TestSyncNewMessages(t *testing.T) {
 	assert.Equal(t, "Bob <bob@example.com>", store.Str(r[0][3]))
 	assert.Zero(t, store.Int(r[0][4]))
 	r = e.rows(t, "SELECT "+bodyText("messages")+", "+bodyHTML("messages")+", snippet FROM messages WHERE message_id = 'h@x'")
-	assert.Contains(t, store.Str(r[0][1]), "<b>marmalade</b>")
+	assert.Contains(t, store.BodyString(r[0][1]), "<b>marmalade</b>")
 	assert.Equal(t, "Hello marmalade world", store.Str(r[0][2]))
 	r = e.rows(t, "SELECT "+bodyText("messages")+", has_attachments, id FROM messages WHERE message_id = 'a1@x'")
 	assert.Equal(t, "see é attached", strings.TrimSpace(store.Str(r[0][0])))

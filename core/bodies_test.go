@@ -19,12 +19,18 @@ import (
 // them, before the move) and bodies moved, and require the same results
 // from every reader of a body.
 
-// waitBodiesMoved waits for the service's background move to end.
+// waitBodiesMoved waits for the service's background rewrites to end:
+// the move, then the compression (bodies_zstd).
 func waitBodiesMoved(t *testing.T, s *Service) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		st, err := s.db.RewriteState(bg, "bodies")
-		return err == nil && st == store.RewriteDone
+		for _, r := range store.ForkRewrites {
+			st, err := s.db.RewriteState(bg, r.Name)
+			if err != nil || st != store.RewriteDone {
+				return false
+			}
+		}
+		return true
 	}, 20*time.Second, 5*time.Millisecond)
 }
 

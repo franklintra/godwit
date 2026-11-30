@@ -112,6 +112,15 @@ Stock Godwit still opens a fork database, and its writes stay correct (the safet
 stores inline), but it shows empty bodies for moved mail. To go back to stock Godwit, quit the fork and run
 `godwit fork-undo bodies` first.
 
+`fork.bodies_zstd` (ADR 0055) runs after `fork.bodies`: it stores `message_bodies.body_html` as a zstd
+frame (a BLOB; plain HTML is TEXT). `Reclaim`, now paced, gives the freed pages back on its next passes. `body_text` stays plain. Writers still
+store plain HTML; two fork triggers queue each such write in `message_bodies_plain`, and a later pass (the
+next start, or `Reclaim`) compresses the queue. So SQL may only return
+`body_html`, never compare, search or measure it: `TestBodiesNoSQLOnHTML` fails on such SQL. Go reads the
+value with `store.BodyString`, which decompresses. `godwit fork-undo bodies` decompresses first;
+`godwit fork-undo bodies_zstd` only decompresses. A fork build without this rewrite (or stock Godwit after
+`fork-undo` was skipped) shows the frame's bytes as the HTML.
+
 ## The macOS build
 
 `.github/workflows/fork-macos.yml` runs on a push to `franklin/integration` (and by hand once it is on
