@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
 )
@@ -67,8 +68,11 @@ func (s *Service) SetRoleFolder(ctx context.Context, accountID int64, role strin
 		}
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE folders SET role_override = ? WHERE id = ?", Args: []any{role, folderID}})
 	}
-	_, err := s.db.Transaction(ctx, stmts)
-	return err
+	if _, err := s.db.Transaction(ctx, stmts); err != nil {
+		return err
+	}
+	s.bus.Publish(events.Event{Type: events.FoldersChanged, AccountID: accountID, FolderID: folderID})
+	return nil
 }
 
 // Purges returns the account's junk and trash purges by role.
