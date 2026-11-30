@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Новые письма этой учётной записи уходят с этого адреса",
   "error_identity_not_found": "Этот адрес не принадлежит учётной записи.",
   "error_identity_exists": "У учётной записи уже есть это имя и адрес.",
-  "error_identity_invalid": "Введите один адрес почты и имя в одну строку."
+  "error_identity_invalid": "Введите один адрес почты и имя в одну строку.",
+  "settings_account_parent": "Привязан к",
+  "settings_account_parent_none": "Нет",
+  "settings_account_parent_help": "Показывать этот аккаунт на боковой панели как ящик другого аккаунта",
+  "settings_account_parent_has_children": "К этому аккаунту привязаны другие, поэтому он остаётся на верхнем уровне",
+  "settings_identity_mailbox": "Ящик",
+  "settings_identity_mailbox_off": "Не показывать",
+  "settings_identity_mailbox_also": "Показывать, письма остаются и во входящих",
+  "settings_identity_mailbox_only": "Показывать, письма уходят из входящих",
+  "settings_identity_mailbox_also_row": "Отдельный ящик",
+  "settings_identity_mailbox_only_row": "Отдельный ящик, вне входящих",
+  "mail_mailbox_label": "Ящик {arg1}",
+  "error_account_parent": "Аккаунт можно привязать только к аккаунту верхнего уровня, на один уровень."
 }

@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "このアカウントの新規メールはこのアドレスから送信されます",
   "error_identity_not_found": "このアドレスはこのアカウントのものではありません。",
   "error_identity_exists": "このアカウントには同じ名前とアドレスがすでにあります。",
-  "error_identity_invalid": "メールアドレスを 1 つと、1 行の名前を入力してください。"
+  "error_identity_invalid": "メールアドレスを 1 つと、1 行の名前を入力してください。",
+  "settings_account_parent": "所属先",
+  "settings_account_parent_none": "なし",
+  "settings_account_parent_help": "このアカウントをサイドバーで別のアカウントのメールボックスとして表示します",
+  "settings_account_parent_has_children": "ほかのアカウントがこのアカウントに所属しているため、最上位のままです",
+  "settings_identity_mailbox": "メールボックス",
+  "settings_identity_mailbox_off": "表示しない",
+  "settings_identity_mailbox_also": "表示し、受信トレイにも残す",
+  "settings_identity_mailbox_only": "表示し、受信トレイから外す",
+  "settings_identity_mailbox_also_row": "専用メールボックス",
+  "settings_identity_mailbox_only_row": "専用メールボックス（受信トレイ外）",
+  "mail_mailbox_label": "{arg1} のメールボックス",
+  "error_account_parent": "アカウントは最上位のメールアカウントにのみ、1 階層だけ所属できます。"
 }

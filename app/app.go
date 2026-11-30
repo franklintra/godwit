@@ -471,6 +471,17 @@ func (a *App) load() {
 				}
 			}
 		}
+		if identsRead { // an identity's mail that left its inbox (Mailbox only) still counts (ADR 0055)
+			mailboxes, err := a.svc.MailboxUnread(ctx)
+			if err != nil {
+				return err
+			}
+			for _, acc := range accs {
+				n := onlyMailboxUnread(idents, mailboxes, acc.ID)
+				unread[acc.ID] += n
+				inbox += n
+			}
+		}
 		return nil
 	}, func(err error) {
 		a.loadErr = err

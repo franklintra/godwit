@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Les nouveaux e-mails de ce compte partent de cette adresse",
   "error_identity_not_found": "Cette adresse n’appartient pas au compte.",
   "error_identity_exists": "Le compte a déjà ce nom et cette adresse.",
-  "error_identity_invalid": "Saisissez une seule adresse e-mail, et un nom sur une ligne."
+  "error_identity_invalid": "Saisissez une seule adresse e-mail, et un nom sur une ligne.",
+  "settings_account_parent": "Rattaché à",
+  "settings_account_parent_none": "Aucun",
+  "settings_account_parent_help": "Afficher ce compte dans la barre latérale comme une boîte d’un autre compte",
+  "settings_account_parent_has_children": "D’autres comptes sont rattachés à celui-ci, il reste donc au premier niveau",
+  "settings_identity_mailbox": "Boîte",
+  "settings_identity_mailbox_off": "Non affichée",
+  "settings_identity_mailbox_also": "Affichée, les e-mails restent aussi dans la boîte de réception",
+  "settings_identity_mailbox_only": "Affichée, les e-mails quittent la boîte de réception",
+  "settings_identity_mailbox_also_row": "Boîte à part",
+  "settings_identity_mailbox_only_row": "Boîte à part, hors de la boîte de réception",
+  "mail_mailbox_label": "Boîte {arg1}",
+  "error_account_parent": "Rattachez un compte uniquement à un compte de premier niveau, sur un seul niveau."
 }

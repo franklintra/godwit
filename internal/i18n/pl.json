@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Nowe wiadomości z tego konta wychodzą z tego adresu",
   "error_identity_not_found": "Ten adres nie należy do konta.",
   "error_identity_exists": "Konto ma już tę nazwę i adres.",
-  "error_identity_invalid": "Wpisz jeden adres e-mail i nazwę w jednym wierszu."
+  "error_identity_invalid": "Wpisz jeden adres e-mail i nazwę w jednym wierszu.",
+  "settings_account_parent": "Przypisane do",
+  "settings_account_parent_none": "Brak",
+  "settings_account_parent_help": "Pokaż to konto na pasku bocznym jako skrzynkę innego konta",
+  "settings_account_parent_has_children": "Inne konta są przypisane do tego, więc zostaje na najwyższym poziomie",
+  "settings_identity_mailbox": "Skrzynka",
+  "settings_identity_mailbox_off": "Nie pokazuj",
+  "settings_identity_mailbox_also": "Pokaż, poczta zostaje też w odebranych",
+  "settings_identity_mailbox_only": "Pokaż, poczta opuszcza odebrane",
+  "settings_identity_mailbox_also_row": "Osobna skrzynka",
+  "settings_identity_mailbox_only_row": "Osobna skrzynka, poza odebranymi",
+  "mail_mailbox_label": "Skrzynka {arg1}",
+  "error_account_parent": "Konto można przypisać tylko do konta najwyższego poziomu, na jeden poziom."
 }

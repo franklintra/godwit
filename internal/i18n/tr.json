@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Bu hesabın yeni postaları bu adresten gönderilir",
   "error_identity_not_found": "Bu adres hesaba ait değil.",
   "error_identity_exists": "Hesapta bu ad ve adres zaten var.",
-  "error_identity_invalid": "Tek bir e-posta adresi ve tek satırlık bir ad girin."
+  "error_identity_invalid": "Tek bir e-posta adresi ve tek satırlık bir ad girin.",
+  "settings_account_parent": "Bağlı olduğu hesap",
+  "settings_account_parent_none": "Yok",
+  "settings_account_parent_help": "Bu hesabı kenar çubuğunda başka bir hesabın posta kutusu olarak göster",
+  "settings_account_parent_has_children": "Bu hesaba başka hesaplar bağlı, bu yüzden en üst düzeyde kalır",
+  "settings_identity_mailbox": "Posta kutusu",
+  "settings_identity_mailbox_off": "Gösterilmez",
+  "settings_identity_mailbox_also": "Gösterilir, e-postalar gelen kutusunda da kalır",
+  "settings_identity_mailbox_only": "Gösterilir, e-postalar gelen kutusundan çıkar",
+  "settings_identity_mailbox_also_row": "Ayrı posta kutusu",
+  "settings_identity_mailbox_only_row": "Ayrı posta kutusu, gelen kutusu dışında",
+  "mail_mailbox_label": "{arg1} posta kutusu",
+  "error_account_parent": "Bir hesap yalnızca üst düzey bir posta hesabına, tek düzey olarak bağlanabilir."
 }
