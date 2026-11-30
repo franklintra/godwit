@@ -121,6 +121,43 @@ send that follows stays under `RequestMCPSend` and the user's 通过 MCP 发送
 setting). No `mcp` method reaches SimpleLogin. `events.SimpleLoginChanged`
 tells the interface to reload.
 
+**The forwarded mail is a mailbox of its account (ADR 0055's mechanism).**
+`SimpleLoginView(account, alias)` (`View{Unified: "simplelogin:<account>[:<alias>]"}`)
+lists the account's inbox conversations that a believed forward in the
+inbox belongs to, of one alias or all. Its mode is one setting for the
+integration (`SetSimpleLoginMailbox`: `also`, the default; `only`; `off`),
+with ADR 0055's meaning: `only` takes those conversations out of the
+account's inbox view and its `Unread` into `Folder.MailboxUnread`, so the
+unified inbox and its count keep them; an `only` identity and the
+SimpleLogin mailbox share one condition there (`inboxHidden`), so no mail
+is counted twice. `SimpleLoginMailboxes` gives the sidebar a row per
+account that has such mail and one per alias with mail, each with the
+unread of its conversations (one grouped count per account). The sidebar
+shows the whole row under the account's inbox, beside identity mailboxes,
+and the alias rows while it or one of them is open; its menu sets the mode.
+
+**Reverse aliases show as the people.** Lists, conversations and messages
+(`fillFromNames`, so every `MessageSummary` reader) get `Via` (alias, real
+sender) on a believed forward, whose `FromName` becomes the real sender's
+name; `From` stays the reverse alias, so replies, blocks, avatars and every
+"is it the user's own" test still see the reverse alias, and a forward is
+never the user's mail, even when the real sender is the user's own address.
+The reverse aliases in `To` and `Cc` (mail sent from an alias, in Sent and
+in conversations) become `Name <address>` of the person, from the cached
+contacts and the believed forwards; a conversation's participants and a
+saved view's "who it went to" too. Nothing changes while the integration is
+off.
+
+**The interface.** Settings › Privacy › SimpleLogin holds the key, the
+instance, the switch, the mailbox mode, the mailboxes with their accounts
+and the aliases with their on/off switches. The reader marks a forward
+"via <alias>" and shows the real sender's address. The compose window's
+From menu lists each account's aliases after its identities, and "New
+SimpleLogin alias…" (random, or a prefix and one of SimpleLogin's
+suffixes) creates one forwarding to the account and sends from it. MCP's
+`list_accounts` lists the aliases each account can send from, and
+`create_draft`'s `from` takes one.
+
 ## Considered Options
 
 - **Aliases as identities** (ADR 0048): an identity's From would be the
@@ -152,12 +189,12 @@ tells the interface to reload.
 - Schema (fork step `simplelogin`): `simplelogin_mailboxes`,
   `simplelogin_aliases` (cache, SimpleLogin's ids), `simplelogin_contacts`
   (reverse aliases Godwit made or looked up), `simplelogin_mail` (forwarded
-  mail by message id, index on alias), `simplelogin_drafts` (draft → alias).
+  mail by message id, indexes on alias and reverse alias), `simplelogin_drafts`
+  (draft → alias); the mailbox mode is in the integration's settings row.
 - Sync fetches three more header fields per message; parsing them is a
   header lookup.
 - Mail sent from an alias is stored in Sent as it left: From the account,
-  To the reverse aliases. The interface maps them back to the people when it
-  shows them (not yet done).
+  To the reverse aliases; it is shown with the people (above).
 - The quoted text of a reply carries the reverse alias's display name, which
   is what SimpleLogin wrote; a signature with the account's address in it
   still shows that address (SimpleLogin replaces the mailbox address in the
