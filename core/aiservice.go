@@ -386,7 +386,7 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 	if err != nil || !st.QuickReplies {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT m.from_addr, m.thread_id, "+quickReplySkip+" FROM messages m WHERE m.id = ?", messageID)
+	rows, err := s.db.Query(ctx, "SELECT m.from_addr, m.thread_id, "+quickReplySkip+", m.reply_to FROM messages m WHERE m.id = ?", messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +417,8 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 	if err != nil {
 		return nil, err
 	}
-	if store.Int(r0[2]) != 0 || isOneOf(store.Str(r0[0]), selves) {
+	// The user's own mail needs no reply; a list's mail through their address does (ADR 0055).
+	if store.Int(r0[2]) != 0 || mail.FromSelf(store.Str(r0[0]), store.Str(r0[3]), selves...) {
 		return nil, nil
 	}
 	model, _, err := s.resolveTask(ctx, "", true)
