@@ -73,7 +73,8 @@ rule "never a numbered fork migration" still holds: a rewrite has a name, not a 
   that an upstream migration redefined comes back. On a database that is up to date it only reads
   `sqlite_master` and `meta`.
 - `Backfill` moves data in the background (`core/forkrewrite.go`, started next to `startReclaim`), one
-  short transaction per batch (about 30 ms or 2 MB, then a 30 ms pause). It pauses while the volume has less than 512 MB free.
+  short transaction per batch (about 20 ms or 2 MB, then a pause of at least 30 ms and at least the
+  batch's own time). It pauses while the volume has less than 512 MB free.
   It records its state in `meta` under `fork.<name>` (`moving`, then `done`) and its position under
   `fork.<name>.cursor`. Each batch leaves the database correct: a crash or a quit between two batches loses
   nothing, and the next start goes on. Readers work during the backfill.
@@ -85,19 +86,26 @@ rule "never a numbered fork migration" still holds: a rewrite has a name, not a 
 `messages.body_html` stay in the schema and are NULL once a message's body has moved. Read a body only with
 `bodyText`/`bodyHTML` (`core/bodysql.go`) or `store.BodyTextSQL`/`BodyHTMLSQL`, and its value with
 `store.BodyString`. `TestBodiesReadThroughHelper` fails on any other read of those columns. The fork owns
-the triggers `messages_au` (it no longer fires on `body_text`), `message_bodies_ai`, `message_bodies_au`,
-`messages_body_move` and `messages_body_move_au` (the last two move a body that some other writer stores
-inline). The sync writers (`core/mailsync/messages.go`, `local.go`) store the body in `message_bodies`
-directly.
+the triggers `messages_au` (it no longer fires on `body_text`), `messages_ai` (it indexes the body from
+`message_bodies`, else inline), `messages_bodies_ad` (the body table has no foreign key, so this trigger
+deletes a body with its message), `message_bodies_ai`, `message_bodies_au`, `messages_body_move` and
+`messages_body_move_au` (the last two move a body that some other writer stores inline). The sync writers
+(`core/mailsync/messages.go`, `local.go`) store the body first (`store.InsertBodyFirst`) and then the
+message at the same id (`store.NewMessageID`), so the full-text row is written once. The move goes in
+passes of 4,096 ids per batch; it is done after a pass that finds no inline body.
 
 Before moving to a newer upstream release, also read its migrations and code for:
 
-- a migration that rebuilds `messages` (`CREATE TABLE messages_new …; DROP TABLE messages`): the drop
-  cascades to `message_bodies`. Patch it to keep the bodies.
+- a migration that rebuilds `messages` (`CREATE TABLE messages_new …; DROP TABLE messages`): it must keep
+  each message's id, or the bodies in `message_bodies` lose their message. The drop also drops the fork's
+  triggers on `messages`; `Ensure` puts them back and the move checks again.
 - a rebuild or reindex of `messages_fts` from `messages.body_text`: it would index NULL bodies. Patch it to
   read `store.BodyTextSQL`.
-- new triggers on `messages`, or a new definition of `messages_au`: check them against the fork's
-  (`core/store/bodies.go`). `Ensure` puts the fork's `messages_au` back after the migration.
+- new triggers on `messages`, or a new definition of `messages_au` or `messages_ai`: check them against
+  the fork's (`core/store/bodies.go`). `Ensure` puts the fork's back after the migration. `fork-undo`
+  restores upstream's last definition from `store.Migrations`.
+- any upstream migration statement that names `body_text` or `body_html`: `TestUpstreamBodyColumns` lists
+  the known ones and fails on a new one. Check it, patch it if it reads moved bodies, then add it to the list.
 - new code that reads `body_text` or `body_html` from `messages`: `TestBodiesReadThroughHelper` names it.
 
 Stock Godwit still opens a fork database, and its writes stay correct (the safety triggers move what it

@@ -54,16 +54,34 @@ func TestBodiesReadThroughHelper(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		// A statement split over a concatenation is judged as a whole:
+		// "... m.body_text ... FROM drafts d JOIN " + "messages m" reads
+		// messages too.
 		ast.Inspect(f, func(n ast.Node) bool {
-			lit, isLit := n.(*ast.BasicLit)
-			if !isLit || lit.Kind != token.STRING || !column.MatchString(lit.Value) {
+			var text string
+			switch e := n.(type) {
+			case *ast.BinaryExpr:
+				if e.Op != token.ADD {
+					return true
+				}
+				ast.Inspect(e, func(m ast.Node) bool {
+					if lit, isLit := m.(*ast.BasicLit); isLit && lit.Kind == token.STRING {
+						text += lit.Value
+					}
+					return true
+				})
+			case *ast.BasicLit:
+				if e.Kind != token.STRING {
+					return true
+				}
+				text = e.Value
+			default:
 				return true
 			}
-			if ok.MatchString(lit.Value) && !messages.MatchString(lit.Value) {
-				return true
+			if column.MatchString(text) && (!ok.MatchString(text) || messages.MatchString(text)) {
+				bad = append(bad, fset.Position(n.Pos()).String())
 			}
-			bad = append(bad, fset.Position(lit.Pos()).String())
-			return true
+			return false
 		})
 		return nil
 	})

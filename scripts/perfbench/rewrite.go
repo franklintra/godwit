@@ -227,18 +227,20 @@ func runMigrate(ctx context.Context, o *opener, before int64, rep *report) error
 		w.close()
 		return err
 	}
+	pf := newPrefetcher(c) // no rows near: each open reads its thread (OpenThread)
+	defer pf.stop()
 	n := 0
 	open := func(prefix string) error {
 		tid := tids[n%len(tids)]
 		n++
 		t0 := time.Now()
 		done := make(chan struct{})
-		_, shown, err := openMail(ctx, c, tid, func(mailOpen) { close(done) })
+		_, shown, err := openMail(ctx, c, pf, tid, nil, func(mailOpen) { close(done) })
 		if err != nil {
 			return fmt.Errorf("open thread %d: %w", tid, err)
 		}
 		<-done
-		rep.add(prefix+".message_open_ms", "ms", "lower", "selection to the newest message's body read (GetThread, ThreadLabels, GetMessageLazyImages, ImagesAllowed), as the window part", ms(shown))
+		rep.add(prefix+".message_open_ms", "ms", "lower", "selection to the routed message's body read (OpenThread), as the window part", ms(shown))
 		rep.add(prefix+".open_all_ms", "ms", "lower", "selection to the last of the mail's calls answered", ms(time.Since(t0)))
 		l0 := time.Now()
 		if _, err := c.ListThreads(ctx, core.View{Unified: "inbox"}, "", pageSize); err != nil {
@@ -345,6 +347,7 @@ func hashPages(ctx context.Context, db *sqlite.DB, q string, h hash.Hash, each f
 			if each != nil {
 				each(row)
 			}
+			hashRow(h, row)
 		}
 		if len(r.Values) == 0 {
 			return nil
@@ -463,10 +466,68 @@ func movePlaces(ctx context.Context, path string, fts bool) (both, placed int64,
 	return both, placed, nil
 }
 
-// runKillMove kills the backend (SIGKILL) at each of kills into the move
-// of a fresh copy, checks the copy after each kill, then lets the move
-// finish and compares the bodies and the full-text index with the copy's
-// before its first open. Every check is a metric: 1 is a pass.
+// moveSplit counts the messages whose body has moved and those whose body
+// is still inline.
+func moveSplit(ctx context.Context, path string) (moved, inline int64, err error) {
+	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
+	if err != nil {
+		return 0, 0, err
+	}
+	defer db.Close()
+	r, err := db.Query(ctx, `SELECT (SELECT count(*) FROM message_bodies),
+		(SELECT count(*) FROM messages WHERE body_text IS NOT NULL OR body_html IS NOT NULL)`)
+	if err != nil {
+		return 0, 0, err
+	}
+	return store.Int(r.Values[0][0]), store.Int(r.Values[0][1]), nil
+}
+
+// waitMoveStart waits until the move of this start has moved a batch: the
+// largest id in message_bodies changes (no sync runs, so only the move
+// adds rows). It fails when the backend exits, the move is done first, or
+// limit passes.
+func waitMoveStart(ctx context.Context, b *backend, path string, limit time.Duration) (time.Time, error) {
+	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer db.Close()
+	top := func() (int64, string) {
+		r, err := db.Query(ctx, "SELECT (SELECT max(message_id) FROM message_bodies), (SELECT value FROM meta WHERE key = 'fork.bodies')")
+		if err != nil || len(r.Values) == 0 {
+			return -1, "" // the table is not there yet
+		}
+		return store.Int(r.Values[0][0]), store.Str(r.Values[0][1])
+	}
+	first, _ := top()
+	end := time.Now().Add(limit)
+	for {
+		select {
+		case err := <-b.exited:
+			b.exited <- err
+			return time.Time{}, fmt.Errorf("backend exited before the move started (%v)", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		now, state := top()
+		if state == store.RewriteDone {
+			return time.Time{}, fmt.Errorf("the move was done before the kill")
+		}
+		if now != first && now > 0 {
+			return time.Now(), nil
+		}
+		if time.Now().After(end) {
+			return time.Time{}, fmt.Errorf("the move did not start within %s", limit)
+		}
+	}
+}
+
+// runKillMove kills the backend (SIGKILL) at each of kills, a time into
+// the move (summed over the starts: 30 s and 60 s kill 30 s into the
+// first start's move and 30 s into the second's), on a fresh copy. After
+// each kill it checks the copy and that the kill landed mid-move (bodies
+// moved and bodies still inline), then lets the move finish and compares
+// the bodies and the full-text index with the copy's before its first
+// open. Every check is a metric: 1 is a pass.
 func runKillMove(ctx context.Context, o *opener, kills []time.Duration, rep *report) error {
 	path := filepath.Join(o.data, "godwit.db")
 	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
@@ -489,28 +550,50 @@ func runKillMove(ctx context.Context, o *opener, kills []time.Duration, rep *rep
 		log.Printf("killmove: %s: %v", name, ok)
 	}
 	start := time.Now()
+	var into time.Duration // move time before this start
+	lastMoved := int64(0)
 	for i, at := range kills {
 		b, err := startBackend(o.bin, o.data, o.env, o.group, false)
 		if err != nil {
 			return err
 		}
+		began, err := waitMoveStart(ctx, b, path, 15*time.Minute)
+		if err != nil {
+			syscall.Kill(-b.pid, syscall.SIGKILL)
+			<-b.exited
+			b.cleanup()
+			return fmt.Errorf("kill %d: %w", i+1, err)
+		}
+		wait := max(at-into, time.Second)
 		select {
 		case err := <-b.exited:
 			b.cleanup()
 			return fmt.Errorf("backend exited before the kill (%v)", err)
-		case <-time.After(at):
+		case <-time.After(time.Until(began.Add(wait))):
 		}
 		syscall.Kill(-b.pid, syscall.SIGKILL)
 		<-b.exited
 		b.cleanup()
+		into += wait
+		n := i + 1
 		both, placed, err := movePlaces(ctx, path, false)
-		pass(fmt.Sprintf("kill%d.integrity", i+1), fmt.Sprintf("after SIGKILL %s into the start: quick_check ok", at), err == nil)
+		pass(fmt.Sprintf("kill%d.integrity", n), fmt.Sprintf("after SIGKILL %s into the move: quick_check ok", into), err == nil)
 		if err != nil && both == 0 && placed == 0 {
 			return err
 		}
-		pass(fmt.Sprintf("kill%d.one_place", i+1), "after the kill: no body in both places, none in neither", both == 0 && placed == pre.WithBody)
-		rep.add(fmt.Sprintf("killmove.kill%d.both", i+1), "rows", "lower", "messages with a body in both places after the kill", float64(both))
-		rep.add(fmt.Sprintf("killmove.kill%d.lost", i+1), "rows", "lower", "messages whose body is in neither place after the kill", float64(pre.WithBody-placed))
+		pass(fmt.Sprintf("kill%d.one_place", n), "after the kill: no body in both places, none in neither", both == 0 && placed == pre.WithBody)
+		rep.add(fmt.Sprintf("killmove.kill%d.both", n), "rows", "lower", "messages with a body in both places after the kill", float64(both))
+		rep.add(fmt.Sprintf("killmove.kill%d.lost", n), "rows", "lower", "messages whose body is in neither place after the kill", float64(pre.WithBody-placed))
+		moved, inline, err := moveSplit(ctx, path)
+		if err != nil {
+			return fmt.Errorf("kill %d: count: %w", n, err)
+		}
+		rep.add(fmt.Sprintf("killmove.kill%d.moved", n), "rows", "higher", "messages whose body had moved at the kill", float64(moved))
+		rep.add(fmt.Sprintf("killmove.kill%d.inline", n), "rows", "lower", "messages whose body was still inline at the kill", float64(inline))
+		rep.add(fmt.Sprintf("killmove.kill%d.into_s", n), "s", "lower", "move time (summed over the starts) at the kill", into.Seconds())
+		log.Printf("killmove: kill %d at %s into the move: %d moved, %d inline", n, into, moved, inline)
+		pass(fmt.Sprintf("kill%d.mid_move", n), "the kill landed mid-move: bodies moved, bodies still inline, more moved than at the last kill", moved > 0 && inline > 0 && moved > lastMoved)
+		lastMoved = moved
 	}
 	// Then one kill a few seconds into the compression and one into the
 	// reclaim (fork.bodies_zstd): every body still reads as before.

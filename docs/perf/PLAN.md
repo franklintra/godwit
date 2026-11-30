@@ -366,9 +366,14 @@ Acceptance:
   equals N `ContactAvatar` calls, also with remote avatars off; the tray's unread total equals the old
   sum. `go test ./app/ -run 'Reader|Avatar|Contact|MailList|Tray'`, `go test ./cmd/godwit -run Tray`,
   `go test ./rpcbind ./core -run 'OpenThread|Avatar'`.
-- Fixture: window message_open p95 <= 500 ms (703), avatars p95 <= 200 (293), scroll p50 <= 2,500
-  (4,082). Real DB: avatars p95 <= 1,000 (2,351), scroll p50 <= 3,000 (4,689), message_open not worse;
-  tray statements in the window profile <= 10 % of baseline (6,240 ListFolders runs). RSS within +2 MB.
+- Fixture: window message_open p95 <= 500 ms (703), avatars p95 <= 200 (293), scroll_work p50 <= 50 %
+  of baseline. Real DB: avatars p95 <= 1,000 (2,351), scroll_work p50 <= 50 % of baseline,
+  message_open not worse; tray ListFolders runs in the window part <= 10 % of baseline. RSS within
+  +2 MB.
+- Amended after review: `scroll_ms` includes 10 dwells of 300 ms, so 3,000 ms is its floor and the old
+  scroll targets (p50 <= 2,500 and <= 3,000) could not be met. `scroll_work_ms` is `scroll_ms` less the
+  dwells. The tray baseline is measured again with the backend's own tray (`GODWIT_PERF_TRAY=1`, both
+  builds), not with the bench's replay of it.
 
 ### Wave 2: remove the remaining work (4 packages, parallel)
 

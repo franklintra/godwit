@@ -26,6 +26,7 @@ type runConfig struct {
 	contMsgs, contBoots, pressRounds, winRounds     int
 	mem                                             int64
 	pressure, winViews                              string
+	backendEnv                                      string
 	idle, statusEvery                               time.Duration
 	statusAccounts                                  int
 	quick, premove                                  bool
@@ -58,6 +59,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	fl.StringVar(&c.winViews, "window-views", "franklin", "saved views the window part keeps: franklin (only the reply-based one, as his database) or fixture (all four)")
 	mem := fl.String("mem", "350M", "memory.max of the pressured backend, page cache included")
 	fl.StringVar(&c.pressure, "pressure", "auto", "pressured parts: auto (when PERFBENCH_CGROUP is set), on, off")
+	fl.StringVar(&c.backendEnv, "backend-env", "", "extra KEY=VALUE settings for every backend, comma-separated (a diagnosis, such as MALLOC_ARENA_MAX=2)")
 	fl.IntVar(&c.syncMsgs, "sync-messages", 10000, "messages in the folder the sync and contention parts sync (quick: 4000)")
 	fl.StringVar(&c.db, "db", "", "measure a copy of this real database instead of the fixture (see README: run.sh -db isolates the run)")
 	fl.StringVar(&c.scratch, "scratch", "", "with -db: the directory the one copy lives in (required)")
@@ -180,6 +182,10 @@ func run(ctx context.Context, c runConfig) error {
 		}
 		o := &opener{bin: c.bin, data: filepath.Join(scratch, meta.DataDir), settle: 1500 * time.Millisecond,
 			env: backendEnv(scratch, filepath.Join(scratch, meta.KeyringFile), filepath.Join(scratch, meta.KeyringKey))}
+		if c.backendEnv != "" {
+			o.env = append(o.env, strings.Split(c.backendEnv, ",")...)
+			log.Printf("backend env: %s", c.backendEnv)
+		}
 		return o, fileSize(filepath.Join(o.data, "godwit.db")), nil
 	}
 	// fresh is copyOnly, then the build's first open of the copy (in g
@@ -243,7 +249,11 @@ func run(ctx context.Context, c runConfig) error {
 			return err
 		}
 		if c.want("open") {
+			if rdb != nil { // the last warm opening's SQL trace (statement starts, no values)
+				o.warmSQL = filepath.Join(c.root, "results", fmt.Sprintf("%s-%s-open-warm-sql.tsv", slugify(c.label), started.UTC().Format("20060102-150405")))
+			}
 			cold, warm, order, last, err := runOpenings(ctx, o, c.runs, "open", rep)
+			o.warmSQL = ""
 			if err != nil {
 				return err
 			}
@@ -327,7 +337,7 @@ func run(ctx context.Context, c runConfig) error {
 		if err != nil {
 			return err
 		}
-		if err := runKillMove(ctx, o, []time.Duration{30 * time.Second, 30 * time.Second}, rep); err != nil {
+		if err := runKillMove(ctx, o, []time.Duration{30 * time.Second, 60 * time.Second}, rep); err != nil {
 			return fmt.Errorf("killmove: %w", err)
 		}
 	}
@@ -382,6 +392,8 @@ func measureSession(ctx context.Context, c runConfig, o *opener, meta fixtureMet
 		return err
 	}
 	defer func() { d.close(); b.stop(); b.cleanup() }()
+	wal := walWatch(o.data)
+	defer wal()
 	addMem(rep, "first_list", "when the first list shows", r.Mem, r.GoMem)
 	hc, _, err := b.dialUI(ctx, time.Minute, nil, "perfbench-hot") // the hot paths' own connection: the App's stays idle
 	if err != nil {
@@ -429,6 +441,7 @@ func measureSession(ctx context.Context, c runConfig, o *opener, meta fixtureMet
 		m, _ := readMem(b.pid)
 		addMem(rep, "idle_end", "after the idle window", m, b.goMem())
 	}
+	addWAL(rep, "session", "the session (views, hot paths, idle)", wal)
 	m, _ := readMem(b.pid)
 	rep.add("mem.session.peak_rss_mb", "MB", "lower", "backend VmHWM over the session (start, views, hot paths, idle)", float64(m.HWMKB)/1024)
 	g := readGC(b.logPath)

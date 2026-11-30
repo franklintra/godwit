@@ -42,22 +42,21 @@ func InsertLocal(ctx context.Context, db *store.DB, accountID, folderID int64, p
 		jsonList(p.To), jsonList(p.Cc), nullable(p.ReplyTo), p.Date.Unix(), `\Seen`, size,
 		mail.Snippet(p.Text), p.Truncated, len(p.Attachments) > 0, nullable(labelFP(p, size)),
 		p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID, p.AutoSubmitted, p.Precedence, p.AuthenticationResults, secStatus, secReason, now, p.RuleSent, now, hash)
-	stmts := append(plan.pre, sqlite.Statement{
-		SQL: `INSERT INTO messages(account_id, thread_id,
+	// The body goes to its own table (ADR 0053), first: the message takes
+	// its id, and messages_ai indexes it with the message. It runs before
+	// plan.pre, whose thread insert plan.expr may read as last_insert_rowid().
+	stmts := append([]sqlite.Statement{{SQL: store.InsertBodyFirst, Args: []any{p.Text, nullable(p.HTML)}}}, plan.pre...)
+	stmts = append(stmts, sqlite.Statement{
+		SQL: `INSERT INTO messages(id, account_id, thread_id,
 			message_id, in_reply_to, refs, subject, from_addr, to_addrs, cc_addrs, reply_to, date, flags, size,
 			snippet, body_truncated, has_attachments, label_fp, list_unsubscribe, list_unsubscribe_post, list_id, auto_submitted, precedence, auth_results, security_status, security_reason, security_scanned_at, rule_sent, labeled_at, content_hash)
-			VALUES (?, ` + plan.expr + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (` + store.NewMessageID + `, ?, ` + plan.expr + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		Args: args,
-	}, sqlite.Statement{
-		// The body goes to its own table (ADR 0053), not inline: rowid of
-		// message_bodies is the message id, so last_insert_rowid() stays it.
-		SQL:  "INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (last_insert_rowid(), ?, ?)",
-		Args: []any{p.Text, nullable(p.HTML)},
 	}, sqlite.Statement{
 		SQL:  `INSERT INTO message_locations(message_id, folder_id, shown, entered_at, date) VALUES (last_insert_rowid(), ?, 1, unixepoch(), ?)`,
 		Args: []any{folderID, p.Date.Unix()},
 	})
-	msgAt := len(stmts) - 3
+	msgAt := len(stmts) - 2
 	const msg = "(SELECT id FROM messages WHERE account_id = ? AND content_hash = ?)"
 	for _, at := range p.Attachments {
 		stmts = append(stmts, sqlite.Statement{
@@ -73,7 +72,7 @@ func InsertLocal(ctx context.Context, db *store.DB, accountID, folderID int64, p
 	}
 	l := Local{ID: res[msgAt].LastInsertID, ThreadID: plan.target, Merged: plan.others, Moved: plan.moved}
 	if l.ThreadID == 0 {
-		l.ThreadID = res[0].LastInsertID
+		l.ThreadID = res[1].LastInsertID // plan.pre's thread insert, after the body
 	}
 	return l, nil
 }
