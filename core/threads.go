@@ -63,13 +63,14 @@ type Thread struct {
 
 // ListThreads lists threads with at least one message in the view, newest first.
 func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit int) (ThreadPage, error) {
-	cond, args, acc, err := s.listCond(ctx, v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return ThreadPage{}, err
 	}
-	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + ")"
-	if acc != 0 { // one account's mailbox: its threads, through threads_account_date
-		where, args = "t.account_id = ? AND "+where, append([]any{acc}, args...)
+	where, args := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND "+q.cond+")", q.args
+	if q.threads != "" { // a mailbox's conversations, read once, not every conversation walked
+		where = q.threads + " AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + q.inThread + ")"
+		args = append(slices.Clone(q.threadArgs), q.inArgs...)
 	}
 	if cursor != "" {
 		d, id, err := decodeCursor(cursor)
