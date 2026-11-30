@@ -132,7 +132,12 @@ unified inbox and its count keep them; an `only` identity and the
 SimpleLogin mailbox share one condition there (`inboxHidden`), so no mail
 is counted twice. `SimpleLoginMailboxes` gives the sidebar a row per
 account that has such mail and one per alias with mail, each with the
-unread of its conversations (one grouped count per account). The sidebar
+unread of its conversations, from ADR 0055's one pass over the account's
+unread inbox mail (`mailboxCounts`, which reads each message's believed
+alias with it). As for an identity's mailbox, the view lists its
+conversations from a set read once (`slThreads`, driven by
+`simplelogin_mail`, which holds forwards only), and the inbox's `only`
+exclusion tests each candidate's own conversation (`slThreadOf`). The sidebar
 shows the whole row under the account's inbox, beside identity mailboxes,
 and the alias rows while it or one of them is open; its menu sets the mode.
 
