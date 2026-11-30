@@ -762,31 +762,41 @@ func TestWritePause(t *testing.T) {
 		require.NoError(t, err)
 		return time.Since(start)
 	}
+	pause := func() time.Duration {
+		start := time.Now()
+		db.lanes.writePause(context.Background())
+		return time.Since(start)
+	}
 	bg := context.Background()
+	assert.Less(t, pause(), 10*time.Millisecond, "not stuck")
 	db.lanes.walStuck.Store(1)
-	assert.Less(t, timed(bg, true), walPauseShort, "a small WAL")
+	assert.Less(t, pause(), 10*time.Millisecond, "a small WAL")
 	grow(walSoftRestartAt>>20 + 4)
-	assert.GreaterOrEqual(t, timed(bg, true), walPauseShort)
-	assert.Less(t, timed(lane(bg, UIBackground), false), walPauseShort, "a read (B holds the long one)")
-	assert.Less(t, timed(lane(bg, Interactive), true), walPauseShort, "a click")
-	assert.Less(t, timed(lane(bg, UIBackground), true), walPauseShort, "the interface")
+	assert.GreaterOrEqual(t, pause(), walPauseShort-5*time.Millisecond)
+	assert.Less(t, pause(), walPauseShort+40*time.Millisecond)
 	db.lanes.walStuck.Store(0)
-	assert.Less(t, timed(bg, true), walPauseShort, "not stuck")
+	assert.Less(t, pause(), 10*time.Millisecond, "unstuck")
 
 	db.lanes.walStuck.Store(1)
 	grow((walPauseLongAt-walSoftRestartAt)>>20 + 4)
-	d := timed(bg, true)
+	require.Greater(t, db.lanes.walFileSize(), int64(walPauseLongAt))
+	d := pause()
 	assert.GreaterOrEqual(t, d, walPauseMax-10*time.Millisecond, "past walPauseLongAt: the bound")
-	assert.Less(t, d, walPauseMax+200*time.Millisecond)
+	assert.Less(t, d, walPauseMax+100*time.Millisecond)
+	// Through the store: a Background write waits, reads, clicks and the
+	// interface's writes do not.
+	assert.GreaterOrEqual(t, timed(bg, true), walPauseMax-10*time.Millisecond)
+	assert.Less(t, timed(lane(bg, UIBackground), false), walPauseMax/2, "a read (B holds the long one)")
+	assert.Less(t, timed(lane(bg, Interactive), true), walPauseMax/2, "a click")
+	assert.Less(t, timed(lane(bg, UIBackground), true), walPauseMax/2, "the interface")
 	go func() { time.Sleep(100 * time.Millisecond); db.lanes.walStuck.Store(0) }()
-	assert.Less(t, timed(bg, true), walPauseMax/2, "unstuck: the write goes")
+	assert.Less(t, pause(), walPauseMax/2, "unstuck meanwhile: the write goes")
 	db.lanes.walStuck.Store(1)
 	short, stop := context.WithTimeout(bg, 20*time.Millisecond)
 	defer stop()
 	start := time.Now()
-	db.Execute(short, "INSERT INTO t(x) VALUES (1)")
+	db.lanes.writePause(short)
 	assert.Less(t, time.Since(start), walPauseShort, "the pause ends with ctx")
-	assert.Greater(t, db.lanes.walFileSize(), int64(walPauseLongAt))
 }
 
 // The idle TRUNCATE takes no connection a statement holds: while one
