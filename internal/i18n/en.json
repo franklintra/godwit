@@ -4478,5 +4478,24 @@
   "settings_identity_make_default_help": "New mail from this account starts from this address",
   "error_identity_not_found": "This address is not one of the account's.",
   "error_identity_exists": "The account already has this name and address.",
-  "error_identity_invalid": "Enter one email address, and a name on one line."
+  "error_identity_invalid": "Enter one email address, and a name on one line.",
+  "settings_account_parent": "Attached to",
+  "settings_account_parent_none": "None",
+  "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",
+  "settings_account_parent_has_children": "Other accounts are attached to this one, so it stays at the top",
+  "settings_identity_mailbox": "Mailbox",
+  "settings_identity_mailbox_off": "Not shown",
+  "settings_identity_mailbox_also": "Shown, mail stays in the inbox too",
+  "settings_identity_mailbox_only": "Shown, mail leaves the inbox",
+  "settings_identity_mailbox_also_row": "Own mailbox",
+  "settings_identity_mailbox_only_row": "Own mailbox, out of the inbox",
+  "mail_mailbox_label": "{arg1} mailbox",
+  "@mail_mailbox_label": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep."
 }

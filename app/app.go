@@ -493,9 +493,9 @@ func (a *App) load() {
 				if f.Role == "junk" || f.Role == "trash" { // as the sidebar's folder rows count
 					continue
 				}
-				unread[acc.ID] += f.Unread
+				unread[acc.ID] += f.Unread + f.MailboxUnread // an only identity's mail counts too (ADR 0055)
 				if f.Role == "inbox" {
-					inbox += f.Unread
+					inbox += f.Unread + f.MailboxUnread
 				}
 			}
 		}

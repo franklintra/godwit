@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Nieuwe mail van dit account gaat uit vanaf dit adres",
   "error_identity_not_found": "Dit adres hoort niet bij het account.",
   "error_identity_exists": "Het account heeft deze naam en dit adres al.",
-  "error_identity_invalid": "Vul één e-mailadres in, en een naam op één regel."
+  "error_identity_invalid": "Vul één e-mailadres in, en een naam op één regel.",
+  "settings_account_parent": "Gekoppeld aan",
+  "settings_account_parent_none": "Geen",
+  "settings_account_parent_help": "Dit account in de zijbalk tonen als postvak van een ander account",
+  "settings_account_parent_has_children": "Andere accounts zijn aan dit account gekoppeld, dus het blijft bovenaan",
+  "settings_identity_mailbox": "Postvak",
+  "settings_identity_mailbox_off": "Niet getoond",
+  "settings_identity_mailbox_also": "Getoond, mail blijft ook in de inbox",
+  "settings_identity_mailbox_only": "Getoond, mail verlaat de inbox",
+  "settings_identity_mailbox_also_row": "Eigen postvak",
+  "settings_identity_mailbox_only_row": "Eigen postvak, buiten de inbox",
+  "mail_mailbox_label": "Postvak {arg1}",
+  "error_account_parent": "Koppel een account alleen aan een hoofdaccount, één niveau diep."
 }

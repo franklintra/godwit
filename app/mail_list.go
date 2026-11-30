@@ -141,6 +141,7 @@ type mailPage struct {
 
 	starredUnread      map[int64]int // unread starred count by account
 	starredUnreadTotal int           // total unread starred across all accounts
+	mailboxUnread      map[int64]int // unread of each identity shown as a mailbox, by identity (ADR 0055)
 
 	emptyFolderAsk  bool
 	emptyFolderID   int64
@@ -410,6 +411,7 @@ func (p *mailPage) reloadList(cached bool) {
 		folders      = map[int64][]core.Folder{}
 		starredByAcc = map[int64]int{}
 		starredTotal int
+		mailboxes    map[int64]int
 		outbox       []outboxEntry
 		scheduled    []outboxEntry
 		drafts       []core.Draft
@@ -452,6 +454,9 @@ func (p *mailPage) reloadList(cached bool) {
 		}
 		if counts {
 			if starredByAcc, starredTotal, err = a.svc.StarredCounts(ctx); err != nil {
+				return err
+			}
+			if mailboxes, err = a.svc.MailboxUnread(ctx); err != nil {
 				return err
 			}
 			if snap != nil {
@@ -506,6 +511,7 @@ func (p *mailPage) reloadList(cached bool) {
 		if counts {
 			p.outbox, p.scheduled = outbox, scheduled
 			p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
+			p.mailboxUnread = mailboxes
 			p.countsKnown = true
 		}
 		if viewList && !readViews && !rows {
@@ -797,6 +803,15 @@ func accountStarred(acc int64) core.View {
 	return core.View{Unified: "starred:" + strconv.FormatInt(acc, 10)}
 }
 
+// identityOf returns the identity whose mailbox v lists (core.IdentityView).
+func identityOf(v core.View) (int64, bool) {
+	if id, ok := strings.CutPrefix(v.Unified, "identity:"); ok && v.FolderID == 0 && v.LabelID == 0 {
+		n, err := strconv.ParseInt(id, 10, 64)
+		return n, err == nil
+	}
+	return 0, false
+}
+
 // starredOf returns the account whose starred messages v lists.
 func starredOf(v core.View) (int64, bool) {
 	if id, ok := strings.CutPrefix(v.Unified, "starred:"); ok {
@@ -825,6 +840,10 @@ func (p *mailPage) viewAccount(v core.View) int64 {
 	if acc, ok := starredOf(v); ok {
 		return acc
 	}
+	if id, ok := identityOf(v); ok {
+		i, _ := p.a.identity(id)
+		return i.AccountID
+	}
 	if v.AccountID != 0 {
 		return v.AccountID
 	}
@@ -843,12 +862,15 @@ func findFolder(folders map[int64][]core.Folder, id int64) (core.Folder, bool) {
 	return core.Folder{}, false
 }
 
+// inboxUnread is the unified inbox's unread: every inbox's, and the
+// mailboxes of identities whose mail left their account's inbox (Mailbox
+// only), which the unified inbox keeps (ADR 0055).
 func (p *mailPage) inboxUnread() int {
 	n := 0
 	for _, fs := range p.folders {
 		for _, f := range fs {
 			if f.Role == "inbox" {
-				n += f.Unread
+				n += f.Unread + f.MailboxUnread
 			}
 		}
 	}
@@ -873,6 +895,10 @@ func (p *mailPage) viewUnread(v core.View) (n int, ok bool) {
 	}
 	if acc, ok := starredOf(v); ok {
 		return p.starredUnread[acc], true
+	}
+	if id, ok := identityOf(v); ok {
+		_, found := p.a.identity(id)
+		return p.mailboxUnread[id], found
 	}
 	switch {
 	case v.Unified == "inbox":
@@ -925,6 +951,12 @@ func (p *mailPage) Title() (string, string) {
 			unread = p.accountLabelUnread(v.AccountID, v.LabelID)
 		}
 		return l.Name, unreadSub(unread)
+	}
+	if id, ok := identityOf(v); ok {
+		if i, found := p.a.identity(id); found {
+			return mailboxName(i), unreadSub(p.mailboxUnread[id])
+		}
+		return "", ""
 	}
 	switch {
 	case v.Unified == "inbox":
@@ -2241,6 +2273,10 @@ func (p *mailPage) batchScoped(act string, rows []mailItem, anywhere bool) {
 		case strings.HasPrefix(v.Unified, "starred:"):
 			acc, ok := starredOf(v)
 			return ok && acctOf[m.FolderID] == acc && slices.Contains(m.Flags, `\Flagged`)
+		case strings.HasPrefix(v.Unified, "identity:"): // its account's inbox, as the conversation shows there
+			id, _ := identityOf(v)
+			i, _ := a.identity(id)
+			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" && acctOf[f] == i.AccountID })
 		}
 		return slices.Contains(m.FolderIDs, v.FolderID)
 	}

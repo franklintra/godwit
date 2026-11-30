@@ -664,6 +664,9 @@ function Compose({
         setSavedAt(fmt(new Date(r.updatedAt)));
         // The identity's Reply-To may have replaced the draft's: shown, and kept by the next save.
         if (r.replyTo !== cur.current.replyTo) edit({ replyTo: r.replyTo });
+        // On a reply, an identity shown as a mailbox keeps its group in Cc (ADR 0055).
+        const cc = r.cc ?? [];
+        if (JSON.stringify(cc) !== JSON.stringify(cur.current.cc)) edit({ cc });
       }
     } catch (e) {
       back();

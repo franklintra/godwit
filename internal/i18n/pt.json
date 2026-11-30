@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Os novos e-mails desta conta saem deste endereço",
   "error_identity_not_found": "Este endereço não é da conta.",
   "error_identity_exists": "A conta já tem este nome e endereço.",
-  "error_identity_invalid": "Digite um único endereço de e-mail e um nome em uma linha."
+  "error_identity_invalid": "Digite um único endereço de e-mail e um nome em uma linha.",
+  "settings_account_parent": "Vinculada a",
+  "settings_account_parent_none": "Nenhuma",
+  "settings_account_parent_help": "Mostrar esta conta na barra lateral como uma caixa de outra conta",
+  "settings_account_parent_has_children": "Outras contas estão vinculadas a esta, então ela fica no nível superior",
+  "settings_identity_mailbox": "Caixa",
+  "settings_identity_mailbox_off": "Não mostrada",
+  "settings_identity_mailbox_also": "Mostrada, os e-mails ficam também na caixa de entrada",
+  "settings_identity_mailbox_only": "Mostrada, os e-mails saem da caixa de entrada",
+  "settings_identity_mailbox_also_row": "Caixa própria",
+  "settings_identity_mailbox_only_row": "Caixa própria, fora da caixa de entrada",
+  "mail_mailbox_label": "Caixa {arg1}",
+  "error_account_parent": "Vincule uma conta apenas a uma conta de nível superior, com um só nível."
 }

@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "Neue Mails dieses Kontos werden von dieser Adresse gesendet",
   "error_identity_not_found": "Diese Adresse gehört nicht zum Konto.",
   "error_identity_exists": "Das Konto hat diesen Namen und diese Adresse bereits.",
-  "error_identity_invalid": "Gib eine E-Mail-Adresse und einen einzeiligen Namen ein."
+  "error_identity_invalid": "Gib eine E-Mail-Adresse und einen einzeiligen Namen ein.",
+  "settings_account_parent": "Zugeordnet zu",
+  "settings_account_parent_none": "Keinem",
+  "settings_account_parent_help": "Dieses Konto in der Seitenleiste als Postfach eines anderen Kontos zeigen",
+  "settings_account_parent_has_children": "Andere Konten sind diesem zugeordnet, daher bleibt es oben",
+  "settings_identity_mailbox": "Postfach",
+  "settings_identity_mailbox_off": "Nicht gezeigt",
+  "settings_identity_mailbox_also": "Gezeigt, E-Mails bleiben auch im Posteingang",
+  "settings_identity_mailbox_only": "Gezeigt, E-Mails verlassen den Posteingang",
+  "settings_identity_mailbox_also_row": "Eigenes Postfach",
+  "settings_identity_mailbox_only_row": "Eigenes Postfach, nicht im Posteingang",
+  "mail_mailbox_label": "Postfach {arg1}",
+  "error_account_parent": "Ein Konto lässt sich nur einem Hauptkonto zuordnen, eine Ebene tief."
 }

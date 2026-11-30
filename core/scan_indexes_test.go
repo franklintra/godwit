@@ -80,7 +80,7 @@ func oldContactQueries(left, sent []any, accountID int64) contactsSQL {
 		received: `SELECT m.from_addr, count(*), sum(instr(m.flags, '\Seen') = 0), sum(` + shownIn("(SELECT id FROM folders WHERE role = 'inbox')") + `), max(m.date), m.id` +
 			from + " GROUP BY m.from_addr ORDER BY 5, 1",
 		lists:    "SELECT m.from_addr, max(m.date), m.id" + from + " AND m.list_unsubscribe <> '' GROUP BY m.from_addr",
-		ours:     "SELECT m.to_addrs, m.cc_addrs, m.date FROM messages m WHERE " + shownIn("("+placeholders(len(sent))+")") + acc + " ORDER BY m.date",
+		ours:     "SELECT m.to_addrs, m.cc_addrs, m.date, m.from_addr, m.reply_to FROM messages m WHERE " + shownIn("("+placeholders(len(sent))+")") + acc + " ORDER BY m.date",
 		args:     append(slices.Clone(left), accArgs...),
 		oursArgs: append(slices.Clone(sent), accArgs...),
 	}

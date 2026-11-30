@@ -269,6 +269,7 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 				return Draft{}, err
 			}
 			d.To, d.Cc = mail.ReplyRecipients(orig, selves[0], mode == "reply_all", selves[1:]...)
+			d.Cc = groupCc(d.To, d.Cc, from) // an identity shown as a mailbox keeps its group in the loop
 			d.Subject = mail.ReplySubject(orig.Subject)
 		}
 		d.Subject = defuseRefs(d.Subject) // a reference planted in the mail would block sending the reply

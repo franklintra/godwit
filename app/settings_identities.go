@@ -19,6 +19,16 @@ type identityForm struct {
 	name, email, replyTo string
 	signature            int64 // 0: the account's
 	isDefault            bool
+	mailbox              string // core.MailboxOff, MailboxAlso or MailboxOnly
+}
+
+// mailboxOptions are the choices of an identity's Mailbox (ADR 0055).
+func mailboxOptions() []kit.Option[string] {
+	return []kit.Option[string]{
+		{Value: core.MailboxOff, Label: i18n.T("settings.identity.mailbox.off")},
+		{Value: core.MailboxAlso, Label: i18n.T("settings.identity.mailbox.also")},
+		{Value: core.MailboxOnly, Label: i18n.T("settings.identity.mailbox.only")},
+	}
 }
 
 // identityLabel is how a list shows the identity: its From address.
@@ -40,6 +50,9 @@ func (p *settingsPage) identitiesSection(c *ui.Context, acc core.Account) {
 		}
 		if i.ReplyTo != "" {
 			desc = append(desc, i18n.Tf("settings.identity.reply_to.row", i.ReplyTo))
+		}
+		if i.Mailbox == core.MailboxAlso || i.Mailbox == core.MailboxOnly {
+			desc = append(desc, i18n.T("settings.identity.mailbox."+i.Mailbox+".row"))
 		}
 		if i.SignatureID != 0 {
 			for _, s := range a.signatures {
@@ -74,7 +87,8 @@ func (p *settingsPage) identitiesSection(c *ui.Context, acc core.Account) {
 // openIdentity opens the identity dialog on i (ID 0: a new one).
 func (p *settingsPage) openIdentity(acc core.Account, i core.Identity) {
 	p.openDialog("identity", acc)
-	p.identity = identityForm{id: i.ID, name: i.Name, email: i.Email, replyTo: i.ReplyTo, signature: i.SignatureID, isDefault: i.IsDefault}
+	p.identity = identityForm{id: i.ID, name: i.Name, email: i.Email, replyTo: i.ReplyTo, signature: i.SignatureID, isDefault: i.IsDefault,
+		mailbox: cmp.Or(i.Mailbox, core.MailboxOff)}
 }
 
 // identityDialog is the identity dialogs' title, body and confirm action:
@@ -117,11 +131,14 @@ func (p *settingsPage) identityDialog(c *ui.Context, acc core.Account) (title, d
 			formRow(c, i18n.T("settings.identity.signature"), func() ui.Element {
 				return kit.Select(c, &f.signature, sigs).Grow(1)
 			}, nil)
+			formRow(c, i18n.T("settings.identity.mailbox"), func() ui.Element {
+				return kit.Select(c, &f.mailbox, mailboxOptions()).Grow(1)
+			}, nil)
 			kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &f.isDefault}, i18n.T("settings.identity.make_default"), i18n.T("settings.identity.make_default.help"), "", nil)
 		})
 	}
 	incomplete = !strings.Contains(f.email, "@")
-	in := core.IdentityInput{Name: f.name, Email: f.email, ReplyTo: f.replyTo, SignatureID: f.signature, IsDefault: f.isDefault}
+	in := core.IdentityInput{Name: f.name, Email: f.email, ReplyTo: f.replyTo, SignatureID: f.signature, IsDefault: f.isDefault, Mailbox: f.mailbox}
 	ident := f.id
 	confirm = func() {
 		p.act(id, func(ctx context.Context) error {
@@ -130,7 +147,7 @@ func (p *settingsPage) identityDialog(c *ui.Context, acc core.Account) (title, d
 				return err
 			}
 			_, err := a.svc.UpdateIdentity(ctx, ident, core.IdentityPatch{Name: &in.Name, Email: &in.Email, ReplyTo: &in.ReplyTo,
-				SignatureID: &in.SignatureID, IsDefault: &in.IsDefault})
+				SignatureID: &in.SignatureID, IsDefault: &in.IsDefault, Mailbox: &in.Mailbox})
 			return err
 		}, nil)
 	}

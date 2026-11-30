@@ -16,7 +16,7 @@ func TestIdentities(t *testing.T) {
 	acc := e.acc
 	a, err := e.s.AddIdentity(bg, acc.ID, IdentityInput{Email: " Belcova <contact@belcova.fr> "})
 	require.NoError(t, err)
-	assert.Equal(t, Identity{ID: a.ID, AccountID: acc.ID, Name: "Belcova", Email: "contact@belcova.fr"}, a, "the name typed with the address")
+	assert.Equal(t, Identity{ID: a.ID, AccountID: acc.ID, Name: "Belcova", Email: "contact@belcova.fr", Mailbox: MailboxOff}, a, "the name typed with the address")
 
 	_, err = e.s.AddIdentity(bg, acc.ID, IdentityInput{Name: "Belcova", Email: "CONTACT@belcova.fr"})
 	assert.ErrorIs(t, err, ErrIdentityExists, "the address ignores case")

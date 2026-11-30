@@ -369,7 +369,7 @@ func contactQueries(left, sent []any, accountID int64) contactsSQL {
 		// the value sits after the inline bodies. messages_from_list holds
 		// these rows only, and a query uses it with this term as written.
 		lists: "SELECT m.from_addr, max(m.date), m.id" + from + " AND octet_length(m.list_unsubscribe) > 0 GROUP BY m.from_addr",
-		ours: "SELECT m.to_addrs, m.cc_addrs, m.date FROM messages m WHERE m.id IN (SELECT l.message_id FROM message_locations l WHERE l.shown AND l.folder_id IN (" +
+		ours: "SELECT m.to_addrs, m.cc_addrs, m.date, m.from_addr, m.reply_to FROM messages m WHERE m.id IN (SELECT l.message_id FROM message_locations l WHERE l.shown AND l.folder_id IN (" +
 			placeholders(len(sent)) + "))" + acc + " ORDER BY m.date",
 		args:     args,
 		oursArgs: append(slices.Clone(sent), accArgs...),
@@ -522,6 +522,9 @@ func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, err
 		}
 	}
 	for _, r := range out.Values {
+		if _, rewritten := fromSelf(skip, store.Str(r[3]), store.Str(r[4])); rewritten {
+			continue // a list's mail Gmail filed in Sent: the user did not write it (ADR 0055)
+		}
 		seenAddr := map[string]bool{}
 		seenCB := map[*contactBuild]bool{}
 		ts := store.Int(r[2])

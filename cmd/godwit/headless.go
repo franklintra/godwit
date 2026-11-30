@@ -910,7 +910,7 @@ func (t *backendTray) readSnapshot(ctx context.Context, now time.Time, d trayDir
 			n := 0
 			for _, f := range fs {
 				if f.Role == "inbox" {
-					n += f.Unread
+					n += f.Unread + f.MailboxUnread // as the unified inbox counts it (ADR 0055)
 				}
 			}
 			snap.inbox[acc.ID] = n

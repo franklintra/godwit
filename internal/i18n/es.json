@@ -2580,5 +2580,17 @@
   "settings_identity_make_default_help": "El correo nuevo de esta cuenta sale de esta dirección",
   "error_identity_not_found": "Esta dirección no es de la cuenta.",
   "error_identity_exists": "La cuenta ya tiene este nombre y esta dirección.",
-  "error_identity_invalid": "Escribe una sola dirección de correo y un nombre en una línea."
+  "error_identity_invalid": "Escribe una sola dirección de correo y un nombre en una línea.",
+  "settings_account_parent": "Vinculada a",
+  "settings_account_parent_none": "Ninguna",
+  "settings_account_parent_help": "Mostrar esta cuenta en la barra lateral como un buzón de otra cuenta",
+  "settings_account_parent_has_children": "Otras cuentas están vinculadas a esta, así que queda en el nivel superior",
+  "settings_identity_mailbox": "Buzón",
+  "settings_identity_mailbox_off": "No se muestra",
+  "settings_identity_mailbox_also": "Se muestra, el correo sigue también en la bandeja de entrada",
+  "settings_identity_mailbox_only": "Se muestra, el correo sale de la bandeja de entrada",
+  "settings_identity_mailbox_also_row": "Buzón propio",
+  "settings_identity_mailbox_only_row": "Buzón propio, fuera de la bandeja de entrada",
+  "mail_mailbox_label": "Buzón {arg1}",
+  "error_account_parent": "Vincula una cuenta solo a una cuenta de nivel superior, con un único nivel."
 }

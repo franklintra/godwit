@@ -485,6 +485,10 @@ func (cl *Client) LoadOlder(ctx context.Context, folderID int64) (bool, error) {
 	return call[bool](cl, ctx, "LoadOlder", folderID)
 }
 
+func (cl *Client) MailboxUnread(ctx context.Context) (map[int64]int, error) {
+	return call[map[int64]int](cl, ctx, "MailboxUnread")
+}
+
 func (cl *Client) MarkAllAsRead(ctx context.Context, v core.View) (int, error) {
 	return call[int](cl, ctx, "MarkAllAsRead", v)
 }
