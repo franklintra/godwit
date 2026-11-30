@@ -19,7 +19,7 @@ import (
 // refMailPeople is mailPeople as it read before (perf/bench2 0125090): the
 // newest Sent mail found by walking messages in date order.
 func refMailPeople(ctx context.Context, s *Service, roles map[int64]string) (mailPeople, error) {
-	p := mailPeople{own: map[string]bool{}, known: map[string]bool{}}
+	p := mailPeople{own: map[string]bool{}, known: map[string]bool{}, groups: map[string]bool{}}
 	acc, err := s.db.Query(ctx, ownEmails)
 	if err != nil {
 		return p, err
@@ -27,17 +27,29 @@ func refMailPeople(ctx context.Context, s *Service, roles map[int64]string) (mai
 	for _, r := range acc.Values {
 		p.own[ownKey(store.Str(r[0]))] = true
 	}
+	idents, err := s.db.Query(ctx, "SELECT email FROM identities") // the groups at identity addresses (ADR 0055)
+	if err != nil {
+		return p, err
+	}
+	for _, r := range idents.Values {
+		if l := listKey(store.Str(r[0])); l != "" {
+			p.groups[l] = true
+		}
+	}
 	var sent []int64
 	for id, r := range roles {
 		if r == "sent" {
 			sent = append(sent, id)
 		}
 	}
-	rows, err := s.db.Query(ctx, "SELECT from_addr, to_addrs, cc_addrs FROM messages m WHERE "+shownIn("(SELECT value FROM json_each(?))")+" ORDER BY date DESC LIMIT ?", intList(sent), sentMailRead)
+	rows, err := s.db.Query(ctx, "SELECT from_addr, to_addrs, cc_addrs, reply_to FROM messages m WHERE "+shownIn("(SELECT value FROM json_each(?))")+" ORDER BY date DESC LIMIT ?", intList(sent), sentMailRead)
 	if err != nil {
 		return p, err
 	}
 	for _, r := range rows.Values {
+		if _, rewritten := p.fromSelf(store.Str(r[0]), store.Str(r[3])); rewritten {
+			continue // a list's mail filed in Sent (ADR 0055)
+		}
 		p.own[ownKey(store.Str(r[0]))] = true
 		for _, a := range append(jsonList(store.Str(r[1])), jsonList(store.Str(r[2]))...) {
 			p.known[gomail.AddrKey(a)] = true
