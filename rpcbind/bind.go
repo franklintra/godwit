@@ -114,6 +114,7 @@ var table = []Error{
 	{Code: "identity_not_found", Err: core.ErrIdentityNotFound},
 	{Code: "identity_exists", Err: core.ErrIdentityExists},
 	{Code: "identity_invalid", Err: core.ErrIdentityInvalid},
+	{Code: "account_parent", Err: core.ErrAccountParent},
 	{Code: "invalid_rule", Err: core.ErrInvalidRule},
 	{Code: "invalid_view", Err: core.ErrInvalidView},
 	{Code: "deadline_invalid", Err: core.ErrDeadlineInvalid},

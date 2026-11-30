@@ -324,6 +324,7 @@ func TestWireCodesPinned(t *testing.T) {
 		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount,
 		"signature_not_found": core.ErrSignatureNotFound, "signature_name": core.ErrSignatureName,
 		"identity_not_found": core.ErrIdentityNotFound, "identity_exists": core.ErrIdentityExists, "identity_invalid": core.ErrIdentityInvalid,
+		"account_parent":   core.ErrAccountParent,
 		"secret_not_found": core.ErrSecretNotFound,
 		"invalid_rule":     core.ErrInvalidRule,
 		"invalid_view":     core.ErrInvalidView,

@@ -119,6 +119,7 @@ ListSkills
 ListThreads
 ListTranslators
 LoadOlder
+MailboxUnread
 MarkAllAsRead
 MarkViewRead
 MaskingLog

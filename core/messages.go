@@ -309,7 +309,7 @@ func viewOnlyCond(v View) (string, []any, error) {
 
 // ListMessages lists the view's messages as flat rows, newest first.
 func (s *Service) ListMessages(ctx context.Context, v View, cursor string, limit int) (MessagePage, error) {
-	cond, args, err := viewCond(v)
+	cond, args, _, err := s.listCond(ctx, v)
 	if err != nil {
 		return MessagePage{}, err
 	}
@@ -317,6 +317,13 @@ func (s *Service) ListMessages(ctx context.Context, v View, cursor string, limit
 	if v.FolderID != 0 { // a folder pages by its locations' date, through their index
 		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
 		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+notPurgedCond, []any{v.FolderID}
+		extra, eargs, err := s.folderCond(ctx, v.FolderID)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		if extra != "" {
+			cond, args = cond+" AND "+extra, append(args, eargs...)
+		}
 	}
 	if cursor != "" {
 		d, i, err := decodeCursor(cursor)
@@ -1218,7 +1225,7 @@ func (s *Service) wakeForOps(ctx context.Context, accountID int64, t time.Time) 
 
 // MarkAllAsRead marks every unread message in view v as read. Returns the number of messages marked.
 func (s *Service) MarkAllAsRead(ctx context.Context, v View) (int, error) {
-	cond, args, err := viewCond(v)
+	cond, args, _, err := s.listCond(ctx, v)
 	if err != nil {
 		return 0, err
 	}

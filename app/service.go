@@ -110,6 +110,7 @@ type Service interface {
 	ListThreads(ctx context.Context, v core.View, cursor string, limit int) (core.ThreadPage, error)
 	ListTranslators(ctx context.Context) ([]core.TranslatorInfo, error)
 	LoadOlder(ctx context.Context, folderID int64) (more bool, err error)
+	MailboxUnread(ctx context.Context) (map[int64]int, error)
 	MarkAllAsRead(ctx context.Context, v core.View) (int, error)
 	MarkViewRead(ctx context.Context, id int64) (int, error)
 	MaskingLog(ctx context.Context) ([]core.MaskRecord, error)

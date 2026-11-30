@@ -125,6 +125,17 @@ var ForkMigrations = []ForkMigration{{
 		`ALTER TABLE drafts ADD COLUMN format TEXT NOT NULL DEFAULT 'html'`,
 		`ALTER TABLE accounts ADD COLUMN compose_format TEXT NOT NULL DEFAULT ''`,
 	},
+}, {
+	Name: "linked-mailboxes",
+	Stmts: []string{
+		// Attached accounts (ADR 0054): the account another one is shown
+		// under, one level deep. NULL: a top-level account; removing the
+		// parent makes its children top-level again.
+		`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,
+		// An identity shown as a mailbox (ADR 0055): 'off', 'also' (a row of
+		// its own besides the inbox) or 'only' (its mail leaves the inbox).
+		`ALTER TABLE identities ADD COLUMN mailbox TEXT NOT NULL DEFAULT 'off'`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

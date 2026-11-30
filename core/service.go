@@ -244,6 +244,7 @@ type Service struct {
 	labelsMu          sync.Mutex                 // label writes: a name is checked and saved under it
 	sigMu             sync.Mutex                 // signature writes (read, images stored, HTML saved, unused images cleaned), and a draft taking a signature; before editMu
 	identityMu        sync.Mutex                 // identity writes: the uniqueness check and the write
+	parentMu          sync.Mutex                 // attaching an account: the one-level check and the write (ADR 0054)
 	labelWake         chan struct{}              // wakes the label classifier
 	summaryWake       chan struct{}              // wakes 收到就总结's summarizer
 	securityMu        sync.Mutex                 // scan admission and progress scope
@@ -1100,6 +1101,9 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 		id := store.Int(r[0])
 		out = append(out, Folder{ID: id, AccountID: store.Int(r[1]), Name: store.Str(r[2]),
 			Role: cmp.Or(roles[id], store.Str(r[3])), Delim: store.Str(r[5]), Unread: int(store.Int(r[4])), Total: int(store.Int(r[6]))})
+	}
+	if err := s.hideMailboxUnread(ctx, accountID, out); err != nil { // an only identity's mail counts on its row
+		return nil, err
 	}
 	return out, nil
 }
