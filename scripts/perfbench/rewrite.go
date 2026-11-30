@@ -153,18 +153,20 @@ func runMigrate(ctx context.Context, o *opener, before int64, rep *report) error
 		w.close()
 		return err
 	}
+	pf := newPrefetcher(c) // no rows near: each open reads its thread (OpenThread)
+	defer pf.stop()
 	n := 0
 	open := func(prefix string) error {
 		tid := tids[n%len(tids)]
 		n++
 		t0 := time.Now()
 		done := make(chan struct{})
-		_, shown, err := openMail(ctx, c, tid, func(mailOpen) { close(done) })
+		_, shown, err := openMail(ctx, c, pf, tid, nil, func(mailOpen) { close(done) })
 		if err != nil {
 			return fmt.Errorf("open thread %d: %w", tid, err)
 		}
 		<-done
-		rep.add(prefix+".message_open_ms", "ms", "lower", "selection to the newest message's body read (GetThread, ThreadLabels, GetMessageLazyImages, ImagesAllowed), as the window part", ms(shown))
+		rep.add(prefix+".message_open_ms", "ms", "lower", "selection to the routed message's body read (OpenThread), as the window part", ms(shown))
 		rep.add(prefix+".open_all_ms", "ms", "lower", "selection to the last of the mail's calls answered", ms(time.Since(t0)))
 		l0 := time.Now()
 		if _, err := c.ListThreads(ctx, core.View{Unified: "inbox"}, "", pageSize); err != nil {
