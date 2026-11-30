@@ -1,11 +1,15 @@
 package app
 
 import (
+	"context"
+	"slices"
 	"testing"
 
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/kit"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func accountIDs(accs []core.Account) []int64 {
@@ -68,4 +72,40 @@ func TestSidebarMailboxes(t *testing.T) {
 	assert.Equal(t, int64(12), id)
 	_, ok = identityOf(core.View{Unified: "inbox"})
 	assert.False(t, ok)
+}
+
+// Under 全部收件箱 an attached account's inbox follows its parent's and an
+// identity's mailbox follows its account's inbox; the mailbox row opens its
+// view, and its mail (Mailbox only) leaves the parent's count but not the
+// unified one (ADR 0054, 0055).
+func TestSidebarNestsAccountsAndMailboxes(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com", "shared@example.com", "bob@example.com")
+	ctx := context.Background()
+	parent := accs[0].ID
+	_, err := h.env.Svc.UpdateAccount(ctx, accs[1].ID, core.AccountPatch{ParentID: &parent})
+	require.NoError(t, err)
+	_, err = h.env.Svc.AddIdentity(ctx, parent, core.IdentityInput{Email: "contact@example.com", Mailbox: core.MailboxOnly})
+	require.NoError(t, err)
+	h.put(accs[0], "INBOX", coretest.Msg("carol@example.com", "contact@example.com", "devis", "x"))
+	h.syncNow(accs[0])
+	h.waitMail("the mailbox row", func() bool {
+		return h.tt.HasText("contact@") && h.app.mail.mailboxUnread != nil && h.app.mail.inboxUnread() == 1
+	})
+	ts := h.tt.Texts()
+	at := func(s string) int {
+		i := slices.Index(ts, s)
+		require.GreaterOrEqual(t, i, 0, "%s in %q", s, ts)
+		return i
+	}
+	alice, contact, shared, bob := at("alice@example.com"), at("contact@"), at("shared@example.com"), at("bob@example.com")
+	assert.True(t, alice < contact && contact < shared && shared < bob, "%q", ts)
+	assert.Equal(t, "1", ts[contact+1], "the mailbox counts its unread")
+	assert.NotEqual(t, "1", ts[alice+1], "its mail left the inbox's count")
+	xa, _ := h.tt.Find("alice@example.com")
+	xs, _ := h.tt.Find("shared@example.com")
+	assert.Greater(t, xs.X, xa.X, "the attached account is one step in")
+
+	h.click("contact@")
+	h.until("the mailbox view", func() bool { return h.app.route.View == core.IdentityView(1) })
+	h.waitMail("its mail", func() bool { return len(h.items()) == 1 })
 }
