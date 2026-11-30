@@ -3,6 +3,7 @@ package mailsync
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -493,6 +494,12 @@ func TestDropOrphansKeepsRelocatedMessage(t *testing.T) {
 	_, err = db.Execute(ctx, "DELETE FROM message_locations WHERE folder_id = 10")
 	require.NoError(t, err)
 	require.Greater(t, len(ids), 2*deleteBatch, "several batches")
+	stay := map[int64]bool{} // not orphaned: kept anyway
+	rows, err = db.Query(ctx, "SELECT id FROM messages WHERE id IN ("+marks(len(ids))+") AND NOT ("+orphaned+")", anys(ids)...)
+	require.NoError(t, err)
+	for _, v := range rows.Values {
+		stay[store.Int(v[0])] = true
+	}
 
 	// Before the second batch, a hashed message and one with a cached file
 	// of that batch get a location again.
@@ -535,7 +542,10 @@ func TestDropOrphansKeepsRelocatedMessage(t *testing.T) {
 	for _, v := range left.Values {
 		got = append(got, store.Int(v[0]))
 	}
-	assert.Equal(t, slices.Compact(slices.Sorted(slices.Values(keep))), got, "only the relocated messages stay")
+	for _, id := range keep {
+		stay[id] = true
+	}
+	assert.Equal(t, slices.Sorted(maps.Keys(stay)), got, "only the relocated messages and those not orphaned stay")
 	for _, id := range keep {
 		assert.NotContains(t, r.dropped, fmt.Sprintf("h%d", id), "a kept message keeps its original")
 	}

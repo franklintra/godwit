@@ -114,7 +114,9 @@ func TestSyncChunkedSnapshotKeepsConcurrentLocalFlags(t *testing.T) {
 	require.GreaterOrEqual(t, calls, 2, "the folder was listed in chunks")
 	mailsync.BetweenChunks = nil
 
-	flagsOf := func(id int64) string { return store.Str(e.rows(t, "SELECT flags FROM messages WHERE id = ?", id)[0][0]) }
+	flagsOf := func(id int64) string {
+		return store.Str(e.rows(t, "SELECT flags FROM messages WHERE id = ?", id)[0][0])
+	}
 	assert.Equal(t, `\Flagged`, flagsOf(early), "the local change wins until it is pushed")
 	assert.Equal(t, `\Flagged`, flagsOf(late))
 	assert.Equal(t, n-2, e.count(t, `SELECT count(*) FROM messages WHERE flags = '\Seen'`))
