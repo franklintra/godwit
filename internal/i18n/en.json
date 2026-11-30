@@ -4497,5 +4497,108 @@
       }
     }
   },
-  "error_account_parent": "Attach an account only to a top-level mail account, one level deep."
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep.",
+  "error_simplelogin_off": "SimpleLogin is not set up. Turn it on in Settings with an API key.",
+  "error_simplelogin_auth": "SimpleLogin refused the API key. Check it, or create a new one in SimpleLogin.",
+  "error_simplelogin_base_url": "Enter the SimpleLogin address as an https URL, with no path.",
+  "error_simplelogin_alias_not_found": "This SimpleLogin alias is not among yours. Refresh SimpleLogin and try again.",
+  "error_simplelogin_mailbox": "This account's address is not a mailbox of the alias. Send from an account that is, or add it to the alias in SimpleLogin.",
+  "error_simplelogin_recipient": "A recipient has no reverse alias, so the mail would show your real address. Nothing was sent.",
+  "error_simplelogin_openpgp": "Mail from a SimpleLogin alias cannot be signed or encrypted with OpenPGP: the key would show your real address.",
+  "mail_simplelogin_label": "{arg1} SimpleLogin mailbox",
+  "@mail_simplelogin_label": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_simplelogin_via": "via {arg1}",
+  "@reader_simplelogin_via": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_simplelogin_via_help": "SimpleLogin forwarded this mail, sent to {arg1}. Its reverse alias is {arg2}: replies go there and leave from the alias.",
+  "@reader_simplelogin_via_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_from_alias": "SimpleLogin",
+  "compose_from_new_alias": "New SimpleLogin alias…",
+  "compose_alias_title": "New SimpleLogin alias",
+  "compose_alias_desc": "It forwards to this account's address, and mail sent from it keeps that address hidden.",
+  "compose_alias_random": "Random",
+  "compose_alias_custom": "Custom",
+  "compose_alias_prefix": "Prefix",
+  "compose_alias_suffix": "Suffix",
+  "compose_alias_note": "Note",
+  "compose_alias_create": "Create",
+  "settings_simplelogin": "SimpleLogin",
+  "settings_simplelogin_sub": "Aliases that hide your address, from your SimpleLogin account",
+  "settings_simplelogin_enabled": "Use SimpleLogin",
+  "settings_simplelogin_enabled_help": "Godwit reads your aliases from SimpleLogin every hour, and makes reverse aliases when you send from one.",
+  "settings_simplelogin_key": "API key",
+  "settings_simplelogin_key_help": "Create one in SimpleLogin under API Keys. It stays in the system keychain.",
+  "settings_simplelogin_key_kept": "Saved",
+  "settings_simplelogin_base_url": "Address",
+  "settings_simplelogin_base_url_help": "Change it only for a self-hosted SimpleLogin.",
+  "settings_simplelogin_status": "Aliases",
+  "settings_simplelogin_never": "Not read yet",
+  "settings_simplelogin_refreshed": "Read at {arg1}",
+  "@settings_simplelogin_refreshed": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_refresh": "Refresh",
+  "settings_simplelogin_foot": "Godwit connects only to this address, and only while SimpleLogin is on.",
+  "settings_simplelogin_mailbox": "Mailbox",
+  "settings_simplelogin_mailbox_row": "Forwarded mail",
+  "settings_simplelogin_mailbox_help": "How the sidebar shows the mail SimpleLogin forwards, under each account's inbox",
+  "settings_simplelogin_mailbox_also": "Shown, mail stays in the inbox too",
+  "settings_simplelogin_mailbox_only": "Shown, mail leaves the inbox",
+  "settings_simplelogin_mailbox_off": "Not shown",
+  "settings_simplelogin_mailboxes": "Mailboxes",
+  "settings_simplelogin_mailbox_account": "Sends through {arg1}",
+  "@settings_simplelogin_mailbox_account": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_mailbox_no_account": "No account in Godwit has this address",
+  "settings_simplelogin_aliases": "Aliases",
+  "settings_simplelogin_aliases_none": "No aliases",
+  "settings_simplelogin_alias_counts": "{arg1} forwarded, {arg2} replied",
+  "@settings_simplelogin_alias_counts": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_alias_switch": "Forward mail sent to {arg1}",
+  "@settings_simplelogin_alias_switch": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_save": "Save"
 }

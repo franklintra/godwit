@@ -154,6 +154,10 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	if r.Changes == 0 {
 		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", id)
 	}
+	// A From picked here is not a SimpleLogin alias (ADR 0056).
+	if _, err := s.db.Execute(ctx, "DELETE FROM simplelogin_drafts WHERE draft_id = ?", id); err != nil {
+		return Draft{}, err
+	}
 	s.programChanged(ctx, nil)
 	s.draftChanged(ctx, id)
 	return s.GetDraft(ctx, id)

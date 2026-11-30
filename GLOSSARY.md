@@ -28,6 +28,10 @@ _Avoid_: 子账户、合并账户
 把一个发件身份的邮件显示成所属账户下的一个邮箱：收件箱里发到这个地址（收件人、抄送）或经它的邮件列表（List-ID，如 Google 群组）来的会话。`also` 时这些会话也留在账户的收件箱，`only` 时移出账户的收件箱和它的未读数，统一收件箱仍包含它们。以这种身份回复时，身份地址留在抄送里，群组的其他成员也能看到（ADR 0055）。
 _Avoid_: 别名文件夹、虚拟文件夹
 
+**SimpleLogin 别名**（`SimpleLoginAlias`）：
+用户 SimpleLogin 账号里的转发地址。发到别名的信由 SimpleLogin 转给它的邮箱（mailbox，用户的真实地址，通常是某个账户的地址），发件人换成反向别名（reverse alias，代表原发件人的 SimpleLogin 地址）。从别名发信时，信从是该别名邮箱的账户地址发给各收件人的反向别名，SimpleLogin 再把 From 换成别名；草稿里仍显示别名和真实收件人（ADR 0056）。不是发件身份：身份只换 From，别名的信要经 SimpleLogin 中转。
+_Avoid_: 身份（指别名时）、alias（单独用时）
+
 **服务商**（provider）：
 提供邮箱的公司或服务器配置，如 Gmail、QQ、飞书/Lark；决定登录方式和服务器地址。
 _Avoid_: 账户

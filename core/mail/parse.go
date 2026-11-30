@@ -48,6 +48,10 @@ type Parsed struct {
 	AuthenticationTrace   []AuthenticationHeader
 	DKIMSigned            bool
 	RuleSent              bool // it has RuleHeader: a Godwit rule forwarded it
+	// SimpleLoginAlias is the alias (lower case) a mail SimpleLogin forwarded
+	// was sent to, by its X-SimpleLogin-Envelope-To; "" for other mail.
+	// SimpleLoginOriginalFrom is its X-SimpleLogin-Original-From, if any.
+	SimpleLoginAlias, SimpleLoginOriginalFrom string
 }
 
 // MaxListHeaderBytes is the longest List-* header kept; a longer one counts as absent.
@@ -163,6 +167,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	p.AuthenticationResults = ReceiverAuthenticationResults(p.AuthenticationTrace)
 	p.DKIMSigned = strings.TrimSpace(h.Get("DKIM-Signature")) != ""
 	p.RuleSent = h.Get(RuleHeader) != ""
+	p.simpleLoginForward(h.Get(SimpleLoginTypeHeader), h.Get(SimpleLoginEnvelopeToHeader), headerText(&h, SimpleLoginOriginalFromHeader))
 	fromFields := h.FieldsByKey("From")
 	fromCount := 0
 	for fromFields.Next() {

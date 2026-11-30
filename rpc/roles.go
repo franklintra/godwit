@@ -31,6 +31,11 @@ const (
 // return nothing of it, and send or change nothing.
 // SetDraftOpenPGP turns a draft's OpenPGP signing or encryption on or up,
 // never off or down (core refuses a program's downgrade); it sends nothing.
+// ListSimpleLoginAliases reads the cached SimpleLogin aliases, asking
+// SimpleLogin nothing; SetDraftSimpleLoginAlias picks the alias a draft is
+// sent from, a draft write like SetDraftFrom: it sends nothing and asks
+// SimpleLogin nothing (the send that follows makes the reverse aliases,
+// under RequestMCPSend's rules).
 var mcpMethods = map[string]bool{
 	"ListAccounts": true, "ListFolders": true, "ListThreads": true, "GetThread": true,
 	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true, "FindMessagesByMessageID": true,
@@ -38,6 +43,7 @@ var mcpMethods = map[string]bool{
 	"ListIdentities": true, "SetDraftFrom": true,
 	"SavedViews": true, "ViewContents": true, "ViewGroupPage": true,
 	"RequestMCPSend": true, "SetThreadDeadline": true, "SetDraftOpenPGP": true,
+	"ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not

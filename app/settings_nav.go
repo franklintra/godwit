@@ -25,30 +25,31 @@ var settingsNav = []struct {
 }
 
 // privacyPages are the pages of 隐私与安全.
-var privacyPages = []string{"masking", "security", "images", "network", "blocked"}
+var privacyPages = []string{"masking", "security", "images", "network", "simplelogin", "blocked"}
 
 func isPrivacyPage(sec string) bool { return slices.Contains(privacyPages, sec) }
 
 // settingsPages are the pages' names (catalog keys) and sidebar icons, the
 // line style of each; the selected row shows its fill style where it has one.
 var settingsPages = map[string]struct{ title, icon string }{
-	"general":    {"settings.general", "settings"},
-	"signatures": {"settings.signatures", "quill-pen"},
-	"labels":     {"settings.labels", "tag"},
-	"rules":      {"settings.rules", "filter"},
-	"models":     {"settings.ai.tab.models", "brain-4"},
-	"features":   {"settings.ai", "sparkles"},
-	"skills":     {"settings.ext.sec.skills", "file-pen"},
-	"mcp":        {"settings.mcp", "cpu"},
-	"plugins":    {"settings.plugins", "puzzle"},
-	"clients":    {"settings.ai.tab.apps", "component"},
-	"masking":    {"settings.masking", "eye-off"},
-	"security":   {"settings.security", "shield-check"},
-	"images":     {"settings.remote_images", "image-off"},
-	"network":    {"settings.network", "globe"},
-	"blocked":    {"settings.blocked", "mail-forbid"},
-	"labs":       {"settings.labs", "flask"},
-	"about":      {"settings.about", "info"},
+	"general":     {"settings.general", "settings"},
+	"signatures":  {"settings.signatures", "quill-pen"},
+	"labels":      {"settings.labels", "tag"},
+	"rules":       {"settings.rules", "filter"},
+	"models":      {"settings.ai.tab.models", "brain-4"},
+	"features":    {"settings.ai", "sparkles"},
+	"skills":      {"settings.ext.sec.skills", "file-pen"},
+	"mcp":         {"settings.mcp", "cpu"},
+	"plugins":     {"settings.plugins", "puzzle"},
+	"clients":     {"settings.ai.tab.apps", "component"},
+	"masking":     {"settings.masking", "eye-off"},
+	"security":    {"settings.security", "shield-check"},
+	"images":      {"settings.remote_images", "image-off"},
+	"network":     {"settings.network", "globe"},
+	"simplelogin": {"settings.simplelogin", "shield"},
+	"blocked":     {"settings.blocked", "mail-forbid"},
+	"labs":        {"settings.labs", "flask"},
+	"about":       {"settings.about", "info"},
 }
 
 // appSections are the app pages' keys, in the sidebar's order.
