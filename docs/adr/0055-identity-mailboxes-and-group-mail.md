@@ -98,9 +98,10 @@ gets it as well; a `cc` it gives replaces it, as before.
 - Schema (fork step `linked-mailboxes`): `identities.mailbox TEXT NOT NULL
   DEFAULT 'off'` and `drafts.group_cc TEXT NOT NULL DEFAULT ''`. No
   backfill: nothing is derived from them.
-- Queries: an identity view is scoped to its account's threads
-  (`threads_account_date`) and tests each candidate message with `instr`
-  on To and Cc (then List-ID); a folder view pays one lookup of the
+- Queries: an identity view first selects its conversations from the
+  account's inbox locations (`message_locations_list`), once per query,
+  testing each inbox message with `instr` on To and Cc (then List-ID), and
+  lists only those; a folder view pays one lookup of the
   folder's role and, only for an inbox with an `only` identity or for
   Sent, one more condition on its own candidates. The counts
   (`MailboxUnread`, `ListFolders`) read an account's unread inbox mail
@@ -110,10 +111,13 @@ gets it as well; a `cc` it gives replaces it, as before.
   mailbox (an `only` one, for `ListFolders`) pay it. Sent's count reads
   the account's unread mail in Sent and an inbox, only for an account with
   identities.
-- An identity view whose mail is sparse in a large account walks that
-  account's conversations newest first until a page fills. An indexed key
-  per recipient, written at sync, would bound it; it is left for when a
-  real mailbox needs it.
+- An identity view and an `only` inbox read the account's inbox once per
+  query, so their cost follows the inbox's size, not the account's
+  history: on a real 63,000-message database, an identity with no mail in
+  an account of 51,000 messages (6,000 in its inbox) lists its first page
+  in 0.04 s warm and 3.6 s from a cold cache (bodies still inline), down
+  from 27 s when it walked every conversation of the account. An indexed key per recipient, written at sync, would bound it
+  further; it is left for when a real mailbox needs it.
 - Matching To and Cc reads the JSON lists as text: an address is matched
   as a whole element (`"a@b"`) or as its closing angle-bracketed address,
   as encoding/json escapes it, so `contact+managers@` is not `contact@`.

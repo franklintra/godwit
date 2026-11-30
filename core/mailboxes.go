@@ -176,20 +176,36 @@ func inMailbox(keys map[string]bool, list, addr string) bool {
 	return k != "" && keys[k] || list != "" && list == listKey(k)
 }
 
-// shownInAs is shownIn on messages alias a.
-func shownInAs(a, folders string) string {
-	l := "l" + a
-	return "EXISTS (SELECT 1 FROM message_locations " + l + " WHERE " + l + ".message_id = " + a + ".id AND " + l + ".shown AND " + l + ".folder_id IN " + folders + ")"
+// mailboxThreads selects the conversations of the mailbox of addrs: those
+// with a message shown in inboxes that matches mailboxMatch. It is not
+// correlated, so a statement reads the inbox's locations for it once,
+// however many conversations or messages it then tests.
+func mailboxThreads(inboxes string, addrs []string) (string, []any) {
+	match, args := mailboxMatch("mb", addrs)
+	return "SELECT mb.thread_id FROM message_locations lmb JOIN messages mb ON mb.id = lmb.message_id WHERE lmb.folder_id IN " + inboxes +
+		" AND lmb.shown AND mb.thread_id IS NOT NULL AND " + match, args
 }
 
 // mailboxThread is the condition that the conversation of messages alias m
-// belongs to the mailbox of addrs: m, or another of its messages shown in
-// inboxes, matches mailboxMatch. m is in inboxes already.
+// belongs to the mailbox of addrs, m standing alone when it has none: never
+// NULL. m is in inboxes already. It is for a statement's top level, where
+// SQLite reads mailboxThreads once; inside a correlated subquery it would
+// read it again for each outer row, so mailboxThreadOf is the one there.
 func mailboxThread(inboxes string, addrs []string) (string, []any) {
 	self, args := mailboxMatch("m", addrs)
+	threads, targs := mailboxThreads(inboxes, addrs)
+	return "(" + self + " OR COALESCE(m.thread_id IN (" + threads + "), 0))", append(args, targs...)
+}
+
+// mailboxThreadOf is mailboxThread as a correlated test of m's own
+// conversation: m, or another of its messages shown in inboxes, matches.
+// It reads m's conversation only, so it suits a test made for each of
+// many rows (a folder view's candidates).
+func mailboxThreadOf(inboxes string, addrs []string) (string, []any) {
+	self, args := mailboxMatch("m", addrs)
 	other, oargs := mailboxMatch("mb", addrs)
-	return "(" + self + " OR EXISTS (SELECT 1 FROM messages mb WHERE mb.thread_id = m.thread_id AND mb.id != m.id AND " +
-		shownInAs("mb", inboxes) + " AND " + other + "))", append(args, oargs...)
+	return "(" + self + " OR EXISTS (SELECT 1 FROM messages mb WHERE mb.thread_id = m.thread_id AND mb.id != m.id AND EXISTS (SELECT 1 FROM message_locations lmb WHERE lmb.message_id = mb.id AND lmb.shown AND lmb.folder_id IN " +
+		inboxes + ") AND " + other + "))", append(args, oargs...)
 }
 
 // idList is ids as a parenthesized SQL list; (-1) matches no folder.
@@ -239,21 +255,43 @@ func (s *Service) mailboxAddrs(ctx context.Context, accountID int64, modes ...st
 	return out, nil
 }
 
-// identityViewCond is the condition on messages alias m of identity id's
-// mailbox (IdentityView), without notPurgedCond, and the identity's
-// account, whose threads alone it can list.
-func (s *Service) identityViewCond(ctx context.Context, id int64) (string, []any, int64, error) {
+// listQuery is what a view lists: cond on messages alias m (with args),
+// and threads, "" or a condition on threads alias t (with threadArgs) that
+// ListThreads starts from instead of walking every conversation; with it,
+// inThread (inArgs) is what a message of such a conversation must meet to
+// list it, cond without what threads already holds.
+// inbox, when not 0, is the one inbox folder all of the view's mail is in:
+// ListMessages pages by its locations.
+type listQuery struct {
+	cond, threads, inThread  string
+	args, threadArgs, inArgs []any
+	inbox                    int64
+}
+
+// identityViewCond is the listQuery of identity id's mailbox (IdentityView),
+// without notPurgedCond: its account's conversations in mailboxThreads.
+func (s *Service) identityViewCond(ctx context.Context, id int64) (listQuery, error) {
 	i, err := s.identity(ctx, id, 0)
 	if err != nil {
-		return "", nil, 0, err
+		return listQuery{}, err
 	}
 	inboxes, err := s.inboxFolders(ctx, i.AccountID)
 	if err != nil {
-		return "", nil, 0, err
+		return listQuery{}, err
 	}
 	in := idList(inboxes)
 	thread, args := mailboxThread(in, []string{i.Email})
-	return "m.account_id = ? AND " + shownIn(in) + " AND " + thread, append([]any{i.AccountID}, args...), i.AccountID, nil
+	threads, targs := mailboxThreads(in, []string{i.Email})
+	var inbox int64
+	if len(inboxes) == 1 {
+		inbox = inboxes[0]
+	}
+	return listQuery{
+		cond: "m.account_id = ? AND " + shownIn(in) + " AND " + thread, args: append([]any{i.AccountID}, args...),
+		threads: "t.account_id = ? AND t.id IN (" + threads + ")", threadArgs: append([]any{i.AccountID}, targs...),
+		inThread: "m.account_id = ? AND " + shownIn(in), inArgs: []any{i.AccountID},
+		inbox: inbox,
+	}, nil
 }
 
 // folderCond is what a folder's view leaves out beyond its locations, ""
@@ -279,7 +317,7 @@ func (s *Service) folderCond(ctx context.Context, folderID int64) (string, []any
 		if err != nil {
 			return "", nil, err
 		}
-		thread, args := mailboxThread(idList(inboxes), only)
+		thread, args := mailboxThreadOf(idList(inboxes), only)
 		return "NOT " + thread, args, nil
 	}
 	sent, _, err := mailsync.RoleFolder(ctx, s.db, acc, "sent")
@@ -298,29 +336,27 @@ func (s *Service) folderCond(ctx context.Context, folderID int64) (string, []any
 	return "NOT (" + rewritten + " AND " + shownIn(idList(inboxes)) + ")", args, nil
 }
 
-// listCond is the condition on messages alias m of the mail view v lists,
-// and the account whose threads alone hold it (0: any). It is viewCond,
-// plus a folder's folderCond, or an identity's mailbox (IdentityView).
-func (s *Service) listCond(ctx context.Context, v View) (string, []any, int64, error) {
+// listCond is the listQuery of view v: viewCond, plus a folder's
+// folderCond, or an identity's mailbox (IdentityView).
+func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
 	if id, ok := identityViewOf(v); ok {
-		cond, args, acc, err := s.identityViewCond(ctx, id)
-		if err != nil {
-			return "", nil, 0, err
-		}
-		return cond + " AND " + notPurgedCond, args, acc, nil
+		q, err := s.identityViewCond(ctx, id)
+		q.cond += " AND " + notPurgedCond
+		q.inThread += " AND " + notPurgedCond
+		return q, err
 	}
 	cond, args, err := viewCond(v)
 	if err != nil {
-		return "", nil, 0, err
+		return listQuery{}, err
 	}
 	extra, eargs, err := s.folderCond(ctx, v.FolderID)
 	if err != nil {
-		return "", nil, 0, err
+		return listQuery{}, err
 	}
 	if extra != "" {
 		cond, args = cond+" AND "+extra, append(args, eargs...)
 	}
-	return cond, args, 0, nil
+	return listQuery{cond: cond, args: args}, nil
 }
 
 // mailboxCounts reads, in one pass over the account's unread mail in its
