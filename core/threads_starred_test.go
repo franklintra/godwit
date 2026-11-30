@@ -2,7 +2,11 @@ package core
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 
 	"github.com/godwit-email/godwit/core/store"
@@ -80,8 +84,8 @@ func assertStarredListsMatch(t *testing.T, s *Service) {
 	}
 }
 
-// assertStarredCountsMatch holds StarredCounts to its query read from the
-// message rows (NOT INDEXED), so the answer does not depend on an index.
+// assertStarredCountsMatch holds StarredCounts to the query it had before
+// messages_unseen, reading the message rows.
 func assertStarredCountsMatch(t *testing.T, s *Service) {
 	t.Helper()
 	old, err := s.db.Query(t.Context(), `SELECT account_id, count(*) FROM messages m NOT INDEXED
@@ -199,9 +203,59 @@ func TestStarredPlans(t *testing.T) {
 			assert.NotRegexp(t, `(SCAN|SEARCH) m\b( USING INDEX| USING INTEGER|$|\n)`, p, "no message row")
 		}
 	}
-	// StarredCounts' own query: a change of its spelling fails here
-	p := plan(t, s, starredCountsSQL)
+	// StarredCounts' own query, read from core/service.go: a change of its
+	// spelling there fails here
+	p := plan(t, s, starredCountsSource(t))
 	t.Logf("StarredCounts:\n%s", p)
 	assert.Contains(t, p, "COVERING INDEX messages_flagged_unseen")
 	assert.NotRegexp(t, `(SCAN|SEARCH) m\b( USING INDEX| USING INTEGER|$|\n)`, p, "no message row")
+}
+
+// starredCountsSource returns the SQL that StarredCounts passes to Query,
+// read from the source of core/service.go. The query is string literals
+// joined with + and the constants below, which the test resolves.
+func starredCountsSource(t *testing.T) string {
+	t.Helper()
+	consts := map[string]string{"notPurgedCond": notPurgedCond}
+	f, err := parser.ParseFile(token.NewFileSet(), "service.go", nil, 0)
+	require.NoError(t, err)
+	var eval func(e ast.Expr) string
+	eval = func(e ast.Expr) string {
+		switch e := e.(type) {
+		case *ast.BasicLit:
+			s, err := strconv.Unquote(e.Value)
+			require.NoError(t, err)
+			return s
+		case *ast.Ident:
+			v, ok := consts[e.Name]
+			require.True(t, ok, "StarredCounts' SQL uses %s: add it to consts", e.Name)
+			return v
+		case *ast.BinaryExpr:
+			require.Equal(t, token.ADD, e.Op)
+			return eval(e.X) + eval(e.Y)
+		case *ast.ParenExpr:
+			return eval(e.X)
+		}
+		t.Fatalf("StarredCounts' SQL: unexpected %T", e)
+		return ""
+	}
+	var sql string
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "StarredCounts" || fn.Recv == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || sql != "" {
+				return sql == ""
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Query" && len(call.Args) >= 2 {
+				sql = eval(call.Args[1])
+			}
+			return true
+		})
+	}
+	require.NotEmpty(t, sql, "StarredCounts calls Query")
+	return sql
 }

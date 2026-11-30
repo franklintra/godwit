@@ -1180,16 +1180,11 @@ const folderTotals = `SELECT l.folder_id, sum(l.message_id NOT IN (` + serverDra
 const folderUnread = `SELECT l.folder_id, count(*) FROM messages m JOIN message_locations l ON l.message_id = m.id AND l.shown
 	WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND ` + notPurgedCond + ` GROUP BY l.folder_id`
 
-// starredCountsSQL is StarredCounts' query. Its WHERE holds the terms of
-// the partial index messages_flagged_unseen as written, so it counts from
-// that index alone; TestStarredPlans checks the plan.
-const starredCountsSQL = `SELECT m.account_id, count(*) FROM messages m
-		WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND ` + notPurgedCond + ` GROUP BY m.account_id`
-
 // StarredCounts returns the unread count of starred messages by account ID, and total unread across all accounts.
-// It reads unread starred mail only, through messages_flagged_unseen.
+// It reads unread mail only, through messages_unseen.
 func (s *Service) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
-	rows, err := s.db.Query(ctx, starredCountsSQL)
+	rows, err := s.db.Query(ctx, `SELECT m.account_id, count(*) FROM messages m
+		WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND `+notPurgedCond+` GROUP BY m.account_id`)
 	if err != nil {
 		return nil, 0, err
 	}
