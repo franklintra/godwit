@@ -1,0 +1,296 @@
+package core
+
+import (
+	"bytes"
+	"errors"
+	netmail "net/mail"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/core/simplelogin/simplelogintest"
+	"github.com/godwit-email/godwit/core/store"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// simpleLoginEnv is a send environment (alice@example.com) with a fake
+// SimpleLogin whose mailboxes are alice's address and another, and an
+// alias shop.cat@sl.example forwarding to alice.
+func simpleLoginEnv(t *testing.T) (*sendEnv, *simplelogintest.Server, int64) {
+	t.Helper()
+	e := newSendEnv(t, false)
+	sl := simplelogintest.Start(t, "sl-key-0123456789", "alice@example.com", "other@example.com")
+	shop := sl.AddAlias("shop.cat@sl.example", "Shop", "alice@example.com")
+	return e, sl, shop
+}
+
+func (e *sendEnv) enableSimpleLogin(t *testing.T, sl *simplelogintest.Server) SimpleLoginState {
+	t.Helper()
+	st, err := e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: sl.URL, APIKey: sl.Key})
+	require.NoError(t, err)
+	return st
+}
+
+func countRequests(sl *simplelogintest.Server, prefix string) int {
+	n := 0
+	for _, r := range sl.Requests() {
+		if strings.HasPrefix(r, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSimpleLoginSetup(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	_, err := e.s.ListSimpleLoginAliases(bg, 0)
+	assert.ErrorIs(t, err, ErrSimpleLoginOff)
+
+	for _, bad := range []string{"http://sl.example", "ftp://sl.example", "https://sl.example/api", "https://u:p@sl.example"} {
+		_, err := e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: bad, APIKey: "k"})
+		assert.ErrorIs(t, err, ErrSimpleLoginBaseURL, bad)
+	}
+	_, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: sl.URL, APIKey: "wrong"})
+	assert.ErrorIs(t, err, ErrSimpleLoginAuth)
+	st, err := e.s.SimpleLogin(bg)
+	require.NoError(t, err)
+	assert.False(t, st.Enabled, "a refused key saves nothing")
+	assert.False(t, st.KeySet)
+	_, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: sl.URL})
+	assert.ErrorIs(t, err, ErrSimpleLoginOff, "no key to turn it on with")
+
+	st = e.enableSimpleLogin(t, sl)
+	assert.True(t, st.Enabled)
+	assert.True(t, st.KeySet)
+	assert.Equal(t, sl.URL, st.BaseURL)
+	assert.False(t, st.RefreshedAt.IsZero())
+	assert.Equal(t, []SimpleLoginMailbox{
+		{ID: 1, Email: "alice@example.com", Default: true, Verified: true, AccountID: e.acc.ID},
+		{ID: 2, Email: "other@example.com", Verified: true},
+	}, st.Mailboxes)
+	assert.NotContains(t, e.s.Redact("key is sl-key-0123456789"), "sl-key-0123456789", "the key is redacted")
+
+	sl.AddAlias("elsewhere@sl.example", "", "other@example.com")
+	_, err = e.s.RefreshSimpleLogin(bg)
+	require.NoError(t, err)
+	all, err := e.s.ListSimpleLoginAliases(bg, 0)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	mine, err := e.s.ListSimpleLoginAliases(bg, e.acc.ID)
+	require.NoError(t, err)
+	require.Len(t, mine, 1, "only the aliases alice's address is a mailbox of")
+	assert.Equal(t, shop, mine[0].ID)
+	assert.Equal(t, "shop.cat@sl.example", mine[0].Email)
+	assert.Equal(t, "Shop", mine[0].Name)
+	assert.Equal(t, []int64{e.acc.ID}, mine[0].AccountIDs)
+
+	// Turning it off forgets the cache; the key stays until forgotten.
+	st, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{BaseURL: sl.URL})
+	require.NoError(t, err)
+	assert.False(t, st.Enabled)
+	assert.True(t, st.KeySet)
+	assert.Empty(t, st.Mailboxes)
+	assert.Zero(t, e.count(t, "SELECT count(*) FROM simplelogin_aliases"))
+	st, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{BaseURL: sl.URL, ForgetKey: true})
+	require.NoError(t, err)
+	assert.False(t, st.KeySet)
+	_, err = e.s.RefreshSimpleLogin(bg)
+	assert.ErrorIs(t, err, ErrSimpleLoginOff)
+}
+
+func TestSimpleLoginAliases(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+
+	o, err := e.s.SimpleLoginAliasOptions(bg, "shop.example")
+	require.NoError(t, err)
+	assert.True(t, o.CanCreate)
+	assert.Equal(t, "shop.example", o.PrefixSuggestion)
+	require.Len(t, o.Suffixes, 1)
+
+	custom, err := e.s.CreateSimpleLoginAlias(bg, SimpleLoginAliasInput{Prefix: "news", SignedSuffix: o.Suffixes[0].SignedSuffix, Note: "papers"})
+	require.NoError(t, err)
+	assert.Equal(t, "news.cat@sl.example", custom.Email)
+	assert.Equal(t, []int64{e.acc.ID}, custom.AccountIDs, "the default mailbox when none is named")
+	random, err := e.s.CreateSimpleLoginAlias(bg, SimpleLoginAliasInput{Random: true, Name: "Random", MailboxIDs: []int64{2}})
+	require.NoError(t, err)
+	assert.Equal(t, "Random", random.Name)
+	assert.Equal(t, "other@example.com", random.Mailboxes[0].Email, "its mailboxes set after it was made")
+	_, err = e.s.CreateSimpleLoginAlias(bg, SimpleLoginAliasInput{Prefix: "x"})
+	assert.Error(t, err, "a custom alias needs its suffix")
+
+	a, err := e.s.ToggleSimpleLoginAlias(bg, shop, false)
+	require.NoError(t, err)
+	assert.False(t, a.Enabled)
+	got, _ := sl.Alias(shop)
+	assert.False(t, got.Enabled)
+	toggles := countRequests(sl, "POST /api/aliases/")
+	a, err = e.s.ToggleSimpleLoginAlias(bg, shop, false)
+	require.NoError(t, err)
+	assert.False(t, a.Enabled)
+	assert.Equal(t, toggles, countRequests(sl, "POST /api/aliases/"), "already off: no toggle")
+	_, err = e.s.ToggleSimpleLoginAlias(bg, 9999, true)
+	assert.ErrorIs(t, err, ErrSimpleLoginAliasNotFound)
+
+	c, err := e.s.ReverseAliasFor(bg, shop, "Bob <bob@example.org>")
+	require.NoError(t, err)
+	assert.Equal(t, simplelogintest.ReverseAlias(shop, "bob@example.org"), c.ReverseAliasAddress)
+	n := countRequests(sl, "POST /api/aliases/")
+	again, err := e.s.ReverseAliasFor(bg, shop, "bob@example.org")
+	require.NoError(t, err)
+	assert.Equal(t, c.ReverseAliasAddress, again.ReverseAliasAddress)
+	assert.Equal(t, n, countRequests(sl, "POST /api/aliases/"), "the cached contact")
+	_, err = e.s.ReverseAliasFor(bg, shop, "premium@example.org")
+	var slErr *SimpleLoginError
+	require.ErrorAs(t, err, &slErr)
+	assert.Equal(t, "Please upgrade to create a reverse-alias", slErr.Message)
+}
+
+const slForward = `"Bob Smith - bob at example.org" <bob_at_example_org_x1@` + simplelogintest.ReverseDomain + `>`
+
+// Mail SimpleLogin forwarded is told by its headers; a reply goes from the
+// alias, to the reverse aliases the mail came with, without asking
+// SimpleLogin for anything.
+func TestSimpleLoginReply(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.put(t, "INBOX", eml("fw@x", slForward, "shop.cat@sl.example", "Your order", day, "shipped",
+		`Cc: "carol at example.org" <carol_at_example_org_x2@`+simplelogintest.ReverseDomain+`>`,
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	// A sender that only claims to come through SimpleLogin.
+	e.put(t, "INBOX", eml("forged@x", `"PayPal - service at paypal.com" <evil@attacker.example>`, "shop.cat@sl.example", "Pay", day, "pay",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	e.sync(t)
+	fw, forged := e.idOf(t, "fw@x"), e.idOf(t, "forged@x")
+
+	f, err := e.s.GetSimpleLoginForward(bg, fw)
+	require.NoError(t, err)
+	assert.Equal(t, "shop.cat@sl.example", f.Alias)
+	assert.False(t, f.Trusted, "nothing is believed before the integration knows the user's aliases")
+	e.enableSimpleLogin(t, sl)
+	f, err = e.s.GetSimpleLoginForward(bg, fw)
+	require.NoError(t, err)
+	assert.True(t, f.Trusted)
+	assert.Equal(t, "Bob Smith", f.SenderName)
+	assert.Equal(t, "bob@example.org", f.SenderEmail)
+	assert.Equal(t, "bob_at_example_org_x1@"+simplelogintest.ReverseDomain, f.ReverseAlias)
+	f, err = e.s.GetSimpleLoginForward(bg, forged)
+	require.NoError(t, err)
+	assert.False(t, f.Trusted, "its From is at no domain the user's SimpleLogin forwards from")
+
+	d, err := e.s.NewDraft(bg, e.acc.ID, "reply", forged)
+	require.NoError(t, err)
+	assert.Empty(t, d.SimpleLoginAlias, "a forged forward is answered as any mail")
+
+	d, err = e.s.NewDraft(bg, e.acc.ID, "reply_all", fw)
+	require.NoError(t, err)
+	assert.Equal(t, "shop.cat@sl.example", d.SimpleLoginAlias)
+	assertFrom(t, d.From, "Shop", "shop.cat@sl.example")
+	require.Len(t, d.To, 1)
+	assert.Equal(t, "bob_at_example_org_x1@"+simplelogintest.ReverseDomain, mail.AddrKey(d.To[0]))
+	require.Len(t, d.Cc, 1, "the alias is the user: not a recipient")
+	assert.Contains(t, d.Cc[0], "carol_at_example_org_x2@")
+
+	contacts := countRequests(sl, "POST /api/aliases/")
+	require.NoError(t, e.s.Send(bg, d.ID))
+	e.clock.Advance(UndoSendWindow)
+	e.sync(t)
+	assert.Equal(t, contacts, countRequests(sl, "POST /api/aliases/"), "the reverse aliases came with the mail")
+	got := e.smtp.Messages()
+	require.Len(t, got, 1)
+	assert.Equal(t, "alice@example.com", got[0].From)
+	assert.ElementsMatch(t, []string{"bob_at_example_org_x1@" + simplelogintest.ReverseDomain, "carol_at_example_org_x2@" + simplelogintest.ReverseDomain}, got[0].To)
+	m, err := netmail.ReadMessage(bytes.NewReader(got[0].Data))
+	require.NoError(t, err)
+	assertFrom(t, m.Header.Get("From"), "Alice", "alice@example.com")
+}
+
+// A new mail from an alias goes to each recipient's reverse alias, made by
+// SimpleLogin at send time; the recipients' own addresses never leave in
+// the envelope or the header.
+func TestSimpleLoginNewMail(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	other := sl.AddAlias("elsewhere@sl.example", "", "other@example.com")
+	e.enableSimpleLogin(t, sl)
+
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To, d.Cc, d.Subject, d.HTML = []string{"Bob <bob@example.org>", "shop.cat@sl.example"}, []string{"dave@example.org"}, "hello", "<p>hi</p>"
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	_, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, other, d.Revision)
+	assert.ErrorIs(t, err, ErrSimpleLoginMailbox, "alice is no mailbox of that alias")
+	d, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, shop, d.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, "shop.cat@sl.example", d.SimpleLoginAlias)
+	assertFrom(t, d.From, "Shop", "shop.cat@sl.example")
+
+	// SetDraftFrom picks another From, and back.
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, 0, d.Revision)
+	require.NoError(t, err)
+	assert.Empty(t, d.SimpleLoginAlias)
+	d, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, shop, d.Revision)
+	require.NoError(t, err)
+
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, 2, countRequests(sl, "POST /api/aliases/"), "one contact per recipient, none for the alias itself")
+	e.clock.Advance(UndoSendWindow)
+	e.sync(t)
+	got := e.smtp.Messages()
+	require.Len(t, got, 1)
+	assert.Equal(t, "alice@example.com", got[0].From)
+	assert.ElementsMatch(t, []string{simplelogintest.ReverseAlias(shop, "bob@example.org"), simplelogintest.ReverseAlias(shop, "dave@example.org")}, got[0].To)
+	head, _, _ := strings.Cut(string(got[0].Data), "\r\n\r\n")
+	assert.NotContains(t, head, "bob@example.org")
+	assert.NotContains(t, head, "dave@example.org")
+	assert.NotContains(t, head, "shop.cat@sl.example", "SimpleLogin writes the alias")
+	m, err := netmail.ReadMessage(bytes.NewReader(got[0].Data))
+	require.NoError(t, err)
+	to, err := m.Header.AddressList("To")
+	require.NoError(t, err)
+	require.Len(t, to, 1)
+	assert.Equal(t, "Bob", to[0].Name)
+
+	// A recipient SimpleLogin gives no reverse alias stops the send.
+	d, err = e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To, d.Subject = []string{"premium@example.org"}, "x"
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	d, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, shop, d.Revision)
+	require.NoError(t, err)
+	err = e.s.Send(bg, d.ID)
+	assert.ErrorIs(t, err, ErrSimpleLoginRecipient)
+	var slErr *SimpleLoginError
+	assert.True(t, errors.As(err, &slErr), "SimpleLogin's reason comes with it")
+	assert.Zero(t, e.count(t, "SELECT count(*) FROM outbox WHERE draft_id = ?", d.ID), "nothing queued")
+
+	// Off, a draft from an alias is not sent at all.
+	_, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{BaseURL: sl.URL})
+	require.NoError(t, err)
+	d.To = []string{"bob@example.org"}
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrSimpleLoginOff)
+}
+
+// Mail synced before Godwit fetched SimpleLogin's headers is told by its
+// From (a reverse-alias domain) and its To (an alias) once the integration
+// knows both.
+func TestSimpleLoginBackfill(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.put(t, "INBOX", eml("old@x", `"Eve - eve at example.net" <eve_at_example_net_q@`+simplelogintest.ReverseDomain+`>`, "shop.cat@sl.example", "Old", day, "old"))
+	e.put(t, "INBOX", eml("plain@x", "eve@example.net", "alice@example.com", "Plain", day, "plain"))
+	e.sync(t)
+	assert.Zero(t, e.count(t, "SELECT count(*) FROM simplelogin_mail"))
+	e.enableSimpleLogin(t, sl)
+	rows := e.rows(t, "SELECT message_id, alias, sender_name, sender_email FROM simplelogin_mail")
+	require.Len(t, rows, 1)
+	assert.Equal(t, []any{e.idOf(t, "old@x"), "shop.cat@sl.example", "Eve", "eve@example.net"},
+		[]any{store.Int(rows[0][0]), store.Str(rows[0][1]), store.Str(rows[0][2]), store.Str(rows[0][3])})
+	f, err := e.s.GetSimpleLoginForward(bg, e.idOf(t, "old@x"))
+	require.NoError(t, err)
+	assert.True(t, f.Trusted)
+	assert.True(t, slices.ContainsFunc(sl.Requests(), func(r string) bool { return strings.HasPrefix(r, "GET /api/v2/aliases") }))
+}

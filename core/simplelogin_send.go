@@ -1,0 +1,353 @@
+package core
+
+// Mail from a SimpleLogin alias (docs/adr/0052-simplelogin.md). The draft
+// shows what the user means: From the alias, To the people it is for. What
+// leaves is what SimpleLogin needs: From the account's own address (one of
+// the alias's mailboxes), each recipient replaced by its reverse alias.
+// SimpleLogin then writes the alias in From and the real recipients in
+// To and Cc. A recipient with no reverse alias is never sent to as it is:
+// it would get the mail from the mailbox's own address.
+
+import (
+	"context"
+	"fmt"
+	netmail "net/mail"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/core/store"
+)
+
+// simpleLoginDraft sets d.SimpleLoginAlias and, for a draft sent from an
+// alias, d.From to the alias (its name, else the account's), as GetDraft
+// returns it.
+func (s *Service) simpleLoginDraft(ctx context.Context, d *Draft) error {
+	rows, err := s.db.Query(ctx, `SELECT sd.alias, COALESCE(NULLIF(sa.name, ''), a.name, '')
+		FROM simplelogin_drafts sd JOIN drafts d ON d.id = sd.draft_id LEFT JOIN accounts a ON a.id = d.account_id
+		LEFT JOIN simplelogin_aliases sa ON sa.email = sd.alias WHERE sd.draft_id = ?`, d.ID)
+	if err != nil || len(rows.Values) == 0 {
+		return err
+	}
+	d.SimpleLoginAlias = store.Str(rows.Values[0][0])
+	d.From = (&netmail.Address{Name: store.Str(rows.Values[0][1]), Address: d.SimpleLoginAlias}).String()
+	return nil
+}
+
+// SetDraftSimpleLoginAlias sends the draft from the cached alias aliasID (0:
+// from its account again, as SetDraftFrom set it). The draft's account must
+// be one whose address is a mailbox of the alias (ErrSimpleLoginMailbox):
+// mail from an alias leaves through that mailbox. Nothing is asked of
+// SimpleLogin until the draft is sent. The revision grows by one; revision
+// must be the stored one (ErrStaleDraft).
+func (s *Service) SetDraftSimpleLoginAlias(ctx context.Context, draftID, aliasID, revision int64) (Draft, error) {
+	if err := s.auditMCPDraft(ctx, "SetDraftSimpleLoginAlias", draftID); err != nil {
+		return Draft{}, err
+	}
+	ctx, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return Draft{}, err
+	}
+	defer end()
+	var alias SimpleLoginAlias
+	if aliasID != 0 {
+		r, err := s.simpleLoginRow(ctx)
+		if err != nil {
+			return Draft{}, err
+		}
+		if !r.Enabled {
+			return Draft{}, ErrSimpleLoginOff
+		}
+		if alias, err = s.simpleLoginAlias(ctx, "id = ?", aliasID); err != nil {
+			return Draft{}, err
+		}
+	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	d, err := s.GetDraft(ctx, draftID)
+	if err != nil {
+		return Draft{}, err
+	}
+	if err := s.checkWritable(ctx, draftID); err != nil {
+		return Draft{}, err
+	}
+	if d.Revision != revision {
+		return Draft{}, ErrStaleDraft
+	}
+	bind := sqlite.Statement{SQL: "DELETE FROM simplelogin_drafts WHERE draft_id = ?", Args: []any{draftID}}
+	if aliasID != 0 {
+		acc, err := s.account(ctx, d.AccountID)
+		if err != nil {
+			return Draft{}, err
+		}
+		if !alias.hasMailbox(acc.Email) {
+			return Draft{}, ErrSimpleLoginMailbox
+		}
+		bind = sqlite.Statement{SQL: "INSERT OR REPLACE INTO simplelogin_drafts(draft_id, alias) VALUES (?, ?)", Args: []any{draftID, alias.Email}}
+	}
+	res, err := s.db.Transaction(ctx, []sqlite.Statement{{
+		SQL: `UPDATE drafts SET updated_at = ?, revision = revision + 1, from_program = MAX(from_program, ?)
+			WHERE id = ? AND revision = ?`,
+		Args: []any{time.Now().Unix(), fromProgram(ctx), draftID, revision},
+	}, bind})
+	if err != nil {
+		return Draft{}, err
+	}
+	if res[0].Changes == 0 {
+		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", draftID)
+	}
+	s.programChanged(ctx, nil)
+	s.draftChanged(ctx, draftID)
+	return s.GetDraft(ctx, draftID)
+}
+
+// adoptSimpleLoginReply sends a reply new from the alias the mail it answers
+// came through: SimpleLogin forwarded it (and Godwit believes so), or its
+// recipients are reverse aliases of one alias (a follow-up to mail sent
+// from one). The alias itself leaves the recipients: it is the user. With
+// the integration off, or no such alias, the draft stays as it is.
+func (s *Service) adoptSimpleLoginReply(ctx context.Context, draftID, sourceID int64) error {
+	r, err := s.simpleLoginRow(ctx)
+	if err != nil || !r.Enabled {
+		return err
+	}
+	f, err := s.simpleLoginForward(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+	d, err := s.GetDraft(ctx, draftID)
+	if err != nil {
+		return err
+	}
+	alias := ""
+	if f.Trusted {
+		alias = f.Alias
+	} else if alias, err = s.simpleLoginAliasOfReverse(ctx, append(append([]string{}, d.To...), d.Cc...)); err != nil {
+		return err
+	}
+	if alias == "" {
+		return nil
+	}
+	drop := func(l []string) []string {
+		out := []string{}
+		for _, a := range l {
+			if mail.AddrKey(a) != alias {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+		{SQL: "INSERT OR REPLACE INTO simplelogin_drafts(draft_id, alias) VALUES (?, ?)", Args: []any{draftID, alias}},
+		{SQL: "UPDATE drafts SET to_addrs = ?, cc_addrs = ? WHERE id = ?", Args: []any{encodeList(drop(d.To)), encodeList(drop(d.Cc)), draftID}},
+	})
+	return err
+}
+
+// simpleLoginAliasOfReverse is the one alias the addresses among addrs that
+// are known reverse aliases belong to; "" when none is, or they belong to
+// several.
+func (s *Service) simpleLoginAliasOfReverse(ctx context.Context, addrs []string) (string, error) {
+	domains, err := s.simpleLoginDomains(ctx)
+	if err != nil {
+		return "", err
+	}
+	var keys []any
+	for _, a := range addrs {
+		if k := mail.AddrKey(a); domains[addrDomain(k)] {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return "", nil
+	}
+	in := strings.Repeat("?, ", len(keys)-1) + "?"
+	rows, err := s.db.Query(ctx, `SELECT a.email FROM simplelogin_contacts c JOIN simplelogin_aliases a ON a.id = c.alias_id
+		WHERE c.reverse_alias_address IN (`+in+`)
+		UNION SELECT f.alias FROM simplelogin_mail f JOIN simplelogin_aliases a ON a.email = f.alias WHERE f.reverse_alias IN (`+in+`)`,
+		append(append([]any{}, keys...), keys...)...)
+	if err != nil || len(rows.Values) != 1 {
+		return "", err
+	}
+	return store.Str(rows.Values[0][0]), nil
+}
+
+// simpleLoginPlan is how a draft from an alias is sent: through acc, each
+// recipient (by AddrKey) to the address in to; missing are the recipients
+// with no reverse alias yet.
+type simpleLoginPlan struct {
+	alias   SimpleLoginAlias
+	acc     Account
+	to      map[string]string
+	missing []*netmail.Address
+}
+
+// planSimpleLogin is the plan for d, a draft from an alias (expanded: the
+// addresses are the ones sent to). It reads only stored data.
+func (s *Service) planSimpleLogin(ctx context.Context, d Draft) (*simpleLoginPlan, error) {
+	r, err := s.simpleLoginRow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !r.Enabled {
+		return nil, ErrSimpleLoginOff
+	}
+	alias, err := s.simpleLoginAlias(ctx, "email = ?", d.SimpleLoginAlias)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := s.account(ctx, d.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	if !alias.hasMailbox(acc.Email) {
+		return nil, ErrSimpleLoginMailbox
+	}
+	if d.OpenPGP.Sign || d.OpenPGP.Encrypt == OpenPGPEncryptOn {
+		return nil, ErrSimpleLoginOpenPGP
+	}
+	p := &simpleLoginPlan{alias: alias, acc: acc, to: map[string]string{}}
+	rows, err := s.db.Query(ctx, "SELECT contact, name, reverse_alias_address FROM simplelogin_contacts WHERE alias_id = ?", alias.ID)
+	if err != nil {
+		return nil, err
+	}
+	contacts := map[string]string{}
+	reverse := map[string]bool{}
+	for _, c := range rows.Values {
+		contacts[store.Str(c[0])] = mail.FormatAddress(store.Str(c[1]), store.Str(c[2]))
+		reverse[store.Str(c[2])] = true
+	}
+	var known map[string]bool // reverse aliases of the alias seen in mail it forwarded, read once if needed
+	missing := map[string]bool{}
+	for _, l := range [][]string{d.To, d.Cc, d.Bcc} {
+		for _, raw := range l {
+			a, err := netmail.ParseAddress(raw)
+			if err != nil {
+				return nil, fmt.Errorf("invalid address %q", raw)
+			}
+			k := strings.ToLower(a.Address)
+			if _, done := p.to[k]; done || k == alias.Email {
+				continue
+			}
+			if reverse[k] {
+				p.to[k] = raw
+				continue
+			}
+			if c, ok := contacts[k]; ok {
+				p.to[k] = c
+				continue
+			}
+			if known == nil {
+				if known, err = s.simpleLoginReverseSeen(ctx, alias.Email); err != nil {
+					return nil, err
+				}
+			}
+			if known[k] {
+				p.to[k] = raw
+				continue
+			}
+			if !missing[k] {
+				missing[k] = true
+				p.missing = append(p.missing, a)
+			}
+		}
+	}
+	return p, nil
+}
+
+// simpleLoginReverseSeen are the reverse aliases of alias that mail it
+// forwarded names: SimpleLogin rewrites every address in a forwarded mail's
+// From, Reply-To, To and Cc but the alias into a reverse alias of the alias,
+// at the domain of its From. Only mail whose From is at a domain the user's
+// SimpleLogin uses counts.
+func (s *Service) simpleLoginReverseSeen(ctx context.Context, alias string) (map[string]bool, error) {
+	domains, err := s.simpleLoginDomains(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT m.from_addr, m.reply_to, m.to_addrs, m.cc_addrs FROM simplelogin_mail f
+		JOIN messages m ON m.id = f.message_id WHERE f.alias = ?`, alias)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, r := range rows.Values {
+		d := addrDomain(store.Str(r[0]))
+		if !domains[d] {
+			continue
+		}
+		for _, a := range append(append([]string{store.Str(r[0]), store.Str(r[1])}, jsonList(store.Str(r[2]))...), jsonList(store.Str(r[3]))...) {
+			if k := mail.AddrKey(a); k != alias && addrDomain(k) == d {
+				out[k] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+// prepareSimpleLoginSend makes the SimpleLogin contacts a draft from an
+// alias still needs, before the send takes its locks: the only network a
+// send from an alias adds, to the integration's host. A draft from no alias
+// needs nothing.
+func (s *Service) prepareSimpleLoginSend(ctx context.Context, draftID int64) error {
+	d, err := s.GetDraft(ctx, draftID)
+	if err != nil || d.SimpleLoginAlias == "" {
+		return err
+	}
+	if err := s.expandDraft(ctx, &d); err != nil {
+		return err
+	}
+	p, err := s.planSimpleLogin(ctx, d)
+	if err != nil {
+		return err
+	}
+	for _, a := range p.missing {
+		if _, err := s.createSimpleLoginContact(ctx, p.alias, a); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrSimpleLoginRecipient, a.Address, err)
+		}
+	}
+	return nil
+}
+
+// simpleLoginOutgoing turns d, an expanded draft from an alias, into what
+// leaves: From the account's own address, every recipient its reverse
+// alias, the alias itself dropped. Reply-To and the read receipt go, as
+// SimpleLogin strips them from relayed mail. A recipient with no known
+// reverse alias is ErrSimpleLoginRecipient: nothing is sent. A draft from
+// no alias is left as it is.
+func (s *Service) simpleLoginOutgoing(ctx context.Context, d *Draft) error {
+	if d.SimpleLoginAlias == "" {
+		return nil
+	}
+	p, err := s.planSimpleLogin(ctx, *d)
+	if err != nil {
+		return err
+	}
+	if len(p.missing) > 0 {
+		return fmt.Errorf("%w: %s", ErrSimpleLoginRecipient, p.missing[0].Address)
+	}
+	conv := func(l []string) []string {
+		var out []string
+		for _, raw := range l {
+			if to, ok := p.to[mail.AddrKey(raw)]; ok && !containsAddr(out, to) {
+				out = append(out, to)
+			}
+		}
+		return out
+	}
+	d.To, d.Cc, d.Bcc = conv(d.To), conv(d.Cc), conv(d.Bcc)
+	d.From = fromHeader(p.acc.Name, p.acc.Email, "", "")
+	d.ReplyTo, d.ReadReceipt = "", false
+	return nil
+}
+
+func containsAddr(l []string, a string) bool {
+	k := mail.AddrKey(a)
+	for _, x := range l {
+		if mail.AddrKey(x) == k {
+			return true
+		}
+	}
+	return false
+}
