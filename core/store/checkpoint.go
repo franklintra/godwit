@@ -41,9 +41,8 @@ import (
 //     longer than that (a scan of seconds) lets the WAL grow until it
 //     ends: when a reader's statement has already run softRestartWait,
 //     or a RESTART failed in the last softRestartPause, the coordinator
-//     does not hold the writes for nothing. Nor does it while a click
-//     asks the database for something (uiDemand), and it lets go of W
-//     as soon as an interactive statement waits.
+//     does not hold the writes for nothing. It lets go of W as soon as
+//     an interactive statement waits for a connection.
 //   - Above walRestartAt (a safety net that should not fire), the same
 //     with restartFor.
 //   - So the WAL's size still depends on the longest reader statement
@@ -67,7 +66,7 @@ const (
 	softRestartWait  = 100 * time.Millisecond
 	softRestartFor   = 250 * time.Millisecond
 	softRestartPause = 5 * time.Second
-	walPauseLongAt   = 96 << 20
+	walPauseLongAt   = 80 << 20
 	walPauseShort    = 50 * time.Millisecond
 	walPauseLong     = 200 * time.Millisecond
 	restartPause     = 10 * time.Millisecond
@@ -212,9 +211,7 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 		// Futile beside a statement that already ran longer than the
 		// RESTART may wait (a scan of seconds): the WAL grows until it
 		// ends, and the writes need not wait meanwhile.
-		// Nor while a click asks the database for something: its write
-		// would wait behind the hold.
-		if time.Now().Before(ck.softAfter) || l.oldestRead() > softRestartWait || uiDemand() {
+		if time.Now().Before(ck.softAfter) || l.oldestRead() > softRestartWait {
 			return
 		}
 		if rr = l.restart(ctx, softRestartWait, softRestartFor, true); rr.complete() {
