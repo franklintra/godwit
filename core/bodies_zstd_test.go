@@ -54,7 +54,7 @@ func TestBodiesSameCompressed(t *testing.T) {
 	}
 	require.Zero(t, compressedBodies(t, e.s), "the sync stores plain HTML")
 	plain := bodyReads(t, e.s, e.acc.ID, ids)
-	assert.Contains(t, plain["Search pangolin"], ids["bightml@x"])
+	require.Contains(t, plain["StoredHTML bightml@x"], "pangolin", "the big HTML mail is read")
 
 	// Reclaim's pass compresses the mail that came in after the rewrite.
 	require.NoError(t, e.s.db.Reclaim(bg))

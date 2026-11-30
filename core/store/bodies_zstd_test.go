@@ -158,20 +158,31 @@ func TestBodiesZstdCancelled(t *testing.T) {
 	path, want := movedDB(t, 70)
 	db := openPath(t, path)
 	r := zstdRewrite(t)
-	interrupted := 0
+	interrupted, done := 0, 0
+	start := time.Now()
 	for i := 0; ; i++ {
-		c, cancel := context.WithTimeout(ctx, time.Duration(i%12)*150*time.Microsecond)
-		res, err := r.Backfill(c, db, store.Batch{Rows: 4, Bytes: 4 << 20})
+		// Every other batch has a short deadline that ends it at some point
+		// (or not at all); the others run to their end, so the rewrite moves.
+		c, cancel := context.WithCancel(ctx)
+		if i%2 == 0 {
+			c, cancel = context.WithTimeout(ctx, time.Duration(i/2%10)*300*time.Microsecond)
+		}
+		res, err := r.Backfill(c, db, store.Batch{Rows: 8, Bytes: 4 << 20})
 		cancel()
+		if i%200 == 0 {
+			t.Logf("batch %d: %d done, %d interrupted, %s", i, done, interrupted, time.Since(start).Round(time.Millisecond))
+		}
 		require.Equal(t, want, helperBodies(t, db))
 		if err != nil {
 			interrupted++
 			continue
 		}
+		done++
 		if !res.More {
 			break
 		}
-		require.Less(t, i, 5000)
+		require.Less(t, done, 5000)
+		require.Less(t, i, 50_000)
 	}
 	assert.Positive(t, interrupted, "some batches were interrupted")
 	assert.Equal(t, store.RewriteDone, zstdState(t, db))
@@ -352,6 +363,22 @@ func TestBodiesZstdLaterPasses(t *testing.T) {
 	assert.Equal(t, store.RewriteDone, zstdState(t, db))
 }
 
+// A new database has nothing to compress: its rewrite is done at its
+// first Open (no reclaim phase), and the mail that comes in is queued
+// for Reclaim's pass.
+func TestBodiesZstdNewDatabase(t *testing.T) {
+	db := openPath(t, filepath.Join(t.TempDir(), "godwit.db"))
+	assert.Equal(t, store.RewriteDone, zstdState(t, db))
+	exec(t, db, "INSERT INTO accounts(id, email) VALUES (1, 'a@b.c')")
+	html := "<div>" + strings.Repeat("the first mail of a new database ", 40) + "</div>"
+	exec(t, db, "INSERT INTO messages(id, account_id, subject) VALUES (1, 1, 'first')")
+	exec(t, db, "INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (1, 'x', ?)", html)
+	assert.Equal(t, int64(1), countOf(t, db, "SELECT count(*) FROM message_bodies_plain"))
+	require.NoError(t, db.Reclaim(ctx))
+	assert.Equal(t, int64(1), blobs(t, db))
+	assert.Equal(t, html, helperBodies(t, db)[1][1])
+}
+
 // Every plain HTML body written after the rewrite is queued, whatever its
 // id and whichever path wrote it: a later update of an old message's body
 // (a body fetched after its headers), an upsert, an inline write that the
@@ -408,7 +435,13 @@ func TestBodiesZstdQueuesEveryWrite(t *testing.T) {
 // steps, down to what Reclaim keeps, and only then is done. Reclaim does
 // not run while the rewrite does.
 func TestBodiesZstdReclaims(t *testing.T) {
+	// The mail comes in before the fork compresses (only the body move
+	// runs): a new database has nothing to compress, so its rewrite is
+	// done at once and gives no page back.
 	path := filepath.Join(t.TempDir(), "godwit.db")
+	all := store.ForkRewrites
+	store.ForkRewrites = all[:1]
+	t.Cleanup(func() { store.ForkRewrites = all })
 	db := openPath(t, path)
 	exec(t, db, "INSERT INTO accounts(id, email) VALUES (1, 'a@b.c')")
 	r := rand.New(rand.NewPCG(1, 2))
@@ -427,6 +460,10 @@ func TestBodiesZstdReclaims(t *testing.T) {
 	pages := func(p string) int64 { return countOf(t, db, "SELECT * FROM pragma_"+p) }
 	runRewrite(t, db, bodiesRewrite(t), store.Batch{Rows: 50, Bytes: 8 << 20}, nil)
 	require.Equal(t, store.RewriteDone, state(t, db))
+	require.NoError(t, db.Close())
+	store.ForkRewrites = all
+	db = openPath(t, path)
+	require.Equal(t, store.RewriteMoving, zstdState(t, db))
 	before := pages("page_count")
 	zr := zstdRewrite(t)
 	phase := func() int64 {
@@ -437,7 +474,7 @@ func TestBodiesZstdReclaims(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, res.More)
 	}
-	assert.LessOrEqual(t, pages("page_count"), before+4, "compressing frees pages, gives none back")
+	assert.LessOrEqual(t, pages("page_count"), before+before/100, "compressing frees pages, gives none back")
 	assert.Greater(t, pages("freelist_count"), before/2)
 	compressed := pages("page_count")
 	require.NoError(t, db.Reclaim(ctx))

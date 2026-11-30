@@ -252,7 +252,10 @@ func ensureZstd(ctx context.Context, db *DB) error {
 	}
 	// The feed ends at the last row the triggers did not see; in the same
 	// transaction as the triggers, so no row falls between.
-	restart := []sqlite.Statement{setMeta(zstdState, RewriteMoving), setMeta(zstdCursor, 0),
+	// A database with no mail (a new one) has nothing to compress: the
+	// rewrite is done at once, and the triggers queue what comes.
+	restart := []sqlite.Statement{{SQL: `INSERT INTO meta(key, value) SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM message_bodies) OR EXISTS (SELECT 1 FROM messages) THEN ? ELSE ? END WHERE true
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, Args: []any{zstdState, RewriteMoving, RewriteDone}}, setMeta(zstdCursor, 0),
 		{SQL: "INSERT INTO meta(key, value) SELECT ?, COALESCE(max(message_id), 0) FROM message_bodies WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value", Args: []any{zstdEnd}},
 		{SQL: "DELETE FROM meta WHERE key = ?", Args: []any{zstdReclaim}}}
 	switch {
@@ -562,4 +565,14 @@ func undoZstd(ctx context.Context, db *DB, progress func(moved int)) error {
 	}
 	_, err = db.Transaction(ctx, []sqlite.Statement{clear})
 	return err
+}
+
+// metaInt is meta key as an integer, 0 when absent. meta.value is TEXT:
+// the cast makes it read back as a number.
+func (db *DB) metaInt(ctx context.Context, key string) (int64, error) {
+	rows, err := db.Query(ctx, "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?", key)
+	if err != nil || len(rows.Values) == 0 {
+		return 0, err
+	}
+	return Int(rows.Values[0][0]), nil
 }
