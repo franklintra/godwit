@@ -90,6 +90,10 @@ type SimpleLoginState struct {
 	LastError string
 	// Mailboxes are the cached mailboxes, the default first.
 	Mailboxes []SimpleLoginMailbox
+	// Mailbox is how the sidebar shows the mail SimpleLogin forwarded:
+	// MailboxOff, MailboxAlso (the default) or MailboxOnly
+	// (SetSimpleLoginMailbox).
+	Mailbox string
 }
 
 // SimpleLoginMailbox is a mailbox of the user's SimpleLogin account.
@@ -200,7 +204,20 @@ type simpleLoginRow struct {
 	// Backfilled is the aliases and domains the last backfill looked for
 	// (simpleLoginBackfill); the next one runs only once they change.
 	Backfilled string
+	// Mailbox is how the SimpleLogin mailbox shows (SetSimpleLoginMailbox):
+	// "" is MailboxAlso.
+	Mailbox string
 }
+
+// mailbox is r's Mailbox, MailboxAlso when unset.
+func (r simpleLoginRow) mailbox() string {
+	if r.Mailbox == "" {
+		return MailboxAlso
+	}
+	return r.Mailbox
+}
+
+func (s *Service) publishSimpleLogin() { s.bus.Publish(events.Event{Type: events.SimpleLoginChanged}) }
 
 func (s *Service) simpleLoginKeyUser() string { return s.installID + "/simplelogin" }
 
@@ -313,7 +330,7 @@ func (s *Service) simpleLoginState(ctx context.Context) (SimpleLoginState, error
 	if err != nil {
 		return SimpleLoginState{}, err
 	}
-	st := SimpleLoginState{Enabled: r.Enabled, BaseURL: r.BaseURL, KeySet: r.KeySet, LastError: r.LastError}
+	st := SimpleLoginState{Enabled: r.Enabled, BaseURL: r.BaseURL, KeySet: r.KeySet, LastError: r.LastError, Mailbox: r.mailbox()}
 	if r.RefreshedAt > 0 {
 		st.RefreshedAt = time.Unix(r.RefreshedAt, 0)
 	}
@@ -354,7 +371,7 @@ func (s *Service) SetSimpleLogin(ctx context.Context, in SimpleLoginSetup) (Simp
 		in.Enabled = false
 	}
 	next := simpleLoginRow{Enabled: in.Enabled, BaseURL: base, KeySet: key != "" || r.KeySet && !in.ForgetKey,
-		RefreshedAt: r.RefreshedAt, LastError: r.LastError, Backfilled: r.Backfilled}
+		RefreshedAt: r.RefreshedAt, LastError: r.LastError, Backfilled: r.Backfilled, Mailbox: r.Mailbox}
 	var mbs []simplelogin.Mailbox
 	var aliases []simplelogin.Alias
 	if next.Enabled {

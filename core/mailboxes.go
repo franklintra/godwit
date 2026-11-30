@@ -309,16 +309,11 @@ func (s *Service) folderCond(ctx context.Context, folderID int64) (string, []any
 	}
 	acc, role := store.Int(rows.Values[0][0]), store.Str(rows.Values[0][1])
 	if role == "inbox" {
-		only, err := s.mailboxAddrs(ctx, acc, MailboxOnly)
-		if err != nil || len(only) == 0 {
+		hidden, args, err := s.inboxHidden(ctx, acc)
+		if err != nil || hidden == "" {
 			return "", nil, err
 		}
-		inboxes, err := s.inboxFolders(ctx, acc)
-		if err != nil {
-			return "", nil, err
-		}
-		thread, args := mailboxThreadOf(idList(inboxes), only)
-		return "NOT " + thread, args, nil
+		return "NOT " + hidden, args, nil
 	}
 	sent, _, err := mailsync.RoleFolder(ctx, s.db, acc, "sent")
 	if err != nil || sent != folderID {
@@ -336,9 +331,49 @@ func (s *Service) folderCond(ctx context.Context, folderID int64) (string, []any
 	return "NOT (" + rewritten + " AND " + shownIn(idList(inboxes)) + ")", args, nil
 }
 
+// inboxHidden is the condition on messages alias m, shown in the account's
+// inbox, of the mail its inbox view leaves out, "" for none: the
+// conversations of its identities whose Mailbox is only, and those of the
+// SimpleLogin mailbox when it is only (ADR 0056). A folder view tests it on
+// each candidate, so it reads each candidate's conversation only
+// (mailboxThreadOf, slThreadOf).
+func (s *Service) inboxHidden(ctx context.Context, acc int64) (string, []any, error) {
+	only, err := s.mailboxAddrs(ctx, acc, MailboxOnly)
+	if err != nil {
+		return "", nil, err
+	}
+	slMode, domains, err := s.simpleLoginBox(ctx)
+	if err != nil || len(only) == 0 && slMode != MailboxOnly {
+		return "", nil, err // reads no folder for an account with neither
+	}
+	inboxes, err := s.inboxFolders(ctx, acc)
+	if err != nil {
+		return "", nil, err
+	}
+	in := idList(inboxes)
+	var parts []string
+	var args []any
+	if len(only) > 0 {
+		thread, targs := mailboxThreadOf(in, only)
+		parts, args = append(parts, thread), append(args, targs...)
+	}
+	if slMode == MailboxOnly {
+		thread, targs := slThreadOf(in, domains)
+		parts, args = append(parts, thread), append(args, targs...)
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args, nil
+}
+
 // listCond is the listQuery of view v: viewCond, plus a folder's
-// folderCond, or an identity's mailbox (IdentityView).
+// folderCond, an identity's mailbox (IdentityView) or the SimpleLogin
+// mailbox (SimpleLoginView, ADR 0056).
 func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
+	if acc, alias, ok := simpleLoginViewOf(v); ok {
+		q, err := s.simpleLoginViewCond(ctx, acc, alias)
+		q.cond += " AND " + notPurgedCond
+		q.inThread += " AND " + notPurgedCond
+		return q, err
+	}
 	if id, ok := identityViewOf(v); ok {
 		q, err := s.identityViewCond(ctx, id)
 		q.cond += " AND " + notPurgedCond
@@ -359,48 +394,74 @@ func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
 	return listQuery{cond: cond, args: args}, nil
 }
 
+// mailboxSL is the SimpleLogin mailbox as mailboxCounts counts it (ADR
+// 0056): its mode (MailboxOff: not counted) and the domains a believed
+// forward comes from.
+type mailboxSL struct {
+	mode    string
+	domains []string
+}
+
+// mailboxCount is what mailboxCounts reads of an account's unread inbox
+// mail: by identity shown as a mailbox, by inbox folder what it leaves to
+// identities whose Mailbox is only and to the SimpleLogin mailbox when it
+// is only, and by SimpleLogin alias.
+type mailboxCount struct {
+	perID     map[int64]int
+	perFolder map[int64]int
+	perAlias  map[string]int
+}
+
 // mailboxCounts reads, in one pass over the account's unread mail in its
-// inbox, the unread of each identity of ids shown as a mailbox (by
-// identity), and the unread each inbox folder leaves to identities whose
-// Mailbox is only (by folder): what MailboxUnread and ListFolders report.
-// It reads the unread inbox mail (messages_unseen), then once each the
-// inbox mail of their conversations, so its cost follows unread mail, not
-// the account's history.
-func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Identity) (map[int64]int, map[int64]int, error) {
+// inbox, the unread of each identity of ids shown as a mailbox, of each
+// alias of the SimpleLogin mailbox sl, and the unread each inbox folder
+// leaves to only mailboxes: what MailboxUnread, SimpleLoginMailboxes and
+// ListFolders report. It reads the unread inbox mail (messages_unseen),
+// then once each the inbox mail of their conversations, so its cost follows
+// unread mail, not the account's history. A conversation belongs to an
+// alias when one of its inbox messages is a believed forward through it.
+func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Identity, sl mailboxSL) (mailboxCount, error) {
 	var boxes []Identity
 	for _, i := range ids {
 		if i.AccountID == accountID && i.Mailbox != MailboxOff {
 			boxes = append(boxes, i)
 		}
 	}
-	perID, perFolder := map[int64]int{}, map[int64]int{}
-	if len(boxes) == 0 {
-		return perID, perFolder, nil
+	out := mailboxCount{perID: map[int64]int{}, perFolder: map[int64]int{}, perAlias: map[string]int{}}
+	slOn := sl.mode != MailboxOff && len(sl.domains) > 0
+	if len(boxes) == 0 && !slOn {
+		return out, nil
 	}
 	inboxes, err := s.inboxFolders(ctx, accountID)
 	if err != nil || len(inboxes) == 0 {
-		return perID, perFolder, err
+		return out, err
 	}
 	in := idList(inboxes)
+	slCol, slArgs := "NULL", []any(nil)
+	if slOn {
+		trust, targs := slTrusted("f", sl.domains)
+		slCol, slArgs = "(SELECT f.alias FROM simplelogin_mail f WHERE f.message_id = m.id AND "+trust+" LIMIT 1)", targs
+	}
 	unread, err := s.db.Query(ctx, `SELECT m.id, COALESCE(m.thread_id, 0), m.to_addrs, m.cc_addrs, m.list_id,
-		(SELECT group_concat(l.folder_id) FROM message_locations l WHERE l.message_id = m.id AND l.shown AND l.folder_id IN `+in+`)
-		FROM messages m WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND `+shownIn(in)+" AND "+notPurgedCond, accountID)
+		(SELECT group_concat(l.folder_id) FROM message_locations l WHERE l.message_id = m.id AND l.shown AND l.folder_id IN `+in+`), `+slCol+`
+		FROM messages m WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND `+shownIn(in)+" AND "+notPurgedCond, append(slArgs, accountID)...)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	// The identities each conversation belongs to: any of its inbox messages
 	// sent to them. A message with no conversation stands alone.
 	matched := func(to, cc, list string) map[int64]bool {
 		keys, l := mailboxKeys(to, cc, list)
-		out := map[int64]bool{}
+		got := map[int64]bool{}
 		for _, i := range boxes {
 			if inMailbox(keys, l, i.Email) {
-				out[i.ID] = true
+				got[i.ID] = true
 			}
 		}
-		return out
+		return got
 	}
 	byThread := map[int64]map[int64]bool{}
+	aliasOf := map[int64]string{} // a conversation's SimpleLogin alias, "" none
 	var threads []int64
 	for _, r := range unread.Values {
 		if t := store.Int(r[1]); t != 0 && byThread[t] == nil {
@@ -409,14 +470,18 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 		}
 	}
 	if len(threads) > 0 {
-		rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.to_addrs, m.cc_addrs, m.list_id FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND "+
-			shownIn(in), intList(threads))
+		rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.to_addrs, m.cc_addrs, m.list_id, "+slCol+" FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND "+
+			shownIn(in), append(slArgs, intList(threads))...)
 		if err != nil {
-			return nil, nil, err
+			return out, err
 		}
 		for _, r := range rows.Values {
+			t := store.Int(r[0])
 			for id := range matched(store.Str(r[1]), store.Str(r[2]), store.Str(r[3])) {
-				byThread[store.Int(r[0])][id] = true
+				byThread[t][id] = true
+			}
+			if a := store.Str(r[4]); a != "" && aliasOf[t] == "" {
+				aliasOf[t] = a
 			}
 		}
 	}
@@ -425,41 +490,51 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 		only[i.ID] = i.Mailbox == MailboxOnly
 	}
 	for _, r := range unread.Values {
-		got := byThread[store.Int(r[1])]
-		if got == nil {
-			got = matched(store.Str(r[2]), store.Str(r[3]), store.Str(r[4]))
+		t := store.Int(r[1])
+		got := byThread[t]
+		alias := aliasOf[t]
+		if t == 0 {
+			got, alias = matched(store.Str(r[2]), store.Str(r[3]), store.Str(r[4])), store.Str(r[6])
 		}
 		folders := scanFolderIDs(r[5])
 		hidden := false
 		for id := range got {
-			perID[id] += len(folders)
+			out.perID[id] += len(folders)
 			hidden = hidden || only[id]
+		}
+		if alias != "" && slOn {
+			out.perAlias[alias] += len(folders)
+			hidden = hidden || sl.mode == MailboxOnly
 		}
 		if hidden {
 			for _, f := range folders {
-				perFolder[f]++
+				out.perFolder[f]++
 			}
 		}
 	}
-	return perID, perFolder, nil
+	return out, nil
 }
 
 // hideMailboxUnread moves, in the account's inbox counts in fs, the unread
-// mail of its identities whose Mailbox is only from Unread to
-// MailboxUnread: their row counts it. It reads no mail for an account
-// without one.
+// mail of its identities whose Mailbox is only, and of the SimpleLogin
+// mailbox when it is only (ADR 0056), from Unread to MailboxUnread: their
+// rows count it. It reads no mail for an account without one.
 func (s *Service) hideMailboxUnread(ctx context.Context, accountID int64, fs []Folder) error {
 	ids, err := s.ListIdentities(ctx, accountID)
-	if err != nil || !slices.ContainsFunc(ids, func(i Identity) bool { return i.Mailbox == MailboxOnly }) {
+	if err != nil {
 		return err
 	}
-	_, perFolder, err := s.mailboxCounts(ctx, accountID, ids)
+	mode, domains, err := s.simpleLoginBox(ctx)
+	if err != nil || mode != MailboxOnly && !slices.ContainsFunc(ids, func(i Identity) bool { return i.Mailbox == MailboxOnly }) {
+		return err
+	}
+	c, err := s.mailboxCounts(ctx, accountID, ids, mailboxSL{mode, domains})
 	if err != nil {
 		return err
 	}
 	for i := range fs {
 		if fs[i].Role == "inbox" {
-			n := min(perFolder[fs[i].ID], fs[i].Unread)
+			n := min(c.perFolder[fs[i].ID], fs[i].Unread)
 			fs[i].Unread, fs[i].MailboxUnread = fs[i].Unread-n, n
 		}
 	}
@@ -512,13 +587,13 @@ func (s *Service) MailboxUnread(ctx context.Context) (map[int64]int, error) {
 			continue
 		}
 		done[i.AccountID] = true
-		perID, _, err := s.mailboxCounts(ctx, i.AccountID, ids)
+		c, err := s.mailboxCounts(ctx, i.AccountID, ids, mailboxSL{mode: MailboxOff})
 		if err != nil {
 			return nil, err
 		}
 		for _, j := range ids {
 			if j.AccountID == i.AccountID && j.Mailbox != MailboxOff {
-				out[j.ID] = perID[j.ID]
+				out[j.ID] = c.perID[j.ID]
 			}
 		}
 	}

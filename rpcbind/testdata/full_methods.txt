@@ -239,6 +239,7 @@ SetRoleFolder
 SetRuleEnabled
 SetSettings
 SetSimpleLogin
+SetSimpleLoginMailbox
 SetSkillEnabled
 SetThreadDeadline
 SetViewException
@@ -247,6 +248,7 @@ SignatureEditor
 SignatureShown
 SimpleLogin
 SimpleLoginAliasOptions
+SimpleLoginMailboxes
 StarredCounts
 StopRescan
 StopSecurityRescan

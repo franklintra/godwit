@@ -294,3 +294,127 @@ func TestSimpleLoginBackfill(t *testing.T) {
 	assert.True(t, f.Trusted)
 	assert.True(t, slices.ContainsFunc(sl.Requests(), func(r string) bool { return strings.HasPrefix(r, "GET /api/v2/aliases") }))
 }
+
+// The mail SimpleLogin forwarded shows as a mailbox of its account, whole
+// and per alias, as an identity's does (ADR 0055): also by default, only
+// takes it out of the inbox (the unified inbox keeps it), off hides it.
+func TestSimpleLoginMailbox(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.put(t, "INBOX", eml("fw@x", slForward, "shop.cat@sl.example", "Your order", day, "shipped",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	e.put(t, "INBOX", eml("plain@x", "carol@example.org", "alice@example.com", "Hello", day, "hi"))
+	e.sync(t)
+	e.enableSimpleLogin(t, sl)
+	inbox := e.folderID(t, "INBOX")
+	fw, plain := e.threadOf(t, "fw@x"), e.threadOf(t, "plain@x")
+	list := func(v View) []int64 {
+		t.Helper()
+		p, err := e.s.ListThreads(bg, v, "", 50)
+		require.NoError(t, err)
+		return threadIDs(t, p)
+	}
+	unread := func() (in, hidden int) {
+		t.Helper()
+		fs, err := e.s.ListFolders(bg, e.acc.ID)
+		require.NoError(t, err)
+		for _, f := range fs {
+			if f.ID == inbox {
+				return f.Unread, f.MailboxUnread
+			}
+		}
+		return 0, 0
+	}
+
+	st, err := e.s.SimpleLogin(bg)
+	require.NoError(t, err)
+	assert.Equal(t, MailboxAlso, st.Mailbox, "the default")
+	boxes, err := e.s.SimpleLoginMailboxes(bg)
+	require.NoError(t, err)
+	assert.Equal(t, []SimpleLoginBox{{AccountID: e.acc.ID, Unread: 1}, {AccountID: e.acc.ID, Alias: "shop.cat@sl.example", Name: "Shop", Unread: 1}}, boxes)
+	assert.Equal(t, []int64{fw}, list(SimpleLoginView(e.acc.ID, "")))
+	assert.Equal(t, []int64{fw}, list(SimpleLoginView(e.acc.ID, "shop.cat@sl.example")))
+	assert.Empty(t, list(SimpleLoginView(e.acc.ID, "other@sl.example")))
+	assert.ElementsMatch(t, []int64{fw, plain}, list(View{FolderID: inbox}), "also: the inbox keeps it")
+	in, hidden := unread()
+	assert.Equal(t, 2, in)
+	assert.Zero(t, hidden)
+
+	_, err = e.s.SetSimpleLoginMailbox(bg, MailboxOnly)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{plain}, list(View{FolderID: inbox}), "only: it leaves the inbox")
+	assert.ElementsMatch(t, []int64{fw, plain}, list(View{Unified: "inbox"}), "the unified inbox keeps it")
+	in, hidden = unread()
+	assert.Equal(t, 1, in)
+	assert.Equal(t, 1, hidden, "counted for the unified inbox")
+	n, err := e.s.MarkAllAsRead(bg, SimpleLoginView(e.acc.ID, "shop.cat@sl.example"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	_, err = e.s.SetSimpleLoginMailbox(bg, MailboxOff)
+	require.NoError(t, err)
+	boxes, err = e.s.SimpleLoginMailboxes(bg)
+	require.NoError(t, err)
+	assert.Empty(t, boxes)
+	assert.Empty(t, list(SimpleLoginView(e.acc.ID, "")))
+	assert.ElementsMatch(t, []int64{fw, plain}, list(View{FolderID: inbox}))
+	_, err = e.s.SetSimpleLoginMailbox(bg, "sometimes")
+	assert.Error(t, err)
+}
+
+// Lists, conversations and messages show SimpleLogin's mail as the people
+// in it: a forward's real sender and alias (its From stays the reverse
+// alias, and it is never the user's own, even from the user's address),
+// mail sent from an alias to the people its reverse aliases stand for.
+func TestSimpleLoginShown(t *testing.T) {
+	e := newSendEnv(t, true)
+	sl := simplelogintest.Start(t, "sl-key-0123456789", "alice@example.com")
+	shop := sl.AddAlias("shop.cat@sl.example", "Shop", "alice@example.com")
+	e.put(t, "INBOX", eml("fw@x", slForward, "shop.cat@sl.example", "Your order", day, "shipped",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	// The user wrote to their own alias from their own address: SimpleLogin's forward is still received mail.
+	e.put(t, "INBOX", eml("self@x", `"Alice - alice at example.com" <alice_at_example_com_q@`+simplelogintest.ReverseDomain+`>`, "shop.cat@sl.example", "Note to self", day, "me",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	e.sync(t)
+	e.enableSimpleLogin(t, sl)
+
+	msgs, err := e.s.ListMessages(bg, View{FolderID: e.folderID(t, "INBOX")}, "", 50)
+	require.NoError(t, err)
+	byID := map[int64]MessageSummary{}
+	for _, m := range msgs.Items {
+		byID[m.ID] = m
+	}
+	m := byID[e.idOf(t, "fw@x")]
+	require.NotNil(t, m.Via)
+	assert.Equal(t, SimpleLoginVia{Alias: "shop.cat@sl.example", SenderName: "Bob Smith", SenderEmail: "bob@example.org"}, *m.Via)
+	assert.Equal(t, "Bob Smith", m.FromName)
+	assert.Equal(t, "bob_at_example_org_x1@"+simplelogintest.ReverseDomain, mail.AddrKey(m.From), "From stays the reverse alias")
+
+	page, err := e.s.ListThreads(bg, View{Unified: "inbox"}, "", 50)
+	require.NoError(t, err)
+	for _, th := range page.Items {
+		assert.NotEmpty(t, th.From, "a forward is not the user's own: %s", th.Subject)
+		assert.Equal(t, 1, th.Unread, th.Subject)
+		if th.ID == e.threadOf(t, "fw@x") {
+			assert.Equal(t, []string{"Bob Smith"}, th.Participants)
+		}
+	}
+
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To, d.Subject, d.HTML = []string{"Dave <dave@example.org>"}, "hello", "<p>hi</p>"
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	d, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, shop, d.Revision)
+	require.NoError(t, err)
+	require.NoError(t, e.s.Send(bg, d.ID))
+	e.clock.Advance(UndoSendWindow)
+	e.sync(t)
+	e.sync(t)
+	sent, err := e.s.ListMessages(bg, View{FolderID: e.folderID(t, "Sent")}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, sent.Items, 1)
+	assert.Equal(t, []string{"Dave <dave@example.org>"}, sent.Items[0].To, "the reverse alias shows as the person")
+	th, err := e.s.GetThread(bg, sent.Items[0].ThreadID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Dave <dave@example.org>"}, th.Messages[0].To)
+}

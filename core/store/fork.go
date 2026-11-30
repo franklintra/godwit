@@ -188,6 +188,7 @@ var ForkMigrations = []ForkMigration{{
 			sender_email TEXT NOT NULL DEFAULT '',
 			reverse_alias TEXT NOT NULL DEFAULT '')`,
 		`CREATE INDEX simplelogin_mail_alias ON simplelogin_mail(alias)`,
+		`CREATE INDEX simplelogin_mail_reverse ON simplelogin_mail(reverse_alias)`,
 		// A draft sent from an alias (its address, lower case): it leaves from
 		// the account's own address, a mailbox of the alias, to the recipients'
 		// reverse aliases.
