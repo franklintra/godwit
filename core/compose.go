@@ -78,7 +78,7 @@ type Draft struct {
 	// case; "" for none), as SetDraftSimpleLoginAlias or a reply to mail
 	// forwarded through it set it; From then shows the alias. It leaves from
 	// the account's own address to the recipients' reverse aliases (ADR
-	// 0052). SaveDraft ignores this field.
+	// 0056). SaveDraft ignores this field.
 	SimpleLoginAlias string
 	// groupCc is the Cc address buildDraft added for an identity shown as a
 	// mailbox (ADR 0055), stored as drafts.group_cc by NewDraft.

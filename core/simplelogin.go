@@ -1,6 +1,6 @@
 package core
 
-// SimpleLogin (docs/adr/0052-simplelogin.md): an optional integration with
+// SimpleLogin (docs/adr/0056-simplelogin.md): an optional integration with
 // the user's SimpleLogin account, simplelogin.io's or a self-hosted one. It
 // caches the user's mailboxes and aliases, creates and switches aliases, and
 // makes the contacts whose reverse aliases mail from an alias is sent to.

@@ -1,6 +1,6 @@
 package core
 
-// Mail from a SimpleLogin alias (docs/adr/0052-simplelogin.md). The draft
+// Mail from a SimpleLogin alias (docs/adr/0056-simplelogin.md). The draft
 // shows what the user means: From the alias, To the people it is for. What
 // leaves is what SimpleLogin needs: From the account's own address (one of
 // the alias's mailboxes), each recipient replaced by its reverse alias.
