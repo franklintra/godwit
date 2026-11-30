@@ -63,6 +63,22 @@ func Open(ctx context.Context, path string) (*DB, error) {
 
 // afterInit sets the writer's WAL size limit, turns the readers on and
 // starts the checkpoint coordinator, for a database in WAL mode.
+//
+// Two settings stay off on purpose (the fork's perf work, 3C), each measured
+// on a copy of the 20% sample of a real database:
+//   - No PRAGMA optimize, at open or at close. With the statistics it
+//     writes, 43 of the 291 statements of a sync window change plan, and
+//     several get worse: about 35 scan server_drafts once per message
+//     instead of searching it (cheap while the table is empty, not once
+//     server drafts are on, and the statistics would not follow), and
+//     the label counts walk every message instead of the labels. The
+//     tests pin the plans without statistics (TestHotPlans in core,
+//     TestOpenAddsNoPlannerStats).
+//   - The readers keep mmap_size = 0 (lanes.go). With 64 MB the RSS
+//     after the views grew by 30 MB (file pages 35 to 63 MB) and the
+//     window's p95s got no better: a 64 MB map covers the first 64 MB of
+//     a multi-gigabyte file, and the readers' caches are dropped at
+//     every commit anyway.
 func (db *DB) afterInit(ctx context.Context) error {
 	rows, err := db.Query(ctx, "PRAGMA journal_mode")
 	if err != nil {
