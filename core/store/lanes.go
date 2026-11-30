@@ -21,11 +21,12 @@ import (
 // click waited behind every statement queued before it: a sync batch, a
 // badge recount, a sender scan. The database runs in WAL mode, where
 // read-only connections beside the writer read every committed state
-// without waiting for it. So DB owns four connections:
+// without waiting for it. So DB owns five connections:
 //
 //	W      read-write  every Execute, Transaction, PRAGMA, WITH, RETURNING
 //	I0, I1 read-only   plain SELECTs of calls the user waits on (Interactive)
-//	B      read-only   every other plain SELECT (UIBackground, Background)
+//	U      read-only   plain SELECTs of the interface's other calls (UIBackground)
+//	B      read-only   every other plain SELECT (Background)
 //
 // The lane of a statement comes from its caller, never from how long it
 // runs: WithLane marks a context, rpcbind marks each Local API call by
@@ -33,11 +34,14 @@ import (
 // rules, labeler, scanner, every goroutine the core starts).
 //
 // Each connection has our own admission in front of mygo's gate (sched),
-// so mygo never queues. I is FIFO and borrows B when B is idle. B and W
-// serve their waiters by lane (Interactive > UIBackground > Background).
+// so mygo never queues. Interactive takes I0 or I1, else an idle U or B;
+// UIBackground takes U, else an idle B; Background takes B alone. So a
+// slow badge scan on U never holds back the sync's reads, nor a sync read
+// on B the badges, and neither ever holds back a click. Every connection
+// serves its waiters by lane (Interactive > UIBackground > Background).
 // A waiter leaves its queue when its ctx ends. Before a Background
-// statement starts on B or W it waits while an Interactive call is in
-// flight, at most backgroundYield.
+// statement starts on B or W it waits, at most backgroundYield, while an
+// Interactive call in flight asks the database for something (uiDemand).
 //
 // mygo has no interactive transaction (Transaction is one batch under
 // BEGIN IMMEDIATE, Query refuses BEGIN), so every write has committed when
@@ -176,22 +180,64 @@ func interactiveEnd() {
 // flight it does not wait at all.
 const backgroundYield = 50 * time.Millisecond
 
-// yieldToUI waits while an interactive call is in flight, at most
-// backgroundYield.
-func yieldToUI(ctx context.Context) {
+// Interactive database demand, process-wide as uiCalls: statements that
+// wait for a connection, and when the last one asked for one (unix ns).
+var (
+	uiWaiting atomic.Int32
+	uiAsked   atomic.Int64
+)
+
+// uiAsk records an interactive statement asking for its connection; the
+// returned func records that it got one (or gave up).
+func uiAsk() func() {
+	uiAsked.Store(time.Now().UnixNano())
+	uiWaiting.Add(1)
+	return func() { uiWaiting.Add(-1) }
+}
+
+// uiDemand reports whether an interactive call is in flight and asks the
+// database for something now: one of its statements waits for a
+// connection, or one asked for it within backgroundYield (the pause
+// between a call's statements). A call busy elsewhere (fetching images,
+// rendering), or in one long scan, does not hold the sync back.
+func uiDemand() bool {
 	uiCalls.mu.Lock()
-	if uiCalls.n == 0 {
-		uiCalls.mu.Unlock()
+	n := uiCalls.n
+	uiCalls.mu.Unlock()
+	if n == 0 {
+		return false
+	}
+	return uiWaiting.Load() > 0 || time.Since(time.Unix(0, uiAsked.Load())) < backgroundYield
+}
+
+// yieldToUI waits while interactive calls ask the database for something
+// (uiDemand), at most backgroundYield.
+func yieldToUI(ctx context.Context) {
+	if !uiDemand() {
 		return
 	}
-	idle := uiCalls.idle
-	uiCalls.mu.Unlock()
-	t := time.NewTimer(backgroundYield)
-	defer t.Stop()
-	select {
-	case <-idle:
-	case <-t.C:
-	case <-ctx.Done():
+	deadline := time.Now().Add(backgroundYield)
+	for {
+		uiCalls.mu.Lock()
+		idle, n := uiCalls.idle, uiCalls.n
+		uiCalls.mu.Unlock()
+		d := time.Until(deadline)
+		if n == 0 || d <= 0 {
+			return
+		}
+		t := time.NewTimer(min(d, 2*time.Millisecond))
+		select {
+		case <-idle:
+			t.Stop()
+			return
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		if !uiDemand() {
+			return
+		}
 	}
 }
 
@@ -284,16 +330,18 @@ type connKind int8
 const (
 	connW connKind = iota
 	connI
+	connU
 	connB
 )
 
 // conn is one SQLite connection behind its admission.
 type conn struct {
 	db          *sqlite.DB
-	name        string // W, I0, I1, B: the SQL trace's lane
+	name        string // W, I0, I1, U, B: the SQL trace's lane
 	kind        connKind
 	busyTimeout time.Duration // how long a statement retries SQLITE_BUSY (retryBusy)
 	busy        bool          // sched.mu: a caller holds it
+	since       atomic.Int64  // unix ns the running statement started, 0 when none (readers)
 	busyWaits   atomic.Int64  // statements that met SQLITE_BUSY
 	busyNanos   atomic.Int64  // time they spent retrying
 	execNanos   atomic.Int64  // time statements held it
@@ -370,6 +418,20 @@ func (s *sched) release(c *conn) {
 	w.got <- c
 }
 
+// tryAcquire returns a free connection want accepts, or nil at once when
+// each is held.
+func (s *sched) tryAcquire(want func(*conn) bool) *conn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.conns {
+		if !c.busy && want(c) {
+			c.busy = true
+			return c
+		}
+	}
+	return nil
+}
+
 // queued is the number of callers waiting, for tests.
 func (s *sched) queued() int {
 	s.mu.Lock()
@@ -378,13 +440,18 @@ func (s *sched) queued() int {
 }
 
 func anyConn(*conn) bool          { return true }
+func uiConn(c *conn) bool         { return c.kind == connU || c.kind == connB }
 func backgroundConn(c *conn) bool { return c.kind == connB }
 
 // wantFor is what a reader statement of lane may take: an interactive one
-// any reader (I first, then an idle B), every other one B alone.
+// any reader, a UIBackground one U or B, a Background one B alone. The
+// readers' order (I0, I1, U, B) makes each take its own first.
 func wantFor(lane Lane) func(*conn) bool {
-	if lane == Interactive {
+	switch lane {
+	case Interactive:
 		return anyConn
+	case UIBackground:
+		return uiConn
 	}
 	return backgroundConn
 }
@@ -392,10 +459,13 @@ func wantFor(lane Lane) func(*conn) bool {
 // Reader settings (ADR 0052). SQLite drops a reader's page cache whenever
 // another connection has committed, which a sync does every few
 // milliseconds, so a large reader cache buys nothing and costs RSS; the
-// OS page cache serves the rest. mmap pages would count in RSS.
+// OS page cache serves the rest. U and B mostly scan, so they keep half
+// of an interactive reader's cache. mmap pages would count in RSS.
 const (
 	readerCacheKiB     = 1024
+	scanCacheKiB       = 512
 	interactiveBusyFor = 2 * time.Second
+	uiBusyFor          = 5 * time.Second
 	backgroundBusyFor  = 5 * time.Second
 	writerBusyFor      = 5 * time.Second
 	// slowInteractive is the run time from which an interactive statement
@@ -423,6 +493,11 @@ type lanes struct {
 	commits atomic.Uint64 // writes on W, for the checkpoint coordinator
 	active  atomic.Int64  // unix ns of the last statement on any connection
 
+	// walStuck is the WAL's size in bytes when the coordinator's last
+	// checkpoint could not copy every frame, 0 when it could
+	// (checkpoint.go, writePause).
+	walStuck atomic.Int64
+
 	slowMu sync.Mutex
 	slow   map[string]bool // statement texts logged as slow
 
@@ -434,7 +509,7 @@ type lanes struct {
 // readerSet is the open readers and their admission.
 type readerSet struct {
 	sched
-	i0, i1, b *conn
+	i0, i1, u, b *conn
 }
 
 func newLanes(path string, w *sqlite.DB) *lanes {
@@ -477,7 +552,7 @@ func (l *lanes) readerSet() *readerSet {
 	return rs
 }
 
-// openReaders opens I0, I1 and B; nil, nil when the database is not in
+// openReaders opens I0, I1, U and B; nil, nil when the database is not in
 // WAL mode, where a reader would wait for the writer anyway.
 func (l *lanes) openReaders() (*readerSet, error) {
 	// Not the caller's ctx: a canceled first read must not turn the readers off.
@@ -497,10 +572,12 @@ func (l *lanes) openReaders() (*readerSet, error) {
 		return nil, err
 	}
 	for _, spec := range []struct {
-		name string
-		kind connKind
-		busy time.Duration
-	}{{"I0", connI, interactiveBusyFor}, {"I1", connI, interactiveBusyFor}, {"B", connB, backgroundBusyFor}} {
+		name  string
+		kind  connKind
+		busy  time.Duration
+		cache int
+	}{{"I0", connI, interactiveBusyFor, readerCacheKiB}, {"I1", connI, interactiveBusyFor, readerCacheKiB},
+		{"U", connU, uiBusyFor, scanCacheKiB}, {"B", connB, backgroundBusyFor, scanCacheKiB}} {
 		// No busy wait in SQLite: retryBusy waits in Go, cancelable and counted.
 		db, err := sqlite.Open(ctx, l.path, sqlite.OpenOptions{ReadOnly: true, BusyTimeout: -1})
 		if err != nil {
@@ -508,13 +585,13 @@ func (l *lanes) openReaders() (*readerSet, error) {
 		}
 		c := &conn{db: db, name: spec.name, kind: spec.kind, busyTimeout: spec.busy}
 		opened = append(opened, c)
-		for _, p := range []string{"PRAGMA cache_size = -" + strconv.Itoa(readerCacheKiB), "PRAGMA mmap_size = 0"} {
+		for _, p := range []string{"PRAGMA cache_size = -" + strconv.Itoa(spec.cache), "PRAGMA mmap_size = 0"} {
 			if _, err := l.retryBusy(ctx, c, p, func() error { _, err := db.Query(ctx, p); return err }); err != nil {
 				return fail(err)
 			}
 		}
 	}
-	rs := &readerSet{i0: opened[0], i1: opened[1], b: opened[2]}
+	rs := &readerSet{i0: opened[0], i1: opened[1], u: opened[2], b: opened[3]}
 	rs.conns = opened
 	return rs, nil
 }
@@ -547,7 +624,14 @@ func (l *lanes) read(ctx context.Context, lane Lane, method, sql string, args []
 		yieldToUI(ctx)
 	}
 	start := time.Now()
+	var got func()
+	if lane == Interactive {
+		got = uiAsk()
+	}
 	c, err := rs.acquire(ctx, lane, wantFor(lane))
+	if got != nil {
+		got()
+	}
 	if err != nil {
 		return sqlite.Rows{}, err, true
 	}
@@ -555,11 +639,13 @@ func (l *lanes) read(ctx context.Context, lane Lane, method, sql string, args []
 		l.onReader(c.name, sql)
 	}
 	run := time.Now()
+	c.since.Store(run.UnixNano())
 	_, err = l.retryBusy(ctx, c, sql, func() error {
 		var e error
 		rows, e = c.db.Query(ctx, sql, args...)
 		return e
 	})
+	c.since.Store(0)
 	rs.release(c)
 	now := time.Now()
 	c.execNanos.Add(int64(now.Sub(run)))
@@ -583,9 +669,19 @@ func (l *lanes) onW(ctx context.Context, kind, sql string, write bool, fn func()
 	lane, _ := LaneOf(ctx)
 	if lane == Background {
 		yieldToUI(ctx)
+		if write {
+			l.writePause(ctx)
+		}
 	}
 	start := time.Now()
+	var got func()
+	if lane == Interactive {
+		got = uiAsk()
+	}
 	c, err := l.wq.acquire(ctx, lane, anyConn)
+	if got != nil {
+		got()
+	}
 	if err != nil {
 		return err
 	}

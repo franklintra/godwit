@@ -260,7 +260,7 @@ func behindBackground(calls []sqlCall, from, to time.Time, conns ...string) (n i
 func addLaneMetrics(rep *report, prefix string, calls []sqlCall, busy []busyWait, from, to time.Time) {
 	lanes := busyShare(calls, from, to)
 	for _, l := range lanesIn(calls) {
-		rep.add(prefix+".lane_busy_pct_"+l, "%", "lower", "share of the span connection "+l+" was busy (W: the writer, I0/I1: the interactive readers, B: the background reader)", lanes[l].All*100)
+		rep.add(prefix+".lane_busy_pct_"+l, "%", "lower", "share of the span connection "+l+" was busy (W: the writer, I0/I1: the interactive readers, U: the interface's badges reader, B: the background reader)", lanes[l].All*100)
 	}
 	waits := map[string][]float64{}
 	for _, c := range calls {

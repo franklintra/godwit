@@ -108,7 +108,8 @@ func (db *DB) Close() error {
 // Query runs one statement and copies its rows. A plain SELECT (no PRAGMA,
 // WITH or RETURNING, no last_insert_rowid(), changes() or total_changes())
 // runs on a reader of ctx's lane (WithLane): Interactive on I0, I1 or an
-// idle B, the others on B. Anything else runs on the writer. Each call is
+// idle U or B, UIBackground on U or an idle B, Background on B. Anything
+// else runs on the writer. Each call is
 // timed for perftrace's SQL trace when it is on.
 func (db *DB) Query(ctx context.Context, sql string, args ...any) (sqlite.Rows, error) {
 	l := db.lanes

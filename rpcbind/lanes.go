@@ -20,7 +20,7 @@ var interactiveMethods = map[string]bool{
 	"GetThread": true, "GetMessage": true, "GetMessageLazyImages": true, "InlineImagesStream": true,
 	"ThreadDeadline": true, "ThreadLabels": true, "ImagesAllowed": true, "TrustedImageSenders": true,
 	"UnsubscribeMethod": true, "PluginCards": true, "PluginTags": true, "CachedAttachments": true,
-	"SummaryArrivalState": true, "MessageLabels": true, "OpenPGPMessage": true,
+	"SummaryArrivalState": true, "MessageLabels": true, "OpenPGPMessage": true, "OpenThread": true,
 	// Switching a view, searching.
 	"ListThreads": true, "ListMessages": true, "ViewContents": true, "ViewGroupPage": true, "Search": true,
 	// What the window and compose read for their frame.
@@ -32,6 +32,10 @@ var interactiveMethods = map[string]bool{
 	"DeleteDraftIfEmpty": true, "AddAttachment": true, "AddAttachmentAt": true, "RemoveAttachment": true,
 	"RemoveAttachmentAt": true, "SetDraftAccount": true, "SetDraftFrom": true, "ListOutbox": true,
 	"Find": true, "SignatureShown": true,
+	// The compose page's Load also reads the Wit panel and OpenPGP state
+	// (webui witInfo, openpgpOf): on B these queued behind badge scans.
+	"ListTranslators": true, "ReadingLanguage": true, "ListConversations": true, "GetConversation": true,
+	"ListApprovals": true, "AccountOpenPGP": true,
 	// Clicks that change a mail.
 	"SetFlags": true, "Move": true, "MoveFrom": true, "MoveToRole": true, "ArchiveThreads": true,
 	"ArchiveMessages": true, "Delete": true, "DeleteConversation": true, "SetLabel": true,
