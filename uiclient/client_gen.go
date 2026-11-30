@@ -157,6 +157,10 @@ func (cl *Client) CancelTrayQuit(ctx context.Context) error {
 	return callErr(cl, ctx, "CancelTrayQuit")
 }
 
+func (cl *Client) Changes(ctx context.Context, since uint64) (core.Delta, error) {
+	return call[core.Delta](cl, ctx, "Changes", since)
+}
+
 func (cl *Client) CheckAccount(ctx context.Context, in core.AccountInput) (core.CheckReport, error) {
 	return call[core.CheckReport](cl, ctx, "CheckAccount", in)
 }
@@ -1007,6 +1011,10 @@ func (cl *Client) ThreadDeadline(ctx context.Context, threadID int64) (core.Read
 
 func (cl *Client) ThreadLabels(ctx context.Context, threadIDs []int64) (map[int64][]core.AppliedLabel, error) {
 	return call[map[int64][]core.AppliedLabel](cl, ctx, "ThreadLabels", threadIDs)
+}
+
+func (cl *Client) ThreadRows(ctx context.Context, v core.View, ids []int64) ([]core.ThreadSummary, error) {
+	return call[[]core.ThreadSummary](cl, ctx, "ThreadRows", v, ids)
 }
 
 func (cl *Client) TrayShown(ctx context.Context) (bool, error) {
