@@ -259,60 +259,67 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 // settleExcludedSecurity reads (ADR 0052: Background statements stay short).
 const securityQueueChunk = 256
 
+// The statements of settleExcludedSecurity's chunks: the first dated one,
+// the next ones from the last row (date, date, id), then the undated ones
+// from the last id.
+const (
+	securityQueueCols    = `SELECT id, date, NOT ` + securityEligible + ` FROM messages WHERE security_scanned_at = 0`
+	securityQueueFirst   = securityQueueCols + ` AND date IS NOT NULL ORDER BY date DESC, id LIMIT ?`
+	securityQueueNext    = securityQueueCols + ` AND date <= ? AND (date < ? OR id > ?) ORDER BY date DESC, id LIMIT ?`
+	securityQueueUndated = securityQueueCols + ` AND date IS NULL AND id > ? ORDER BY id LIMIT ?`
+)
+
 // settleExcludedSecurity marks the queued messages (security_scanned_at = 0)
 // that show only in excluded folders (sent, drafts, trash) as scanned
 // neutral, as one UPDATE over the queue did. The queue can hold the whole
-// mailbox after a rescan, so it is read in keyset chunks of
-// securityQueueChunk ids, and only the excluded rows are written, in
+// mailbox after a rescan, so it is read in chunks of securityQueueChunk
+// rows in the order of idx_messages_security (date DESC, then id; dated
+// rows first, then those with no date by id), so each chunk starts where
+// the last ended in the index, and only the excluded rows are written, in
 // batches of at most 100, each still guarded by the queue and folder
-// conditions. Their MessagesChanged carries their ids.
+// conditions. Like the single UPDATE it publishes no event: the scanner
+// never shows these rows a verdict.
 func (s *Service) settleExcludedSecurity(ctx context.Context, now int64) error {
-	type row struct{ id, account, thread int64 }
-	var excluded []row
-	err := store.Chunks(ctx, s.db, 0, securityQueueChunk, func(after int64, limit int) (string, []any) {
-		return `SELECT id, account_id, thread_id, NOT ` + securityEligible + ` FROM messages
-			WHERE id IN (SELECT q.id FROM messages q WHERE q.security_scanned_at = 0 AND q.id > ? ORDER BY q.id LIMIT ?) ORDER BY id`, []any{after, limit}
-	}, func(rows sqlite.Rows) (int64, error) {
-		for _, v := range rows.Values {
-			if store.Int(v[3]) != 0 {
-				excluded = append(excluded, row{store.Int(v[0]), store.Int(v[1]), store.Int(v[2])})
+	var excluded []any
+	keep := func(rows [][]any) {
+		for _, v := range rows {
+			if store.Int(v[2]) != 0 {
+				excluded = append(excluded, v[0])
 			}
 		}
+	}
+	var date, id int64 // the last chunk's last row; started false before the first
+	started := false
+	var seen int64 // store.Chunks' key: rows seen so far, which always grows
+	err := store.Chunks(ctx, s.db, 0, securityQueueChunk, func(_ int64, limit int) (string, []any) {
+		if !started {
+			return securityQueueFirst, []any{limit}
+		}
+		return securityQueueNext, []any{date, date, id, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		last := rows.Values[len(rows.Values)-1]
+		started, id, date = true, store.Int(last[0]), store.Int(last[1])
+		keep(rows.Values)
+		seen += int64(len(rows.Values))
+		return seen, nil
+	})
+	if err != nil {
+		return err
+	}
+	err = store.Chunks(ctx, s.db, 0, securityQueueChunk, func(after int64, limit int) (string, []any) {
+		return securityQueueUndated, []any{after, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		keep(rows.Values)
 		return store.Int(rows.Values[len(rows.Values)-1][0]), nil
 	})
 	if err != nil {
 		return err
 	}
 	for batch := range slices.Chunk(excluded, 100) {
-		ids := make([]any, len(batch))
-		for i, r := range batch {
-			ids[i] = r.id
-		}
-		res, err := s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
-			WHERE id IN (`+placeholders(len(ids))+`) AND security_scanned_at = 0 AND NOT `+securityEligible, append([]any{now}, ids...)...)
+		_, err := s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
+			WHERE id IN (`+placeholders(len(batch))+`) AND security_scanned_at = 0 AND NOT `+securityEligible, append([]any{now}, batch...)...)
 		if err != nil {
 			return err
-		}
-		if res.Changes == 0 {
-			continue
-		}
-		// One event per account, with the batch's ids: a row the guard
-		// skipped is reported too, which only makes a refresh read it again.
-		byAccount := map[int64][2][]int64{}
-		var order []int64
-		for _, r := range batch {
-			e, ok := byAccount[r.account]
-			if !ok {
-				order = append(order, r.account)
-			}
-			e[0] = append(e[0], r.id)
-			if r.thread != 0 {
-				e[1] = append(e[1], r.thread)
-			}
-			byAccount[r.account] = e
-		}
-		for _, a := range order {
-			s.bus.Publish(scannedEvent(a, byAccount[a][0], byAccount[a][1]))
 		}
 	}
 	return nil

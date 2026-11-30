@@ -129,8 +129,9 @@ func TestSyncChunkedSnapshotKeepsConcurrentLocalFlags(t *testing.T) {
 const securityExclusionSQL = "SELECT id FROM messages WHERE security_scanned_at = 0 AND NOT " + securityEligible + " ORDER BY id"
 
 // The chunked excluded-folder pass changes exactly the rows the single
-// UPDATE changed, with the same values, leaves the others alone, and
-// reports them in MessagesChanged with their thread ids.
+// UPDATE changed, with the same values, and leaves the others alone, with
+// many messages of one date across chunk ends and messages with no date.
+// Like the single UPDATE it publishes no event.
 func TestSettleExcludedSecurityEqualsOneUpdate(t *testing.T) {
 	ctx := t.Context()
 	s := newLabelService(t, "", "de")
@@ -140,6 +141,12 @@ func TestSettleExcludedSecurityEqualsOneUpdate(t *testing.T) {
 			(4, 1, 'Drafts', 'drafts'), (5, 1, 'Archive', ''), (6, 2, 'INBOX', 'inbox'), (7, 2, 'Trash', 'trash')`},
 	}
 	const n = 900
+	date := func(id int) any {
+		if id%17 == 0 {
+			return nil
+		}
+		return 1000 + id/50 // 50 messages a date: chunk ends fall inside a date
+	}
 	queued := []any{0, 0, 0, nil, int64(123)}
 	for id := 1; id <= n; id++ {
 		acc := int64(1 + id%2)
@@ -150,7 +157,7 @@ func TestSettleExcludedSecurityEqualsOneUpdate(t *testing.T) {
 		stmts = append(stmts, sqlite.Statement{
 			SQL: `INSERT INTO threads(id, account_id, last_date) VALUES (?, ?, 0)`, Args: []any{id, acc}},
 			sqlite.Statement{SQL: `INSERT INTO messages(id, account_id, thread_id, subject, from_addr, date, security_scanned_at, security_status, security_reason)
-				VALUES (?, ?, ?, 's', 'a@x', ?, ?, 'neutral', 'pending')`, Args: []any{id, acc, id, 1000 + id, queued[id%7%5]}},
+				VALUES (?, ?, ?, 's', 'a@x', ?, ?, 'neutral', 'pending')`, Args: []any{id, acc, id, date(id), queued[id%7%5]}},
 			sqlite.Statement{SQL: "INSERT INTO message_locations(message_id, folder_id, shown, entered_at) VALUES (?, ?, 1, 0)", Args: []any{id, home}})
 		if id%11 == 0 { // also shown in the inbox: eligible
 			stmts = append(stmts, sqlite.Statement{SQL: "INSERT OR IGNORE INTO message_locations(message_id, folder_id, shown, entered_at) VALUES (?, 1, 1, 0)", Args: []any{id}})
@@ -186,42 +193,41 @@ func TestSettleExcludedSecurityEqualsOneUpdate(t *testing.T) {
 			assert.Equal(t, before.Values[i], v)
 		}
 	}
-	gotIDs, gotThreads := map[int64]bool{}, map[int64]bool{}
-	for _, ev := range ofType(collect(ch), events.MessagesChanged) {
-		require.NotZero(t, ev.AccountID)
-		for _, id := range ev.MessageIDs {
-			gotIDs[id] = true
-			assert.Equal(t, int64(1+id%2), ev.AccountID, "message %d", id)
-		}
-		for _, tid := range ev.ThreadIDs {
-			gotThreads[tid] = true
-		}
-	}
-	assert.Equal(t, changed, gotIDs)
-	assert.Equal(t, changed, gotThreads, "each test message has its own thread, of the same id")
+	assert.Empty(t, ofType(collect(ch), events.MessagesChanged))
 
 	again, err := s.db.Query(ctx, securityExclusionSQL)
 	require.NoError(t, err)
 	assert.Empty(t, again.Values)
 	require.NoError(t, s.settleExcludedSecurity(ctx, now+1))
-	assert.Empty(t, ofType(collect(ch), events.MessagesChanged), "nothing left to settle: no event")
+	assert.Empty(t, ofType(collect(ch), events.MessagesChanged))
 }
 
-// The queue chunks read the security index from their cursor: no scan of
-// the whole table when the queue is short or empty.
+// The queue chunks read the security index from their cursor, in its own
+// order: no scan of the whole table and no sort of the whole queue when it
+// is long.
 func TestSettleExcludedSecurityPlan(t *testing.T) {
 	ctx := t.Context()
 	s := newLabelService(t, "", "de")
-	rows, err := s.db.Query(ctx, "EXPLAIN QUERY PLAN SELECT id, account_id, thread_id, NOT "+securityEligible+` FROM messages
-		WHERE id IN (SELECT q.id FROM messages q WHERE q.security_scanned_at = 0 AND q.id > ? ORDER BY q.id LIMIT ?) ORDER BY id`, 0, 256)
-	require.NoError(t, err)
-	var plan []string
-	for _, v := range rows.Values {
-		plan = append(plan, store.Str(v[3]))
+	for _, c := range []struct {
+		sql   string
+		args  []any
+		index string
+	}{
+		{securityQueueFirst, []any{256}, "(security_scanned_at=? AND date>?)"},
+		{securityQueueNext, []any{1000, 1000, 5, 256}, "(security_scanned_at=? AND date<?)"},
+		{securityQueueUndated, []any{5, 256}, "(security_scanned_at=? AND date=? AND rowid>?)"},
+	} {
+		rows, err := s.db.Query(ctx, "EXPLAIN QUERY PLAN "+c.sql, c.args...)
+		require.NoError(t, err)
+		var plan []string
+		for _, v := range rows.Values {
+			plan = append(plan, store.Str(v[3]))
+		}
+		joined := strings.Join(plan, "\n")
+		assert.Contains(t, joined, "SEARCH messages USING COVERING INDEX idx_messages_security "+c.index, joined)
+		assert.NotContains(t, joined, "TEMP B-TREE", joined)
+		assert.NotRegexp(t, `SCAN messages\b`, joined)
 	}
-	joined := strings.Join(plan, "\n")
-	assert.Contains(t, joined, "SEARCH q USING COVERING INDEX idx_messages_security (security_scanned_at=?)", joined)
-	assert.NotRegexp(t, `SCAN (q|messages)\b`, joined)
 }
 
 // The scanner's MessagesChanged names the scanned message, its thread and
