@@ -225,6 +225,10 @@ func (cl *Client) CreateSignature(ctx context.Context, name string) (core.Signat
 	return call[core.Signature](cl, ctx, "CreateSignature", name)
 }
 
+func (cl *Client) CreateSimpleLoginAlias(ctx context.Context, in core.SimpleLoginAliasInput) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "CreateSimpleLoginAlias", in)
+}
+
 func (cl *Client) Delete(ctx context.Context, ids []int64) error {
 	return callErr(cl, ctx, "Delete", ids)
 }
@@ -465,6 +469,10 @@ func (cl *Client) ListSignatures(ctx context.Context) ([]core.Signature, error) 
 	return call[[]core.Signature](cl, ctx, "ListSignatures")
 }
 
+func (cl *Client) ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]core.SimpleLoginAlias, error) {
+	return call[[]core.SimpleLoginAlias](cl, ctx, "ListSimpleLoginAliases", accountID)
+}
+
 func (cl *Client) ListSkills(ctx context.Context) ([]core.SkillInfo, error) {
 	return call[[]core.SkillInfo](cl, ctx, "ListSkills")
 }
@@ -665,6 +673,10 @@ func (cl *Client) RefreshPluginRegistry(ctx context.Context) error {
 	return callErr(cl, ctx, "RefreshPluginRegistry")
 }
 
+func (cl *Client) RefreshSimpleLogin(ctx context.Context) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "RefreshSimpleLogin")
+}
+
 func (cl *Client) RemoveAccount(ctx context.Context, id int64) error {
 	return callErr(cl, ctx, "RemoveAccount", id)
 }
@@ -861,6 +873,10 @@ func (cl *Client) SetDraftOpenPGP(ctx context.Context, draftID int64, revision i
 	return call[core.Draft](cl, ctx, "SetDraftOpenPGP", draftID, revision, o)
 }
 
+func (cl *Client) SetDraftSimpleLoginAlias(ctx context.Context, draftID int64, aliasID int64, revision int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "SetDraftSimpleLoginAlias", draftID, aliasID, revision)
+}
+
 func (cl *Client) SetFlags(ctx context.Context, ids []int64, add []string, remove []string) error {
 	return callErr(cl, ctx, "SetFlags", ids, add, remove)
 }
@@ -909,6 +925,14 @@ func (cl *Client) SetSettings(ctx context.Context, st core.Settings) (core.Setti
 	return call[core.Settings](cl, ctx, "SetSettings", st)
 }
 
+func (cl *Client) SetSimpleLogin(ctx context.Context, in core.SimpleLoginSetup) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "SetSimpleLogin", in)
+}
+
+func (cl *Client) SetSimpleLoginMailbox(ctx context.Context, mode string) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "SetSimpleLoginMailbox", mode)
+}
+
 func (cl *Client) SetSkillEnabled(ctx context.Context, name string, enabled bool) error {
 	return callErr(cl, ctx, "SetSkillEnabled", name, enabled)
 }
@@ -935,6 +959,18 @@ func (cl *Client) SignatureEditor(ctx context.Context, id int64) (string, error)
 
 func (cl *Client) SignatureShown(ctx context.Context, block string) (string, error) {
 	return call[string](cl, ctx, "SignatureShown", block)
+}
+
+func (cl *Client) SimpleLogin(ctx context.Context) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "SimpleLogin")
+}
+
+func (cl *Client) SimpleLoginAliasOptions(ctx context.Context, hostname string) (core.SimpleLoginAliasOptions, error) {
+	return call[core.SimpleLoginAliasOptions](cl, ctx, "SimpleLoginAliasOptions", hostname)
+}
+
+func (cl *Client) SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginBox, error) {
+	return call[[]core.SimpleLoginBox](cl, ctx, "SimpleLoginMailboxes")
 }
 
 func (cl *Client) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
@@ -1003,6 +1039,10 @@ func (cl *Client) ThreadDeadline(ctx context.Context, threadID int64) (core.Read
 
 func (cl *Client) ThreadLabels(ctx context.Context, threadIDs []int64) (map[int64][]core.AppliedLabel, error) {
 	return call[map[int64][]core.AppliedLabel](cl, ctx, "ThreadLabels", threadIDs)
+}
+
+func (cl *Client) ToggleSimpleLoginAlias(ctx context.Context, aliasID int64, enabled bool) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "ToggleSimpleLoginAlias", aliasID, enabled)
 }
 
 func (cl *Client) TrayShown(ctx context.Context) (bool, error) {
