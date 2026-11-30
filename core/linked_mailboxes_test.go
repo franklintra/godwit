@@ -101,13 +101,6 @@ func threadIDs(t *testing.T, p ThreadPage) []int64 {
 	return out
 }
 
-func (e *syncEnv) folderID(t *testing.T, name string) int64 {
-	t.Helper()
-	rows := e.rows(t, "SELECT id FROM folders WHERE account_id = ? AND name = ?", e.acc.ID, name)
-	require.Len(t, rows, 1, name)
-	return store.Int(rows[0][0])
-}
-
 // An identity shown as a mailbox lists the inbox conversations sent to its
 // address (To, Cc) or through its group (List-ID); with Mailbox only, they
 // leave the account's inbox and its count, and the unified inbox keeps them
