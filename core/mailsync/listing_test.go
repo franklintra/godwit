@@ -152,6 +152,13 @@ func dumpState(t *testing.T, db *store.DB) map[string][][]any {
 	} {
 		rows, err := db.Query(t.Context(), q)
 		require.NoError(t, err)
+		if name == "attachments" { // each store has its own directory
+			for _, v := range rows.Values {
+				if v[2] != nil {
+					v[2] = filepath.Base(store.Str(v[2]))
+				}
+			}
+		}
 		out[name] = rows.Values
 	}
 	return out
