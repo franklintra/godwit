@@ -50,23 +50,22 @@ func watchRewrites(ctx context.Context, path string) (*rewriteWatch, error) {
 }
 
 // The phases of the fork rewrites, in order: the body move (fork.bodies),
-// the compression of the HTML bodies, the reclaim of the pages it freed
-// (both fork.bodies_zstd), then done.
+// the compression of the HTML bodies (fork.bodies_zstd), then done. The
+// pages the compression frees go back later, in Reclaim's paced passes:
+// no rewrite waits for them.
 const (
 	phaseMove     = "move"
 	phaseCompress = "compress"
-	phaseReclaim  = "reclaim"
 	phaseDone     = "done"
 )
 
-var phases = []string{phaseMove, phaseCompress, phaseReclaim, phaseDone}
+var phases = []string{phaseMove, phaseCompress, phaseDone}
 
 // rewritePhase is the copy's phase, read from meta.
 func rewritePhase(ctx context.Context, db *sqlite.DB) (string, error) {
 	r, err := db.Query(ctx, `SELECT
 		(SELECT value FROM meta WHERE key = 'fork.bodies'),
-		(SELECT value FROM meta WHERE key = 'fork.bodies_zstd'),
-		(SELECT value FROM meta WHERE key = 'fork.bodies_zstd.reclaim')`)
+		(SELECT value FROM meta WHERE key = 'fork.bodies_zstd')`)
 	if err != nil {
 		return "", err
 	}
@@ -81,8 +80,6 @@ func rewritePhase(ctx context.Context, db *sqlite.DB) (string, error) {
 		return phaseMove, nil
 	case len(store.ForkRewrites) < 2 || store.Str(v[1]) == store.RewriteDone:
 		return phaseDone, nil
-	case store.Str(v[2]) == "1": // zstdFed; "2" is a later pass that only compresses
-		return phaseReclaim, nil
 	}
 	return phaseCompress, nil
 }
@@ -142,10 +139,10 @@ func waitRewrites(ctx context.Context, b *backend, w *rewriteWatch, limit time.D
 // recordMove adds a move's numbers under prefix: its time, the WAL's peak,
 // and the main file's growth from before to after (the backend stopped,
 // its WAL folded in); then the time, the WAL's peak and the pages at the
-// start of each phase the watcher saw (move, compress, reclaim).
+// start of each phase the watcher saw (move, compress).
 func recordMove(rep *report, prefix string, start, stop time.Time, w *rewriteWatch, before, after int64) {
 	took := stop.Sub(start)
-	rep.add(prefix+".time_to_done_s", "s", "lower", "backend start to every fork rewrite done (the body move, the compression, the reclaim), the interface idle", took.Seconds())
+	rep.add(prefix+".time_to_done_s", "s", "lower", "backend start to every fork rewrite done (the body move, the compression), the interface idle", took.Seconds())
 	rep.add(prefix+".wal_peak_mb", "MB", "lower", "largest WAL seen during the rewrites (sampled every 250 ms)", float64(w.walPeak)/1e6)
 	rep.add(prefix+".file_growth_mb", "MB", "lower", "main file after the rewrites minus the copy before its first open", float64(after-before)/1e6)
 	rep.add(prefix+".file_after_mb", "MB", "lower", "main file after the rewrites (the backend stopped)", float64(after)/1e6)
@@ -170,9 +167,9 @@ func recordMove(rep *report, prefix string, start, stop time.Time, w *rewriteWat
 		rep.add(prefix+"."+ph+"_s", "s", "lower", "time in the "+ph+" phase (first seen to the next phase's first sight, sampled every 250 ms)", end.Sub(at).Seconds())
 		rep.add(prefix+"."+ph+"_wal_peak_mb", "MB", "lower", "largest WAL seen in the "+ph+" phase", float64(w.walBy[ph])/1e6)
 	}
-	for _, ph := range []string{phaseReclaim, phaseDone} {
+	for _, ph := range []string{phaseCompress, phaseDone} {
 		if p, ok := w.pagesAt[ph]; ok {
-			rep.add(prefix+".pages_at_"+ph+"_mb", "MB", "lower", "page_count x page_size when the "+ph+" phase was first seen (the compression's result before the reclaim, then after it)", float64(p[0])/1e6)
+			rep.add(prefix+".pages_at_"+ph+"_mb", "MB", "lower", "page_count x page_size when the "+ph+" phase was first seen (before the compression, then after it; Reclaim gives the free pages back later)", float64(p[0])/1e6)
 			rep.add(prefix+".free_at_"+ph+"_mb", "MB", "lower", "freelist pages x page_size when the "+ph+" phase was first seen", float64(p[1])/1e6)
 		}
 	}
@@ -251,11 +248,11 @@ func runMigrate(ctx context.Context, o *opener, before int64, rep *report) error
 		return nil
 	}
 	// The move's probes keep their name (migrate.during); the compression's
-	// and the reclaim's are migrate.compress and migrate.reclaim.
+	// are migrate.compress.
 	opens := map[string]int{}
 	err = waitRewrites(ctx, b, w, 60*time.Minute, func() error {
 		name := "migrate.during"
-		if w.phase == phaseCompress || w.phase == phaseReclaim {
+		if w.phase == phaseCompress {
 			name = "migrate." + w.phase
 		}
 		opens[name]++
@@ -595,9 +592,9 @@ func runKillMove(ctx context.Context, o *opener, kills []time.Duration, rep *rep
 		pass(fmt.Sprintf("kill%d.mid_move", n), "the kill landed mid-move: bodies moved, bodies still inline, more moved than at the last kill", moved > 0 && inline > 0 && moved > lastMoved)
 		lastMoved = moved
 	}
-	// Then one kill a few seconds into the compression and one into the
-	// reclaim (fork.bodies_zstd): every body still reads as before.
-	for i, ph := range []string{phaseCompress, phaseReclaim} {
+	// Then one kill a few seconds into the compression (fork.bodies_zstd):
+	// every body still reads as before.
+	for i, ph := range []string{phaseCompress} {
 		k := len(kills) + i + 1
 		reached, err := killInPhase(ctx, o, path, ph, 5*time.Second)
 		if err != nil {

@@ -38,26 +38,17 @@ import (
 // and writes in one short transaction each frame only if the row still
 // holds the value the batch read, and takes each id off the queue only
 // if its seq did not change: a body written meanwhile is kept and stays
-// queued. Once the feed is done and the queue empty, the same rewrite
-// gives the freed pages back to the file system in short
-// incremental_vacuum steps (the reclaim phase), and records done. Later
-// mail is compressed by Reclaim (every 10 minutes) or at the next Open.
+// queued. Once the feed is done and the queue empty, the rewrite is done.
+// Reclaim (every 10 minutes) gives the freed pages back to the file
+// system in short, paced steps, and compresses later mail; the next Open
+// does too.
 
 const (
-	zstdName    = "bodies_zstd"
-	zstdState   = "fork." + zstdName
-	zstdCursor  = "fork." + zstdName + ".cursor"  // the last message_id the feed passed
-	zstdEnd     = "fork." + zstdName + ".end"     // the last message_id the feed looks at
-	zstdReclaim = "fork." + zstdName + ".reclaim" // zstdFed or zstdDrainOnly; absent while the feed runs
-	zstdUndo    = "undoing"
-
-	// The values of zstdReclaim. zstdFed: the feed is done; once the queue
-	// is empty the rewrite gives the freed pages back (the first pass, or
-	// one after a trigger was missing). zstdDrainOnly: a later pass that
-	// only compresses the queue (Ensure found it not empty) and gives no
-	// page back, so Reclaim's own rule decides on free pages.
-	zstdFed       = 1
-	zstdDrainOnly = 2
+	zstdName   = "bodies_zstd"
+	zstdState  = "fork." + zstdName
+	zstdCursor = "fork." + zstdName + ".cursor" // the last message_id the feed passed
+	zstdEnd    = "fork." + zstdName + ".end"    // the last message_id the feed looks at
+	zstdUndo   = "undoing"
 
 	zstdQueue = "message_bodies_plain"
 
@@ -66,14 +57,6 @@ const (
 	zstdMin = 128
 	// zstdLevel is klauspost's SpeedDefault, zstd's level 3.
 	zstdLevel = zstd.SpeedDefault
-
-	// zstdPagesPerRow sizes a reclaim step: the rewrite's runner counts a
-	// batch in rows (at most 256 a batch), a step frees this many pages
-	// a row. The runner's time budget still bounds a step.
-	zstdPagesPerRow = 8
-	// zstdKeepMax is the most free space the reclaim phase leaves for
-	// reuse: Reclaim's share (10 %) of a 4 GB file would be 400 MB.
-	zstdKeepMax = 64 << 20
 )
 
 // zstdMagic starts every zstd frame (RFC 8878, 3.1.1).
@@ -231,7 +214,7 @@ func compressBody(html string) ([]byte, error) {
 // starts over with the feed from the first row. On a database that is up
 // to date it reads sqlite_master and meta, and probes the queue: queued
 // rows set the rewrite moving again, for a pass that only compresses
-// them.
+// them (the feed passed its end before).
 func ensureZstd(ctx context.Context, db *DB) error {
 	names := []string{zstdQueue}
 	for _, t := range zstdTriggers {
@@ -256,8 +239,7 @@ func ensureZstd(ctx context.Context, db *DB) error {
 	// rewrite is done at once, and the triggers queue what comes.
 	restart := []sqlite.Statement{{SQL: `INSERT INTO meta(key, value) SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM message_bodies) OR EXISTS (SELECT 1 FROM messages) THEN ? ELSE ? END WHERE true
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, Args: []any{zstdState, RewriteMoving, RewriteDone}}, setMeta(zstdCursor, 0),
-		{SQL: "INSERT INTO meta(key, value) SELECT ?, COALESCE(max(message_id), 0) FROM message_bodies WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value", Args: []any{zstdEnd}},
-		{SQL: "DELETE FROM meta WHERE key = ?", Args: []any{zstdReclaim}}}
+		{SQL: "INSERT INTO meta(key, value) SELECT ?, COALESCE(max(message_id), 0) FROM message_bodies WHERE true ON CONFLICT(key) DO UPDATE SET value = excluded.value", Args: []any{zstdEnd}}}
 	switch {
 	case len(stmts) > 0 || (state != RewriteMoving && state != RewriteDone):
 		_, err = db.Transaction(ctx, append(stmts, restart...))
@@ -269,15 +251,15 @@ func ensureZstd(ctx context.Context, db *DB) error {
 	if err != nil || Int(rows.Values[0][0]) == 0 {
 		return err
 	}
-	_, err = db.Transaction(ctx, []sqlite.Statement{setMeta(zstdState, RewriteMoving), setMeta(zstdReclaim, zstdDrainOnly)})
+	_, err = db.Transaction(ctx, []sqlite.Statement{setMeta(zstdState, RewriteMoving)})
 	return err
 }
 
 // compressBodies is one batch of fork.bodies_zstd: queued bodies first
 // (up to b.Rows, no more than b.Bytes of them past the first), else, while
-// the feed runs, up to b.Rows plain rows past the cursor into the queue,
-// else in the reclaim phase one incremental_vacuum step. The rewrite
-// waits for fork.bodies: the move writes the rows it compresses.
+// the feed runs, up to b.Rows plain rows past the cursor into the queue.
+// When neither is left, the rewrite is done. It waits for fork.bodies:
+// the move writes the rows it compresses.
 func compressBodies(ctx context.Context, db *DB, b Batch) (BatchResult, error) {
 	if state, err := db.RewriteState(ctx, zstdName); err != nil || state != RewriteMoving {
 		return BatchResult{}, err // done, or an undo runs
@@ -290,26 +272,16 @@ func compressBodies(ctx context.Context, db *DB, b Batch) (BatchResult, error) {
 		res.More = true
 		return res, err
 	}
-	phase, err := db.metaInt(ctx, zstdReclaim)
-	if err != nil {
-		return BatchResult{}, err
-	}
-	switch phase {
-	case zstdFed:
-		return reclaimStep(ctx, db, b.Rows)
-	case zstdDrainOnly:
-		_, err = db.Transaction(ctx, []sqlite.Statement{setMeta(zstdState, RewriteDone), {SQL: "DELETE FROM meta WHERE key = ?", Args: []any{zstdReclaim}}})
-		return BatchResult{}, err
-	}
 	res, err = db.feedQueue(ctx, b.Rows)
 	if err != nil || res.Rows > 0 {
 		res.More = true
 		return res, err
 	}
-	// The feed passed the last row: give the pages back once the queue
-	// is empty.
-	_, err = db.Transaction(ctx, []sqlite.Statement{setMeta(zstdReclaim, zstdFed)})
-	return BatchResult{More: true}, err
+	// The feed passed its end and the queue is empty. Reclaim gives the
+	// freed pages back: incremental_vacuum moves pages one at a time, so
+	// that is long work, and it needs no rewrite state.
+	_, err = db.Transaction(ctx, []sqlite.Statement{setMeta(zstdState, RewriteDone)})
+	return BatchResult{}, err
 }
 
 // feedQueue looks at up to n rows past the cursor (up to the feed's end),
@@ -421,48 +393,6 @@ func (db *DB) drainQueue(ctx context.Context, b Batch) (BatchResult, error) {
 	return BatchResult{Rows: len(batch), Bytes: size}, nil
 }
 
-// zstdKeepPages is how many free pages the reclaim phase leaves for
-// reuse: Reclaim's rule, at most zstdKeepMax.
-func zstdKeepPages(size, total int64) int64 {
-	if size == 0 {
-		return 0
-	}
-	return max(reclaimKeep/size, min(int64(float64(total)*reclaimKeepShare), zstdKeepMax/size))
-}
-
-// reclaimStep gives up to rows*zstdPagesPerRow free pages back to the
-// file system (one incremental_vacuum), down to zstdKeepPages. When no
-// more is to be given back, the rewrite is done.
-func reclaimStep(ctx context.Context, db *DB, rows int) (BatchResult, error) {
-	size, free, total, err := db.pageCounts(ctx)
-	if err != nil {
-		return BatchResult{}, err
-	}
-	mode, err := db.Query(ctx, "PRAGMA auto_vacuum")
-	if err != nil {
-		return BatchResult{}, err
-	}
-	// Without incremental vacuum (its conversion found no room yet) there
-	// is nothing to step through: the pages stay free for reuse.
-	n := free - zstdKeepPages(size, total)
-	if n <= 0 || size == 0 || Int(mode.Values[0][0]) != autoVacuumIncremental {
-		_, err = db.Transaction(ctx, []sqlite.Statement{setMeta(zstdState, RewriteDone), {SQL: "DELETE FROM meta WHERE key = ?", Args: []any{zstdReclaim}}})
-		if err != nil {
-			return BatchResult{}, err
-		}
-		_, err = db.Query(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
-		return BatchResult{}, err
-	}
-	rows = max(rows, 1)
-	step := min(n, int64(rows*zstdPagesPerRow))
-	if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", step)); err != nil {
-		return BatchResult{}, err
-	}
-	// Rows is the step in the runner's unit, so it sizes the next step by
-	// the time this one took (and doubles it after a quick full one).
-	return BatchResult{Rows: int((step + zstdPagesPerRow - 1) / zstdPagesPerRow), More: true}, nil
-}
-
 // compressNew compresses the queued bodies (mail stored since the last
 // pass) when fork.bodies_zstd is done; Reclaim calls it now and then.
 // It pauses between batches as long as each batch took, so other
@@ -502,7 +432,7 @@ func undoZstd(ctx context.Context, db *DB, progress func(moved int)) error {
 		drop = append(drop, sqlite.Statement{SQL: "DROP TRIGGER IF EXISTS " + t.name})
 	}
 	drop = append(drop, sqlite.Statement{SQL: "DROP TABLE IF EXISTS " + zstdQueue})
-	clear := sqlite.Statement{SQL: "DELETE FROM meta WHERE key IN (?, ?, ?, ?)", Args: []any{zstdState, zstdCursor, zstdEnd, zstdReclaim}}
+	clear := sqlite.Statement{SQL: "DELETE FROM meta WHERE key IN (?, ?, ?)", Args: []any{zstdState, zstdCursor, zstdEnd}}
 	if _, ok := have["message_bodies"]; !ok {
 		_, err := db.Transaction(ctx, append(drop, clear))
 		return err

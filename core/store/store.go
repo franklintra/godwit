@@ -341,12 +341,22 @@ const autoVacuumIncremental = 2
 // Reclaim thresholds, as Codex's: free pages are given back once they are at
 // least reclaimMin and reclaimShare of the file, down to what keeps
 // reclaimKeep (or reclaimKeepShare) free for reuse, reclaimBatch pages a time.
+//
+// The fork paces it (ADR 0055): after the bodies are compressed, a large
+// mailbox has over a gigabyte to give back, and incremental_vacuum moves
+// one page at a time (a few hundred microseconds to milliseconds each on a
+// slow disk). A step aims at reclaimBudget and is sized by the last one
+// (reclaimBatch to start with, at most reclaimMaxBatch); after each step
+// the writer is free at least as long, and at least reclaimPause.
 const (
 	reclaimMin       = 64 << 20
 	reclaimShare     = 0.25
 	reclaimKeep      = 16 << 20
 	reclaimKeepShare = 0.10
 	reclaimBatch     = 64
+	reclaimMaxBatch  = 4096
+	reclaimBudget    = 20 * time.Millisecond
+	reclaimPause     = 30 * time.Millisecond
 )
 
 // pageCounts is the page size, the free pages and all pages of the file.
@@ -358,10 +368,11 @@ func (db *DB) pageCounts(ctx context.Context) (size, free, total int64, err erro
 	return Int(rows.Values[0][0]), Int(rows.Values[0][1]), Int(rows.Values[0][2]), nil
 }
 
-// Reclaim gives free pages back to the file system, a batch at a time, when
+// Reclaim gives free pages back to the file system, in paced steps, when
 // enough of the file is free; it stops at ctx's end. It first compresses
 // the mail bodies queued since the last pass (fork.bodies_zstd). While
-// that rewrite runs, it does neither: the rewrite does both.
+// that rewrite runs, it does neither: the rewrite compresses, and the
+// pages it frees wait for the next pass.
 func (db *DB) Reclaim(ctx context.Context) error {
 	if state, err := db.RewriteState(ctx, zstdName); err != nil || state == RewriteMoving {
 		return err
@@ -377,11 +388,36 @@ func (db *DB) Reclaim(ctx context.Context) error {
 		return nil
 	}
 	keep := max(reclaimKeep/size, int64(float64(total)*reclaimKeepShare))
-	for n := free - keep; n > 0 && ctx.Err() == nil; n -= reclaimBatch {
-		if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", min(n, reclaimBatch))); err != nil {
+	step := int64(reclaimBatch)
+	for n := free - keep; n > 0 && ctx.Err() == nil; {
+		k := min(n, step)
+		t := time.Now()
+		if _, err := db.Query(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", k)); err != nil {
 			return err
+		}
+		took := time.Since(t)
+		n -= k
+		step = nextReclaimStep(step, k, took)
+		if n > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(max(reclaimPause, took)):
+			}
 		}
 	}
 	_, err = db.Query(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
 	return err
+}
+
+// nextReclaimStep sizes Reclaim's next step from the last one (k pages in
+// took): scaled down to fit reclaimBudget after a slow one, doubled after
+// a quick full one.
+func nextReclaimStep(step, k int64, took time.Duration) int64 {
+	switch {
+	case took > reclaimBudget:
+		return max(1, int64(float64(k)*float64(reclaimBudget)/float64(took)))
+	case took < reclaimBudget/2 && k == step:
+		return min(reclaimMaxBatch, step*2)
+	}
+	return step
 }

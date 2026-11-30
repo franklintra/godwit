@@ -113,7 +113,7 @@ stores inline), but it shows empty bodies for moved mail. To go back to stock Go
 `godwit fork-undo bodies` first.
 
 `fork.bodies_zstd` (ADR 0055) runs after `fork.bodies`: it stores `message_bodies.body_html` as a zstd
-frame (a BLOB; plain HTML is TEXT), then gives the freed pages back. `body_text` stays plain. Writers still
+frame (a BLOB; plain HTML is TEXT). `Reclaim`, now paced, gives the freed pages back on its next passes. `body_text` stays plain. Writers still
 store plain HTML; two fork triggers queue each such write in `message_bodies_plain`, and a later pass (the
 next start, or `Reclaim`) compresses the queue. So SQL may only return
 `body_html`, never compare, search or measure it: `TestBodiesNoSQLOnHTML` fails on such SQL. Go reads the

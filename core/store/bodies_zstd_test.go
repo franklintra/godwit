@@ -364,7 +364,7 @@ func TestBodiesZstdLaterPasses(t *testing.T) {
 }
 
 // A new database has nothing to compress: its rewrite is done at its
-// first Open (no reclaim phase), and the mail that comes in is queued
+// first Open, and the mail that comes in is queued
 // for Reclaim's pass.
 func TestBodiesZstdNewDatabase(t *testing.T) {
 	db := openPath(t, filepath.Join(t.TempDir(), "godwit.db"))
@@ -431,13 +431,13 @@ func TestBodiesZstdQueuesEveryWrite(t *testing.T) {
 	ftsIntact(t, db)
 }
 
-// After the compress phase the rewrite gives the freed pages back in
-// steps, down to what Reclaim keeps, and only then is done. Reclaim does
-// not run while the rewrite does.
+// The rewrite only compresses: the pages it frees stay free while it
+// runs, and Reclaim leaves them. Once it is done, Reclaim gives them back
+// in paced steps, down to what it keeps for reuse.
 func TestBodiesZstdReclaims(t *testing.T) {
 	// The mail comes in before the fork compresses (only the body move
 	// runs): a new database has nothing to compress, so its rewrite is
-	// done at once and gives no page back.
+	// done at once.
 	path := filepath.Join(t.TempDir(), "godwit.db")
 	all := store.ForkRewrites
 	store.ForkRewrites = all[:1]
@@ -447,7 +447,7 @@ func TestBodiesZstdReclaims(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	words := []string{"table", "cell", "style", "font", "padding", "margin", "color", "div"}
 	want := map[int64]string{}
-	for i := range 400 {
+	for i := range 500 {
 		var b strings.Builder
 		for b.Len() < 200_000 {
 			fmt.Fprintf(&b, "<td style=\"%s:%d\">%s</td>", words[r.IntN(len(words))], r.IntN(50), words[r.IntN(len(words))])
@@ -466,24 +466,27 @@ func TestBodiesZstdReclaims(t *testing.T) {
 	require.Equal(t, store.RewriteMoving, zstdState(t, db))
 	before := pages("page_count")
 	zr := zstdRewrite(t)
-	phase := func() int64 {
-		return countOf(t, db, "SELECT count(*) FROM meta WHERE key = 'fork.bodies_zstd.reclaim'")
-	}
-	for phase() == 0 {
-		res, err := zr.Backfill(ctx, db, store.Batch{Rows: 40, Bytes: 8 << 20})
+	for range 10 {
+		res, err := zr.Backfill(ctx, db, store.Batch{Rows: 8, Bytes: 8 << 20})
 		require.NoError(t, err)
 		require.True(t, res.More)
 	}
-	assert.LessOrEqual(t, pages("page_count"), before+before/100, "compressing frees pages, gives none back")
-	assert.Greater(t, pages("freelist_count"), before/2)
-	compressed := pages("page_count")
+	require.Positive(t, pages("freelist_count"))
+	mid := pages("page_count")
 	require.NoError(t, db.Reclaim(ctx))
-	assert.Equal(t, compressed, pages("page_count"), "Reclaim leaves them to the rewrite")
-	steps := runRewrite(t, db, zr, store.Batch{Rows: 64, Bytes: 8 << 20}, nil)
-	assert.Greater(t, steps, 10, "in many short steps")
+	assert.Equal(t, mid, pages("page_count"), "Reclaim waits for the rewrite")
+	runRewrite(t, db, zr, store.Batch{Rows: 40, Bytes: 8 << 20}, nil)
 	assert.Equal(t, store.RewriteDone, zstdState(t, db))
+	compressed := pages("page_count")
+	assert.LessOrEqual(t, compressed, before+before/100, "compressing frees pages, gives none back")
+	assert.Greater(t, pages("freelist_count"), before/2)
+	start := time.Now()
+	require.NoError(t, db.Reclaim(ctx))
+	assert.Greater(t, time.Since(start), 30*time.Millisecond, "in paced steps")
 	assert.Less(t, pages("page_count"), before*2/3)
-	assert.LessOrEqual(t, pages("freelist_count")*pages("page_size"), int64(16<<20)+64*pages("page_size"))
+	size := pages("page_size")
+	assert.LessOrEqual(t, pages("freelist_count")*size, max(int64(16<<20), compressed*size/10)+size,
+		"it keeps Reclaim's share for reuse")
 	for id, html := range want {
 		rows, err := db.Query(ctx, "SELECT "+store.BodyHTMLSQL("m")+" FROM messages m WHERE id = ?", id)
 		require.NoError(t, err)
