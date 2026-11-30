@@ -324,7 +324,10 @@ func TestWireCodesPinned(t *testing.T) {
 		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount,
 		"signature_not_found": core.ErrSignatureNotFound, "signature_name": core.ErrSignatureName,
 		"identity_not_found": core.ErrIdentityNotFound, "identity_exists": core.ErrIdentityExists, "identity_invalid": core.ErrIdentityInvalid,
-		"account_parent":   core.ErrAccountParent,
+		"account_parent":  core.ErrAccountParent,
+		"simplelogin_off": core.ErrSimpleLoginOff, "simplelogin_auth": core.ErrSimpleLoginAuth, "simplelogin_base_url": core.ErrSimpleLoginBaseURL,
+		"simplelogin_alias_not_found": core.ErrSimpleLoginAliasNotFound, "simplelogin_mailbox": core.ErrSimpleLoginMailbox,
+		"simplelogin_recipient": core.ErrSimpleLoginRecipient, "simplelogin_openpgp": core.ErrSimpleLoginOpenPGP,
 		"secret_not_found": core.ErrSecretNotFound,
 		"invalid_rule":     core.ErrInvalidRule,
 		"invalid_view":     core.ErrInvalidView,
@@ -353,8 +356,9 @@ func TestWireCodesPinned(t *testing.T) {
 		"invalid_header":           &mail.HeaderError{Name: "From", Problem: mail.HeaderReserved},
 		"openpgp_failed":           &core.OpenPGPError{Op: "signing", Message: "Operation cancelled"},
 		"openpgp_keys_missing":     &core.OpenPGPKeysMissingError{Addresses: []string{"carol@example.com"}},
+		"simplelogin_error":        &core.SimpleLoginError{Status: 403, Message: "Please upgrade to create a reverse-alias"},
 	}
-	assert.Len(t, pinned, len(sentinels())+10, "every registration is pinned")
+	assert.Len(t, pinned, len(sentinels())+11, "every registration is pinned")
 	for code, err := range pinned {
 		we := c.Encode(err, nil)
 		assert.Equal(t, rpc.CodeApp, we.Code, code)

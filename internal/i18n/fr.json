@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Boîte à part",
   "settings_identity_mailbox_only_row": "Boîte à part, hors de la boîte de réception",
   "mail_mailbox_label": "Boîte {arg1}",
-  "error_account_parent": "Rattachez un compte uniquement à un compte de premier niveau, sur un seul niveau."
+  "error_account_parent": "Rattachez un compte uniquement à un compte de premier niveau, sur un seul niveau.",
+  "error_simplelogin_off": "SimpleLogin n’est pas configuré. Activez-le dans les Réglages avec une clé d’API.",
+  "error_simplelogin_auth": "SimpleLogin a refusé la clé d’API. Vérifiez-la, ou créez-en une nouvelle dans SimpleLogin.",
+  "error_simplelogin_base_url": "Saisissez l’adresse de SimpleLogin comme une URL https, sans chemin.",
+  "error_simplelogin_alias_not_found": "Cet alias SimpleLogin ne fait pas partie des vôtres. Actualisez SimpleLogin et réessayez.",
+  "error_simplelogin_mailbox": "L’adresse de ce compte n’est pas une boîte de l’alias. Envoyez depuis un compte qui l’est, ou ajoutez-la à l’alias dans SimpleLogin.",
+  "error_simplelogin_recipient": "Un destinataire n’a pas d’alias inverse : l’e-mail montrerait votre vraie adresse. Rien n’a été envoyé.",
+  "error_simplelogin_openpgp": "Un e-mail envoyé depuis un alias SimpleLogin ne peut pas être signé ni chiffré avec OpenPGP : la clé montrerait votre vraie adresse."
 }

@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Eigenes Postfach",
   "settings_identity_mailbox_only_row": "Eigenes Postfach, nicht im Posteingang",
   "mail_mailbox_label": "Postfach {arg1}",
-  "error_account_parent": "Ein Konto lässt sich nur einem Hauptkonto zuordnen, eine Ebene tief."
+  "error_account_parent": "Ein Konto lässt sich nur einem Hauptkonto zuordnen, eine Ebene tief.",
+  "error_simplelogin_off": "SimpleLogin ist nicht eingerichtet. Schalte es in den Einstellungen mit einem API-Schlüssel ein.",
+  "error_simplelogin_auth": "SimpleLogin hat den API-Schlüssel abgelehnt. Prüfe ihn oder erstelle in SimpleLogin einen neuen.",
+  "error_simplelogin_base_url": "Gib die SimpleLogin-Adresse als https-URL ohne Pfad ein.",
+  "error_simplelogin_alias_not_found": "Dieser SimpleLogin-Alias gehört nicht zu deinen. Aktualisiere SimpleLogin und versuche es erneut.",
+  "error_simplelogin_mailbox": "Die Adresse dieses Kontos ist kein Postfach des Alias. Sende von einem Konto, das eines ist, oder füge sie dem Alias in SimpleLogin hinzu.",
+  "error_simplelogin_recipient": "Ein Empfänger hat keinen Reverse-Alias, daher würde die E-Mail deine echte Adresse zeigen. Es wurde nichts gesendet.",
+  "error_simplelogin_openpgp": "E-Mails von einem SimpleLogin-Alias können nicht mit OpenPGP signiert oder verschlüsselt werden: Der Schlüssel würde deine echte Adresse zeigen."
 }

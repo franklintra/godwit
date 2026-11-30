@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Eigen postvak",
   "settings_identity_mailbox_only_row": "Eigen postvak, buiten de inbox",
   "mail_mailbox_label": "Postvak {arg1}",
-  "error_account_parent": "Koppel een account alleen aan een hoofdaccount, één niveau diep."
+  "error_account_parent": "Koppel een account alleen aan een hoofdaccount, één niveau diep.",
+  "error_simplelogin_off": "SimpleLogin is niet ingesteld. Zet het aan in Instellingen met een API-sleutel.",
+  "error_simplelogin_auth": "SimpleLogin heeft de API-sleutel geweigerd. Controleer hem of maak een nieuwe in SimpleLogin.",
+  "error_simplelogin_base_url": "Voer het SimpleLogin-adres in als https-URL, zonder pad.",
+  "error_simplelogin_alias_not_found": "Deze SimpleLogin-alias hoort niet bij jouw aliassen. Vernieuw SimpleLogin en probeer het opnieuw.",
+  "error_simplelogin_mailbox": "Het adres van dit account is geen mailbox van de alias. Verstuur vanaf een account dat dat wel is, of voeg het toe aan de alias in SimpleLogin.",
+  "error_simplelogin_recipient": "Een ontvanger heeft geen reverse alias, dus de e-mail zou je echte adres tonen. Er is niets verstuurd.",
+  "error_simplelogin_openpgp": "E-mail vanaf een SimpleLogin-alias kan niet met OpenPGP worden ondertekend of versleuteld: de sleutel zou je echte adres tonen."
 }

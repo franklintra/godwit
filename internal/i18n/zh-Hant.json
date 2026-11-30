@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "單獨信箱",
   "settings_identity_mailbox_only_row": "單獨信箱，不在收件匣",
   "mail_mailbox_label": "{arg1} 信箱",
-  "error_account_parent": "帳號只能附屬於頂層郵件帳號，且只有一層。"
+  "error_account_parent": "帳號只能附屬於頂層郵件帳號，且只有一層。",
+  "error_simplelogin_off": "尚未設定 SimpleLogin。請在設定中用 API 金鑰開啟。",
+  "error_simplelogin_auth": "SimpleLogin 拒絕了這個 API 金鑰。請檢查，或在 SimpleLogin 中新建一個。",
+  "error_simplelogin_base_url": "請把 SimpleLogin 位址填成不含路徑的 https 網址。",
+  "error_simplelogin_alias_not_found": "這個 SimpleLogin 別名不在你的別名中。請重新整理 SimpleLogin 後再試。",
+  "error_simplelogin_mailbox": "這個帳號的位址不是該別名的信箱。請改用是該別名信箱的帳號寄出，或在 SimpleLogin 中把它加到別名上。",
+  "error_simplelogin_recipient": "有收件人沒有反向別名，郵件會暴露你的真實位址。沒有寄出任何郵件。",
+  "error_simplelogin_openpgp": "從 SimpleLogin 別名寄出的郵件不能用 OpenPGP 簽署或加密：金鑰會暴露你的真實位址。"
 }

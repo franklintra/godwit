@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Buzón propio",
   "settings_identity_mailbox_only_row": "Buzón propio, fuera de la bandeja de entrada",
   "mail_mailbox_label": "Buzón {arg1}",
-  "error_account_parent": "Vincula una cuenta solo a una cuenta de nivel superior, con un único nivel."
+  "error_account_parent": "Vincula una cuenta solo a una cuenta de nivel superior, con un único nivel.",
+  "error_simplelogin_off": "SimpleLogin no está configurado. Actívalo en Ajustes con una clave de API.",
+  "error_simplelogin_auth": "SimpleLogin rechazó la clave de API. Revísala o crea una nueva en SimpleLogin.",
+  "error_simplelogin_base_url": "Escribe la dirección de SimpleLogin como una URL https, sin ruta.",
+  "error_simplelogin_alias_not_found": "Este alias de SimpleLogin no es uno de los tuyos. Actualiza SimpleLogin e inténtalo de nuevo.",
+  "error_simplelogin_mailbox": "La dirección de esta cuenta no es un buzón del alias. Envía desde una cuenta que lo sea, o añádela al alias en SimpleLogin.",
+  "error_simplelogin_recipient": "Un destinatario no tiene alias inverso, así que el correo mostraría tu dirección real. No se envió nada.",
+  "error_simplelogin_openpgp": "El correo desde un alias de SimpleLogin no se puede firmar ni cifrar con OpenPGP: la clave mostraría tu dirección real."
 }

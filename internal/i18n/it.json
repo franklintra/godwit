@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Casella a parte",
   "settings_identity_mailbox_only_row": "Casella a parte, fuori dalla posta in arrivo",
   "mail_mailbox_label": "Casella {arg1}",
-  "error_account_parent": "Collega un account solo a un account di primo livello, con un solo livello."
+  "error_account_parent": "Collega un account solo a un account di primo livello, con un solo livello.",
+  "error_simplelogin_off": "SimpleLogin non è configurato. Attivalo nelle Impostazioni con una chiave API.",
+  "error_simplelogin_auth": "SimpleLogin ha rifiutato la chiave API. Controllala o creane una nuova in SimpleLogin.",
+  "error_simplelogin_base_url": "Inserisci l’indirizzo di SimpleLogin come URL https, senza percorso.",
+  "error_simplelogin_alias_not_found": "Questo alias SimpleLogin non è tra i tuoi. Aggiorna SimpleLogin e riprova.",
+  "error_simplelogin_mailbox": "L’indirizzo di questo account non è una casella dell’alias. Invia da un account che lo è, oppure aggiungilo all’alias in SimpleLogin.",
+  "error_simplelogin_recipient": "Un destinatario non ha un alias inverso, quindi l’email mostrerebbe il tuo indirizzo reale. Non è stato inviato nulla.",
+  "error_simplelogin_openpgp": "Le email da un alias SimpleLogin non possono essere firmate o cifrate con OpenPGP: la chiave mostrerebbe il tuo indirizzo reale."
 }

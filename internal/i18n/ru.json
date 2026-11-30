@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Отдельный ящик",
   "settings_identity_mailbox_only_row": "Отдельный ящик, вне входящих",
   "mail_mailbox_label": "Ящик {arg1}",
-  "error_account_parent": "Аккаунт можно привязать только к аккаунту верхнего уровня, на один уровень."
+  "error_account_parent": "Аккаунт можно привязать только к аккаунту верхнего уровня, на один уровень.",
+  "error_simplelogin_off": "SimpleLogin не настроен. Включите его в настройках с ключом API.",
+  "error_simplelogin_auth": "SimpleLogin отклонил ключ API. Проверьте его или создайте новый в SimpleLogin.",
+  "error_simplelogin_base_url": "Введите адрес SimpleLogin как URL https без пути.",
+  "error_simplelogin_alias_not_found": "Этот псевдоним SimpleLogin не принадлежит вам. Обновите SimpleLogin и попробуйте снова.",
+  "error_simplelogin_mailbox": "Адрес этой учётной записи не является почтовым ящиком псевдонима. Отправьте из учётной записи, которая им является, или добавьте её к псевдониму в SimpleLogin.",
+  "error_simplelogin_recipient": "У одного из получателей нет обратного псевдонима, поэтому письмо покажет ваш настоящий адрес. Ничего не отправлено.",
+  "error_simplelogin_openpgp": "Письмо с псевдонима SimpleLogin нельзя подписать или зашифровать OpenPGP: ключ покажет ваш настоящий адрес."
 }

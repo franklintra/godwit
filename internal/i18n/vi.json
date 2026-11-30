@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Hộp thư riêng",
   "settings_identity_mailbox_only_row": "Hộp thư riêng, ngoài hộp thư đến",
   "mail_mailbox_label": "Hộp thư {arg1}",
-  "error_account_parent": "Chỉ gắn một tài khoản với tài khoản thư cấp trên cùng, một cấp."
+  "error_account_parent": "Chỉ gắn một tài khoản với tài khoản thư cấp trên cùng, một cấp.",
+  "error_simplelogin_off": "SimpleLogin chưa được thiết lập. Hãy bật nó trong Cài đặt bằng khóa API.",
+  "error_simplelogin_auth": "SimpleLogin đã từ chối khóa API. Hãy kiểm tra lại hoặc tạo khóa mới trong SimpleLogin.",
+  "error_simplelogin_base_url": "Nhập địa chỉ SimpleLogin dưới dạng URL https, không có đường dẫn.",
+  "error_simplelogin_alias_not_found": "Bí danh SimpleLogin này không thuộc về bạn. Hãy làm mới SimpleLogin rồi thử lại.",
+  "error_simplelogin_mailbox": "Địa chỉ của tài khoản này không phải là hộp thư của bí danh. Hãy gửi từ tài khoản là hộp thư đó, hoặc thêm nó vào bí danh trong SimpleLogin.",
+  "error_simplelogin_recipient": "Có người nhận không có bí danh ngược, nên thư sẽ lộ địa chỉ thật của bạn. Chưa có gì được gửi.",
+  "error_simplelogin_openpgp": "Thư gửi từ bí danh SimpleLogin không thể ký hoặc mã hóa bằng OpenPGP: khóa sẽ lộ địa chỉ thật của bạn."
 }

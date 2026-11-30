@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "専用メールボックス",
   "settings_identity_mailbox_only_row": "専用メールボックス（受信トレイ外）",
   "mail_mailbox_label": "{arg1} のメールボックス",
-  "error_account_parent": "アカウントは最上位のメールアカウントにのみ、1 階層だけ所属できます。"
+  "error_account_parent": "アカウントは最上位のメールアカウントにのみ、1 階層だけ所属できます。",
+  "error_simplelogin_off": "SimpleLogin が設定されていません。設定で API キーを使ってオンにしてください。",
+  "error_simplelogin_auth": "SimpleLogin が API キーを拒否しました。キーを確認するか、SimpleLogin で新しく作成してください。",
+  "error_simplelogin_base_url": "SimpleLogin のアドレスは、パスのない https の URL で入力してください。",
+  "error_simplelogin_alias_not_found": "この SimpleLogin エイリアスはあなたのものではありません。SimpleLogin を更新して、もう一度お試しください。",
+  "error_simplelogin_mailbox": "このアカウントのアドレスはエイリアスのメールボックスではありません。メールボックスであるアカウントから送信するか、SimpleLogin でエイリアスに追加してください。",
+  "error_simplelogin_recipient": "逆エイリアスのない宛先があるため、メールに本当のアドレスが表示されます。何も送信されていません。",
+  "error_simplelogin_openpgp": "SimpleLogin エイリアスからのメールは OpenPGP で署名・暗号化できません。鍵から本当のアドレスがわかるためです。"
 }

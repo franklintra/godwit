@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Ayrı posta kutusu",
   "settings_identity_mailbox_only_row": "Ayrı posta kutusu, gelen kutusu dışında",
   "mail_mailbox_label": "{arg1} posta kutusu",
-  "error_account_parent": "Bir hesap yalnızca üst düzey bir posta hesabına, tek düzey olarak bağlanabilir."
+  "error_account_parent": "Bir hesap yalnızca üst düzey bir posta hesabına, tek düzey olarak bağlanabilir.",
+  "error_simplelogin_off": "SimpleLogin ayarlanmadı. Ayarlar’da bir API anahtarıyla açın.",
+  "error_simplelogin_auth": "SimpleLogin API anahtarını reddetti. Anahtarı kontrol edin veya SimpleLogin’de yeni bir tane oluşturun.",
+  "error_simplelogin_base_url": "SimpleLogin adresini yolsuz bir https URL’si olarak girin.",
+  "error_simplelogin_alias_not_found": "Bu SimpleLogin takma adı sizin takma adlarınızdan biri değil. SimpleLogin’i yenileyip tekrar deneyin.",
+  "error_simplelogin_mailbox": "Bu hesabın adresi takma adın posta kutularından biri değil. Posta kutusu olan bir hesaptan gönderin ya da SimpleLogin’de takma ada ekleyin.",
+  "error_simplelogin_recipient": "Bir alıcının ters takma adı yok; e-posta gerçek adresinizi gösterirdi. Hiçbir şey gönderilmedi.",
+  "error_simplelogin_openpgp": "SimpleLogin takma adından gönderilen e-posta OpenPGP ile imzalanamaz veya şifrelenemez: anahtar gerçek adresinizi gösterirdi."
 }

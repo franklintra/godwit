@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "별도 메일함",
   "settings_identity_mailbox_only_row": "별도 메일함, 받은편지함 밖",
   "mail_mailbox_label": "{arg1} 메일함",
-  "error_account_parent": "계정은 최상위 메일 계정에만 한 단계로 소속될 수 있습니다."
+  "error_account_parent": "계정은 최상위 메일 계정에만 한 단계로 소속될 수 있습니다.",
+  "error_simplelogin_off": "SimpleLogin이 설정되지 않았습니다. 설정에서 API 키로 켜세요.",
+  "error_simplelogin_auth": "SimpleLogin이 API 키를 거부했습니다. 키를 확인하거나 SimpleLogin에서 새로 만드세요.",
+  "error_simplelogin_base_url": "SimpleLogin 주소는 경로 없는 https URL로 입력하세요.",
+  "error_simplelogin_alias_not_found": "이 SimpleLogin 별칭은 내 별칭이 아닙니다. SimpleLogin을 새로 고친 뒤 다시 시도하세요.",
+  "error_simplelogin_mailbox": "이 계정의 주소는 별칭의 메일함이 아닙니다. 메일함인 계정에서 보내거나 SimpleLogin에서 별칭에 추가하세요.",
+  "error_simplelogin_recipient": "역별칭이 없는 받는 사람이 있어 메일에 실제 주소가 드러납니다. 아무것도 보내지 않았습니다.",
+  "error_simplelogin_openpgp": "SimpleLogin 별칭에서 보내는 메일은 OpenPGP로 서명하거나 암호화할 수 없습니다. 키에 실제 주소가 드러나기 때문입니다."
 }

@@ -75,8 +75,8 @@ func cacheFiles(dataDir string) int {
 // The mcp role's whole surface, compared with every method of *core.Service.
 func TestMCPAllowlistContents(t *testing.T) {
 	want := []string{"FindMessagesByMessageID", "GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListFolders",
-		"ListIdentities", "ListMessages", "ListThreads", "NewDraft", "OpenDraft", "OpenMessage", "RequestMCPSend", "SaveDraft", "SavedViews", "Search", "SearchContacts",
-		"SetDraftFrom", "SetDraftOpenPGP", "SetThreadDeadline", "ViewContents", "ViewGroupPage"}
+		"ListIdentities", "ListMessages", "ListSimpleLoginAliases", "ListThreads", "NewDraft", "OpenDraft", "OpenMessage", "RequestMCPSend", "SaveDraft", "SavedViews", "Search", "SearchContacts",
+		"SetDraftFrom", "SetDraftOpenPGP", "SetDraftSimpleLoginAlias", "SetThreadDeadline", "ViewContents", "ViewGroupPage"}
 	newMode := []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`"new"`), json.RawMessage(`0`)}
 	var got []string
 	for m := range reflect.TypeFor[*core.Service]().Methods() {

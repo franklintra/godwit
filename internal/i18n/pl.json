@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Osobna skrzynka",
   "settings_identity_mailbox_only_row": "Osobna skrzynka, poza odebranymi",
   "mail_mailbox_label": "Skrzynka {arg1}",
-  "error_account_parent": "Konto można przypisać tylko do konta najwyższego poziomu, na jeden poziom."
+  "error_account_parent": "Konto można przypisać tylko do konta najwyższego poziomu, na jeden poziom.",
+  "error_simplelogin_off": "SimpleLogin nie jest skonfigurowany. Włącz go w Ustawieniach za pomocą klucza API.",
+  "error_simplelogin_auth": "SimpleLogin odrzucił klucz API. Sprawdź go lub utwórz nowy w SimpleLogin.",
+  "error_simplelogin_base_url": "Wpisz adres SimpleLogin jako adres URL https bez ścieżki.",
+  "error_simplelogin_alias_not_found": "Ten alias SimpleLogin nie należy do Twoich. Odśwież SimpleLogin i spróbuj ponownie.",
+  "error_simplelogin_mailbox": "Adres tego konta nie jest skrzynką aliasu. Wyślij z konta, które nią jest, albo dodaj go do aliasu w SimpleLogin.",
+  "error_simplelogin_recipient": "Jeden z odbiorców nie ma odwrotnego aliasu, więc wiadomość pokazałaby Twój prawdziwy adres. Nic nie zostało wysłane.",
+  "error_simplelogin_openpgp": "Wiadomości z aliasu SimpleLogin nie można podpisać ani zaszyfrować OpenPGP: klucz pokazałby Twój prawdziwy adres."
 }

@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "Caixa própria",
   "settings_identity_mailbox_only_row": "Caixa própria, fora da caixa de entrada",
   "mail_mailbox_label": "Caixa {arg1}",
-  "error_account_parent": "Vincule uma conta apenas a uma conta de nível superior, com um só nível."
+  "error_account_parent": "Vincule uma conta apenas a uma conta de nível superior, com um só nível.",
+  "error_simplelogin_off": "O SimpleLogin não está configurado. Ative-o nas Definições com uma chave de API.",
+  "error_simplelogin_auth": "O SimpleLogin recusou a chave de API. Verifique-a ou crie uma nova no SimpleLogin.",
+  "error_simplelogin_base_url": "Introduza o endereço do SimpleLogin como um URL https, sem caminho.",
+  "error_simplelogin_alias_not_found": "Este alias do SimpleLogin não é um dos seus. Atualize o SimpleLogin e tente novamente.",
+  "error_simplelogin_mailbox": "O endereço desta conta não é uma caixa do alias. Envie de uma conta que seja, ou adicione-o ao alias no SimpleLogin.",
+  "error_simplelogin_recipient": "Um destinatário não tem alias inverso, por isso o e-mail mostraria o seu endereço real. Nada foi enviado.",
+  "error_simplelogin_openpgp": "O e-mail de um alias do SimpleLogin não pode ser assinado nem cifrado com OpenPGP: a chave mostraria o seu endereço real."
 }

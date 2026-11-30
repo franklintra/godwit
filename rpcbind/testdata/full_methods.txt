@@ -53,6 +53,7 @@ CountAppAndWitDeadlines
 CreateLabel
 CreateLocalFolder
 CreateSignature
+CreateSimpleLoginAlias
 Delete
 DeleteConversation
 DeleteDraft
@@ -82,6 +83,7 @@ GetMessageText
 GetPluginConfig
 GetRawMessage
 GetSettings
+GetSimpleLoginForward
 GetThread
 GrantMCPServer
 GrantPermission
@@ -115,6 +117,7 @@ ListPluginRegistry
 ListPlugins
 ListProviders
 ListSignatures
+ListSimpleLoginAliases
 ListSkills
 ListThreads
 ListTranslators
@@ -167,6 +170,7 @@ RecognitionModelInstalled
 RecordCapStatus
 RefreshMCPTools
 RefreshPluginRegistry
+RefreshSimpleLogin
 RemoveAccount
 RemoveAddressBook
 RemoveAttachment
@@ -193,6 +197,7 @@ ResolveMCPSend
 ResolveMCPSendAcknowledged
 ResolveOutbox
 RetryRuleRun
+ReverseAliasFor
 RewriteSelection
 RuleHitCounts
 RuleHits
@@ -221,6 +226,7 @@ SetDraftAccount
 SetDraftFrom
 SetDraftModel
 SetDraftOpenPGP
+SetDraftSimpleLoginAlias
 SetFlags
 SetLabel
 SetMCPServerEnabled
@@ -232,12 +238,15 @@ SetPurge
 SetRoleFolder
 SetRuleEnabled
 SetSettings
+SetSimpleLogin
 SetSkillEnabled
 SetThreadDeadline
 SetViewException
 SignatureCode
 SignatureEditor
 SignatureShown
+SimpleLogin
+SimpleLoginAliasOptions
 StarredCounts
 StopRescan
 StopSecurityRescan
@@ -253,6 +262,7 @@ TestAccount
 TestCapability
 TestPluginModel
 ThreadLabels
+ToggleSimpleLoginAlias
 TrustImageSender
 TrustedImageSenders
 UnblockSender

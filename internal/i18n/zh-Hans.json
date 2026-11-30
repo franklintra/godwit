@@ -2592,5 +2592,12 @@
   "settings_identity_mailbox_also_row": "单独邮箱",
   "settings_identity_mailbox_only_row": "单独邮箱，不在收件箱",
   "mail_mailbox_label": "{arg1} 邮箱",
-  "error_account_parent": "账户只能附属于顶层邮件账户，且只有一层。"
+  "error_account_parent": "账户只能附属于顶层邮件账户，且只有一层。",
+  "error_simplelogin_off": "尚未设置 SimpleLogin。请在设置中用 API 密钥开启。",
+  "error_simplelogin_auth": "SimpleLogin 拒绝了这个 API 密钥。请检查，或在 SimpleLogin 中新建一个。",
+  "error_simplelogin_base_url": "请把 SimpleLogin 地址填成不带路径的 https 网址。",
+  "error_simplelogin_alias_not_found": "这个 SimpleLogin 别名不在你的别名中。请刷新 SimpleLogin 后再试。",
+  "error_simplelogin_mailbox": "这个账户的地址不是该别名的邮箱。请改用是该别名邮箱的账户发送，或在 SimpleLogin 中把它加到别名上。",
+  "error_simplelogin_recipient": "有收件人没有反向别名，邮件会暴露你的真实地址。没有发送任何邮件。",
+  "error_simplelogin_openpgp": "从 SimpleLogin 别名发出的邮件不能用 OpenPGP 签名或加密：密钥会暴露你的真实地址。"
 }

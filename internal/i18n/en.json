@@ -4497,5 +4497,12 @@
       }
     }
   },
-  "error_account_parent": "Attach an account only to a top-level mail account, one level deep."
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep.",
+  "error_simplelogin_off": "SimpleLogin is not set up. Turn it on in Settings with an API key.",
+  "error_simplelogin_auth": "SimpleLogin refused the API key. Check it, or create a new one in SimpleLogin.",
+  "error_simplelogin_base_url": "Enter the SimpleLogin address as an https URL, with no path.",
+  "error_simplelogin_alias_not_found": "This SimpleLogin alias is not among yours. Refresh SimpleLogin and try again.",
+  "error_simplelogin_mailbox": "This account's address is not a mailbox of the alias. Send from an account that is, or add it to the alias in SimpleLogin.",
+  "error_simplelogin_recipient": "A recipient has no reverse alias, so the mail would show your real address. Nothing was sent.",
+  "error_simplelogin_openpgp": "Mail from a SimpleLogin alias cannot be signed or encrypted with OpenPGP: the key would show your real address."
 }
