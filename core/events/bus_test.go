@@ -128,7 +128,7 @@ func TestTapSeesEveryEvent(t *testing.T) {
 	b := New()
 	var seen []int64
 	b.Tap(func(e Event) { seen = append(seen, e.FolderID) }) // under the Bus's lock
-	_, cancel := b.Subscribe()                                // never read
+	_, cancel := b.Subscribe()                               // never read
 	defer cancel()
 	done := make(chan struct{})
 	for g := range 4 {

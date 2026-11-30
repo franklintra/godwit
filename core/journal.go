@@ -109,12 +109,12 @@ func (e *journalEntry) ids() int { return len(e.threads) + len(e.messages) }
 // journal is the change journal: a ring of entries, newest last.
 type journal struct {
 	mu    sync.Mutex
-	gen   uint64  // the newest entry's generation
-	floor uint64  // every entry after floor is held
+	gen   uint64         // the newest entry's generation
+	floor uint64         // every entry after floor is held
 	buf   []journalEntry // ring, grown up to journalEntries
-	head  int     // buf index of the oldest entry
-	n     int     // entries held
-	ids   int     // ids held in all
+	head  int            // buf index of the oldest entry
+	n     int            // entries held
+	ids   int            // ids held in all
 }
 
 // newJournal starts a journal at base, which a client of an earlier

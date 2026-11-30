@@ -392,7 +392,8 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		if _, derr := s.db.Transaction(uctx, stmts); derr != nil {
 			return errors.Join(err, derr)
 		}
-		s.accountsChanged(0) // a reader may have seen the half-made account
+		// A reader may have seen the half-made account.
+		s.accountsChanged(0)
 		if sigID != 0 { // apart: the account goes even if this cannot
 			if _, derr := s.db.Transaction(uctx, []sqlite.Statement{
 				{SQL: "DELETE FROM signatures WHERE id = ?", Args: []any{sigID}}, unusedSignatureImages}); derr != nil {
