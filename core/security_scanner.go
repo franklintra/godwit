@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	netmail "net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -96,6 +99,9 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	}
 	if !securityOn(st) {
 		return 0, nil
+	}
+	if err := s.requeueListMail(ctx); err != nil {
+		return 0, err
 	}
 
 	// Immediately mark any excluded folders (sent, drafts, trash) as scanned neutral if not already.
@@ -266,6 +272,36 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 // ErrSecurityScanBusy prevents a second request from resetting an active queue.
 var ErrSecurityScanBusy = errors.New("security scan or synchronization already in progress")
 
+// requeueListMail queues a fresh scan of the mail a list sent through one
+// of the user's addresses that is in Sent and an inbox (ADR 0055): the
+// scanner skipped mail in Sent, so it was marked neutral unscanned. It runs
+// once per set of the user's addresses (meta security_list_mail): a new
+// identity can make old mail a list's. The user's own verdicts stay, and so
+// does every verdict a scan gave.
+func (s *Service) requeueListMail(ctx context.Context) error {
+	own, err := s.ownAddrSet(ctx)
+	if err != nil {
+		return err
+	}
+	keys := slices.Sorted(maps.Keys(own))
+	b, _ := json.Marshal(keys)
+	rows, err := s.db.Query(ctx, "SELECT value FROM meta WHERE key = 'security_list_mail'")
+	if err != nil {
+		return err
+	}
+	if len(rows.Values) > 0 && store.Str(rows.Values[0][0]) == string(b) {
+		return nil
+	}
+	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+		{SQL: `UPDATE messages SET security_scanned_at = 0 WHERE id IN (SELECT m.id FROM messages m
+			WHERE m.security_status = 'neutral' AND m.security_reason = 'unverified' AND m.security_scanned_at > 0 AND COALESCE(trim(m.reply_to), '') != ''
+			AND ` + shownIn("(SELECT id FROM folders WHERE role = 'sent')") + ` AND ` + shownIn("(SELECT id FROM folders WHERE role = 'inbox')") + `
+			AND ` + rewrittenLiteral(keys) + `)`},
+		{SQL: "INSERT OR REPLACE INTO meta(key, value) VALUES ('security_list_mail', ?)", Args: []any{string(b)}},
+	})
+	return err
+}
+
 // ErrSecurityScanDisabled is returned when attempting to scan while security is turned off.
 var ErrSecurityScanDisabled = errors.New("security scan disabled")
 
@@ -273,9 +309,10 @@ var ErrSecurityScanDisabled = errors.New("security scan disabled")
 // looks at it: it shows outside drafts and trash, and outside Sent or in an
 // inbox too, where Gmail files a list's mail sent through the user's
 // address (ADR 0055).
-const securityEligible = "NOT EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role IN ('drafts', 'trash')))" +
+// It is parenthesized: callers write NOT before it.
+const securityEligible = "(NOT EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role IN ('drafts', 'trash')))" +
 	" AND (NOT EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role = 'sent'))" +
-	" OR EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role = 'inbox')))"
+	" OR EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role = 'inbox'))))"
 
 // SecurityScanProgress is the active manual run's fixed scope, plus global busy
 // state. Background/newly arrived messages cannot inflate its pending counter.

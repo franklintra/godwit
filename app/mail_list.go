@@ -604,6 +604,13 @@ func accountStarred(acc int64) core.View {
 	return core.View{Unified: "starred:" + strconv.FormatInt(acc, 10)}
 }
 
+// sentHides is whether folder, by role, is a Sent folder that does not list
+// m: a list's mail through the user's address that is in an inbox too
+// (core.MessageSummary.ListMail, ADR 0055). An action from Sent leaves it.
+func sentHides(m core.MessageSummary, folder int64, role map[int64]string) bool {
+	return m.ListMail && role[folder] == "sent" && slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" })
+}
+
 // identityOf returns the identity whose mailbox v lists (core.IdentityView).
 func identityOf(v core.View) (int64, bool) {
 	if id, ok := strings.CutPrefix(v.Unified, "identity:"); ok && v.FolderID == 0 && v.LabelID == 0 {
@@ -2045,7 +2052,7 @@ func (p *mailPage) batchScoped(act string, rows []mailItem, anywhere bool) {
 			i, _ := a.identity(id)
 			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" && acctOf[f] == i.AccountID })
 		}
-		return slices.Contains(m.FolderIDs, v.FolderID)
+		return slices.Contains(m.FolderIDs, v.FolderID) && !sentHides(m, v.FolderID, role)
 	}
 	l, exec := p.ls(), p.exec
 	var op string

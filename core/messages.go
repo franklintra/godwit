@@ -41,6 +41,10 @@ type MessageSummary struct {
 	HasAttachments          bool
 	AuthResults             string
 	Security                gomail.SecurityReport
+	// ListMail is a list's mail sent through one of the user's addresses
+	// with someone else's Reply-To (ADR 0055): Gmail files it in Sent, but
+	// Sent does not show it while it is in the inbox too. GetThread sets it.
+	ListMail bool
 }
 
 // MessagePage is one page of a flat message list.

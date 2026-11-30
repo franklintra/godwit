@@ -221,7 +221,8 @@ func (s *Service) GetThread(ctx context.Context, id int64) (Thread, error) {
 		m := scanSummary(r)
 		inReplyTo, refs, replyTo := store.Str(r[msgColCount]), store.Str(r[msgColCount+1]), store.Str(r[msgColCount+2])
 		// Sent holds the user's mail, read; not a list's mail through their address.
-		if _, rewritten := fromSelf(keys, m.From, replyTo); !rewritten && sentID != 0 && slices.Contains(m.FolderIDs, sentID) && !slices.Contains(m.Flags, `\Seen`) {
+		_, m.ListMail = fromSelf(keys, m.From, replyTo)
+		if !m.ListMail && sentID != 0 && slices.Contains(m.FolderIDs, sentID) && !slices.Contains(m.Flags, `\Seen`) {
 			m.Flags = append(m.Flags, `\Seen`)
 		}
 		t.Messages = append(t.Messages, m)

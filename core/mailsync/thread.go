@@ -148,6 +148,14 @@ func subjectThread(ctx context.Context, db *store.DB, a *account, p *mail.Parsed
 	return 0, nil
 }
 
+// listMail is whether mail from from with Reply-To replyTo is a list's sent
+// through one of the user's addresses (self): From one of them, but not the
+// user's own by mail.FromSelf (Google Groups rewriting the sender for DMARC).
+func listMail(self []string, from, replyTo string) bool {
+	k := mail.AddrKey(from)
+	return k != "" && slices.ContainsFunc(self, func(s string) bool { return mail.AddrKey(s) == k }) && !mail.FromSelf(from, replyTo, self...)
+}
+
 // participants are the AddrKeys of addrs but the user's own (self), the
 // first of addrs being From. A list's mail through the user's address
 // (From one of self, Reply-To someone else's: Google Groups rewriting the
@@ -163,7 +171,7 @@ func participants(self []string, replyTo string, addrs []string) map[string]bool
 			out[k] = true
 		}
 	}
-	if len(addrs) > 0 && !mail.FromSelf(addrs[0], replyTo, self...) && own[mail.AddrKey(addrs[0])] {
+	if len(addrs) > 0 && listMail(self, addrs[0], replyTo) {
 		if k := mail.AddrKey(replyTo); k != "" {
 			out[k] = true
 		}
