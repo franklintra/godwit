@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/godwit-email/godwit/core"
@@ -73,4 +74,26 @@ func mailboxName(i core.Identity) string {
 		return i.Email
 	}
 	return local + "@"
+}
+
+// goneMailbox is whether r shows the mailbox of an identity no longer
+// there (ADR 0055), once the identities have loaded.
+func (a *App) goneMailbox(r Route) bool {
+	id, ok := identityOf(r.View)
+	if !ok || r.Page != PageMail || !a.loaded {
+		return false
+	}
+	_, ok = a.identity(id)
+	return !ok
+}
+
+// identitiesLoaded leaves the mailbox of an identity that was removed, as
+// labelsLoaded does a label: history forgets it, and a shown one goes to
+// the inbox.
+func (a *App) identitiesLoaded() {
+	gone := func(r Route) bool { return a.goneMailbox(r) }
+	a.history, a.ahead = slices.DeleteFunc(a.history, gone), slices.DeleteFunc(a.ahead, gone)
+	if a.goneMailbox(a.route) {
+		a.setRoute(a.route) // to the inbox
+	}
 }

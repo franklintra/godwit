@@ -272,9 +272,19 @@ func topAccounts(accs []core.Account) []core.Account {
 	return out
 }
 
-// childAccounts are the accounts attached to account id, in the accounts'
-// order (Account.Position).
+// childAccounts are the accounts the sidebar nests under account id, in
+// the accounts' order (Account.Position): those attached to it, when it is
+// top-level itself. A deeper chain, which UpdateAccount refuses but a
+// database may hold, nests nothing, so topAccounts shows each account once.
 func childAccounts(accs []core.Account, id int64) []core.Account {
+	if !slices.ContainsFunc(accs, func(p core.Account) bool { return p.ID == id && p.ParentID == 0 }) {
+		return nil
+	}
+	return attachedTo(accs, id)
+}
+
+// attachedTo are the accounts whose ParentID is id, however deep.
+func attachedTo(accs []core.Account, id int64) []core.Account {
 	var out []core.Account
 	for _, acc := range accs {
 		if acc.ParentID == id && acc.ID != id {
