@@ -75,13 +75,14 @@ func TestNumberedName(t *testing.T) {
 }
 
 // A forwarded message (message/rfc822) the sender left unnamed, or named
-// after its subject alone, still opens as an .eml (#942).
+// after its subject alone, still opens as an .eml (#942); any other
+// nameless file gets its media type's extension, an unknown type none.
 func TestAttachmentInfoName(t *testing.T) {
 	for _, tc := range []struct {
 		filename, contentType, want string
 	}{
 		{"report.pdf", "application/pdf", "report.pdf"},
-		{"", "application/pdf", "attachment"},
+		{"", "application/pdf", "attachment.pdf"},
 		{"", "application/octet-stream", "attachment"},
 		{"", "message/rfc822", "attachment.eml"},
 		{"", "Message/RFC822", "attachment.eml"},

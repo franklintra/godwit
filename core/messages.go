@@ -104,7 +104,7 @@ func (a AttachmentInfo) Name() string {
 		}
 		return name
 	}
-	return FileName(a.Filename, "attachment")
+	return AttachmentName(a.Filename, a.ContentType)
 }
 
 const msgCols = `m.id, m.thread_id, ` + shownFolder + `, m.subject, m.from_addr, m.snippet, m.to_addrs, m.cc_addrs, m.date, m.flags, m.has_attachments, m.auth_results, m.security_status, m.security_reason, m.security_scanned_at, ` + shownFolders
