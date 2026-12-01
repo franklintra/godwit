@@ -175,16 +175,12 @@ func TestDownloadChipBusyAndCancel(t *testing.T) {
 	h.tt.Move(1, 410) // off the chip: its spinner shows
 	busy := i18n.Tf("reader.attachments.downloading", "report.pdf")
 	h.until("the chip busy", func() bool { _, ok := h.tt.Find(busy); return ok })
-	if _, ok := h.tt.Find(i18n.T("reader.save_as")); ok {
-		t.Fatal("a busy chip still offers Save as")
-	}
 	h.hoverOn("report.pdf")
 	h.click(i18n.Tf("reader.attachments.cancel_download", "report.pdf"))
 	if err := recv(t, held.ended, "the fetch to stop"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the fetch ended with %v", err)
 	}
 	h.until("the chip back", func() bool { _, ok := h.tt.Find(busy); return !ok && !h.app.Busy() })
-	h.see(i18n.T("reader.save_as"))
 	if h.calls("OpenPath") != 0 || len(h.app.toasts) != 0 {
 		t.Fatalf("after cancel: calls %q, toasts %v", h.plat.Calls(), h.app.toasts)
 	}

@@ -958,8 +958,12 @@ func TestReaderAttachmentsBatchAndConflict(t *testing.T) {
 	h.plat.mu.Lock()
 	h.plat.dir = dir1
 	h.plat.mu.Unlock()
-	h.click("选择 invoice.pdf")
-	h.click("选择 table.csv")
+	// As in Finder: a click chooses one file, Cmd-click adds another.
+	h.click("invoice.pdf")
+	h.click("notes.txt")
+	h.see("已选 1 / 3")
+	h.click("invoice.pdf")
+	h.clickWith(ui.Cmd, "table.csv")
 	h.see("已选 2 / 3")
 	h.click("保存所选…")
 	h.called("OpenDirectory")
@@ -976,10 +980,14 @@ func TestReaderAttachmentsBatchAndConflict(t *testing.T) {
 	// Selection clears after a successful batch save.
 	h.see("全部保存…")
 
-	// Select-all toggles every attachment on and off.
-	h.click("全选")
+	// Shift-click takes the run from the last file clicked; Cmd-click drops one.
+	h.click("invoice.pdf")
+	h.clickWith(ui.Shift, "table.csv")
 	h.see("已选 3 / 3")
-	h.click("全选")
+	h.clickWith(ui.Cmd, "notes.txt")
+	h.see("已选 2 / 3")
+	h.click("table.csv")
+	h.clickWith(ui.Cmd, "table.csv")
 	h.see("全部保存…")
 
 	// Save all into dir1 where invoice.pdf and table.csv already exist -> conflict dialog: Keep both.
