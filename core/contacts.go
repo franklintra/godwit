@@ -197,7 +197,7 @@ func addUniqueTerm(dst *[]string, s string) {
 }
 
 func (s *Service) ownAddrSet(ctx context.Context) (map[string]bool, error) {
-	own, err := s.db.Query(ctx, "SELECT email FROM accounts")
+	own, err := s.db.Query(ctx, ownEmails) // accounts' and 发件身份' addresses
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +378,7 @@ func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, err
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.db.Query(ctx, "SELECT m.to_addrs, m.cc_addrs, m.date FROM messages m WHERE "+shownIn("("+placeholders(len(sent))+")")+acc+" ORDER BY m.date",
+	out, err := s.db.Query(ctx, "SELECT m.to_addrs, m.cc_addrs, m.date, m.from_addr, m.reply_to FROM messages m WHERE "+shownIn("("+placeholders(len(sent))+")")+acc+" ORDER BY m.date",
 		append(slices.Clone(sent), accArgs...)...)
 	if err != nil {
 		return nil, err
@@ -488,6 +488,9 @@ func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, err
 		}
 	}
 	for _, r := range out.Values {
+		if _, rewritten := fromSelf(skip, store.Str(r[3]), store.Str(r[4])); rewritten {
+			continue // a list's mail Gmail filed in Sent: the user did not write it (ADR 0055)
+		}
 		seenAddr := map[string]bool{}
 		seenCB := map[*contactBuild]bool{}
 		ts := store.Int(r[2])

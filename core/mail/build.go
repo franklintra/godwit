@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"mime"
 	"strings"
 	"time"
 
@@ -25,6 +27,21 @@ type Outgoing struct {
 	// signature images): sent inline, in multipart/related, when it does.
 	Related []Attachment
 	Header  map[string]string // more header fields, such as RuleHeader
+	// Headers are the draft's own fields (Draft.Headers), written in order
+	// after Godwit's; Build refuses what CheckHeaders refuses.
+	Headers []Header
+	// ReadReceipt asks the recipients' clients for a read receipt
+	// (Disposition-Notification-To, RFC 8098), always to From.
+	ReadReceipt bool
+	// Draft builds a copy for the Drafts folder, not mail to send: Bcc is
+	// written to the header, where other mail apps read it back.
+	Draft bool
+	// OpenPGP, when set, signs or encrypts the message with PGP/MIME.
+	OpenPGP *OpenPGP
+	// Plain sends HTML (a draft body) as plain text only: one text/plain
+	// part, format=flowed (RFC 3676), as PlainBody and Flowed write it. No
+	// HTML part and no Related images go.
+	Plain bool
 }
 
 // RuleHeader marks mail a Godwit rule forwarded; mail carrying it is never
@@ -44,8 +61,8 @@ func addrList(in []string) ([]*gomail.Address, error) {
 }
 
 // Build renders o as RFC 5322 bytes. Bcc is never written to the headers (the
-// sender uses it only as envelope recipients). messageID is returned without
-// angle brackets, matching Parsed.MessageID.
+// sender uses it only as envelope recipients), unless o is a Draft.
+// messageID is returned without angle brackets, matching Parsed.MessageID.
 func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) {
 	from, err := gomail.ParseAddress(o.From)
 	if err != nil {
@@ -60,16 +77,29 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 		return nil, "", err
 	}
 	messageID = hex.EncodeToString(rnd[:]) + "@" + from.Address[at+1:]
+	extra, err := CheckHeaders(o.Headers)
+	if err != nil {
+		return nil, "", err
+	}
 
 	var h gomail.Header
+	// Fields are written last added first: added before Godwit's, the
+	// draft's come after them, in reverse so in their order. A value that is
+	// not ASCII is RFC 2047 encoded, in words the writer can fold between.
+	for i := len(extra) - 1; i >= 0; i-- {
+		h.Add(extra[i].Name, mime.QEncoding.Encode("utf-8", extra[i].Value))
+	}
 	h.SetDate(now)
 	h.SetSubject(o.Subject)
 	h.SetMessageID(messageID)
 	h.SetAddressList("From", []*gomail.Address{from})
+	if o.ReadReceipt { // the sender's own address, never another
+		h.SetAddressList("Disposition-Notification-To", []*gomail.Address{from})
+	}
 	for _, f := range []struct {
 		key string
 		v   []string
-	}{{"To", o.To}, {"Cc", o.Cc}, {"Reply-To", nonEmpty(o.ReplyTo)}} {
+	}{{"To", o.To}, {"Cc", o.Cc}, {"Bcc", draftOnly(o.Draft, o.Bcc)}, {"Reply-To", nonEmpty(o.ReplyTo)}} {
 		l, err := addrList(f.v)
 		if err != nil {
 			return nil, "", err
@@ -111,7 +141,9 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 		}
 	}
 
-	// The tree: [mixed: ] [related: ] alternative(text, html) [, images] [, attachments].
+	// The tree: [mixed: ] [related: ] alternative(text, html) [, images] [, attachments];
+	// plain: [mixed: ] text [, attachments].
+	top := "multipart/alternative"
 	body := func(w *message.Writer) error {
 		for _, p := range []struct{ ct, s string }{{"text/plain", HTMLToText(safe)}, {"text/html", safe}} {
 			var ph message.Header
@@ -123,6 +155,17 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 			}
 		}
 		return w.Close()
+	}
+	var plainText, plainCTE string
+	if o.Plain {
+		related = nil // no HTML shows them
+		plainText, plainCTE = plainPart(safe)
+		top = plainType
+		h.Set("Content-Transfer-Encoding", plainCTE)
+		body = func(w *message.Writer) error {
+			_, err := w.Write([]byte(plainText))
+			return errors.Join(err, w.Close())
+		}
 	}
 	if len(related) > 0 {
 		alt := body
@@ -143,15 +186,25 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 			return w.Close()
 		}
 	}
-	top := "multipart/alternative"
 	if len(related) > 0 {
 		top = `multipart/related; type="multipart/alternative"` // RFC 2387: the root's type
 	}
 	if len(o.Attachments) > 0 {
 		inner, innerType := body, top
 		top = "multipart/mixed"
+		first := func(w *message.Writer) error { return sub(w, innerType, inner) }
+		if o.Plain { // the text part itself
+			h.Del("Content-Transfer-Encoding")
+			first = func(w *message.Writer) error {
+				var ph message.Header
+				ph.Set("Content-Type", plainType)
+				ph.Set("Content-Disposition", "inline")
+				ph.Set("Content-Transfer-Encoding", plainCTE)
+				return leaf(w, ph, []byte(plainText))
+			}
+		}
 		body = func(w *message.Writer) error {
-			if err := sub(w, innerType, inner); err != nil {
+			if err := first(w); err != nil {
 				return err
 			}
 			for _, a := range o.Attachments {
@@ -180,7 +233,35 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 	if err := body(w); err != nil {
 		return nil, "", err
 	}
+	if o.OpenPGP != nil {
+		sealed, err := sealOpenPGP(buf.Bytes(), o.OpenPGP)
+		if err != nil {
+			return nil, "", err
+		}
+		return sealed, messageID, nil
+	}
 	return buf.Bytes(), messageID, nil
+}
+
+const plainType = "text/plain; charset=utf-8; format=flowed"
+
+// plainPart is the text/plain body of draft HTML safe and its transfer
+// encoding: 7bit when every line is short ASCII with no trailing space, else
+// quoted-printable, which keeps flowed's soft breaks (trailing spaces) safe
+// from servers that strip them and an OpenPGP signature over the part valid.
+func plainPart(safe string) (text, cte string) {
+	text = Flowed(PlainBody(safe), FlowedWidth)
+	for l := range strings.SplitSeq(strings.TrimSuffix(text, "\r\n"), "\r\n") {
+		if len(l) > 998 || strings.HasSuffix(l, " ") {
+			return text, "quoted-printable"
+		}
+		for i := 0; i < len(l); i++ {
+			if l[i] >= 0x80 || l[i] < 0x20 && l[i] != '\t' {
+				return text, "quoted-printable"
+			}
+		}
+	}
+	return text, "7bit"
 }
 
 // leaf writes a single part of w.
@@ -211,6 +292,14 @@ func nonEmpty(s string) []string {
 		return nil
 	}
 	return []string{s}
+}
+
+// draftOnly is l for a draft's copy, nil for mail to send.
+func draftOnly(draft bool, l []string) []string {
+	if draft {
+		return l
+	}
+	return nil
 }
 
 // VisibleText is HTMLToText of what the reader shows of src, a body as

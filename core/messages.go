@@ -41,6 +41,13 @@ type MessageSummary struct {
 	HasAttachments          bool
 	AuthResults             string
 	Security                gomail.SecurityReport
+	// ListMail is a list's mail sent through one of the user's addresses
+	// with someone else's Reply-To (ADR 0055): Gmail files it in Sent, but
+	// Sent does not show it while it is in the inbox too. GetThread sets it.
+	ListMail bool
+	// Via is set on mail SimpleLogin forwarded, as Godwit believes it (ADR
+	// 0056): the alias and the real sender; From stays the reverse alias.
+	Via *SimpleLoginVia `json:",omitempty"`
 }
 
 // MessagePage is one page of a flat message list.
@@ -142,6 +149,9 @@ func (s *Service) addressBookNames(ctx context.Context, keys []string) (map[stri
 }
 
 func (s *Service) fillFromNames(ctx context.Context, items []MessageSummary) error {
+	if err := s.decorateSimpleLogin(ctx, items); err != nil { // SimpleLogin's reverse aliases as the people (ADR 0056)
+		return err
+	}
 	var keys []string
 	for i := range items {
 		if items[i].FromName != "" {
@@ -232,8 +242,9 @@ func decodeCursor(c string) (date, id int64, err error) {
 
 // notPurgedCond is the condition on messages alias m that no permanent delete
 // of it waits (in its undo window or for the push): lists, searches and counts
-// leave those out at once, before the server expunges them.
-const notPurgedCond = "NOT " + mailsync.PurgeWaits
+// leave those out at once, before the server expunges them. They leave out a
+// draft's server copy too (notServerDraft): the draft itself shows instead.
+const notPurgedCond = "NOT " + mailsync.PurgeWaits + " AND " + notServerDraft
 
 // shownFolder is the one folder message alias m is reported in (ADR 0034) of
 // those it shows in: the inbox, else another (lowest id), else All Mail. A
@@ -308,14 +319,26 @@ func viewOnlyCond(v View) (string, []any, error) {
 
 // ListMessages lists the view's messages as flat rows, newest first.
 func (s *Service) ListMessages(ctx context.Context, v View, cursor string, limit int) (MessagePage, error) {
-	cond, args, err := viewCond(v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return MessagePage{}, err
 	}
+	cond, args := q.cond, q.args
 	from, date, id := "messages m", "m.date", "m.id"
 	if v.FolderID != 0 { // a folder pages by its locations' date, through their index
 		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
 		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+notPurgedCond, []any{v.FolderID}
+		extra, eargs, err := s.folderCond(ctx, v.FolderID)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		if extra != "" {
+			cond, args = cond+" AND "+extra, append(args, eargs...)
+		}
+	}
+	if q.inbox != 0 { // an identity's mailbox pages by its inbox's locations, as the inbox does
+		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
+		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+cond, append([]any{q.inbox}, args...)
 	}
 	if cursor != "" {
 		d, i, err := decodeCursor(cursor)
@@ -361,6 +384,10 @@ type SearchQuery struct {
 	LabelID        int64 // mail with this label on
 	Unread         *bool // true for unread (\Seen absent), false for read (\Seen present)
 	Starred        *bool // true for starred (\Flagged present), false for unstarred
+	// MessageID is the RFC 5322 Message-ID, exactly, with or without its
+	// angle brackets (NormalizeMessageID): one message, in each account
+	// that has it.
+	MessageID string
 
 	fromHeaders []string // the stored From headers of FromAddr (withSenders)
 }
@@ -368,7 +395,7 @@ type SearchQuery struct {
 // Filtered reports whether a filter beyond the account is set: such a query
 // needs no text.
 func (q SearchQuery) Filtered() bool {
-	return strings.TrimSpace(q.From) != "" || strings.TrimSpace(q.FromAddr) != "" || !q.Since.IsZero() || !q.Until.IsZero() || q.HasAttachments || q.LabelID != 0 || q.Unread != nil || q.Starred != nil
+	return strings.TrimSpace(q.From) != "" || strings.TrimSpace(q.FromAddr) != "" || !q.Since.IsZero() || !q.Until.IsZero() || q.HasAttachments || q.LabelID != 0 || q.Unread != nil || q.Starred != nil || NormalizeMessageID(q.MessageID) != ""
 }
 
 // Search finds synced messages; accountID 0 searches every account.
@@ -383,7 +410,14 @@ func likeArg(s string) string {
 
 // SearchWith finds synced messages matching q, newest first. A query with
 // neither text nor a filter finds nothing.
+//
+// Text that is one Message-ID in angle brackets, as a header shows it
+// (<id@host>), finds that message (MessageID) instead: there is no search
+// syntax, but a pasted Message-ID is never meant as words.
 func (s *Service) SearchWith(ctx context.Context, q SearchQuery, limit int) ([]MessageSummary, error) {
+	if mid, ok := bracketedMessageID(q.Text); ok && q.MessageID == "" {
+		q.Text, q.MessageID = "", mid
+	}
 	if strings.TrimSpace(q.Text) == "" && !q.Filtered() {
 		return nil, nil
 	}
@@ -497,6 +531,10 @@ func searchFilter(q SearchQuery) (string, []any) {
 		} else {
 			cond += ` AND instr(m.flags, '\Seen') > 0`
 		}
+	}
+	if mid := NormalizeMessageID(q.MessageID); mid != "" {
+		cond += " AND " + messageIDCond
+		args = append(args, mid)
 	}
 	if q.Starred != nil {
 		if *q.Starred {
@@ -1202,10 +1240,11 @@ func (s *Service) wakeForOps(ctx context.Context, accountID int64, t time.Time) 
 
 // MarkAllAsRead marks every unread message in view v as read. Returns the number of messages marked.
 func (s *Service) MarkAllAsRead(ctx context.Context, v View) (int, error) {
-	cond, args, err := viewCond(v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return 0, err
 	}
+	cond, args := q.cond, q.args
 	rows, err := s.db.Query(ctx, "SELECT m.id, m.account_id FROM messages m WHERE "+cond+" AND instr(m.flags, '\\Seen') = 0", args...)
 	if err != nil {
 		return 0, err

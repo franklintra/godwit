@@ -13,18 +13,37 @@ const (
 // (including SearchContacts over local mail and cached address-book contacts,
 // with no binary avatars or network requests, and the views: their stored
 // definitions, conversations and why each is there, marking nothing read),
-// drafts, and RequestMCPSend, whose outcome core decides by the user's 通过 MCP 发送 setting. Nothing else
+// drafts (their own header fields included, which core holds to
+// mail.CheckHeaders: none that sets addresses, threading, the date or the
+// content, nor one that redirects replies, receipts or bounces, so a draft
+// still goes only where its recipients say; SetDraftFrom picks the account
+// and 发件身份 a draft is sent as, as NewDraft picks the account;
+// ListIdentities reads the stored ones), and RequestMCPSend, whose
+// outcome core decides by the user's 通过 MCP 发送 setting. Nothing else
 // sends, and nothing here deletes, changes accounts, address books, settings,
 // extensions or model services, decides approvals or downloads attachments.
 // SetThreadDeadline sets or clears one conversation's 期限 on this device
 // only, as the program source: it sends nothing, changes no mail, and cannot
 // replace or clear one the user set (core checks the message it cites).
+// FindMessagesByMessageID is a read of stored data. OpenDraft and OpenMessage
+// put a draft or a message the user already has on the user's screen in
+// Godwit (starting its window if none is open) for the user to review: they
+// return nothing of it, and send or change nothing.
+// SetDraftOpenPGP turns a draft's OpenPGP signing or encryption on or up,
+// never off or down (core refuses a program's downgrade); it sends nothing.
+// ListSimpleLoginAliases reads the cached SimpleLogin aliases, asking
+// SimpleLogin nothing; SetDraftSimpleLoginAlias picks the alias a draft is
+// sent from, a draft write like SetDraftFrom: it sends nothing and asks
+// SimpleLogin nothing (the send that follows makes the reverse aliases,
+// under RequestMCPSend's rules).
 var mcpMethods = map[string]bool{
 	"ListAccounts": true, "ListFolders": true, "ListThreads": true, "GetThread": true,
-	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true,
-	"ListDrafts": true, "GetDraft": true, "NewDraft": true, "SaveDraft": true,
+	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true, "FindMessagesByMessageID": true,
+	"ListDrafts": true, "GetDraft": true, "NewDraft": true, "SaveDraft": true, "OpenDraft": true, "OpenMessage": true,
+	"ListIdentities": true, "SetDraftFrom": true,
 	"SavedViews": true, "ViewContents": true, "ViewGroupPage": true,
-	"RequestMCPSend": true, "SetThreadDeadline": true,
+	"RequestMCPSend": true, "SetThreadDeadline": true, "SetDraftOpenPGP": true,
+	"ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not

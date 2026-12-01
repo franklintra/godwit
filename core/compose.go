@@ -33,6 +33,16 @@ type Draft struct {
 	ReplyTo, Subject, HTML string
 	Attachments            []DraftAttachment
 	UpdatedAt              time.Time
+	// Headers are more header fields the message carries, in order, such as
+	// a program's X-Tracking-ID: mail.CheckHeaders says which (no field
+	// Godwit writes, nor one that adds or redirects recipients; Reply-To is
+	// ReplyTo). SaveDraft keeps the stored ones when Headers is nil and
+	// replaces them otherwise, so an empty list removes them.
+	Headers []mail.Header
+	// ReadReceipt asks the recipients for a read receipt, sent back to the
+	// sending account's own address (Disposition-Notification-To); no other
+	// address can be named, which is why the header itself is refused.
+	ReadReceipt bool
 	// Revision grows by one on every update, an attachment added or removed
 	// included (refetch it after one). SaveDraft with a non-zero Revision
 	// fails with ErrStaleDraft unless it is still the stored one.
@@ -44,6 +54,57 @@ type Draft struct {
 	// ScheduledFor is the original send time of a scheduled message taken back
 	// from the outbox, or zero if none. SaveDraft ignores this field.
 	ScheduledFor time.Time
+	// IdentityID is the account's 发件身份 the draft is sent as, 0 for the
+	// account's own address (ADR 0048). SaveDraft takes it only when it
+	// inserts a draft, as one of AccountID's identities; SetDraftFrom
+	// changes it afterwards.
+	IdentityID int64
+	// From is the From header the draft is sent with, from its account and
+	// identity. SaveDraft ignores this field.
+	From string
+	// OpenPGP is whether it is signed and encrypted when sent: its account's
+	// defaults until SetDraftOpenPGP sets it. SaveDraft ignores this field.
+	OpenPGP DraftOpenPGP
+	// Format is how the draft is sent and edited: FormatHTML or FormatPlain.
+	// A plain draft's editable part is stored one paragraph per line
+	// (mail.PlainHTML); it is sent as text/plain, format=flowed, its quote as
+	// "> " lines and its signature as text (mail.PlainBody). SaveDraft of a
+	// new draft with "" takes the account's default (DraftFormat); an update
+	// with "" keeps the stored format. Saving a draft as plain turns its
+	// editable part into text (mail.PlainText), formatting dropped; saving
+	// it as HTML keeps the lines as paragraphs.
+	Format string
+	// SimpleLoginAlias is the SimpleLogin alias the draft is sent from (lower
+	// case; "" for none), as SetDraftSimpleLoginAlias or a reply to mail
+	// forwarded through it set it; From then shows the alias. It leaves from
+	// the account's own address to the recipients' reverse aliases (ADR
+	// 0056). SaveDraft ignores this field.
+	SimpleLoginAlias string
+	// groupCc is the Cc address buildDraft added for an identity shown as a
+	// mailbox (ADR 0055), stored as drafts.group_cc by NewDraft.
+	groupCc string
+}
+
+// A draft's format (Draft.Format), and the default one for new drafts
+// (Account.ComposeFormat, Settings.ComposeFormat).
+const (
+	FormatHTML  = "html"  // multipart/alternative: the HTML and its text
+	FormatPlain = "plain" // one text/plain part, format=flowed (RFC 3676)
+)
+
+var draftFormats = map[string]bool{FormatHTML: true, FormatPlain: true}
+
+// DraftFormat is the format a new draft from acc starts in: the account's
+// own default, else the settings', else FormatHTML.
+func DraftFormat(acc Account, st Settings) string {
+	return cmp.Or(acc.ComposeFormat, st.ComposeFormat, FormatHTML)
+}
+
+// plainDraft is a draft body with its editable part as the text a plain
+// draft keeps (mail.PlainHTML of mail.PlainText); quote and signature stay.
+func plainDraft(body string) string {
+	ed, quote, sig := mail.SplitDraft(body)
+	return mail.JoinDraft(mail.PlainHTML(mail.PlainText(ed)), quote, sig)
 }
 
 // DraftAttachment is a file copied into the draft's directory.
@@ -95,6 +156,24 @@ func encodeList(l []string) string {
 	return string(b)
 }
 
+// encodeHeaders is a draft's headers as stored, or nil (SQL NULL) for nil.
+func encodeHeaders(hs []mail.Header) any {
+	if hs == nil {
+		return nil
+	}
+	b, _ := json.Marshal(hs)
+	return string(b)
+}
+
+// decodeHeaders reads a draft's stored headers; none is nil.
+func decodeHeaders(s string) []mail.Header {
+	var hs []mail.Header
+	if json.Unmarshal([]byte(s), &hs) != nil || len(hs) == 0 {
+		return nil
+	}
+	return hs
+}
+
 func nullID(id int64) any {
 	if id == 0 {
 		return nil
@@ -119,11 +198,19 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 	s.sigMu.Lock()
 	d, err := s.buildDraft(ctx, accountID, mode, sourceMessageID)
 	if err == nil {
-		d, err = s.saveDraft(ctx, d)
+		auto := d.groupCc
+		if d, err = s.saveDraft(ctx, d); err == nil && auto != "" { // what a From switch may take out again (ADR 0055)
+			_, err = s.db.Execute(ctx, "UPDATE drafts SET group_cc = ? WHERE id = ?", auto, d.ID)
+		}
 	}
 	s.sigMu.Unlock()
 	if err != nil {
 		return Draft{}, err
+	}
+	if mode == "reply" || mode == "reply_all" || mode == "forward" {
+		if err := s.adoptSimpleLoginReply(ctx, d.ID, sourceMessageID); err != nil {
+			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+		}
 	}
 	if mode == "forward" {
 		if err := s.copyAttachments(ctx, d.ID, sourceMessageID); err != nil {
@@ -152,27 +239,54 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 			return Draft{}, ErrLocalArchive
 		}
 	}
-	self := acc.Email    // whose mail is answered: its own sent mail and address are the user's
+	self := acc.ID       // whose mail is answered: its own sent mail and addresses are the user's
 	if acc.ReceiveOnly { // so is a receive-only account's, and its new mail
 		if acc, err = s.draftAccount(ctx, 0); err != nil {
 			return Draft{}, ErrReceiveOnly
 		}
 	}
-	d := Draft{AccountID: acc.ID, Mode: mode}
 	st, err := s.loadSettings(ctx)
 	if err != nil {
 		return Draft{}, err
+	}
+	d := Draft{AccountID: acc.ID, Mode: mode, Format: DraftFormat(acc, st)}
+	ids, err := s.ListIdentities(ctx, acc.ID)
+	if err != nil {
+		return Draft{}, err
+	}
+	var from *Identity // new mail starts from the default identity (none: the account's address)
+	for i := range ids {
+		if ids[i].IsDefault {
+			from = &ids[i]
+		}
 	}
 	if mode != "new" {
 		orig, err := s.sourceMessage(ctx, accountID, sourceMessageID)
 		if err != nil {
 			return Draft{}, err
 		}
+		from = replyIdentity(acc, ids, orig)     // answered from the address it was sent to
+		if st.ReplyInKind && mode != "forward" { // a reply in the format of the mail it answers
+			d.Format = FormatHTML
+			if orig.HTML == "" {
+				d.Format = FormatPlain
+			}
+		}
+		if d.Format == FormatPlain && orig.Text != "" {
+			text := *orig // a plain reply quotes the mail's own text, not its HTML made text
+			text.HTML = ""
+			orig = &text
+		}
 		d.SourceMessageID = sourceMessageID
 		if mode == "forward" {
 			d.Subject = mail.ForwardSubject(orig.Subject)
 		} else {
-			d.To, d.Cc = mail.ReplyRecipients(orig, self, mode == "reply_all")
+			selves, err := s.accountAddresses(ctx, self, acc.ID)
+			if err != nil {
+				return Draft{}, err
+			}
+			d.To, d.Cc = mail.ReplyRecipients(orig, selves[0], mode == "reply_all", selves[1:]...)
+			d.Cc, d.groupCc = groupCc(d.To, d.Cc, from) // an identity shown as a mailbox keeps its group in the loop
 			d.Subject = mail.ReplySubject(orig.Subject)
 		}
 		d.Subject = defuseRefs(d.Subject) // a reference planted in the mail would block sending the reply
@@ -181,19 +295,30 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 		lang := cmp.Or(st.ReadingLanguage, st.UILanguage, s.opts.SystemLanguage)
 		d.HTML = `<p></p><blockquote data-godwit="quote" style="margin:0;padding:0;border:0">` + defuseRefs(mail.QuoteHTMLIn(orig, lang)) + "</blockquote>"
 	}
+	if from != nil {
+		d.IdentityID, d.ReplyTo = from.ID, from.ReplyTo
+	}
 	cids, err := s.signatureCIDs(ctx)
 	if err != nil {
 		return Draft{}, err
 	}
-	d.HTML = withSignature(d.HTML, acc, cids, st.SignatureDelimiter)
+	sig, err := s.signatureOf(ctx, acc, from)
+	if err != nil {
+		return Draft{}, err
+	}
+	d.HTML = withSignature(d.HTML, sig, cids, st.SignatureDelimiter)
+	if d.Format == FormatPlain {
+		d.HTML = plainDraft(d.HTML)
+	}
 	return d, nil
 }
 
-// withSignature is body with acc's signature in place of its own, above the
-// quote (mail.JoinDraft); NewDraft and SetDraftAccount both sign through it.
-func withSignature(body string, acc Account, cids map[string]bool, delim bool) string {
+// withSignature is body with the stored signature sig in place of its own,
+// above the quote (mail.JoinDraft); NewDraft and SetDraftFrom both sign
+// through it.
+func withSignature(body, sig string, cids map[string]bool, delim bool) string {
 	ed, quote, _ := mail.SplitDraft(body)
-	return mail.JoinDraft(ed, quote, signatureHTML(acc.Signature, cids, delim))
+	return mail.JoinDraft(ed, quote, signatureHTML(sig, cids, delim))
 }
 
 // SignatureHTMLPrefix marks a stored signature as the settings editor's HTML;
@@ -249,9 +374,18 @@ func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail
 		return nil, fmt.Errorf("message %d not found in account %d", id, accountID)
 	}
 	r := rows.Values[0]
-	return &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
+	p := &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
 		To: jsonList(store.Str(r[4])), Cc: jsonList(store.Str(r[5])), Date: time.Unix(store.Int(r[6]), 0),
-		Text: store.Str(r[7]), HTML: store.Str(r[8])}, nil
+		Text: store.Str(r[7]), HTML: store.Str(r[8])}
+	// The group it came through, for replyIdentity (ADR 0055).
+	l, err := s.db.Query(ctx, "SELECT COALESCE(list_id, '') FROM messages WHERE id = ?", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Values) > 0 {
+		p.ListID = store.Str(l.Values[0][0])
+	}
+	return p, nil
 }
 
 func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64) error {
@@ -277,9 +411,13 @@ func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64)
 	return nil
 }
 
-// SaveDraft inserts d (ID 0) or updates its addresses, subject and body. The
-// HTML is sanitized for composing (no scripts, handlers or remote resources).
-// Attachments are changed with AddAttachment and RemoveAttachment.
+// SaveDraft inserts d (ID 0) or updates its addresses, subject, body, read
+// receipt and, unless nil, headers and, unless "", Format. The HTML is
+// sanitized for composing (no scripts, handlers or remote resources); a
+// plain draft's editable part is kept as text (Draft.Format); headers
+// mail.CheckHeaders refuses fail it with a *mail.HeaderError. Attachments
+// are changed with AddAttachment and
+// RemoveAttachment.
 func (s *Service) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
 	if err := s.auditMCPDraft(ctx, "SaveDraft", d.ID); err != nil {
 		return Draft{}, err
@@ -323,7 +461,12 @@ func (s *Service) programChanged(ctx context.Context, err error) {
 
 // saveDraft is SaveDraft, unaudited.
 func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error) {
-	defer func() { s.programChanged(ctx, err) }()
+	defer func() {
+		s.programChanged(ctx, err)
+		if err == nil {
+			s.draftChanged(ctx, out.ID)
+		}
+	}()
 	// Draft changes and Send never interleave.
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
@@ -332,6 +475,13 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 		return Draft{}, err
 	}
 	d.HTML = html
+	if d.Headers, err = mail.CheckHeaders(d.Headers); err != nil {
+		return Draft{}, err
+	}
+	headers := encodeHeaders(d.Headers) // nil keeps the stored ones
+	if d.Format != "" && !draftFormats[d.Format] {
+		return Draft{}, fmt.Errorf("unknown draft format %q", d.Format)
+	}
 	now := time.Now().Unix()
 	if d.ID == 0 {
 		if !draftModes[d.Mode] {
@@ -340,10 +490,24 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 		if local, err := s.localArchive(ctx, d.AccountID); local || err != nil {
 			return Draft{}, cmp.Or(err, ErrLocalArchive)
 		}
+		if d.IdentityID != 0 {
+			if _, err := s.identity(ctx, d.IdentityID, d.AccountID); err != nil {
+				return Draft{}, err
+			}
+		}
+		if d.Format == "" {
+			if d.Format, err = s.defaultFormat(ctx, d.AccountID); err != nil {
+				return Draft{}, err
+			}
+		}
+		if d.Format == FormatPlain {
+			d.HTML = plainDraft(d.HTML)
+		}
 		r, err := s.db.Execute(ctx, `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
-			reply_to, subject, body_html, updated_at, from_program) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			reply_to, subject, body_html, updated_at, from_program, headers, read_receipt, identity_id, format)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?, ?)`,
 			d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
-			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx))
+			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), headers, d.ReadReceipt, nullID(d.IdentityID), d.Format)
 		if err != nil {
 			return Draft{}, err
 		}
@@ -352,9 +516,23 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 	if err := s.checkWritable(ctx, d.ID); err != nil {
 		return Draft{}, err
 	}
+	format := d.Format
+	if format == "" { // kept: a plain draft's body still becomes text
+		rows, err := s.db.Query(ctx, "SELECT format FROM drafts WHERE id = ?", d.ID)
+		if err != nil {
+			return Draft{}, err
+		}
+		if len(rows.Values) > 0 {
+			format = store.Str(rows.Values[0][0])
+		}
+	}
+	if format == FormatPlain {
+		d.HTML = plainDraft(d.HTML)
+	}
 	q, args := `UPDATE drafts SET to_addrs = ?, cc_addrs = ?, bcc_addrs = ?, reply_to = ?, subject = ?,
-		body_html = ?, updated_at = ?, revision = revision + 1, from_program = MAX(from_program, ?) WHERE id = ?`,
-		[]any{encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), d.ID}
+		body_html = ?, headers = COALESCE(?, headers), read_receipt = ?, updated_at = ?, revision = revision + 1,
+		from_program = MAX(from_program, ?), format = COALESCE(NULLIF(?, ''), format) WHERE id = ?`,
+		[]any{encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, d.HTML, headers, d.ReadReceipt, now, fromProgram(ctx), d.Format, d.ID}
 	if d.Revision != 0 {
 		q, args = q+" AND revision = ?", append(args, d.Revision)
 	}
@@ -375,6 +553,19 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 		return Draft{}, fmt.Errorf("draft %d not found", d.ID)
 	}
 	return s.GetDraft(ctx, d.ID)
+}
+
+// defaultFormat is the format a new draft of the account starts in (DraftFormat).
+func (s *Service) defaultFormat(ctx context.Context, accountID int64) (string, error) {
+	acc, err := s.account(ctx, accountID)
+	if err != nil {
+		return "", err
+	}
+	st, err := s.loadSettings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return DraftFormat(acc, st), nil
 }
 
 // ListDrafts returns the account's drafts, most recently saved first. Drafts
@@ -418,8 +609,13 @@ func (s *Service) DraftForApproval(ctx context.Context, approvalID int64) (int64
 
 // read, covering rows stored before SaveDraft sanitized.
 func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
-	rows, err := s.db.Query(ctx, `SELECT account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs, reply_to,
-		subject, body_html, updated_at, revision, from_program, scheduled_for FROM drafts WHERE id = ?`, id)
+	// An identity of another account (none should be) sends as the account itself.
+	rows, err := s.db.Query(ctx, `SELECT d.account_id, d.mode, d.source_message_id, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to,
+		d.subject, d.body_html, d.updated_at, d.revision, d.from_program, d.scheduled_for, COALESCE(i.id, 0),
+		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, ''), d.headers, d.read_receipt,
+		d.openpgp_sign, d.openpgp_encrypt, d.format
+		FROM drafts d LEFT JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
+		WHERE d.id = ?`, id)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -430,8 +626,17 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	d := Draft{ID: id, AccountID: store.Int(r[0]), Mode: store.Str(r[1]), SourceMessageID: store.Int(r[2]),
 		To: jsonList(store.Str(r[3])), Cc: jsonList(store.Str(r[4])), Bcc: jsonList(store.Str(r[5])),
 		ReplyTo: store.Str(r[6]), Subject: store.Str(r[7]), UpdatedAt: time.Unix(store.Int(r[9]), 0), Revision: store.Int(r[10]),
-		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12])}
+		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
+		From:    fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17])),
+		Headers: decodeHeaders(store.Str(r[18])), ReadReceipt: store.Int(r[19]) != 0,
+		Format: cmp.Or(store.Str(r[22]), FormatHTML)}
 	if d.HTML, err = s.sanitizeDraft(ctx, store.Str(r[8])); err != nil {
+		return Draft{}, err
+	}
+	if d.OpenPGP, err = s.draftOpenPGP(ctx, d.AccountID, r[20], r[21]); err != nil {
+		return Draft{}, err
+	}
+	if err := s.simpleLoginDraft(ctx, &d); err != nil {
 		return Draft{}, err
 	}
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size FROM draft_attachments WHERE draft_id = ? ORDER BY id", id)
@@ -507,6 +712,7 @@ func (s *Service) addAttachment(ctx context.Context, draftID, rev int64, filenam
 	}
 	now, err := s.draftRevision(ctx, draftID)
 	s.programChanged(ctx, err)
+	s.draftChanged(ctx, draftID)
 	return DraftAttachment{ID: id, Filename: filename, ContentType: contentType, Size: len(data)}, now, err
 }
 
@@ -573,6 +779,7 @@ func (s *Service) removeAttachment(ctx context.Context, draftID, attachmentID, r
 		return 0, err
 	}
 	s.programChanged(ctx, nil) // removed: the file left behind changes nothing shown
+	s.draftChanged(ctx, draftID)
 	if err := os.Remove(store.Str(rows.Values[0][0])); err != nil && !os.IsNotExist(err) {
 		return 0, err
 	}
@@ -580,14 +787,58 @@ func (s *Service) removeAttachment(ctx context.Context, draftID, attachmentID, r
 }
 
 func (s *Service) deleteDraft(ctx context.Context, id int64) error {
-	r, err := s.db.DurableExecute(ctx, "DELETE FROM drafts WHERE id = ?", id) // attachments cascade
+	copies := s.serverDraftAccounts(ctx, id)
+	r, err := s.db.DurableExecute(ctx, "DELETE FROM drafts WHERE id = ?", id) // attachments cascade; server copies are let go
 	if err != nil {
 		return err
 	}
 	if r.Changes == 0 {
 		return fmt.Errorf("draft %d not found", id)
 	}
+	s.serverDraftFlush.Delete(id)
+	s.draftGone(copies)
 	return os.RemoveAll(s.draftDir(id))
+}
+
+// threadHeaders sets o's In-Reply-To and References for a reply or forward
+// draft d, as its message is sent, and returns the source's Message-ID ("" for
+// none: a new draft, or a source gone or without one).
+func (s *Service) threadHeaders(ctx context.Context, d Draft, o *mail.Outgoing) (string, error) {
+	if d.SourceMessageID == 0 || d.Mode != "reply" && d.Mode != "reply_all" && d.Mode != "forward" {
+		return "", nil
+	}
+	rows, err := s.db.Query(ctx, "SELECT message_id, refs FROM messages WHERE id = ?", d.SourceMessageID)
+	if err != nil || len(rows.Values) == 0 || store.Str(rows.Values[0][0]) == "" {
+		return "", err
+	}
+	id := store.Str(rows.Values[0][0])
+	if d.Mode == "forward" {
+		// A forward is not a reply (RFC 5322 3.6.4), and its recipient may be new
+		// to the thread: the original's ID keeps it in the conversation without
+		// listing the earlier mail's. GetThread recognizes a forward by this shape.
+		o.References = []string{id}
+	} else {
+		o.InReplyTo = id
+		o.References = append(strings.Fields(store.Str(rows.Values[0][1])), id)
+	}
+	return id, nil
+}
+
+// draftFiles reads the draft's attachments from its directory.
+func (s *Service) draftFiles(ctx context.Context, draftID int64) ([]mail.Attachment, error) {
+	atts, err := s.db.Query(ctx, "SELECT filename, content_type, path FROM draft_attachments WHERE draft_id = ? ORDER BY id", draftID)
+	if err != nil {
+		return nil, err
+	}
+	var out []mail.Attachment
+	for _, a := range atts.Values {
+		data, err := os.ReadFile(store.Str(a[2]))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mail.Attachment{Filename: store.Str(a[0]), ContentType: store.Str(a[1]), Data: data})
+	}
+	return out, nil
 }
 
 // recipients validates the draft's addresses and returns the bare envelope
@@ -729,6 +980,9 @@ func (s *Service) send(ctx context.Context, draftID, want int64, rs *ruleSend) e
 // queued already is ErrStaleDraft. A rule's send (rs) carries its marker
 // header and writes rs.stmts with the item, in one transaction.
 func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []string, rs *ruleSend) error {
+	if err := s.prepareSimpleLoginSend(ctx, draftID); err != nil { // its network before the locks
+		return err
+	}
 	release, err := s.stopDraftRuns(ctx, draftID) // Wit proposes nothing for the queued draft
 	if err != nil {
 		return err
@@ -752,6 +1006,10 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 		afterDraftLoad()
 	}
 	if err := s.expandDraft(ctx, &d); err != nil {
+		return err
+	}
+	slSent, err := s.simpleLoginOutgoing(ctx, &d) // from an alias: From and recipients as SimpleLogin needs them
+	if err != nil {
 		return err
 	}
 	rcpts, err := recipients(d) // the envelope has the restored addresses
@@ -784,43 +1042,29 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if acc.ReceiveOnly {
 		return ErrReceiveOnly
 	}
-	o := mail.Outgoing{From: (&netmail.Address{Name: acc.Name, Address: acc.Email}).String(), ReplyTo: d.ReplyTo,
-		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Related: related}
+	// From is the account's or its identity's (GetDraft); the envelope sender
+	// stays the account's own address (sendItem). A read receipt goes back to
+	// that From (mail.Build).
+	o := mail.Outgoing{From: d.From, ReplyTo: d.ReplyTo,
+		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Related: related, Headers: d.Headers,
+		ReadReceipt: d.ReadReceipt, Plain: d.Format == FormatPlain}
 	var stmts []sqlite.Statement
 	if rs != nil {
 		stmts = rs.stmts
 	}
+	stmts = append(slices.Clone(stmts), slSent...) // the alias was used to send, with the item
 	if rs != nil && rs.ruleID != 0 {
 		o.Header = map[string]string{mail.RuleHeader: strconv.FormatInt(rs.ruleID, 10)}
-	}
-	if d.SourceMessageID != 0 && (d.Mode == "reply" || d.Mode == "reply_all" || d.Mode == "forward") {
-		rows, err := s.db.Query(ctx, "SELECT message_id, refs FROM messages WHERE id = ?", d.SourceMessageID)
-		if err != nil {
-			return err
-		}
-		if len(rows.Values) > 0 && store.Str(rows.Values[0][0]) != "" {
-			id := store.Str(rows.Values[0][0])
-			if d.Mode == "forward" {
-				// A forward is not a reply (RFC 5322 3.6.4), and its recipient may be new
-				// to the thread: the original's ID keeps it in the conversation without
-				// listing the earlier mail's. GetThread recognizes a forward by this shape.
-				o.References = []string{id}
-			} else {
-				o.InReplyTo = id
-				o.References = append(strings.Fields(store.Str(rows.Values[0][1])), id)
-			}
-		}
-	}
-	atts, err := s.db.Query(ctx, "SELECT filename, content_type, path FROM draft_attachments WHERE draft_id = ? ORDER BY id", draftID)
-	if err != nil {
+	} else if o.OpenPGP, err = s.outgoingOpenPGP(ctx, d); err != nil {
+		// A rule's forward is never signed or encrypted: it goes unattended,
+		// with no one there to give gpg-agent a passphrase (ADR 0050).
 		return err
 	}
-	for _, a := range atts.Values {
-		data, err := os.ReadFile(store.Str(a[2]))
-		if err != nil {
-			return err
-		}
-		o.Attachments = append(o.Attachments, mail.Attachment{Filename: store.Str(a[0]), ContentType: store.Str(a[1]), Data: data})
+	if _, err := s.threadHeaders(ctx, d, &o); err != nil {
+		return err
+	}
+	if o.Attachments, err = s.draftFiles(ctx, draftID); err != nil {
+		return err
 	}
 	now := s.clk().Now()
 	sendAfter, date, sendAt := now.Add(UndoSendWindow), now, any(nil)

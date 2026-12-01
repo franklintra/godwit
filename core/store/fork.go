@@ -1,0 +1,336 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+
+	"github.com/egoist/mygo/plugins/sqlite"
+)
+
+// This file is the franklintra/godwit fork's only change to how the schema
+// migrates (FORK.md). Upstream numbers its migrations by PRAGMA user_version;
+// the fork never adds a numbered one, so a database it opened keeps
+// upstream's number and a later upstream migration of the same number still
+// runs. The fork's schema lives in ForkMigrations instead: additive steps
+// that every Open applies when their object is missing, after the numbered
+// migrations.
+
+// ForkBase is the number of upstream migrations the fork's steps were
+// written against: len(Migrations) on the upstream release the fork sits on.
+// The steps run only on a database at that version or later, so tests that
+// open an older schema (Migrations cut short) see upstream's alone.
+// TestMigrationsAreUpstreams fails when len(Migrations) differs: a merged
+// branch put a numbered migration in schema.go instead of here.
+var ForkBase = 86
+
+// ForkMigration is one fork feature's schema: statements that only add,
+// each an ALTER TABLE … ADD COLUMN, a CREATE TABLE or a CREATE [UNIQUE]
+// INDEX. Open runs those whose column, table or index is missing, so a step
+// is never recorded and a database that lost the object (a downgrade, a
+// rollback) gets it back. A step is never removed, even once upstream
+// adopts its object: it is what lets upstream's numbered migration skip
+// re-creating the object (see skipForkObjects).
+type ForkMigration struct {
+	Name  string // the feature, unique: "headers", "server-drafts"
+	Stmts []string
+}
+
+// ForkMigrations are applied in order, after Migrations.
+var ForkMigrations = []ForkMigration{{
+	Name: "headers",
+	Stmts: []string{
+		// A draft's own header fields, sent after Godwit's: a JSON array of
+		// {"Name","Value"} as mail.CheckHeaders left them, in order.
+		`ALTER TABLE drafts ADD COLUMN headers TEXT NOT NULL DEFAULT '[]'`,
+		// 1: the message asks for a read receipt to the sending account's own
+		// address (Disposition-Notification-To).
+		`ALTER TABLE drafts ADD COLUMN read_receipt INTEGER NOT NULL DEFAULT 0`,
+	},
+}, {
+	Name: "server-drafts",
+	Stmts: []string{
+		// Server drafts (ADR 0047): 1 keeps the account's drafts in its Drafts
+		// folder as well as here.
+		`ALTER TABLE accounts ADD COLUMN server_drafts INTEGER NOT NULL DEFAULT 0`,
+		// One row per copy of a draft in a Drafts folder that Godwit stored or
+		// took over. draft_id NULL: its draft was sent or deleted, so the copy
+		// goes. token is the draft's X-Godwit-Draft-ID, message_id_hdr the copy's
+		// own Message-ID ('' if it has none) and message_id the local message of a
+		// copy taken over from another app; either hides the copy from the mail
+		// lists. state: appending (the APPEND may have gone through), stored,
+		// failed (refused; tried again at the next revision), gone (another app
+		// removed it; pushed again at the next revision) or removed (Godwit
+		// deleted it; the row goes once the sync drops the local message). seen:
+		// a sync stored the copy here once, so its absence means another app
+		// removed it.
+		`CREATE TABLE server_drafts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			draft_id INTEGER REFERENCES drafts(id) ON DELETE SET NULL,
+			token TEXT NOT NULL,
+			message_id_hdr TEXT NOT NULL DEFAULT '',
+			message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+			revision INTEGER NOT NULL,
+			folder TEXT NOT NULL,
+			server_ref TEXT,
+			state TEXT NOT NULL,
+			seen INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL)`,
+		`CREATE INDEX server_drafts_draft ON server_drafts(draft_id)`,
+		`CREATE INDEX server_drafts_account ON server_drafts(account_id, message_id_hdr)`,
+	},
+}, {
+	Name: "identities",
+	Stmts: []string{
+		// 发件身份 (ADR 0048): the other names and addresses an account sends as
+		// (a Gmail send-as address, a shared mailbox, a second name on the same
+		// address). signature_id NULL writes with the account's signature;
+		// is_default marks the one new mail starts from, none the account's own.
+		// A draft's identity_id NULL sends as the account itself.
+		`CREATE TABLE identities (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			name TEXT NOT NULL DEFAULT '',
+			email TEXT NOT NULL,
+			reply_to TEXT NOT NULL DEFAULT '',
+			signature_id INTEGER REFERENCES signatures(id) ON DELETE SET NULL,
+			is_default INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(account_id, email, name))`,
+		`ALTER TABLE drafts ADD COLUMN identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL`,
+	},
+}, {
+	Name: "openpgp",
+	Stmts: []string{
+		// OpenPGP through the user's GnuPG (ADR 0050): the secret key an account
+		// signs with (its fingerprint; '' none) and its defaults for new drafts,
+		// and a draft's own choices, NULL while it follows its account's.
+		// openpgp_encrypt is off, auto or on.
+		`CREATE TABLE account_openpgp (
+			account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+			key_fpr TEXT NOT NULL DEFAULT '',
+			sign INTEGER NOT NULL DEFAULT 0,
+			encrypt INTEGER NOT NULL DEFAULT 0)`,
+		`ALTER TABLE drafts ADD COLUMN openpgp_sign INTEGER`,
+		`ALTER TABLE drafts ADD COLUMN openpgp_encrypt TEXT`,
+	},
+}, {
+	Name: "plaintext",
+	Stmts: []string{
+		// A draft's format: 'html' (multipart/alternative) or 'plain' (text/plain,
+		// format=flowed). An account's compose_format is what its new drafts
+		// start in: '' follows Settings.ComposeFormat.
+		`ALTER TABLE drafts ADD COLUMN format TEXT NOT NULL DEFAULT 'html'`,
+		`ALTER TABLE accounts ADD COLUMN compose_format TEXT NOT NULL DEFAULT ''`,
+	},
+}, {
+	Name: "linked-mailboxes",
+	Stmts: []string{
+		// Attached accounts (ADR 0054): the account another one is shown
+		// under, one level deep. NULL: a top-level account; removing the
+		// parent makes its children top-level again.
+		`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,
+		// An identity shown as a mailbox (ADR 0055): 'off', 'also' (a row of
+		// its own besides the inbox) or 'only' (its mail leaves the inbox).
+		`ALTER TABLE identities ADD COLUMN mailbox TEXT NOT NULL DEFAULT 'off'`,
+		// The Cc address a draft's From choice added for an identity shown as
+		// a mailbox ('' none), so switching From takes out only that one.
+		`ALTER TABLE drafts ADD COLUMN group_cc TEXT NOT NULL DEFAULT ''`,
+	},
+}, {
+	Name: "simplelogin",
+	Stmts: []string{
+		// The SimpleLogin integration (ADR 0056). simplelogin_mailboxes and
+		// simplelogin_aliases cache the user's mailboxes and aliases by
+		// SimpleLogin's own ids, replaced at each refresh; an alias's mailboxes
+		// are a JSON array of {"ID","Email"}, and reverse_domain is the domain of
+		// the reverse alias in its latest activity ('' none): the domains mail
+		// from a reverse alias of the user's comes from.
+		`CREATE TABLE simplelogin_mailboxes (
+			id INTEGER PRIMARY KEY,
+			email TEXT NOT NULL,
+			is_default INTEGER NOT NULL DEFAULT 0,
+			verified INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE simplelogin_aliases (
+			id INTEGER PRIMARY KEY,
+			email TEXT NOT NULL,
+			name TEXT NOT NULL DEFAULT '',
+			note TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			pinned INTEGER NOT NULL DEFAULT 0,
+			mailboxes TEXT NOT NULL DEFAULT '[]',
+			created_at INTEGER NOT NULL DEFAULT 0,
+			forwards INTEGER NOT NULL DEFAULT 0,
+			replies INTEGER NOT NULL DEFAULT 0,
+			blocks INTEGER NOT NULL DEFAULT 0,
+			reverse_domain TEXT NOT NULL DEFAULT '')`,
+		`CREATE INDEX simplelogin_aliases_email ON simplelogin_aliases(email)`,
+		// The contacts Godwit made or looked up for an alias, by the contact's
+		// address (lower case): mail from the alias to contact goes to
+		// reverse_alias_address.
+		`CREATE TABLE simplelogin_contacts (
+			alias_id INTEGER NOT NULL,
+			contact TEXT NOT NULL,
+			name TEXT NOT NULL DEFAULT '',
+			reverse_alias TEXT NOT NULL,
+			reverse_alias_address TEXT NOT NULL,
+			PRIMARY KEY(alias_id, contact))`,
+		// Mail SimpleLogin forwarded, by its headers (or, for mail synced before
+		// they were fetched, by its From and To), whether or not the integration
+		// is on: the alias it was sent to (lower case), the sender SimpleLogin
+		// claims ('' unknown) and the reverse alias it came from.
+		`CREATE TABLE simplelogin_mail (
+			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			alias TEXT NOT NULL,
+			sender_name TEXT NOT NULL DEFAULT '',
+			sender_email TEXT NOT NULL DEFAULT '',
+			reverse_alias TEXT NOT NULL DEFAULT '')`,
+		`CREATE INDEX simplelogin_mail_alias ON simplelogin_mail(alias)`,
+		`CREATE INDEX simplelogin_mail_reverse ON simplelogin_mail(reverse_alias)`,
+		// A draft sent from an alias (its address, lower case): it leaves from
+		// the account's own address, a mailbox of the alias, to the recipients'
+		// reverse aliases.
+		`CREATE TABLE simplelogin_drafts (
+			draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+			alias TEXT NOT NULL)`,
+		// When an alias last sent: through Godwit (simplelogin_sent, kept across
+		// refreshes) or, as SimpleLogin last reported, a reply through it from
+		// anywhere (last_reply_at, Unix seconds; 0 none). The From menu lists the
+		// aliases used last.
+		`ALTER TABLE simplelogin_aliases ADD COLUMN last_reply_at INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE simplelogin_sent (alias TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+	},
+}}
+
+// schemaObject is what an additive statement creates.
+type schemaObject struct {
+	kind  string // "column", "table" or "index"
+	table string // the column's table; "" for a table or an index
+	name  string
+}
+
+func (o schemaObject) key() string {
+	return o.kind + ":" + strings.ToLower(o.table) + "." + strings.ToLower(o.name)
+}
+
+var (
+	addColumnRE   = regexp.MustCompile(`(?is)^\s*ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?"?(\w+)"?`)
+	createTableRE = regexp.MustCompile(`(?is)^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?`)
+	createIndexRE = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(\w+)"?`)
+)
+
+// additiveObject is the object stmt creates, if it is one of the statements
+// a ForkMigration may hold.
+func additiveObject(stmt string) (schemaObject, bool) {
+	if m := addColumnRE.FindStringSubmatch(stmt); m != nil {
+		return schemaObject{"column", m[1], m[2]}, true
+	}
+	if m := createTableRE.FindStringSubmatch(stmt); m != nil {
+		return schemaObject{"table", "", m[1]}, true
+	}
+	if m := createIndexRE.FindStringSubmatch(stmt); m != nil {
+		return schemaObject{"index", "", m[1]}, true
+	}
+	return schemaObject{}, false
+}
+
+// CheckForkMigrations reports the first fork statement that is not
+// additive, or a name used twice.
+func CheckForkMigrations() error {
+	names := map[string]bool{}
+	for _, m := range ForkMigrations {
+		if m.Name == "" || names[m.Name] {
+			return fmt.Errorf("store: fork migration name %q empty or used twice", m.Name)
+		}
+		names[m.Name] = true
+		for _, s := range m.Stmts {
+			if _, ok := additiveObject(s); !ok {
+				return fmt.Errorf("store: fork migration %s: not an ADD COLUMN, CREATE TABLE or CREATE INDEX: %.60s", m.Name, strings.TrimSpace(s))
+			}
+		}
+	}
+	return nil
+}
+
+func (db *DB) exists(ctx context.Context, o schemaObject) (bool, error) {
+	var (
+		q    string
+		args []any
+	)
+	switch o.kind {
+	case "column":
+		q, args = "SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE", []any{o.table, o.name}
+	default:
+		q, args = "SELECT 1 FROM sqlite_master WHERE type = ? AND name = ? COLLATE NOCASE", []any{o.kind, o.name}
+	}
+	rows, err := db.Query(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	return len(rows.Values) > 0, nil
+}
+
+// applyFork runs the fork statements whose object is missing, one
+// transaction per ForkMigration.
+func (db *DB) applyFork(ctx context.Context) error {
+	if len(Migrations) < ForkBase {
+		return nil
+	}
+	if err := CheckForkMigrations(); err != nil {
+		return err
+	}
+	for _, m := range ForkMigrations {
+		var stmts []sqlite.Statement
+		for _, s := range m.Stmts {
+			o, _ := additiveObject(s)
+			ok, err := db.exists(ctx, o)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				stmts = append(stmts, sqlite.Statement{SQL: s})
+			}
+		}
+		if len(stmts) == 0 {
+			continue
+		}
+		if _, err := db.Transaction(ctx, stmts); err != nil {
+			return fmt.Errorf("store: fork migration %s: %w", m.Name, err)
+		}
+	}
+	return nil
+}
+
+// skipForkObjects drops from an upstream migration the statements that
+// create an object a fork step declares and the database already has:
+// upstream adopted a fork feature under the same name, and its migration
+// would otherwise fail on a column or table the fork made first. Objects no
+// fork step declares are never skipped, so upstream's own migrations run
+// exactly as upstream wrote them.
+func (db *DB) skipForkObjects(ctx context.Context, version int, stmts []string) ([]string, error) {
+	declared := map[string]bool{}
+	for _, m := range ForkMigrations {
+		for _, s := range m.Stmts {
+			if o, ok := additiveObject(s); ok {
+				declared[o.key()] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(stmts))
+	for _, s := range stmts {
+		if o, ok := additiveObject(s); ok && declared[o.key()] {
+			has, err := db.exists(ctx, o)
+			if err != nil {
+				return nil, err
+			}
+			if has {
+				slog.Default().Info("skipping a migration statement the fork already applied", "version", version, "object", o.key())
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}

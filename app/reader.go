@@ -189,6 +189,8 @@ type msgBody struct {
 
 	timing bodyTiming // how long the body took to show (GODWIT_READER_TIMING)
 
+	openpgp openpgpState // what the user's gpg said of it (reader_openpgp.go)
+
 	unsub     core.Unsubscribe // how it unsubscribes, by its headers; none until asked
 	unsubbing bool             // its unsubscribe is under way
 	attSel    map[int64]bool   // selected attachment IDs for batch save
@@ -504,6 +506,7 @@ func (r *reader) loadBody(id int64) {
 		r.openView(id, &m)
 		r.loadAvatar(id, b.avatarAllow)
 		r.loadUnsubscribe(id)
+		r.loadOpenPGP(id)
 		a.stageCached(m.Attachments)
 	})
 }
@@ -796,6 +799,31 @@ func (a *App) draft(m core.MessageSummary, acc int64, mode string) {
 			return
 		}
 		a.plat.OpenCompose(id)
+	})
+}
+
+// inServerDrafts reports whether m is in a Drafts folder on its server: a
+// draft another app saved, which 编辑草稿 makes a Godwit draft (ADR 0047).
+func (r *reader) inServerDrafts(m core.MessageSummary) bool {
+	return slices.ContainsFunc(m.FolderIDs, func(id int64) bool {
+		f, ok := r.p.folder(id)
+		return ok && f.Role == "drafts"
+	})
+}
+
+// openServerDraft makes message id, another app's draft, a Godwit draft and
+// opens it in a compose window; the message then leaves the lists.
+func (a *App) openServerDraft(id int64) {
+	var draftID int64
+	a.do(func(ctx context.Context) (err error) {
+		draftID, err = a.svc.OpenServerDraft(ctx, id)
+		return err
+	}, func(err error) {
+		if err != nil {
+			a.toastErr(err)
+			return
+		}
+		a.OpenDraft(draftID)
 	})
 }
 
@@ -1955,10 +1983,7 @@ func senderOf(m core.MessageSummary) (name, addr string) {
 // the user under Cc; when neither (Bcc, a list), To's first; with no To or Cc,
 // the account.
 func (r *reader) recipients(m core.MessageSummary) string {
-	accounts := r.p.a.accounts
-	mine := func(addr string) bool {
-		return slices.ContainsFunc(accounts, func(a core.Account) bool { return strings.EqualFold(a.Email, addr) })
-	}
+	mine := r.p.a.ownAddress         // an account's address or one of its identities
 	me := func(addr string) string { // which address got it shows in the expanded recipients
 		return cmp.Or(r.alias(addr), i18n.T("reader.me"))
 	}
@@ -2195,8 +2220,12 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 						senderActions(who)
 						who.Children(func() {
 							ui.Text(c, name).FontWeight(500).SingleLine().Transition(nameMotion(m.ID))
-							if addr != "" && addr != name { // Name <address>, the address quieter
-								kit.Text(c, "<"+addr+">", t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+							shown := addr
+							if m.Via != nil && m.Via.SenderEmail != "" { // SimpleLogin's real sender; From stays its reverse alias (ADR 0056)
+								shown = m.Via.SenderEmail
+							}
+							if shown != "" && shown != name { // Name <address>, the address quieter
+								kit.Text(c, "<"+shown+">", t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
 							}
 							ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).TextColor(t.Muted)
 						})
@@ -2207,16 +2236,25 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 								kit.Badge(c, i18n.T("reader.blocked_badge"))
 							})
 						}
+						if m.Via != nil {
+							via := kit.Badge(c, i18n.Tf("reader.simplelogin.via", m.Via.Alias))
+							kit.TooltipLabelled(c, via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))
+						}
 						r.securityBadge(c, m.ID, sec)
 						r.unsubInline(c, m.ID, b)
 					})
 					ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
 						r.recipientsLine(c, m, b)
 						r.trackersNote(c, b)
+						r.openpgpNote(c, b)
 						r.imagesNote(c, m, b, addr)
 					})
 				})
 				ui.Spacer(c)
+				if r.inServerDrafts(m) {
+					kit.Button(c, i18n.T("reader.edit_draft"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "square-pen"}).
+						Shrink(0).AlignSelf(ui.Start).OnClick(func() { r.p.a.openServerDraft(m.ID) })
+				}
 				// on the name's line: its middle, a smaller text's and the chevron's
 				kit.Text(c, senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).TextColor(t.Muted).Shrink(0).AlignSelf(ui.Start).Margin(th.Space(1.5), 0, 0, 0)
 				if len(r.msgs) > 1 { // only a thread of more than one message folds

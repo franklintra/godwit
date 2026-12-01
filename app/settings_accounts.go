@@ -297,6 +297,15 @@ func (p *settingsPage) setLabelKeywords(id int64, on bool) {
 	p.patch(id, core.AccountPatch{LabelKeywords: &on}, nil)
 }
 
+func (p *settingsPage) setServerDrafts(id int64, on bool) {
+	for i := range p.a.accounts {
+		if p.a.accounts[i].ID == id {
+			p.a.accounts[i].ServerDrafts = on
+		}
+	}
+	p.patch(id, core.AccountPatch{ServerDrafts: &on}, nil)
+}
+
 func (p *settingsPage) setSync(id int64, f *accountForm) {
 	r := f.sync
 	f.syncBusy++
@@ -512,6 +521,9 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 			return ui.Element{}
 		}),
 	}
+	if !isArchive(acc) { // attached to another account's sidebar row (ADR 0054)
+		basic = append(basic, func() { p.parentRow(c, acc) })
+	}
 	if !isArchive(acc) { // never the default
 		basic = append(basic, func() {
 			on := acc.IsDefault
@@ -541,6 +553,8 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 		return
 	}
 	p.accountSignatureView(c, acc)
+	p.identitiesSection(c, acc)
+	p.openpgp.section(c, a, acc)
 	// The text area is the section's body, with no card around it, as macOS shows a long text.
 	ui.Column(c).Gap(theme.SectionGap).Children(func() {
 		sectionTitle(c, i18n.T("settings.account.ai"))
@@ -574,6 +588,15 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 			on := acc.LabelKeywords
 			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on}, i18n.T("settings.account.label_keywords"), i18n.T("settings.account.label_keywords.help"), "", nil).Changed() {
 				p.setLabelKeywords(acc.ID, on)
+			}
+		},
+		func() {
+			if acc.Receiving.Protocol == auth.POP3 { // an inbox only: no Drafts folder to keep them in
+				return
+			}
+			on := acc.ServerDrafts
+			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on}, i18n.T("settings.account.server_drafts"), i18n.T("settings.account.server_drafts.help"), "", nil).Changed() {
+				p.setServerDrafts(acc.ID, on)
 			}
 		},
 		row(i18n.T("settings.account.usage"), i18n.T("settings.account.usage.help"), func() ui.Element {
@@ -1141,6 +1164,8 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 				}
 			})
 		}
+	case "identity", "identity_remove":
+		title, desc, label, opts, body, confirm, incomplete = p.identityDialog(c, acc)
 	case "cache":
 		title = i18n.T("settings.account.clear_cache.title")
 		desc = i18n.T("settings.account.clear_cache.body")
@@ -1210,7 +1235,7 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 			kit.Alert(c, kit.ToneDanger, humanize(p.dlgErr), nil)
 		}
 	}
-	confirmOnly := p.dialog == "remove" || p.dialog == "cache" // a question to answer, not a form to close
+	confirmOnly := p.dialog == "remove" || p.dialog == "cache" || p.dialog == "identity_remove" // a question to answer, not a form to close
 	kit.Dialog(c, &p.open, title, kit.DialogOpts{Size: size, Desc: desc, Close: i18n.T("common.close"), Alert: confirmOnly}, content, func() {
 		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(p.closeDialog)
 		opts.Disabled = p.busy || incomplete
@@ -1473,4 +1498,47 @@ func (p *settingsPage) mailboxSection(c *ui.Context, id int64) {
 		rows = []func(){role(0), role(1), role(2), role(3), role(4)}
 	}
 	settingsSection(c, i18n.T("settings.account.mailbox"), i18n.T("settings.account.mailbox.help"), rows...)
+}
+
+// parentOptions are the accounts acc can be attached to (ADR 0054): none,
+// or a top-level mail account other than itself; an account others are
+// attached to stays top-level, so it has only none (and its own parent,
+// should one be stored).
+func parentOptions(accs []core.Account, acc core.Account) []kit.Option[int64] {
+	opts := []kit.Option[int64]{{Value: 0, Label: i18n.T("settings.account.parent.none")}}
+	hasChildren := len(attachedTo(accs, acc.ID)) > 0
+	for _, o := range accs {
+		if o.ID == acc.ID || isArchive(o) || (o.ParentID != 0 || hasChildren) && o.ID != acc.ParentID {
+			continue
+		}
+		opts = append(opts, kit.Option[int64]{Value: o.ID, Label: accountName(o)})
+	}
+	return opts
+}
+
+// parentRow is the account's 附属于 setting: the account whose mailbox it
+// is shown as in the sidebar.
+func (p *settingsPage) parentRow(c *ui.Context, acc core.Account) {
+	help := i18n.T("settings.account.parent.help")
+	if len(attachedTo(p.a.accounts, acc.ID)) > 0 {
+		help = i18n.T("settings.account.parent.has_children")
+	}
+	settingRow(c, i18n.T("settings.account.parent"), help, func() ui.Element {
+		sel := acc.ParentID
+		field := settingSelect(c, i18n.T("settings.account.parent"), &sel, parentOptions(p.a.accounts, acc))
+		if field.Changed() && sel != acc.ParentID {
+			p.setParent(acc.ID, sel)
+		}
+		return field
+	})
+}
+
+// setParent attaches the account to parent (0: detaches it).
+func (p *settingsPage) setParent(id, parent int64) {
+	for i := range p.a.accounts {
+		if p.a.accounts[i].ID == id {
+			p.a.accounts[i].ParentID = parent
+		}
+	}
+	p.patch(id, core.AccountPatch{ParentID: &parent}, nil)
 }

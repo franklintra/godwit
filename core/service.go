@@ -119,6 +119,11 @@ type Options struct {
 	// TrayShown reports whether the backend's tray shows Godwit's icon; nil:
 	// it has none (no graphical session).
 	TrayShown func() bool
+	// ShowUI opens what (an OpenTarget) in Godwit's interface for OpenDraft
+	// and OpenMessage: a connected interface is asked on its events, else
+	// the backend starts one. nil: the backend can show no window (no
+	// desktop session), and those return ErrNoWindow.
+	ShowUI func(what string) error
 	// StopUIBackend shuts this backend down through its usual close path; set
 	// when the interface started it (ADR 0038). nil: the user started it, and
 	// the ui role's StopUIBackend is refused.
@@ -150,6 +155,9 @@ type Service struct {
 
 	settingsMu sync.Mutex                  // settings read then written (SetSettings, the trusted senders)
 	proxy      atomic.Pointer[proxyConfig] // the saved proxy (loadProxy, SetSettings), read by Proxy
+	switches   atomic.Pointer[netSwitches] // 网络隐私's saved switches (loadNetSwitches, SetSettings)
+	proxyOnce  sync.Once                   // makes proxyRT
+	proxyRT    *http.Transport             // proxyClient's
 	editMu     sync.Mutex                  // local changes (SetFlags, Move, Delete, drafts, Send) read then write
 	ruleRunMu  sync.Mutex                  // one rule run at a time (runRule): the consumer, a retry, a run over existing mail
 
@@ -185,6 +193,8 @@ type Service struct {
 
 	recognitionModelMu sync.Mutex       // held while 识别模型's files download (DownloadRecognitionModel)
 	recognition        recognitionState // how 识别模型 last read
+
+	openpgp openpgpCache // OpenPGPMessage's recent results, shared by the reader's header and body
 
 	unsubMu   sync.Mutex
 	unsubbing map[int64]bool // messages whose one-click unsubscribe is under way
@@ -233,6 +243,8 @@ type Service struct {
 	hookWakes         map[chan struct{}]struct{} // each running dispatcher's wake-up
 	labelsMu          sync.Mutex                 // label writes: a name is checked and saved under it
 	sigMu             sync.Mutex                 // signature writes (read, images stored, HTML saved, unused images cleaned), and a draft taking a signature; before editMu
+	identityMu        sync.Mutex                 // identity writes: the uniqueness check and the write
+	parentMu          sync.Mutex                 // attaching an account: the one-level check and the write (ADR 0054)
 	labelWake         chan struct{}              // wakes the label classifier
 	summaryWake       chan struct{}              // wakes 收到就总结's summarizer
 	securityMu        sync.Mutex                 // scan admission and progress scope
@@ -258,6 +270,9 @@ type Service struct {
 	registryMu        sync.Mutex         // registry cache writes; registryErr
 	registryErr       string             // why the last registry refresh failed; "" it did not
 
+	serverDraftMu    sync.Mutex // server_drafts decisions: a sync's server drafts step, a take-over; before editMu
+	serverDraftFlush sync.Map   // draft IDs (int64) to store at the next round, without waiting ServerDraftIdle
+
 	catalog     atomic.Pointer[ai.ModelCatalog] // models.dev's (modelcatalog.go); nil knows none
 	catalogTry  atomic.Int64                    // when a fetch last started, Unix nanoseconds
 	catalogBusy atomic.Bool                     // a fetch is running
@@ -280,6 +295,8 @@ type Service struct {
 	abTimerActive    bool                    // true once the background address-book loop armed a timer
 	abWake           chan struct{}           // wakes the background address-book sync loop
 	addressBooksHook func(context.Context)   // optional instance callback invoked on AddressBooksChanged
+
+	sl simpleLoginState // the SimpleLogin integration (simplelogin.go)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -342,6 +359,10 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		// an unreadable settings row must not keep mail from starting; the default, 跟随系统, stands until a save
 		slog.Warn("proxy settings unreadable, following the system proxy", "err", err)
 		s.setProxy(defaultSettings(), "")
+	}
+	if err := s.loadNetSwitches(ctx); err != nil {
+		slog.Warn("network privacy settings unreadable, using the defaults", "err", err)
+		s.setNetSwitches(defaultSettings())
 	}
 	// the hooks are package-wide: the last Service started owns them; they are
 	// set once and read the owner atomically, as an earlier Service's dial may still run
@@ -458,6 +479,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		}
 	}
 	s.startAddressBookSync()
+	s.startSimpleLogin()
 	if err := s.ledger.recover(ctx); err != nil {
 		s.Close()
 		return nil, err
@@ -957,6 +979,13 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
 		return err
 	}
+	// After the fetch, which shows what other apps did in the Drafts folder.
+	if err := s.syncServerDrafts(ctx, recv, accountID); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Warn("server drafts not synced", "account", accountID, "err", err)
+	}
 	if useSMTP && smtpErr == nil && !folders {
 		smtpErr = s.processOutbox(ctx, recv, accountID, explicit)
 	}
@@ -1075,6 +1104,12 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 		id := store.Int(r[0])
 		out = append(out, Folder{ID: id, AccountID: store.Int(r[1]), Name: store.Str(r[2]),
 			Role: cmp.Or(roles[id], store.Str(r[3])), Delim: store.Str(r[5]), Unread: int(store.Int(r[4])), Total: int(store.Int(r[6]))})
+	}
+	if err := s.hideMailboxUnread(ctx, accountID, out); err != nil { // an only identity's mail counts on its row
+		return nil, err
+	}
+	if err := s.hideListMailFromSent(ctx, accountID, out); err != nil { // as Sent lists it (ADR 0055)
+		return nil, err
 	}
 	return out, nil
 }

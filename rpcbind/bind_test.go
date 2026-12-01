@@ -19,6 +19,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/auth"
+	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/plugins"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/rpc"
@@ -300,7 +301,7 @@ func TestWireCodesPinned(t *testing.T) {
 		"redirect_port_busy": auth.ErrRedirectPortBusy,
 		"use_assist":         core.ErrUseAssist, "stale_approval": core.ErrStaleApproval, "too_large": core.ErrTooLarge, "link_ref": core.ErrLinkRef, "placeholder": core.ErrPlaceholder,
 		"mask_kind": core.ErrMaskKind, "mask_reserved_kind": core.ErrMaskReservedKind, "mask_empty_match": core.ErrMaskEmptyMatch, "mask_too_many_rules": core.ErrMaskTooManyRules, "mask_too_many_allow": core.ErrMaskTooManyAllow,
-		"not_on_server_yet": core.ErrNotOnServerYet, "stale_draft": core.ErrStaleDraft, "not_program_draft": core.ErrNotProgramDraft, "run_active": core.ErrRunActive, "security_scan_busy": core.ErrSecurityScanBusy, "security_scan_disabled": core.ErrSecurityScanDisabled, "not_synced": core.ErrNotSynced,
+		"not_on_server_yet": core.ErrNotOnServerYet, "stale_draft": core.ErrStaleDraft, "not_program_draft": core.ErrNotProgramDraft, "not_server_draft": core.ErrNotServerDraft, "run_active": core.ErrRunActive, "security_scan_busy": core.ErrSecurityScanBusy, "security_scan_disabled": core.ErrSecurityScanDisabled, "not_synced": core.ErrNotSynced,
 		"compacting": core.ErrCompacting, "nothing_to_compact": core.ErrNothingToCompact, "draft_gone": core.ErrDraftGone,
 		"keychain_unavailable": core.ErrKeychainUnavailable, "wrong_account": core.ErrWrongAccount,
 		"account_not_found": core.ErrAccountNotFound, "account_exists": core.ErrAccountExists, "bad_account_export": core.ErrBadAccountExport, "unsupported_export_version": core.ErrUnsupportedExportVersion, "address_book_not_found": core.ErrAddressBookNotFound, "no_address_books": core.ErrNoAddressBooks, "local_archive": core.ErrLocalArchive, "not_local_archive": core.ErrNotLocalArchive, "receive_only": core.ErrReceiveOnly, "jmap_off": core.ErrJMAPOff, "ews_off": core.ErrEWSOff, "graph_off": core.ErrGraphOff, "role_folder": core.ErrRoleFolder, "folder_not_empty": core.ErrFolderNotEmpty,
@@ -322,6 +323,11 @@ func TestWireCodesPinned(t *testing.T) {
 		"skill_disabled": core.ErrSkillDisabled, "skill_not_found": core.ErrSkillNotFound, "closed": core.ErrClosed,
 		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount,
 		"signature_not_found": core.ErrSignatureNotFound, "signature_name": core.ErrSignatureName,
+		"identity_not_found": core.ErrIdentityNotFound, "identity_exists": core.ErrIdentityExists, "identity_invalid": core.ErrIdentityInvalid,
+		"account_parent":  core.ErrAccountParent,
+		"simplelogin_off": core.ErrSimpleLoginOff, "simplelogin_auth": core.ErrSimpleLoginAuth, "simplelogin_base_url": core.ErrSimpleLoginBaseURL,
+		"simplelogin_alias_not_found": core.ErrSimpleLoginAliasNotFound, "simplelogin_mailbox": core.ErrSimpleLoginMailbox,
+		"simplelogin_recipient": core.ErrSimpleLoginRecipient, "simplelogin_openpgp": core.ErrSimpleLoginOpenPGP,
 		"secret_not_found": core.ErrSecretNotFound,
 		"invalid_rule":     core.ErrInvalidRule,
 		"invalid_view":     core.ErrInvalidView,
@@ -332,10 +338,11 @@ func TestWireCodesPinned(t *testing.T) {
 		"not_grantable":         core.ErrNotGrantable,
 		"needs_answer":          core.ErrNeedsAnswer,
 		"canceled":              context.Canceled, "deadline": context.DeadlineExceeded,
-		"mcp_send_off": core.ErrMCPSendOff, "mcp_send_no_ui": core.ErrMCPSendNoUI, "mcp_send_composing": core.ErrMCPSendComposing, "mcp_send_busy": core.ErrMCPSendBusy, "no_ui": core.ErrNoUI,
+		"mcp_send_off": core.ErrMCPSendOff, "mcp_send_no_ui": core.ErrMCPSendNoUI, "mcp_send_composing": core.ErrMCPSendComposing, "mcp_send_busy": core.ErrMCPSendBusy, "no_ui": core.ErrNoUI, "no_window": core.ErrNoWindow,
 		"message_too_large": rpc.ErrTooLarge,
 		"no_outbox_draft":   core.ErrNoOutboxDraft,
 		"no_unsubscribe":    core.ErrNoUnsubscribe, "unsubscribe_web": core.ErrUnsubscribeWeb, "unsubscribing": core.ErrUnsubscribing, "purge_too_late": core.ErrPurgeTooLate,
+		"gpg_not_found": core.ErrGPGNotFound, "openpgp_no_key": core.ErrOpenPGPNoKey, "openpgp_downgrade": core.ErrOpenPGPDowngrade,
 		"auth_failed": backend.ErrAuthFailed, "oauth_not_configured": auth.ErrOAuthNotConfigured,
 		"flow_expired": auth.ErrFlowExpired, "invalid_grant": auth.ErrInvalidGrant, "access_denied": auth.ErrAccessDenied,
 		"scope_missing":            auth.ErrScopeMissing,
@@ -346,8 +353,12 @@ func TestWireCodesPinned(t *testing.T) {
 		"ai_error":                 &ai.Error{Code: ai.CodeCanceled},
 		"no_role_folder":           &core.ErrNoRoleFolder{Role: "junk"},
 		"model_error":              &core.ModelError{Code: "model_not_ready"},
+		"invalid_header":           &mail.HeaderError{Name: "From", Problem: mail.HeaderReserved},
+		"openpgp_failed":           &core.OpenPGPError{Op: "signing", Message: "Operation cancelled"},
+		"openpgp_keys_missing":     &core.OpenPGPKeysMissingError{Addresses: []string{"carol@example.com"}},
+		"simplelogin_error":        &core.SimpleLoginError{Status: 403, Message: "Please upgrade to create a reverse-alias"},
 	}
-	assert.Len(t, pinned, len(sentinels())+7, "every registration is pinned")
+	assert.Len(t, pinned, len(sentinels())+11, "every registration is pinned")
 	for code, err := range pinned {
 		we := c.Encode(err, nil)
 		assert.Equal(t, rpc.CodeApp, we.Code, code)
@@ -359,7 +370,7 @@ func TestWireCodesPinned(t *testing.T) {
 // or partial business error.
 func TestBadErrorData(t *testing.T) {
 	c := rpcbind.NewCodec()
-	for _, code := range []string{"check_failed", "send_warnings", "send_blocked", "egress_approval_required", "ai_error", "no_role_folder", "model_error"} {
+	for _, code := range []string{"check_failed", "send_warnings", "send_blocked", "egress_approval_required", "ai_error", "no_role_folder", "model_error", "invalid_header", "openpgp_failed", "openpgp_keys_missing"} {
 		for name, detail := range map[string]string{"missing": ``, "wrong type": `{"Plugin":1,"Steps":1,"Code":1}`, "partial": `{}`} {
 			got := c.Decode(&rpc.WireError{Code: rpc.CodeApp, Message: "m", Data: &rpc.WireErrorData{Code: code, Detail: json.RawMessage(detail)}})
 			assert.ErrorIs(t, got, rpc.ErrBadErrorData, "%s %s", code, name)

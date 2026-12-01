@@ -104,7 +104,7 @@ func (a *App) forward() {
 // setRoute shows r: results of queries for the old route are dropped, and
 // the page reads what it shows.
 func (a *App) setRoute(r Route) {
-	if a.goneLabel(r) || a.goneView(r) {
+	if a.goneLabel(r) || a.goneView(r) || a.goneMailbox(r) {
 		r = Route{Page: PageMail, View: core.View{Unified: "inbox"}}
 	}
 	a.mail.closeViewEditor()
@@ -139,8 +139,8 @@ func (a *App) onEvent(ev events.Event) {
 	case events.NotificationClicked: // the backend's notification
 		a.NotificationClicked(ev.Notification)
 		return
-	case events.OpenRequested: // the backend's tray
-		a.Open(OpenWindow)
+	case events.OpenRequested: // the backend's tray, a program's OpenDraft, a link the system handed the backend
+		a.Open(cmp.Or(ev.Open, OpenWindow))
 		return
 	case events.ComposeRequested: // the backend's tray
 		a.Open(OpenCompose)
@@ -176,6 +176,8 @@ func (a *App) onEvent(ev events.Event) {
 		a.tick() // a failure that lasts turns red
 	case events.OutboxChanged:
 		a.offerUndo()
+	case events.DraftConflict: // a server draft changed in another app too (ADR 0047)
+		a.toastAs(kit.ToastWarning, i18n.T("mail.draft.conflict."+ev.Kind))
 	case events.PluginsChanged: // a card's plugin may have been switched
 		a.mail.reader.reloadPluginParts()
 	case events.SkillsChanged:

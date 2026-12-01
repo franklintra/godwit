@@ -137,7 +137,8 @@ func (s *Service) unsubscribe(ctx context.Context, messageID int64, approved *Ap
 }
 
 // NewMailtoDraft starts a new draft from account to a mailto: link's
-// addresses, with its subject and (as plain text) body; it is never sent.
+// addresses, with its subject, (as plain text) body and the header fields
+// mail.MailtoHeader keeps; it is never sent.
 func (s *Service) NewMailtoDraft(ctx context.Context, accountID int64, link string) (Draft, error) {
 	m, err := mail.ParseMailto(link)
 	if err != nil {
@@ -148,10 +149,21 @@ func (s *Service) NewMailtoDraft(ctx context.Context, accountID int64, link stri
 		return Draft{}, err
 	}
 	d.To, d.Cc, d.Bcc, d.Subject = m.To, m.Cc, m.Bcc, defuseRefs(m.Subject)
+	for _, h := range m.Headers { // a stranger's link: no reference to the user's mail either
+		d.Headers = append(d.Headers, mail.Header{Name: h.Name, Value: defuseRefs(h.Value)})
+	}
 	if m.Body != "" {
-		d.HTML = "<p>" + escapeLines(defuseRefs(m.Body)) + "</p>" + d.HTML
+		d.HTML = TextToDraftHTML(m.Body) + d.HTML
 	}
 	return s.SaveDraft(ctx, d)
+}
+
+// TextToDraftHTML is plain text from outside Godwit (a link's body, a
+// program's) as a draft paragraph: escaped, its line breaks kept, and any
+// link reference in it defused (defuseRefs), so sending the draft never
+// expands one into a link of the user's mail.
+func TextToDraftHTML(text string) string {
+	return "<p>" + escapeLines(defuseRefs(text)) + "</p>"
 }
 
 func (s *Service) unsubscribeMethod(ctx context.Context, messageID int64) (Unsubscribe, error) {

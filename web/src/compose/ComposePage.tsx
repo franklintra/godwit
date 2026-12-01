@@ -1,4 +1,4 @@
-import { RiArrowRightSLine, RiAttachment2, RiRefreshLine } from "@remixicon/react";
+import { RiArrowRightSLine, RiAttachment2, RiFileTextLine, RiRefreshLine } from "@remixicon/react";
 import { cn } from "cn";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -28,12 +28,22 @@ import { applyTheme, type Theme } from "@/shared/theme";
 import { formRound, Panel as WitPanel, witError } from "@/wit/Panel";
 import { useResume } from "@/wit/resume";
 import { approvalsOf, WitTransport } from "@/wit/transport";
+import { AliasDialog, AliasPicker, type NewAlias } from "./AliasDialog";
 import { Attachments } from "./Attachments";
 import { ProgramBanner, WitBanner } from "./Banner";
 import { type CmdKSelection, Editor, type EditorHandle } from "./editor/Editor";
+import { PlainEditor } from "./editor/PlainEditor";
 import { IdleToolbar } from "./editor/Toolbar";
-import { Fields, type FieldsEdit, type FieldsHandle } from "./fields/Fields";
+import {
+  aliasAccount,
+  allAliases,
+  Fields,
+  type FieldsEdit,
+  type FieldsHandle,
+} from "./fields/Fields";
+import { Headers } from "./Headers";
 import { Notices } from "./Notices";
+import { OpenPGP } from "./OpenPGP";
 import { CmdK } from "./review/CmdK";
 import { BODY, Review, reviewSummary, Static } from "./review/Review";
 import { SendBar } from "./SendBar";
@@ -293,14 +303,25 @@ function Compose({
   const cur = useRef(editOf(state));
   const [f, setF] = useState(cur.current);
   const [initial, setInitial] = useState({ body: state.body, n: 0 }); // n remounts the editor
+  // The draft's format: "plain" edits the body as text (PlainEditor), anything else as HTML.
+  const [format, setFormat] = useState(state.format);
+  const formatRef = useRef(state.format);
   const [fieldsKey, setFieldsKey] = useState(0); // remounts the fields
   const [from, setFrom] = useState(state.from);
+  const [identity, setIdentity] = useState(state.identity); // ADR 0048: 0 is the account's own address
+  const [alias, setAlias] = useState(state.alias ?? 0); // ADR 0056: the SimpleLogin alias it is sent from, 0 none
+  const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
+  const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
   const [accounts, setAccounts] = useState(state.accounts);
   const [fromProgram, setFromProgram] = useState(state.fromProgram); // ADR 0043: check before sending
+  const [pgp, setPgp] = useState(state.openpgp); // ADR 0050: signed, encrypted
+  const [pgpMissing, setPgpMissing] = useState<string[]>([]); // recipients without a key
   const [signature, setSignature] = useState(sigOf(state));
   const [quote, setQuote] = useState(state.quote);
   const [showQuote, setShowQuote] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(state.attachments);
+  const [headers, setHeaders] = useState(state.headers); // read-only: saves leave them to core
+  const [readReceipt, setReadReceipt] = useState(state.readReceipt); // read-only, as headers
   const [tooLarge, setTooLarge] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
   // at: the Send later time (unix ms) the warnings were for; 0 for a send of now.
@@ -411,17 +432,27 @@ function Compose({
     const recipients = (e: ComposeEdit) => JSON.stringify([e.to, e.cc, e.bcc, e.replyTo]);
     if (recipients(l) !== recipients(cur.current)) fieldsRef.current?.replaced();
     cur.current = editOf(l);
+    // Another format is another editor: remounted on the body, which it reads at mount.
+    const reformat = (l.format === "plain") !== (formatRef.current === "plain");
+    formatRef.current = l.format;
     flushSync(() => {
       setF(cur.current);
+      setFormat(l.format);
+      if (reformat) setInitial((i) => ({ body: l.body, n: i.n + 1 }));
       setAccounts(l.accounts); // the account may be one added since the window opened
       setFrom(l.from);
+      setIdentity(l.identity);
+      setAlias(l.alias ?? 0);
       setFromProgram(l.fromProgram);
+      setPgp(l.openpgp);
       setSignature(sigOf(l));
       setQuote(l.quote);
       setAttachments(l.attachments);
+      setHeaders(l.headers);
+      setReadReceipt(l.readReceipt);
       setSavedAt(fmt(new Date(l.updatedAt)));
     });
-    editorRef.current?.setValue(l.body);
+    if (!reformat) editorRef.current?.setValue(l.body);
     // biome-ignore lint/correctness/useHookAtTopLevel: the saver's method, not a hook
     saver.current?.useLatest(l.revision, cur.current);
   };
@@ -582,6 +613,29 @@ function Compose({
     setBlocked(null);
   };
   const failure = (e: unknown) => toast.error(errorText(e, t));
+  // The recipients without a valid OpenPGP key, read from the local keyring while encryption is asked for.
+  const recipientsKey = JSON.stringify([...f.to, ...f.cc, ...f.bcc]);
+  const recipientCount = f.to.length + f.cc.length + f.bcc.length;
+  useEffect(() => {
+    const addrs = JSON.parse(recipientsKey) as string[];
+    if (!pgp.available || pgp.encrypt === "off" || addrs.length === 0) {
+      setPgpMissing([]);
+      return;
+    }
+    let live = true;
+    const id = setTimeout(() => {
+      api.openPGPMissing(addrs).then(
+        (m) => {
+          if (live) setPgpMissing(m ?? []);
+        },
+        () => {},
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(id);
+    };
+  }, [recipientsKey, pgp.available, pgp.encrypt]);
   // Plugins warned and none blocked: Send reads 仍然发送 and goes ahead despite the warnings.
   const warned = warnings.list.length > 0 && !blocked;
 
@@ -603,19 +657,74 @@ function Compose({
       setSending(false);
     }
   };
-  const onFrom = async (id: number) => {
-    if (!sv || id === from) return;
-    const prev = from;
-    setFrom(id);
+  const onFrom = async (account: number, ident: number) => {
+    if (!sv || (account === from && ident === identity && alias === 0)) return;
+    const prev = { from, identity, alias };
+    const back = () => {
+      setFrom(prev.from);
+      setIdentity(prev.identity);
+      setAlias(prev.alias);
+    };
+    setFrom(account);
+    setIdentity(ident);
+    setAlias(0); // another From is no SimpleLogin alias
     try {
-      const r = await sv.run((rev) => api.setAccount(id, rev));
-      if (!r || r.conflict) setFrom(prev);
+      const r = await sv.run((rev) => api.setFrom(account, ident, rev));
+      if (!r || r.conflict) back();
       else {
+        setPgp(r.openpgp); // the new account's key, or none
         setSignature(sigOf(r));
+        setSavedAt(fmt(new Date(r.updatedAt)));
+        // The identity's Reply-To may have replaced the draft's: shown, and kept by the next save.
+        if (r.replyTo !== cur.current.replyTo) edit({ replyTo: r.replyTo });
+        // On a reply, an identity shown as a mailbox keeps its group in Cc (ADR 0055).
+        const cc = r.cc ?? [];
+        if (JSON.stringify(cc) !== JSON.stringify(cur.current.cc)) edit({ cc });
+      }
+    } catch (e) {
+      back();
+      failure(e);
+    }
+  };
+  // A SimpleLogin alias (ADR 0056): the account it goes through first, if another, then the alias.
+  const onAlias = async (account: number, al: number) => {
+    if (!sv || (account === from && al === alias)) return;
+    const prev = { from, identity, alias };
+    const back = () => {
+      setFrom(prev.from);
+      setIdentity(prev.identity);
+      setAlias(prev.alias);
+    };
+    setFrom(account);
+    setIdentity(0);
+    setAlias(al);
+    try {
+      if (account !== prev.from || prev.identity !== 0) {
+        const r = await sv.run((rev) => api.setFrom(account, 0, rev));
+        if (!r || r.conflict) return back();
+        setPgp(r.openpgp);
+        setSignature(sigOf(r));
+      }
+      const r = await sv.run((rev) => api.setAlias(al, rev));
+      if (!r || r.conflict) back();
+      else setSavedAt(fmt(new Date(r.updatedAt)));
+    } catch (e) {
+      back();
+      failure(e);
+    }
+  };
+  const createAlias = async (a: NewAlias) =>
+    api.newAlias(aliasFor, a.random, a.prefix, a.signedSuffix, a.note);
+  // Sign and Encrypt (ADR 0050), saved against the revision as an account switch is.
+  const onOpenPGP = async (sign: boolean, encrypt: string) => {
+    if (!sv) return;
+    try {
+      const r = await sv.run((rev) => api.setOpenPGP(sign, encrypt, rev));
+      if (r && !r.conflict) {
+        setPgp(r.openpgp);
         setSavedAt(fmt(new Date(r.updatedAt)));
       }
     } catch (e) {
-      setFrom(prev);
       failure(e);
     }
   };
@@ -698,6 +807,19 @@ function Compose({
     setApplied(false);
     await bodyOp(() => api.undo());
   };
+  // Plain text or HTML: the draft is saved in the other format, its body turned into it (Go's
+  // core.Draft.Format), and adopted as stored.
+  const toggleFormat = async () => {
+    if (!sv || locked || witLocked) return;
+    const next = format === "plain" ? "html" : "plain";
+    setApplied(false);
+    try {
+      const r = await sv.run((rev) => api.setFormat(next, rev));
+      if (r && !r.conflict) take(r);
+    } catch (e) {
+      failure(e);
+    }
+  };
   const closeCmdK = useCallback(() => setCmdk(null), []);
   const openCmdK = (sel: CmdKSelection) => {
     setApplied(false); // ⌘K clears it, as a run or an edit does
@@ -761,18 +883,25 @@ function Compose({
       flushSync(() => {
         setAccounts(l.accounts);
         setFrom(l.from);
+        setIdentity(l.identity);
+        setAlias(l.alias ?? 0);
         setFromProgram(l.fromProgram);
+        setPgp(l.openpgp);
         setSignature(sigOf(l));
         setQuote(l.quote);
         setAttachments(l.attachments);
+        setHeaders(l.headers);
+        setReadReceipt(l.readReceipt);
       });
       if (mine) {
         await sv.keepMine(l.revision);
         return;
       }
       cur.current = editOf(l);
+      formatRef.current = l.format;
       flushSync(() => {
         setF(cur.current);
+        setFormat(l.format);
         setInitial((i) => ({ body: l.body, n: i.n + 1 })); // remounts the editor
         setFieldsKey((k) => k + 1);
         setSavedAt(fmt(new Date(l.updatedAt)));
@@ -801,6 +930,25 @@ function Compose({
       <RiAttachment2 className="size-3.75" />
     </Button>
   );
+  const plain = format === "plain";
+  // The format switch, then attach: what every toolbar ends in.
+  const tools = (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="size-7 rounded-md text-foreground/80 aria-pressed:bg-accent disabled:opacity-100"
+        aria-label={t("compose.format.plain")}
+        title={t("compose.format.plain")}
+        aria-pressed={plain}
+        disabled={locked || witLocked}
+        onClick={() => void toggleFormat()}
+      >
+        <RiFileTextLine className="size-3.75" />
+      </Button>
+      {attach}
+    </>
+  );
   const title = f.subject.trim() || t("compose.new");
   const statusText =
     status === "saved" ? t("compose.status.saved", savedAt) : t(`compose.status.${status}`);
@@ -814,7 +962,10 @@ function Compose({
       {signature && (
         <div
           data-slot="signature-preview"
-          className="text-xs text-muted-foreground [&_a]:underline [&_img]:max-w-full"
+          className={cn(
+            "text-xs text-muted-foreground [&_a]:underline [&_img]:max-w-full",
+            plain && "whitespace-pre-wrap font-mono", // the escaped text it is sent as
+          )}
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Go sanitized it (SanitizeDraft) before inlining its images
           dangerouslySetInnerHTML={{ __html: signature }}
         />
@@ -833,7 +984,11 @@ function Compose({
             />
             {t("compose.quote.show")}
           </Button>
-          {showQuote && <div className="mt-2 whitespace-pre-wrap border-l-2 pl-3">{quote}</div>}
+          {showQuote && (
+            <div className={cn("mt-2 whitespace-pre-wrap border-l-2 pl-3", plain && "font-mono")}>
+              {quote}
+            </div>
+          )}
         </div>
       )}
     </>
@@ -892,7 +1047,12 @@ function Compose({
                 accounts={accounts}
                 menu={api.popupMenu}
                 from={from}
+                identity={identity}
                 onFrom={onFrom}
+                alias={alias}
+                onAlias={onAlias}
+                onNewAlias={setAliasFor}
+                onPickAlias={() => setPickAlias(true)}
                 to={f.to}
                 cc={f.cc}
                 bcc={f.bcc}
@@ -900,6 +1060,34 @@ function Compose({
                 subject={f.subject}
                 onChange={(e: FieldsEdit) => edit(e)}
                 onSearch={api.searchContacts}
+                t={t}
+              />
+              <Headers items={headers} readReceipt={readReceipt} t={t} />
+              <AliasPicker
+                open={pickAlias}
+                aliases={allAliases(accounts)}
+                onPick={(x) => {
+                  setPickAlias(false);
+                  onAlias(aliasAccount(accounts, x.alias.id, from), x.alias.id);
+                }}
+                onClose={() => setPickAlias(false)}
+                t={t}
+              />
+              <AliasDialog
+                open={aliasFor !== 0}
+                options={api.aliasOptions}
+                create={createAlias}
+                onCreated={(a) => {
+                  const account = aliasFor;
+                  setAliasFor(0);
+                  setAccounts((l) =>
+                    l.map((x) =>
+                      x.id === account ? { ...x, aliases: [...(x.aliases ?? []), a] } : x,
+                    ),
+                  );
+                  onAlias(account, a.id);
+                }}
+                onClose={() => setAliasFor(0)}
                 t={t}
               />
               {/* The body: locked while Wit writes or an edit waits (typing there toasts why, once). */}
@@ -957,39 +1145,55 @@ function Compose({
                   onMouseDown={(e) => {
                     if (e.target !== e.currentTarget) return;
                     e.preventDefault();
-                    e.currentTarget.querySelector<HTMLElement>("[contenteditable=true]")?.focus();
+                    e.currentTarget
+                      .querySelector<HTMLElement>("[contenteditable=true], textarea")
+                      ?.focus();
                   }}
                 >
                   {writing && <Static html={streamed} label={t("compose.body")} caret />}
                   <div hidden={writing} className="contents">
-                    <Editor
-                      ref={editorRef}
-                      key={`${state.draftId}:${initial.n}`}
-                      initial={initial.body}
-                      readOnly={locked || witLocked || !showEditor}
-                      placeholder={wit && !state.wit.translateOnly ? t("wit.compose.empty") : ""}
-                      onChange={(body) => edit({ body })}
-                      onComposing={() => {}} // <main> tracks compositions, the fields' too
-                      t={t}
-                      onCmdK={
-                        wit && !locked && !witLocked && !state.wit.translateOnly
-                          ? openCmdK
-                          : undefined
-                      }
-                      toolbarSlot={showEditor ? toolbarSlot : null}
-                      attach={attach}
-                      popover={
-                        cmdk &&
-                        !locked &&
-                        !witLocked && (
-                          <CmdK
-                            onSubmit={(instruction) => void rewrite(cmdk, instruction)}
-                            onClose={closeCmdK}
-                            t={t}
-                          />
-                        )
-                      }
-                    />
+                    {plain ? (
+                      <PlainEditor
+                        ref={editorRef}
+                        key={`${state.draftId}:${initial.n}`}
+                        initial={initial.body}
+                        readOnly={locked || witLocked || !showEditor}
+                        placeholder={wit && !state.wit.translateOnly ? t("wit.compose.empty") : ""}
+                        onChange={(body) => edit({ body })}
+                        t={t}
+                        toolbarSlot={showEditor ? toolbarSlot : null}
+                        attach={tools}
+                      />
+                    ) : (
+                      <Editor
+                        ref={editorRef}
+                        key={`${state.draftId}:${initial.n}`}
+                        initial={initial.body}
+                        readOnly={locked || witLocked || !showEditor}
+                        placeholder={wit && !state.wit.translateOnly ? t("wit.compose.empty") : ""}
+                        onChange={(body) => edit({ body })}
+                        onComposing={() => {}} // <main> tracks compositions, the fields' too
+                        t={t}
+                        onCmdK={
+                          wit && !locked && !witLocked && !state.wit.translateOnly
+                            ? openCmdK
+                            : undefined
+                        }
+                        toolbarSlot={showEditor ? toolbarSlot : null}
+                        attach={tools}
+                        popover={
+                          cmdk &&
+                          !locked &&
+                          !witLocked && (
+                            <CmdK
+                              onSubmit={(instruction) => void rewrite(cmdk, instruction)}
+                              onClose={closeCmdK}
+                              t={t}
+                            />
+                          )
+                        }
+                      />
+                    )}
                   </div>
                   {!reviewing && tail /* the review shows it after its own text */}
                 </div>
@@ -1029,8 +1233,17 @@ function Compose({
               className="mx-4 flex shrink-0 flex-wrap items-center gap-2 py-3"
             >
               <div ref={setToolbarSlot} data-toolbar className="contents">
-                {!showEditor && <IdleToolbar t={t} attach={attach} />}
+                {!showEditor && <IdleToolbar t={t} attach={tools} />}
               </div>
+              <OpenPGP
+                state={pgp}
+                missing={pgpMissing}
+                recipients={recipientCount}
+                frozen={locked}
+                onChange={onOpenPGP}
+                menu={api.popupMenu}
+                t={t}
+              />
               <SendBar
                 anchor={dock.send}
                 sending={sending}

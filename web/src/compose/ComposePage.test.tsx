@@ -14,6 +14,10 @@ vi.mock("@/mygo", () => ({
     closed: vi.fn(),
     latest: vi.fn(),
     setAccount: vi.fn(),
+    setFrom: vi.fn(),
+    setOpenPGP: vi.fn(),
+    openPGPMissing: vi.fn(),
+    setFormat: vi.fn(),
     addAttachments: vi.fn(),
     removeAttachment: vi.fn(),
     send: vi.fn(),
@@ -79,10 +83,11 @@ const theme = { mode: "light", light: {}, dark: {}, fontSize: 14, bodyFontSize: 
 const state = {
   draftId: 1,
   accounts: [
-    { id: 1, email: "me@x.com" },
-    { id: 2, email: "work@x.com" },
+    { id: 1, email: "me@x.com", identities: [{ id: 5, name: "Belcova", email: "contact@x.com" }] },
+    { id: 2, email: "work@x.com", identities: [] },
   ],
   from: 1,
+  identity: 0,
   to: ["a@x.com"],
   cc: [],
   bcc: [],
@@ -92,12 +97,16 @@ const state = {
   quote: "> 原文",
   signatureHtml: "<p>-- me</p>",
   attachments: [],
+  headers: [],
+  readReceipt: false,
   revision: 7,
   updatedAt: new Date(2026, 9, 10, 9, 5).getTime(),
+  openpgp: { available: false, sign: false, encrypt: "off" },
   scheduledFor: 0,
   theme,
   locale: "zh-Hans",
   fromProgram: false,
+  format: "html",
   wit: { enabled: false, translateOnly: false, skills: [], languages: [], chips: [], model: "" },
 };
 const noWarnings = { sent: false, conflict: false, warnings: [], digest: "", blocked: null };
@@ -604,25 +613,103 @@ test("an edit clears the warnings", async () => {
   expect(screen.queryByText("发送前检查：没有附件")).not.toBeInTheDocument();
 });
 
+test("a draft's own header fields show read-only, folded", async () => {
+  vi.mocked(api.load).mockResolvedValue({
+    ...state,
+    headers: [{ name: "X-Tracking-Id", value: "run 42" }],
+  });
+  render(<ComposePage />);
+  await body();
+  expect(screen.queryByText("run 42")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "附加邮件头（1）" }));
+  expect(screen.getByText("X-Tracking-Id")).toBeInTheDocument();
+  expect(screen.getByText("run 42")).toBeInTheDocument();
+});
+
+test("a draft without header fields shows no headers row", async () => {
+  render(<ComposePage />);
+  await body();
+  expect(screen.queryByRole("button", { name: /附加邮件头/ })).not.toBeInTheDocument();
+  expect(screen.queryByText("已读回执")).not.toBeInTheDocument();
+});
+
+test("a read receipt request shows read-only", async () => {
+  vi.mocked(api.load).mockResolvedValue({ ...state, readReceipt: true });
+  render(<ComposePage />);
+  await body();
+  expect(screen.getByText("已读回执")).toBeInTheDocument();
+  expect(screen.getByText("已请求，回执发回你的地址")).toBeInTheDocument();
+});
+
 test("account switch keeps body", async () => {
-  vi.mocked(api.setAccount).mockResolvedValue({
+  vi.mocked(api.setFrom).mockResolvedValue({
     revision: 9,
     attachments: [],
     conflict: false,
     signatureHtml: '<p>-- work</p><img src="data:image/png;base64,AAAA">',
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: [],
+    openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
   const el = await body();
   fireEvent.change(el, { target: { value: "正文!" } });
   await pickAccount("work@x.com");
-  await waitFor(() => expect(api.setAccount).toHaveBeenCalledWith(2, 8));
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(2, 0, 8));
   expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ body: "正文!" }));
-  expect(order(vi.mocked(api.save))).toBeLessThan(order(vi.mocked(api.setAccount)));
+  expect(order(vi.mocked(api.save))).toBeLessThan(order(vi.mocked(api.setFrom)));
   const sig = (await screen.findByText("-- work")).closest('[data-slot="signature-preview"]');
   expect(sig?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
   expect(el).toHaveValue("正文!");
   await waitFor(() => expect(api.titleBar).toHaveBeenLastCalledWith("你好", "草稿已保存 · 11:42"));
+});
+
+test("switches the body to plain text and back, saving first", async () => {
+  const change = (format: string, body: string, revision: number) => ({
+    revision,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "-- \nme",
+    updatedAt: state.updatedAt,
+    accounts: state.accounts,
+    from: 1,
+    quote: "> 原文",
+    to: state.to,
+    cc: [],
+    bcc: [],
+    replyTo: "",
+    subject: state.subject,
+    body,
+    fromProgram: false,
+    format,
+    openpgp: state.openpgp,
+    identity: 0,
+    headers: [],
+    readReceipt: false,
+  });
+  vi.mocked(api.setFormat)
+    .mockResolvedValueOnce(change("plain", "<p>正文!</p><p>  第二段</p>", 9))
+    .mockResolvedValueOnce(change("html", "<p>a<br>b</p>", 11));
+  render(<ComposePage />);
+  fireEvent.change(await body(), { target: { value: "正文!" } });
+  await userEvent.click(screen.getByRole("button", { name: "纯文本" }));
+  await waitFor(() => expect(api.setFormat).toHaveBeenCalledWith("plain", 8));
+  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ body: "正文!" }));
+  expect(order(vi.mocked(api.save))).toBeLessThan(order(vi.mocked(api.setFormat)));
+  const plain = await body();
+  expect(plain).toHaveValue("正文!\n\n  第二段");
+  expect(plain).toHaveClass("font-mono");
+  const sig = screen.getByText(/^-- /).closest('[data-slot="signature-preview"]');
+  expect(sig).toHaveClass("whitespace-pre-wrap");
+  expect(screen.getByRole("button", { name: "纯文本" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "纯文本" })).toBeEnabled();
+
+  fireEvent.change(plain, { target: { value: "a\nb" } });
+  await userEvent.click(screen.getByRole("button", { name: "纯文本" }));
+  await waitFor(() => expect(api.setFormat).toHaveBeenLastCalledWith("html", expect.any(Number)));
+  expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({ body: "<p>a<br>b</p>" }));
+  expect(await body()).toHaveValue("<p>a<br>b</p>"); // the rich editor (mocked) on the HTML
 });
 
 test("a signature laid out with a table shows as its HTML, table kept", async () => {
@@ -640,18 +727,103 @@ test("a signature laid out with a table shows as its HTML, table kept", async ()
   expect(screen.getByText("CEO").tagName).toBe("TD");
 });
 
+test("picking an identity sends as it, with its signature and Reply-To", async () => {
+  vi.mocked(api.setFrom).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- Belcova</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "team@x.com",
+    cc: [],
+    openpgp: { available: false, sign: false, encrypt: "off" },
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount("Belcova <contact@x.com>");
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(1, 5, 7));
+  expect(await screen.findByText("-- Belcova")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("contact@x.com");
+  // The Reply-To the switch set shows, and the next save keeps it.
+  expect(await screen.findByRole("button", { name: "移除 team@x.com" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({ replyTo: "team@x.com" })),
+  );
+});
+
+test("picking an identity shown as a mailbox on a reply puts its group in Cc (ADR 0055)", async () => {
+  vi.mocked(api.setFrom).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- Belcova</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: ["contact@x.com"],
+    openpgp: { available: false, sign: false, encrypt: "off" },
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount("Belcova <contact@x.com>");
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(1, 5, 7));
+  // The Cc the switch set shows, and the next save keeps it.
+  expect(await screen.findByRole("button", { name: "移除 contact@x.com" })).toBeInTheDocument();
+  await waitFor(() =>
+    expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({ cc: ["contact@x.com"] })),
+  );
+});
+
+test("OpenPGP: the menu signs and encrypts, and names the recipients without a key (ADR 0050)", async () => {
+  const pgp = (encrypt: string) => ({ available: true, sign: true, encrypt });
+  vi.mocked(api.load).mockResolvedValue({ ...state, openpgp: pgp("auto") });
+  vi.mocked(api.openPGPMissing).mockResolvedValue(["a@x.com"]);
+  vi.mocked(api.setOpenPGP).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- me</p>",
+    updatedAt: 0,
+    openpgp: pgp("on"),
+  });
+  render(<ComposePage />);
+  await body();
+  const button = screen.getByRole("button", { name: "OpenPGP" });
+  expect(button).toHaveTextContent("已签名"); // auto, a key missing: signed only
+  await waitFor(() => expect(api.openPGPMissing).toHaveBeenCalledWith(["a@x.com"]));
+  expect(await screen.findByText("没有 a@x.com 的密钥：将不加密发送")).toBeInTheDocument();
+  vi.mocked(api.popupMenu).mockImplementationOnce(async (entries) => {
+    expect(entries.find((e) => e.id === "sign")?.checked).toBe(true);
+    expect(entries.find((e) => e.id === "encrypt:auto")?.checked).toBe(true);
+    return "encrypt:on";
+  });
+  await userEvent.click(button);
+  await waitFor(() => expect(api.setOpenPGP).toHaveBeenCalledWith(true, "on", 7));
+  expect(await screen.findByText("没有 a@x.com 的密钥：无法加密发送")).toBeInTheDocument();
+  expect(button).toHaveTextContent("已签名 · 已加密");
+});
+
+test("OpenPGP is hidden while the account has no key", async () => {
+  render(<ComposePage />);
+  await body();
+  expect(screen.queryByRole("button", { name: "OpenPGP" })).not.toBeInTheDocument();
+  expect(api.openPGPMissing).not.toHaveBeenCalled();
+});
+
 test("an account switch that conflicts reverts the pill", async () => {
-  vi.mocked(api.setAccount).mockResolvedValue({
+  vi.mocked(api.setFrom).mockResolvedValue({
     revision: 0,
     attachments: [],
     conflict: true,
     signatureHtml: "",
     updatedAt: 0,
+    replyTo: "",
+    cc: [],
+    openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
   await body();
   await pickAccount("work@x.com");
-  await waitFor(() => expect(api.setAccount).toHaveBeenCalled());
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalled());
   // behind the conflict's dialog, which hides the page from the a11y tree
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "发件账户", hidden: true })).toHaveTextContent(
@@ -672,6 +844,7 @@ test("attachments: add reports oversize, × removes", async () => {
     tooLarge: ["big.zip"],
     failed: ["bad.bin"],
     updatedAt: new Date(2026, 9, 10, 11, 43).getTime(),
+    openpgp: { available: false, sign: false, encrypt: "off" },
   });
   vi.mocked(api.removeAttachment).mockResolvedValue({
     revision: 10,
@@ -679,6 +852,7 @@ test("attachments: add reports oversize, × removes", async () => {
     conflict: false,
     signatureHtml: "<p>-- me</p>",
     updatedAt: 0,
+    openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
   await body();
@@ -800,6 +974,7 @@ test("a conflict stopping the adding part way still lists the files added", asyn
     conflict: true,
     signatureHtml: "<p>-- me</p>",
     updatedAt: 0,
+    openpgp: { available: false, sign: false, encrypt: "off" },
     tooLarge: [],
     failed: [],
   });

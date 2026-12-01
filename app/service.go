@@ -14,7 +14,15 @@ import (
 // Service is the subset of the mail engine the native UI calls.
 type Service interface {
 	AccountIcon(ctx context.Context, id int64) (core.AccountIcon, error)
+	// OpenPGP through the user's gpg (ADR 0050).
+	AccountOpenPGP(ctx context.Context, accountID int64) (core.AccountOpenPGP, error)
+	OpenPGPKeys(ctx context.Context) ([]core.OpenPGPKey, error)
+	OpenPGPMessage(ctx context.Context, messageID int64) (core.OpenPGPView, error)
+	OpenPGPStatus(ctx context.Context) (core.GPGInfo, error)
+	SetAccountOpenPGP(ctx context.Context, accountID int64, o core.AccountOpenPGP) (core.AccountOpenPGP, error)
+	SetGPGPath(ctx context.Context, path string) (core.GPGInfo, error)
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
+	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)
 	AddMCPServer(ctx context.Context, in core.MCPServerInput) (core.MCPServer, error)
 	AddModelService(ctx context.Context, in core.ModelServiceInput) (core.ModelService, error)
@@ -61,6 +69,7 @@ type Service interface {
 	ExportAccountsFile(ctx context.Context) (string, error)
 	FetchAttachments(ctx context.Context, attachmentIDs []int64, fn func(path string, info core.AttachmentInfo) error) (err error)
 	Find(ctx context.Context, q core.FindQuery) (core.FindResult, error)
+	FindMessagesByMessageID(ctx context.Context, messageID string) ([]core.MessageRef, error)
 	FirstTimeRecipients(ctx context.Context, addrs []string) ([]string, error)
 	GetDraft(ctx context.Context, id int64) (core.Draft, error)
 	GetMessage(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error)
@@ -84,6 +93,7 @@ type Service interface {
 	ListAccounts(ctx context.Context) ([]core.Account, error)
 	ListActions(ctx context.Context, kind string) ([]core.ActionInfo, error)
 	ListConversations(ctx context.Context, kind string) ([]core.Conversation, error)
+	ListIdentities(ctx context.Context, accountID int64) ([]core.Identity, error)
 	ListDrafts(ctx context.Context, accountID int64) ([]core.Draft, error)
 	ListFolders(ctx context.Context, accountID int64) ([]core.Folder, error)
 	ListLabels(ctx context.Context) ([]core.Label, error)
@@ -100,6 +110,15 @@ type Service interface {
 	ListThreads(ctx context.Context, v core.View, cursor string, limit int) (core.ThreadPage, error)
 	ListTranslators(ctx context.Context) ([]core.TranslatorInfo, error)
 	LoadOlder(ctx context.Context, folderID int64) (more bool, err error)
+	MailboxUnread(ctx context.Context) (map[int64]int, error)
+	// SimpleLogin (ADR 0056).
+	SimpleLogin(ctx context.Context) (core.SimpleLoginState, error)
+	SetSimpleLogin(ctx context.Context, in core.SimpleLoginSetup) (core.SimpleLoginState, error)
+	SetSimpleLoginMailbox(ctx context.Context, mode string) (core.SimpleLoginState, error)
+	RefreshSimpleLogin(ctx context.Context) (core.SimpleLoginState, error)
+	ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]core.SimpleLoginAlias, error)
+	ToggleSimpleLoginAlias(ctx context.Context, aliasID int64, enabled bool) (core.SimpleLoginAlias, error)
+	SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginBox, error)
 	MarkAllAsRead(ctx context.Context, v core.View) (int, error)
 	MarkViewRead(ctx context.Context, id int64) (int, error)
 	MaskingLog(ctx context.Context) ([]core.MaskRecord, error)
@@ -110,6 +129,7 @@ type Service interface {
 	MoveToRole(ctx context.Context, ids []int64, role string) error
 	NewDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error)
 	NewMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error)
+	OpenServerDraft(ctx context.Context, messageID int64) (int64, error)
 	PendingLabels(ctx context.Context) (int, error)
 	PendingMCPSends(ctx context.Context) ([]core.MCPSend, error)
 	PluginCards(ctx context.Context, messageID int64) ([]core.Card, error)
@@ -137,6 +157,7 @@ type Service interface {
 	RefreshMCPTools(ctx context.Context, id int64) error
 	RefreshPluginRegistry(ctx context.Context) error
 	RemoveAccount(ctx context.Context, id int64) error
+	RemoveIdentity(ctx context.Context, id int64) error
 	RemoveAppAndWitDeadlines(ctx context.Context) ([]core.RemovedDeadline, error)
 	RemoveMCPServer(ctx context.Context, id int64) error
 	RemoveModelFiles(ctx context.Context, ref string) error
@@ -211,6 +232,7 @@ type Service interface {
 	UnsubscribeMethod(ctx context.Context, messageID int64) (core.Unsubscribe, error)
 	UntrustImageSender(ctx context.Context, addr string) error
 	UpdateAccount(ctx context.Context, id int64, p core.AccountPatch) (core.Account, error)
+	UpdateIdentity(ctx context.Context, id int64, p core.IdentityPatch) (core.Identity, error)
 	UpdateLabel(ctx context.Context, id int64, in core.LabelInput) (core.Label, error)
 	UpdateMCPServer(ctx context.Context, id int64, in core.MCPServerInput) (core.MCPServer, error)
 	UpdateModelService(ctx context.Context, id int64, in core.ModelServiceInput) (core.ModelService, error)

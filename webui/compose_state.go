@@ -5,6 +5,58 @@ type Account struct {
 	// ID and Email identify the account.
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
+	// Name is an attached account's sender name ("" none, or a top-level
+	// account, which the menu lists by its address). ParentID is the account it is
+	// attached to (ADR 0054), 0 for a top-level one: the From menu lists an
+	// attached account right after its parent, as "Name <address>" like an
+	// identity, since it is a mailbox of the parent rather than a person.
+	Name     string `json:"name,omitempty"`
+	ParentID int64  `json:"parentId,omitempty"`
+	// Identities are the account's 发件身份 (ADR 0048): other names and
+	// addresses it sends as, each also a sender to pick.
+	Identities []Identity `json:"identities"`
+	// Aliases are the SimpleLogin aliases it can send from (ADR 0056): its
+	// address is one of their mailboxes. Empty while SimpleLogin is off.
+	Aliases []Alias `json:"aliases,omitempty"`
+	// SimpleLogin: the integration is on, so the From menu offers new
+	// aliases too.
+	SimpleLogin bool `json:"simpleLogin,omitempty"`
+}
+
+// Alias is a SimpleLogin alias an account can send from.
+type Alias struct {
+	// ID names it to SetAlias; Name ("" none) and Email are what the From
+	// menu shows, Note what its search finds too.
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Note  string `json:"note,omitempty"`
+	// LastSent is when it last sent, in Unix milliseconds, 0 for never: the
+	// From menu lists the few used last and finds the others by search.
+	LastSent int64 `json:"lastSent,omitempty"`
+}
+
+// Identity is another name and address an account sends as.
+type Identity struct {
+	// ID names it to SetFrom; Name ("" for the account's) and Email are
+	// what the From header shows.
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// AliasOptions is what a new SimpleLogin alias can be: whether one can be
+// made, and the suffixes a custom one ends with.
+type AliasOptions struct {
+	CanCreate bool          `json:"canCreate"`
+	Suffixes  []AliasSuffix `json:"suffixes"`
+}
+
+// AliasSuffix is a suffix a custom alias can end with; SignedSuffix is what
+// NewAlias takes.
+type AliasSuffix struct {
+	Suffix       string `json:"suffix"`
+	SignedSuffix string `json:"signedSuffix"`
 }
 
 // Attachment is a file attached to the draft.
@@ -15,28 +67,51 @@ type Attachment struct {
 	Size     int    `json:"size"`
 }
 
+// Header is a header field the draft adds to its message (core.Draft.Headers).
+type Header struct {
+	// Name and Value are the field as sent.
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 // ComposeState is what a compose page shows when it opens.
 type ComposeState struct {
 	// DraftID is the window's draft; Accounts are the senders to pick from.
 	DraftID  int64     `json:"draftId"`
 	Accounts []Account `json:"accounts"`
-	// From is the sending account's ID.
-	From int64 `json:"from"`
+	// From is the sending account's ID; Identity the account's identity the
+	// draft is sent as, 0 for the account's own address.
+	From     int64 `json:"from"`
+	Identity int64 `json:"identity"`
+	// Alias is the SimpleLogin alias the draft is sent from, 0 for none: it
+	// then leaves from the account's address to reverse aliases (ADR 0056).
+	Alias int64 `json:"alias,omitempty"`
 	// To, Cc, Bcc, ReplyTo and Subject are the header fields as stored.
 	To      []string `json:"to"`
 	Cc      []string `json:"cc"`
 	Bcc     []string `json:"bcc"`
 	ReplyTo string   `json:"replyTo"`
 	Subject string   `json:"subject"`
-	// Body is the editable part as sanitized HTML.
+	// Body is the editable part as sanitized HTML; a plain draft's is its
+	// text's paragraphs (mail.PlainHTML), whatever wrote it.
 	Body string `json:"body"`
-	// Quote is read-only plain text. SignatureHTML is the signature as
-	// sanitized HTML, its images as data: URLs (core.SignatureShown), ""
-	// for none: the page shows it as is, read-only.
+	// Quote is read-only plain text: a plain draft's as it is sent, its
+	// lines after "> ". SignatureHTML is the signature as sanitized HTML, its
+	// images as data: URLs (core.SignatureShown), ""
+	// for none: the page shows it as is, read-only. A plain draft's is its
+	// text, escaped, for a white-space: pre-wrap block.
 	Quote         string `json:"quote"`
 	SignatureHTML string `json:"signatureHtml"`
+	// Format is core.Draft.Format: "plain" edits the body as text.
+	Format string `json:"format"`
 	// Attachments are the draft's files.
 	Attachments []Attachment `json:"attachments"`
+	// Headers are the draft's own header fields, shown read-only: the page
+	// saves without them, and core keeps them.
+	Headers []Header `json:"headers"`
+	// ReadReceipt: the message asks for a read receipt to the sending
+	// account's address; shown read-only, and saves keep it.
+	ReadReceipt bool `json:"readReceipt"`
 	// Revision is what the next save must pass; Theme styles the page.
 	Revision int64 `json:"revision"`
 	Theme    Theme `json:"theme"`
@@ -51,6 +126,18 @@ type ComposeState struct {
 	// FromProgram is core.Draft.FromProgram: a program wrote or changed the
 	// draft, so the page asks the user to check it before sending (ADR 0043).
 	FromProgram bool `json:"fromProgram"`
+	// OpenPGP is how the draft is signed and encrypted when sent.
+	OpenPGP OpenPGP `json:"openpgp"`
+}
+
+// OpenPGP is a draft's OpenPGP choices as the page shows them (ADR 0050).
+type OpenPGP struct {
+	// Available: the sending account has an OpenPGP key, so the page offers
+	// the choices; without one they are off.
+	Available bool `json:"available"`
+	// Sign and Encrypt are core.DraftOpenPGP's: Encrypt is off, auto or on.
+	Sign    bool   `json:"sign"`
+	Encrypt string `json:"encrypt"`
 }
 
 // ComposeEdit is what the page saves: the fields it edits, and the revision
@@ -86,6 +173,21 @@ type Change struct {
 	SignatureHTML string `json:"signatureHtml"`
 	// UpdatedAt is when the draft was last stored, in Unix milliseconds.
 	UpdatedAt int64 `json:"updatedAt"`
+	// OpenPGP is the draft's after the change: another account may have
+	// another key, or none.
+	OpenPGP OpenPGP `json:"openpgp"`
+}
+
+// FromChange is the outcome of a sender switch (SetFrom).
+type FromChange struct {
+	Change
+	// ReplyTo is the draft's stored Reply-To: the switch may have set the
+	// identity's, and the page then shows it.
+	ReplyTo string `json:"replyTo"`
+	// Cc is the draft's stored Cc: on a reply, the switch may have put the
+	// identity's group address in or taken the previous one's out (ADR
+	// 0055), and the page then shows it.
+	Cc []string `json:"cc"`
 }
 
 // AttachResult is the outcome of adding files: a partial success is no error.

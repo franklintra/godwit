@@ -17,6 +17,10 @@ func (cl *Client) AccountIcon(ctx context.Context, id int64) (core.AccountIcon, 
 	return call[core.AccountIcon](cl, ctx, "AccountIcon", id)
 }
 
+func (cl *Client) AccountOpenPGP(ctx context.Context, accountID int64) (core.AccountOpenPGP, error) {
+	return call[core.AccountOpenPGP](cl, ctx, "AccountOpenPGP", accountID)
+}
+
 func (cl *Client) AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error) {
 	return call[core.Account](cl, ctx, "AddAccount", in)
 }
@@ -27,6 +31,10 @@ func (cl *Client) AddAddressBook(ctx context.Context, in core.AddressBookInput) 
 
 func (cl *Client) AddAttachmentAt(ctx context.Context, draftID int64, revision int64, srcPath string) (core.DraftAttachment, int64, error) {
 	return call2[core.DraftAttachment, int64](cl, ctx, "AddAttachmentAt", draftID, revision, srcPath)
+}
+
+func (cl *Client) AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error) {
+	return call[core.Identity](cl, ctx, "AddIdentity", accountID, in)
 }
 
 func (cl *Client) AddLocalArchive(ctx context.Context, name string) (core.Account, error) {
@@ -217,6 +225,10 @@ func (cl *Client) CreateSignature(ctx context.Context, name string) (core.Signat
 	return call[core.Signature](cl, ctx, "CreateSignature", name)
 }
 
+func (cl *Client) CreateSimpleLoginAlias(ctx context.Context, in core.SimpleLoginAliasInput) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "CreateSimpleLoginAlias", in)
+}
+
 func (cl *Client) Delete(ctx context.Context, ids []int64) error {
 	return callErr(cl, ctx, "Delete", ids)
 }
@@ -293,8 +305,16 @@ func (cl *Client) Find(ctx context.Context, q core.FindQuery) (core.FindResult, 
 	return call[core.FindResult](cl, ctx, "Find", q)
 }
 
+func (cl *Client) FindMessagesByMessageID(ctx context.Context, messageID string) ([]core.MessageRef, error) {
+	return call[[]core.MessageRef](cl, ctx, "FindMessagesByMessageID", messageID)
+}
+
 func (cl *Client) FirstTimeRecipients(ctx context.Context, addrs []string) ([]string, error) {
 	return call[[]string](cl, ctx, "FirstTimeRecipients", addrs)
+}
+
+func (cl *Client) FlushServerDraft(ctx context.Context, draftID int64) error {
+	return callErr(cl, ctx, "FlushServerDraft", draftID)
 }
 
 func (cl *Client) ForgetImageFailure(urls []string) {
@@ -405,6 +425,10 @@ func (cl *Client) ListFolders(ctx context.Context, accountID int64) ([]core.Fold
 	return call[[]core.Folder](cl, ctx, "ListFolders", accountID)
 }
 
+func (cl *Client) ListIdentities(ctx context.Context, accountID int64) ([]core.Identity, error) {
+	return call[[]core.Identity](cl, ctx, "ListIdentities", accountID)
+}
+
 func (cl *Client) ListLabels(ctx context.Context) ([]core.Label, error) {
 	return call[[]core.Label](cl, ctx, "ListLabels")
 }
@@ -445,6 +469,10 @@ func (cl *Client) ListSignatures(ctx context.Context) ([]core.Signature, error) 
 	return call[[]core.Signature](cl, ctx, "ListSignatures")
 }
 
+func (cl *Client) ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]core.SimpleLoginAlias, error) {
+	return call[[]core.SimpleLoginAlias](cl, ctx, "ListSimpleLoginAliases", accountID)
+}
+
 func (cl *Client) ListSkills(ctx context.Context) ([]core.SkillInfo, error) {
 	return call[[]core.SkillInfo](cl, ctx, "ListSkills")
 }
@@ -459,6 +487,10 @@ func (cl *Client) ListTranslators(ctx context.Context) ([]core.TranslatorInfo, e
 
 func (cl *Client) LoadOlder(ctx context.Context, folderID int64) (bool, error) {
 	return call[bool](cl, ctx, "LoadOlder", folderID)
+}
+
+func (cl *Client) MailboxUnread(ctx context.Context) (map[int64]int, error) {
+	return call[map[int64]int](cl, ctx, "MailboxUnread")
 }
 
 func (cl *Client) MarkAllAsRead(ctx context.Context, v core.View) (int, error) {
@@ -511,6 +543,26 @@ func (cl *Client) NewDraft(ctx context.Context, accountID int64, mode string, so
 
 func (cl *Client) NewMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "NewMailtoDraft", accountID, link)
+}
+
+func (cl *Client) OpenPGPKeys(ctx context.Context) ([]core.OpenPGPKey, error) {
+	return call[[]core.OpenPGPKey](cl, ctx, "OpenPGPKeys")
+}
+
+func (cl *Client) OpenPGPMessage(ctx context.Context, messageID int64) (core.OpenPGPView, error) {
+	return call[core.OpenPGPView](cl, ctx, "OpenPGPMessage", messageID)
+}
+
+func (cl *Client) OpenPGPRecipientKeys(ctx context.Context, addrs []string) ([]core.OpenPGPRecipient, error) {
+	return call[[]core.OpenPGPRecipient](cl, ctx, "OpenPGPRecipientKeys", addrs)
+}
+
+func (cl *Client) OpenPGPStatus(ctx context.Context) (core.GPGInfo, error) {
+	return call[core.GPGInfo](cl, ctx, "OpenPGPStatus")
+}
+
+func (cl *Client) OpenServerDraft(ctx context.Context, messageID int64) (int64, error) {
+	return call[int64](cl, ctx, "OpenServerDraft", messageID)
 }
 
 func (cl *Client) PendingLabels(ctx context.Context) (int, error) {
@@ -621,6 +673,10 @@ func (cl *Client) RefreshPluginRegistry(ctx context.Context) error {
 	return callErr(cl, ctx, "RefreshPluginRegistry")
 }
 
+func (cl *Client) RefreshSimpleLogin(ctx context.Context) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "RefreshSimpleLogin")
+}
+
 func (cl *Client) RemoveAccount(ctx context.Context, id int64) error {
 	return callErr(cl, ctx, "RemoveAccount", id)
 }
@@ -635,6 +691,10 @@ func (cl *Client) RemoveAppAndWitDeadlines(ctx context.Context) ([]core.RemovedD
 
 func (cl *Client) RemoveAttachmentAt(ctx context.Context, draftID int64, attachmentID int64, revision int64) (int64, error) {
 	return call[int64](cl, ctx, "RemoveAttachmentAt", draftID, attachmentID, revision)
+}
+
+func (cl *Client) RemoveIdentity(ctx context.Context, id int64) error {
+	return callErr(cl, ctx, "RemoveIdentity", id)
 }
 
 func (cl *Client) RemoveMCPServer(ctx context.Context, id int64) error {
@@ -785,6 +845,10 @@ func (cl *Client) SenderAvatar(ctx context.Context, messageID int64, allowRemote
 	return call[core.Avatar](cl, ctx, "SenderAvatar", messageID, allowRemote)
 }
 
+func (cl *Client) SetAccountOpenPGP(ctx context.Context, accountID int64, o core.AccountOpenPGP) (core.AccountOpenPGP, error) {
+	return call[core.AccountOpenPGP](cl, ctx, "SetAccountOpenPGP", accountID, o)
+}
+
 func (cl *Client) SetAddressBookCollectionEnabled(ctx context.Context, collectionID int64, enabled bool) error {
 	return callErr(cl, ctx, "SetAddressBookCollectionEnabled", collectionID, enabled)
 }
@@ -797,12 +861,28 @@ func (cl *Client) SetDraftAccount(ctx context.Context, id int64, accountID int64
 	return call[core.Draft](cl, ctx, "SetDraftAccount", id, accountID, revision)
 }
 
+func (cl *Client) SetDraftFrom(ctx context.Context, id int64, accountID int64, identityID int64, revision int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "SetDraftFrom", id, accountID, identityID, revision)
+}
+
 func (cl *Client) SetDraftModel(ctx context.Context, draftID int64, model string) error {
 	return callErr(cl, ctx, "SetDraftModel", draftID, model)
 }
 
+func (cl *Client) SetDraftOpenPGP(ctx context.Context, draftID int64, revision int64, o core.DraftOpenPGP) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "SetDraftOpenPGP", draftID, revision, o)
+}
+
+func (cl *Client) SetDraftSimpleLoginAlias(ctx context.Context, draftID int64, aliasID int64, revision int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "SetDraftSimpleLoginAlias", draftID, aliasID, revision)
+}
+
 func (cl *Client) SetFlags(ctx context.Context, ids []int64, add []string, remove []string) error {
 	return callErr(cl, ctx, "SetFlags", ids, add, remove)
+}
+
+func (cl *Client) SetGPGPath(ctx context.Context, path string) (core.GPGInfo, error) {
+	return call[core.GPGInfo](cl, ctx, "SetGPGPath", path)
 }
 
 func (cl *Client) SetLabel(ctx context.Context, messageIDs []int64, labelID int64, on bool) error {
@@ -845,6 +925,14 @@ func (cl *Client) SetSettings(ctx context.Context, st core.Settings) (core.Setti
 	return call[core.Settings](cl, ctx, "SetSettings", st)
 }
 
+func (cl *Client) SetSimpleLogin(ctx context.Context, in core.SimpleLoginSetup) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "SetSimpleLogin", in)
+}
+
+func (cl *Client) SetSimpleLoginMailbox(ctx context.Context, mode string) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "SetSimpleLoginMailbox", mode)
+}
+
 func (cl *Client) SetSkillEnabled(ctx context.Context, name string, enabled bool) error {
 	return callErr(cl, ctx, "SetSkillEnabled", name, enabled)
 }
@@ -871,6 +959,18 @@ func (cl *Client) SignatureEditor(ctx context.Context, id int64) (string, error)
 
 func (cl *Client) SignatureShown(ctx context.Context, block string) (string, error) {
 	return call[string](cl, ctx, "SignatureShown", block)
+}
+
+func (cl *Client) SimpleLogin(ctx context.Context) (core.SimpleLoginState, error) {
+	return call[core.SimpleLoginState](cl, ctx, "SimpleLogin")
+}
+
+func (cl *Client) SimpleLoginAliasOptions(ctx context.Context, hostname string) (core.SimpleLoginAliasOptions, error) {
+	return call[core.SimpleLoginAliasOptions](cl, ctx, "SimpleLoginAliasOptions", hostname)
+}
+
+func (cl *Client) SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginBox, error) {
+	return call[[]core.SimpleLoginBox](cl, ctx, "SimpleLoginMailboxes")
 }
 
 func (cl *Client) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
@@ -941,6 +1041,10 @@ func (cl *Client) ThreadLabels(ctx context.Context, threadIDs []int64) (map[int6
 	return call[map[int64][]core.AppliedLabel](cl, ctx, "ThreadLabels", threadIDs)
 }
 
+func (cl *Client) ToggleSimpleLoginAlias(ctx context.Context, aliasID int64, enabled bool) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "ToggleSimpleLoginAlias", aliasID, enabled)
+}
+
 func (cl *Client) TrayShown(ctx context.Context) (bool, error) {
 	return call[bool](cl, ctx, "TrayShown")
 }
@@ -1007,6 +1111,10 @@ func (cl *Client) UpdateAccount(ctx context.Context, id int64, p core.AccountPat
 
 func (cl *Client) UpdateAddressBookAuth(ctx context.Context, id int64, password string, oauthFlowID string, client core.OAuthClient) (core.AddressBook, error) {
 	return call[core.AddressBook](cl, ctx, "UpdateAddressBookAuth", id, password, oauthFlowID, client)
+}
+
+func (cl *Client) UpdateIdentity(ctx context.Context, id int64, p core.IdentityPatch) (core.Identity, error) {
+	return call[core.Identity](cl, ctx, "UpdateIdentity", id, p)
 }
 
 func (cl *Client) UpdateLabel(ctx context.Context, id int64, in core.LabelInput) (core.Label, error) {

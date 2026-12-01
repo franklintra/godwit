@@ -47,8 +47,9 @@ const html = (ps: string[]) => ps.map((p) => `<p>${p}</p>`).join("");
 
 export const compose = (mode: "light" | "dark", withBody: boolean): ComposeState => ({
   draftId: 1,
-  accounts: [{ id: 1, email: "you@example.com" }],
+  accounts: [{ id: 1, email: "you@example.com", identities: [] }],
   from: 1,
+  identity: 0,
   to: ["Lena Fischer <lena@partner.example>"],
   cc: [],
   bcc: [],
@@ -59,12 +60,16 @@ export const compose = (mode: "light" | "dark", withBody: boolean): ComposeState
     "Following up on our call last week, I put together a draft proposal for the Q4 partnership…",
   signatureHtml: "",
   attachments: [],
+  headers: [],
+  readReceipt: false,
   revision: 1,
   theme: theme(mode),
   updatedAt: new Date().setHours(9, 52, 0, 0),
+  openpgp: { available: false, sign: false, encrypt: "off" },
   scheduledFor: 0,
   locale: "zh-Hans",
   fromProgram: false,
+  format: "html",
   wit: {
     enabled: true,
     translateOnly: false,

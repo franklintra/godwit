@@ -5,10 +5,12 @@
 # interface needs it, add it to uiOnly in bind.go (ui_methods.txt); if it
 # should not be on the wire at all, add it to hidden there instead.
 AccountIcon
+AccountOpenPGP
 AddAccount
 AddAddressBook
 AddAttachment
 AddAttachmentAt
+AddIdentity
 AddLocalArchive
 AddMCPServer
 AddModelService
@@ -51,6 +53,7 @@ CountAppAndWitDeadlines
 CreateLabel
 CreateLocalFolder
 CreateSignature
+CreateSimpleLoginAlias
 Delete
 DeleteConversation
 DeleteDraft
@@ -70,6 +73,7 @@ ExportAccounts
 FailQuestion
 FetchModels
 Find
+FindMessagesByMessageID
 FirstTimeRecipients
 GetAttachment
 GetConversation
@@ -79,6 +83,7 @@ GetMessageText
 GetPluginConfig
 GetRawMessage
 GetSettings
+GetSimpleLoginForward
 GetThread
 GrantMCPServer
 GrantPermission
@@ -101,6 +106,7 @@ ListApprovals
 ListConversations
 ListDrafts
 ListFolders
+ListIdentities
 ListLabels
 ListMCPServers
 ListMessages
@@ -111,10 +117,12 @@ ListPluginRegistry
 ListPlugins
 ListProviders
 ListSignatures
+ListSimpleLoginAliases
 ListSkills
 ListThreads
 ListTranslators
 LoadOlder
+MailboxUnread
 MarkAllAsRead
 MarkViewRead
 MaskingLog
@@ -128,6 +136,12 @@ MoveToRole
 NewConversation
 NewDraft
 NewMailtoDraft
+OpenDraft
+OpenMessage
+OpenPGPKeys
+OpenPGPRecipientKeys
+OpenPGPStatus
+OpenServerDraft
 PendingLabels
 PendingMCPSends
 PendingOps
@@ -156,10 +170,12 @@ RecognitionModelInstalled
 RecordCapStatus
 RefreshMCPTools
 RefreshPluginRegistry
+RefreshSimpleLogin
 RemoveAccount
 RemoveAddressBook
 RemoveAttachment
 RemoveAttachmentAt
+RemoveIdentity
 RemoveMCPServer
 RemoveModelFiles
 RemoveModelService
@@ -181,6 +197,7 @@ ResolveMCPSend
 ResolveMCPSendAcknowledged
 ResolveOutbox
 RetryRuleRun
+ReverseAliasFor
 RewriteSelection
 RuleHitCounts
 RuleHits
@@ -202,10 +219,14 @@ Send
 SendAcknowledged
 SendAcknowledgedRevision
 SendRevision
+SetAccountOpenPGP
 SetAddressBookCollectionEnabled
 SetConversationModel
 SetDraftAccount
+SetDraftFrom
 SetDraftModel
+SetDraftOpenPGP
+SetDraftSimpleLoginAlias
 SetFlags
 SetLabel
 SetMCPServerEnabled
@@ -217,12 +238,17 @@ SetPurge
 SetRoleFolder
 SetRuleEnabled
 SetSettings
+SetSimpleLogin
+SetSimpleLoginMailbox
 SetSkillEnabled
 SetThreadDeadline
 SetViewException
 SignatureCode
 SignatureEditor
 SignatureShown
+SimpleLogin
+SimpleLoginAliasOptions
+SimpleLoginMailboxes
 StarredCounts
 StopRescan
 StopSecurityRescan
@@ -238,6 +264,7 @@ TestAccount
 TestCapability
 TestPluginModel
 ThreadLabels
+ToggleSimpleLoginAlias
 TrustImageSender
 TrustedImageSenders
 UnblockSender
@@ -252,6 +279,7 @@ UnsubscribeMethod
 UntrustImageSender
 UpdateAccount
 UpdateAddressBookAuth
+UpdateIdentity
 UpdateLabel
 UpdateMCPServer
 UpdateModelService

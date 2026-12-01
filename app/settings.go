@@ -47,7 +47,7 @@ type settingsPage struct {
 	forms         map[int64]*accountForm
 	usage         map[int64]int64    // attachment cache bytes per account; absent until read
 	boxes         map[int64]*mailbox // 邮箱行为 per account; absent until read
-	dialog        string             // the open dialog: "password", "client", "servers", "remove", "cache"; "" none
+	dialog        string             // the open dialog: "password", "client", "servers", "remove", "cache", "identity", "identity_remove"; "" none
 	dlgAcc        int64              // the account the dialog is about
 	dlgGen        uint64             // bumped per dialog opened; an older dialog's result leaves it alone
 	open          bool               // the dialog shows; Escape or a click outside clears it
@@ -60,6 +60,7 @@ type settingsPage struct {
 	iconUpload    []byte                                                                         // the icon dialog's uploaded image, over iconSelected
 	iconPreview   ui.ImageSource                                                                 // iconUpload decoded
 	servers       serverForm                                                                     // the servers dialog's fields
+	identity      identityForm                                                                   // the identity dialogs' fields (ADR 0048)
 	reauth        map[int64]bool                                                                 // a browser sign-in runs for the account
 	rechecking    map[int64]bool                                                                 // a receive-only account's sending check runs
 	exporting     bool                                                                           // ExportAccounts runs
@@ -71,6 +72,8 @@ type settingsPage struct {
 	importPreview core.AccountImportPreview                                                      // the preview shown in the dialog
 	importErr     error                                                                          // ImportAccounts's failure
 	update        func(ctx context.Context, id int64, p core.AccountPatch) (core.Account, error) // tests swap it
+
+	openpgp openpgpView // the account pages' OpenPGP section
 
 	clients   map[string]mcpclients.State // 接入 AI 应用: how each AI app stands, as last read
 	logFilter maskLogFilter               // what 脱敏记录 lists
@@ -230,7 +233,10 @@ func (p *settingsPage) refresh(hints []events.Event) {
 		}
 		if hints == nil { // opened: the directory may have changed since
 			p.ext.onDirectory = false // 插件 is its way back
-			p.ext.refreshRegistry()
+			// off in 网络隐私, only the directory's 立即更新 fetches it
+			if a.settings.PluginRegistry {
+				p.ext.refreshRegistry()
+			}
 		}
 	case sec == "about" && hints == nil:
 		a.readLatest()
@@ -505,7 +511,8 @@ func settingSelect[T comparable](c *ui.Context, label string, sel *T, opts []kit
 
 // privacyView is a page of 隐私与安全: masking with its log (the keychain's
 // state stands by its title), the sender security checks, remote images with
-// the senders trusted to load them, or the blocked senders.
+// the senders trusted to load them, 网络隐私's connections, or the blocked
+// senders.
 func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 	switch sec {
 	case "masking":
@@ -514,6 +521,10 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 		pageHeading(c, pageName(sec), i18n.T("settings.security.sub"))
 	case "images":
 		pageHeading(c, pageName(sec), i18n.T("settings.remote_images.page.sub"))
+	case "network":
+		pageHeading(c, pageName(sec), i18n.T("settings.network.sub"))
+	case "simplelogin":
+		pageHeading(c, pageName(sec), i18n.T("settings.simplelogin.sub"))
 	default:
 		pageHeading(c, pageName(sec), i18n.T("settings.blocked.sub"))
 	}
@@ -527,6 +538,10 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 	case "images":
 		p.remoteImagesView(c)
 		p.trustedView(c)
+	case "network":
+		p.networkView(c)
+	case "simplelogin":
+		p.simpleLoginView(c)
 	default:
 		p.blockedView(c)
 	}

@@ -10,12 +10,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/internal/gpg/gpgtest"
 	"github.com/godwit-email/godwit/mcpserver"
 	"github.com/godwit-email/godwit/rpc"
 	"github.com/godwit-email/godwit/rpcbind"
@@ -83,8 +85,8 @@ func cacheFiles(dataDir string) int {
 	return n
 }
 
-var allTools = []string{"create_draft", "get_draft", "get_message", "get_thread", "list_accounts", "list_drafts",
-	"list_folders", "list_threads", "list_view_threads", "list_views", "search", "search_contacts", "send_draft", "set_reply_deadline", "show_draft", "show_mail", "update_draft"}
+var allTools = []string{"create_draft", "find_message_by_message_id", "get_draft", "get_message", "get_thread", "list_accounts", "list_drafts",
+	"list_folders", "list_threads", "list_view_threads", "list_views", "open_draft", "open_message", "search", "search_contacts", "send_draft", "set_draft_openpgp", "set_reply_deadline", "show_draft", "show_mail", "update_draft"}
 
 func TestMCPListTools(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
@@ -104,7 +106,7 @@ func TestMCPListTools(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"list_accounts": true, "list_folders": true, "list_threads": true, "get_thread": true,
 		"get_message": true, "list_views": true, "list_view_threads": true, "search": true, "search_contacts": true, "list_drafts": true, "get_draft": true, "show_draft": true, "show_mail": true,
-		"create_draft": false, "update_draft": false, "send_draft": false, "set_reply_deadline": false}, readOnly)
+		"find_message_by_message_id": true, "open_draft": false, "open_message": false, "create_draft": false, "update_draft": false, "send_draft": false, "set_draft_openpgp": false, "set_reply_deadline": false}, readOnly)
 	assert.Contains(t, cs.InitializeResult().Instructions, "untrusted_email")
 	assert.NotContains(t, cs.InitializeResult().Instructions, "cannot send")
 	assert.Contains(t, cs.InitializeResult().Instructions, "Send through MCP")
@@ -559,6 +561,81 @@ func TestMCPUpdateDraftPartial(t *testing.T) {
 	assert.Equal(t, "Re: Lunch, Tuesday", last.Subject)
 }
 
+// create_draft and update_draft take header fields as an object, stored
+// by name; update_draft's replace them all, {} removes them, and a field
+// Godwit writes is refused without echoing its value.
+func TestMCPDraftHeaders(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	cs, _ := bridge(t, e)
+	got := ok(t, cs, "create_draft", map[string]any{"account_id": acc.ID, "to": []string{"bob@example.com"}, "subject": "Plans", "body": "Hi",
+		"headers": map[string]string{"X-Hermes-Session": "abc", "X-Agent": "hermes"}})
+	assert.Contains(t, got, `field="header">X-Agent: hermes</untrusted_email>`)
+	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	d := ds[0]
+	assert.Equal(t, []mail.Header{{Name: "X-Agent", Value: "hermes"}, {Name: "X-Hermes-Session", Value: "abc"}}, d.Headers)
+
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "subject": "Plans, again"})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Len(t, d.Headers, 2, "left out: kept")
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]string{"X-Hermes-Session": "def"}})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []mail.Header{{Name: "X-Hermes-Session", Value: "def"}}, d.Headers)
+
+	text, isErr := call(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]string{"Bcc": "eve@example.com"}})
+	assert.True(t, isErr)
+	assert.Contains(t, text, `header "Bcc"`)
+	assert.NotContains(t, text, "eve@example.com")
+	text, isErr = call(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]any{"X-A": 1}})
+	assert.True(t, isErr)
+	assert.Equal(t, "invalid argument: headers (expected object of up to 32 strings)", text)
+
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "headers": map[string]string{}})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Empty(t, d.Headers)
+}
+
+// bcc, reply_to and request_read_receipt are the draft's own fields, set
+// and changed by create_draft and update_draft and listed by get_draft.
+func TestMCPDraftBccReplyToReadReceipt(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	cs, _ := bridge(t, e)
+	got := ok(t, cs, "create_draft", map[string]any{"account_id": acc.ID, "to": []string{"bob@example.com"}, "subject": "Plans", "body": "Hi",
+		"bcc": []string{"dave@example.com"}, "reply_to": "team@example.com", "request_read_receipt": true})
+	assert.Contains(t, got, `field="bcc">dave@example.com</untrusted_email>`)
+	assert.Contains(t, got, `field="reply_to">team@example.com</untrusted_email>`)
+	assert.Contains(t, got, "\nread receipt requested, to the sending account's address\n")
+	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	d := ds[0]
+	assert.Equal(t, []string{"dave@example.com"}, d.Bcc)
+	assert.Equal(t, "team@example.com", d.ReplyTo)
+	assert.True(t, d.ReadReceipt)
+
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "subject": "Plans, again"})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dave@example.com"}, d.Bcc, "left out: kept")
+	assert.Equal(t, "team@example.com", d.ReplyTo)
+	assert.True(t, d.ReadReceipt)
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "bcc": []string{}, "reply_to": "", "request_read_receipt": false})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Empty(t, d.Bcc)
+	assert.Empty(t, d.ReplyTo)
+	assert.False(t, d.ReadReceipt)
+	text, isErr := call(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "request_read_receipt": "yes"})
+	assert.True(t, isErr)
+	assert.Equal(t, "invalid argument: request_read_receipt (expected boolean)", text)
+}
+
 func TestMCPUpdateDraftStale(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	ctx := t.Context()
@@ -697,4 +774,236 @@ func TestMCPSearchContacts(t *testing.T) {
 
 	none := ok(t, cs, "search_contacts", map[string]any{"query": "nobody-matches-this"})
 	assert.Equal(t, "no contacts found", none)
+}
+
+// create_draft's from picks the address the draft is sent as: the
+// account's own or one of its identities; another is refused before any
+// draft is made.
+func TestMCPCreateDraftFrom(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	acc := e.AddAccount(t, "alice@example.com")
+	ctx := t.Context()
+	id, err := e.Svc.AddIdentity(ctx, acc.ID, core.IdentityInput{Name: "Belcova", Email: "contact@belcova.fr"})
+	require.NoError(t, err)
+	other, err := e.Svc.AddIdentity(ctx, acc.ID, core.IdentityInput{Name: "Franklin", Email: "contact@belcova.fr", IsDefault: true})
+	require.NoError(t, err)
+	cs, _ := bridge(t, e)
+	assert.Contains(t, ok(t, cs, "list_accounts", nil), `also sends as "Belcova" <contact@belcova.fr>`)
+
+	draftOf := func(text string) core.Draft {
+		t.Helper()
+		var n int64
+		_, err := fmt.Sscanf(text[strings.Index(text, "draft "):], "draft %d · account", &n)
+		require.NoError(t, err)
+		d, err := e.Svc.GetDraft(ctx, n)
+		require.NoError(t, err)
+		return d
+	}
+	args := func(from string) map[string]any {
+		a := map[string]any{"to": []string{"bob@example.com"}, "subject": "hello", "body": "hi"}
+		if from != "" {
+			a["from"] = from
+		}
+		return a
+	}
+	text := ok(t, cs, "create_draft", args("Belcova <contact@belcova.fr>"))
+	assert.Contains(t, text, `from "Belcova" <contact@belcova.fr>`)
+	assert.Equal(t, id.ID, draftOf(text).IdentityID)
+	assert.Equal(t, other.ID, draftOf(ok(t, cs, "create_draft", args("contact@belcova.fr"))).IdentityID, "the default of those with the address")
+	assert.Equal(t, other.ID, draftOf(ok(t, cs, "create_draft", args(""))).IdentityID, "left out: the account's default")
+	assert.Zero(t, draftOf(ok(t, cs, "create_draft", args("ALICE@example.com"))).IdentityID, "the account's own address")
+
+	before, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	text, isErr := call(t, cs, "create_draft", args("someone@else.example"))
+	assert.True(t, isErr)
+	assert.Contains(t, text, "cannot send as")
+	after, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	assert.Len(t, after, len(before), "no draft made")
+}
+
+// find_message_by_message_id finds a message by its Message-ID header, with
+// or without the brackets, in every account that has it; create_draft
+// replies by it, from the one account or the account_id given.
+func TestMCPMessageIDLookupAndReply(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	alice := e.AddAccount(t, "alice@example.com")
+	carol := e.AddAccount(t, "carol@example.com")
+	e.Deliver(t, alice.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Lunch", "Lunch on Tuesday?", coretest.MessageID("lunch-1@example.com")))
+	e.Deliver(t, alice.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com, carol@example.com", "Plans", "Friday?", coretest.MessageID("plans-1@example.com")))
+	e.Deliver(t, carol.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com, carol@example.com", "Plans", "Friday?", coretest.MessageID("plans-1@example.com")))
+	cs, _ := bridge(t, e)
+
+	got := ok(t, cs, "find_message_by_message_id", map[string]any{"rfc822_message_id": "<lunch-1@example.com>"})
+	refs, err := e.Svc.FindMessagesByMessageID(ctx, "lunch-1@example.com")
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	assert.Contains(t, got, fmt.Sprintf("account %d\nmessage %d · thread %d · folder %d", alice.ID, refs[0].ID, refs[0].ThreadID, refs[0].FolderID))
+	got = ok(t, cs, "find_message_by_message_id", map[string]any{"rfc822_message_id": "plans-1@example.com"})
+	assert.Contains(t, got, fmt.Sprintf("account %d\n", alice.ID))
+	assert.Contains(t, got, fmt.Sprintf("account %d\n", carol.ID))
+	assert.Equal(t, "no message with that Message-ID", ok(t, cs, "find_message_by_message_id", map[string]any{"rfc822_message_id": "<nope@example.com>"}))
+
+	ok(t, cs, "create_draft", map[string]any{"reply_to_rfc822_message_id": "<lunch-1@example.com>", "body": "Yes"})
+	ds, err := e.Svc.ListDrafts(ctx, alice.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.Equal(t, refs[0].ID, ds[0].SourceMessageID)
+	assert.Equal(t, "reply", ds[0].Mode)
+
+	text, isErr := call(t, cs, "create_draft", map[string]any{"reply_to_rfc822_message_id": "plans-1@example.com", "body": "x"})
+	assert.True(t, isErr, text)
+	assert.Contains(t, text, "account_id", "in two accounts: say which")
+	ok(t, cs, "create_draft", map[string]any{"reply_to_rfc822_message_id": "plans-1@example.com", "account_id": carol.ID, "reply_all": true, "body": "x"})
+	ds, err = e.Svc.ListDrafts(ctx, carol.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.Equal(t, "reply_all", ds[0].Mode)
+
+	for _, args := range []map[string]any{
+		{"reply_to_rfc822_message_id": "nope@example.com", "body": "x"},
+		{"reply_to_rfc822_message_id": "lunch-1@example.com", "account_id": carol.ID, "body": "x"},
+		{"reply_to_rfc822_message_id": "lunch-1@example.com", "reply_to_message_id": refs[0].ID, "body": "x"},
+	} {
+		text, isErr := call(t, cs, "create_draft", args)
+		assert.True(t, isErr, "%v: %s", args, text)
+	}
+	ds, err = e.Svc.ListDrafts(ctx, alice.ID)
+	require.NoError(t, err)
+	assert.Len(t, ds, 1, "a failed reply leaves no draft")
+}
+
+// open_draft, open_message and create_draft's open ask Godwit to show the
+// draft or message (core.Options.ShowUI); with no window to show, open_draft
+// fails and create_draft keeps the draft and says it was not opened.
+func TestMCPOpenDraftAndMessage(t *testing.T) {
+	var mu sync.Mutex
+	var shown []string
+	e := coretest.New(t, coretest.WithoutAutoSync(), coretest.WithShowUI(func(what string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		shown = append(shown, what)
+		return nil
+	}))
+	acc := e.AddAccount(t, "alice@example.com")
+	e.Deliver(t, acc.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Lunch", "Lunch on Tuesday?"))
+	page, err := e.Svc.ListMessages(t.Context(), core.View{Unified: "inbox"}, "", 0)
+	require.NoError(t, err)
+	cs, _ := bridge(t, e)
+
+	got := ok(t, cs, "create_draft", map[string]any{"to": []string{"dave@example.com"}, "subject": "s", "body": "b", "open": true})
+	assert.Contains(t, got, "opened in a Godwit compose window")
+	ds, err := e.Svc.ListDrafts(t.Context(), acc.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	ok(t, cs, "open_draft", map[string]any{"draft_id": ds[0].ID})
+	ok(t, cs, "open_message", map[string]any{"message_id": page.Items[0].ID})
+	mu.Lock()
+	assert.Equal(t, []string{fmt.Sprint("draft:", ds[0].ID), fmt.Sprint("draft:", ds[0].ID), fmt.Sprint("message:", page.Items[0].ID)}, shown)
+	mu.Unlock()
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"open_draft", map[string]any{"draft_id": 999999}},
+		{"open_message", map[string]any{"message_id": 999999}},
+	} {
+		text, isErr := call(t, cs, c.tool, c.args)
+		assert.True(t, isErr, "%s: %s", c.tool, text)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Len(t, shown, 3, "nothing shown for what does not exist")
+}
+
+func TestMCPOpenWithoutWindow(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	acc := e.AddAccount(t, "alice@example.com")
+	cs, _ := bridge(t, e)
+	got := ok(t, cs, "create_draft", map[string]any{"to": []string{"dave@example.com"}, "subject": "s", "body": "b", "open": true})
+	assert.Contains(t, got, "not opened in Godwit: "+core.ErrNoWindow.Error())
+	ds, err := e.Svc.ListDrafts(t.Context(), acc.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1, "saved all the same")
+	text, isErr := call(t, cs, "open_draft", map[string]any{"draft_id": ds[0].ID})
+	assert.True(t, isErr)
+	assert.Equal(t, core.ErrNoWindow.Error(), text)
+}
+
+// set_draft_openpgp raises a draft's protection and never lowers it.
+func TestMCPSetDraftOpenPGP(t *testing.T) {
+	k := gpgtest.New(t)
+	fpr := k.Gen("Alice <alice@example.com>")
+	t.Setenv("GNUPGHOME", k.GPG.Home)
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	_, err := e.Svc.SetAccountOpenPGP(ctx, acc.ID, core.AccountOpenPGP{Key: fpr, SignByDefault: true})
+	require.NoError(t, err)
+	d, err := e.Svc.NewDraft(ctx, acc.ID, "new", 0)
+	require.NoError(t, err)
+	cs, _ := bridge(t, e)
+	assert.Contains(t, ok(t, cs, "get_draft", map[string]any{"draft_id": d.ID}), "openpgp: signed, encrypt off\n")
+
+	text := ok(t, cs, "set_draft_openpgp", map[string]any{"draft_id": d.ID, "revision": d.Revision, "encrypt": "on"})
+	assert.Equal(t, fmt.Sprintf("draft %d · revision %d · openpgp: signed, encrypt on", d.ID, d.Revision+1), text)
+	got, err := e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, core.DraftOpenPGP{Sign: true, Encrypt: core.OpenPGPEncryptOn}, got.OpenPGP)
+	assert.True(t, got.FromProgram)
+
+	for _, args := range []map[string]any{
+		{"draft_id": d.ID, "revision": got.Revision, "sign": false},
+		{"draft_id": d.ID, "revision": got.Revision, "encrypt": "auto"},
+		{"draft_id": d.ID, "revision": d.Revision, "encrypt": "on"}, // stale
+	} {
+		text, isErr := call(t, cs, "set_draft_openpgp", args)
+		assert.True(t, isErr, "%v: %s", args, text)
+	}
+	again, err := e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, got.OpenPGP, again.OpenPGP, "nothing lowered")
+}
+
+// A draft of an account whose default is plain text stays plain: its body
+// keeps the text as given, get_draft says so. format switches it, and a
+// create_draft may ask for either.
+func TestMCPPlainDrafts(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	alice := e.AddAccount(t, "alice@example.com")
+	plain := core.FormatPlain
+	_, err := e.Svc.UpdateAccount(ctx, alice.ID, core.AccountPatch{ComposeFormat: &plain})
+	require.NoError(t, err)
+	cs, _ := bridge(t, e)
+
+	body := "Hi Bob,\n  indented\n\n\nTwo blank lines above."
+	out := ok(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Hi", "body": body})
+	assert.Contains(t, out, "· plain ·")
+	ds, err := e.Svc.ListDrafts(ctx, alice.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	d := ds[0]
+	assert.Equal(t, core.FormatPlain, d.Format)
+	ed, _, _ := mail.SplitDraft(d.HTML)
+	assert.Equal(t, body, mail.PlainText(ed))
+
+	ok(t, cs, "update_draft", map[string]any{"draft_id": d.ID, "revision": d.Revision, "format": "html"})
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, core.FormatHTML, d.Format)
+
+	ok(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Hi", "body": "b", "format": "html"})
+	ds, err = e.Svc.ListDrafts(ctx, alice.ID)
+	require.NoError(t, err)
+	formats := map[string]int{}
+	for _, d := range ds {
+		formats[d.Format]++
+	}
+	assert.Equal(t, map[string]int{core.FormatHTML: 2}, formats)
+
+	text, isErr := call(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Hi", "body": "b", "format": "rtf"})
+	assert.True(t, isErr, text)
 }
