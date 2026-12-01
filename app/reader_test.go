@@ -929,7 +929,7 @@ func TestReaderListsInlineImages(t *testing.T) {
 	h.plat.mu.Lock()
 	h.plat.tempDir = t.TempDir()
 	h.plat.mu.Unlock()
-	h.click(core.FileName(img.Filename, "attachment"))
+	h.click(img.Name()) // a nameless image: "attachment.png"
 	h.tt.Key(0, ui.KeySpace)
 	h.drain()
 	h.tt.Frame()

@@ -92,6 +92,10 @@ type AttachmentInfo struct {
 // forwarded message (message/rfc822) gets an .eml extension when its name
 // lacks one, as senders often leave it unnamed or name it after the subject
 // alone, and without one the system has no application to open it with (#942).
+//
+// Any other attachment whose name has no extension gets its media type's
+// (AttachmentName): a nameless PDF a server delivered still needs .pdf for
+// Quick Look or an app to know it.
 func (a AttachmentInfo) Name() string {
 	switch strings.ToLower(a.ContentType) {
 	case "message/rfc822", "message/global":
@@ -101,7 +105,7 @@ func (a AttachmentInfo) Name() string {
 		}
 		return name
 	}
-	return FileName(a.Filename, "attachment")
+	return AttachmentName(a.Filename, a.ContentType)
 }
 
 // shownInline is the SQL test for an attachment the body shows: an inline
