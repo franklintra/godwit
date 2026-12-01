@@ -1,10 +1,12 @@
 // webboot.ts: the web half of perfbench. It measures what the web pages
 // cost to start: bundle sizes (what each page loads at startup, raw and
-// gzip, and what loads only later), and loads of reader.html and wit.html in
-// Chromium's headless shell over the DevTools protocol, with a stand-in for
-// MyGo's bridge (globalThis.mygo) that answers the pages' boot calls from
-// recorded responses. No npm dependency: Bun's own server, gzip and
-// WebSocket.
+// gzip, and what loads only later), and loads of reader.html, wit.html and
+// compose.html in Chromium's headless shell over the DevTools protocol, with
+// a stand-in for MyGo's bridge (globalThis.mygo) that answers the pages'
+// boot calls from recorded responses. The compose page also loads once in
+// French (compose_fr), so a page whose catalog loads at boot is measured in
+// a language other than the source. No npm dependency: Bun's own server,
+// gzip and WebSocket.
 //
 // bun scripts/perfbench/web/webboot.ts --dist web/dist --chrome <headless_shell>
 //   --body body.json --runs 5 --out web.json
@@ -85,20 +87,92 @@ const server = Bun.serve({
 const origin = `http://127.0.0.1:${server.port}`;
 
 const theme = { mode: "light", light: {}, dark: {}, fontSize: 13, bodyFontSize: 14 };
+
+// The compose page's draft: a reply with a few paragraphs, the quoted mail
+// behind its toggle and an HTML signature with an inline image, as
+// ComposePage.Load returns it; Wit enabled (a model is configured) with its
+// skills, languages and chips, and no conversation yet (Follow's empty
+// history).
+const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const para = (i: number) =>
+  `<p>Paragraph ${i} of the reply: thanks for the notes on the quarterly plan. I went through the figures again and the timeline still holds, provided the vendor confirms the delivery window by Friday.</p>`;
+const quoted = Array.from({ length: 60 }, (_, i) => `> Line ${i + 1} of the quoted message, with the usual details of the thread and a link https://example.com/item/${i}`).join("\n");
+const composeState = (locale: string) => ({
+  draftId: 42,
+  accounts: [
+    { id: 1, email: "me@example.com", identities: [{ id: 3, name: "Me", email: "alias@example.com" }] },
+    { id: 2, email: "work@example.org", identities: [] },
+  ],
+  from: 1,
+  identity: 0,
+  to: ["Ann Example <ann@example.com>"],
+  cc: ["bob@example.com"],
+  bcc: [],
+  replyTo: "",
+  subject: "Re: Quarterly plan",
+  body: `<p>Hi Ann,</p>${Array.from({ length: 6 }, (_, i) => para(i + 1)).join("")}<p>PERFBENCH_BODY_END</p>`,
+  quote: `On Mon, Nov 30, 2026 at 09:12, Ann Example wrote:\n${quoted}`,
+  signatureHtml: `<p>Best,<br>Me Example</p><p><img src="${pixel}" width="120" height="40" alt="logo"><br>Example Inc. · <a href="https://example.com">example.com</a></p>`,
+  format: "html",
+  attachments: [],
+  headers: [],
+  readReceipt: false,
+  revision: 3,
+  theme,
+  updatedAt: Date.UTC(2026, 10, 30, 9, 30),
+  scheduledFor: 0,
+  locale,
+  wit: {
+    enabled: true,
+    translateOnly: false,
+    skills: [
+      { id: "shorter", label: "Shorter", hint: "Cut it down" },
+      { id: "formal", label: "More formal", hint: "Tone" },
+      { id: "proofread", label: "Proofread", hint: "Spelling and grammar" },
+    ],
+    languages: [
+      { tag: "en", name: "English" },
+      { tag: "fr", name: "Français" },
+      { tag: "de", name: "Deutsch" },
+    ],
+    chips: ["Re: Quarterly plan", "Ann Example"],
+    model: "Claude",
+  },
+  fromProgram: false,
+  openpgp: { available: false, sign: false, encrypt: "off" },
+});
+const emptyHistory = {
+  conversation: 0,
+  turns: [],
+  running: 0,
+  model: "",
+  effort: "",
+  usage: { input: 0, output: 0, context: 0, cached: 0, history: 0, summary: 0, compactable: false },
+};
+
 // The bridge stand-in: records calls (window.__pb.calls) and the time the
-// page acknowledged painted content (ReaderPage.Painted).
-const stub = (bodyJSON: string) => `(() => {
+// page acknowledged painted content (ReaderPage.Painted). For compose, a
+// MutationObserver notes when the editor holds the draft's body
+// (pb.editor), when the Wit panel's tray shows (pb.wit) and when both are
+// up (pb.ready).
+const stub = (bodyJSON: string, locale: string) => `(() => {
   const body = ${bodyJSON};
   const theme = ${JSON.stringify(theme)};
-  const pb = (window.__pb = { calls: [], painted: 0, errors: [] });
+  const compose = ${JSON.stringify(composeState(locale))};
+  const history = ${JSON.stringify(emptyHistory)};
+  const pb = (window.__pb = { calls: [], painted: 0, editor: 0, wit: 0, ready: 0, errors: [] });
   const answers = {
     "ReaderPage.Binding": () => ({ id: 1, active: true }),
-    "ReaderPage.Load": () => ({ binding: 1, message: body.message, version: 1, html: body.html, plain: body.plain || "", remote: false, blocked: 0, cut: false, theme, locale: "en", collapseQuotes: true }),
+    "ReaderPage.Load": () => ({ binding: 1, message: body.message, version: 1, html: body.html, plain: body.plain || "", remote: false, blocked: 0, cut: false, theme, locale: ${JSON.stringify(locale)}, collapseQuotes: true }),
     "ReaderPage.Painted": () => { if (!pb.painted) pb.painted = performance.now(); return null; },
     "ReaderPage.Height": () => null,
-    "WitPage.Load": () => ({ conversation: 0, version: 0, model: "", locale: "en", theme }),
+    "WitPage.Load": () => ({ conversation: 0, version: 0, model: "", locale: ${JSON.stringify(locale)}, theme }),
     "WitPage.Models": () => [],
     "WitPage.Skills": () => [],
+    "ComposePage.Load": () => compose,
+    "ComposePage.Follow": () => history,
+    "ComposePage.Models": () => [],
+    "ComposePage.OpenPGPMissing": () => [],
   };
   const call = (method, ...a) => {
     pb.calls.push([method, performance.now()]);
@@ -111,12 +185,28 @@ const stub = (bodyJSON: string) => `(() => {
     channel: () => ({ postMessage() {}, close() {} }),
     on: () => () => {},
     once: () => () => {},
-    locale: "en",
+    locale: ${JSON.stringify(locale)},
     dir: "ltr",
     preferences: { reduceMotion: false, highContrast: false, reduceTransparency: false },
     windowActive: true,
     window: { minimize() {}, maximize() {}, unmaximize() {}, toggleMaximize() {}, isMaximized() { return false; }, toggleFullScreen() {}, close() {}, setTitle() {} },
   };
+  if (location.pathname.endsWith("/compose.html")) {
+    const check = () => {
+      const now = performance.now();
+      if (!pb.editor) {
+        const ed = document.querySelector("[contenteditable=true]");
+        if (ed && ed.textContent.includes("PERFBENCH_BODY_END")) pb.editor = now;
+      }
+      if (!pb.wit && document.querySelector("aside [data-tray]")) pb.wit = now;
+      if (pb.editor && pb.wit && !pb.ready) {
+        pb.ready = now;
+        mo.disconnect();
+      }
+    };
+    const mo = new MutationObserver(check);
+    mo.observe(document, { childList: true, subtree: true, characterData: true });
+  }
   addEventListener("error", (e) => pb.errors.push(String(e.message)));
   addEventListener("unhandledrejection", (e) => pb.errors.push(String(e.reason)));
 })();`;
@@ -158,9 +248,18 @@ const send = (method: string, params: any = {}, sessionId?: string): Promise<any
     ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
 
+const readyDesc: Record<string, string> = {
+  reader: "it called ReaderPage.Painted",
+  wit: "#root has content",
+  compose: "the editor holds the body and the Wit panel's tray shows",
+};
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function loadPage(page: string, readyExpr: string): Promise<void> {
+// i18n keys a page shows as text: a catalog that was not there when it rendered.
+const rawKey = /\b(?:common|compose|wit|mail|error|reader|shell)\.[a-z_]+(?:\.[a-z_]+)*\b/;
+
+async function loadPage(page: string, readyExpr: string, name = page, locale = "en"): Promise<void> {
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const s = (m: string, p: any = {}) => send(m, p, sessionId);
@@ -171,7 +270,7 @@ async function loadPage(page: string, readyExpr: string): Promise<void> {
   await s("Network.clearBrowserCache");
   await s("Network.setCacheDisabled", { cacheDisabled: true });
   await s("Emulation.setDeviceMetricsOverride", { width: 900, height: 820, deviceScaleFactor: 2, mobile: false });
-  await s("Page.addScriptToEvaluateOnNewDocument", { source: stub(JSON.stringify(body)) });
+  await s("Page.addScriptToEvaluateOnNewDocument", { source: stub(JSON.stringify(body), locale) });
   const loaded = new Promise<void>((r) => {
     const l = (m: any) => {
       if (m.sessionId === sessionId && m.method === "Page.loadEventFired") r();
@@ -202,31 +301,42 @@ async function loadPage(page: string, readyExpr: string): Promise<void> {
       return { dcl: n.domContentLoadedEventEnd, load: n.loadEventEnd, fcp: fcp ? fcp.startTime : 0,
         scripts: res.filter(r => r.initiatorType === "script" || r.name.endsWith(".js")).length,
         bytes: res.reduce((a, r) => a + (r.decodedBodySize || 0), 0),
-        calls: window.__pb.calls.map(c => c[0]), errors: window.__pb.errors };
+        calls: window.__pb.calls.map(c => c[0]), errors: window.__pb.errors,
+        editor: window.__pb.editor, wit: window.__pb.wit,
+        text: document.body ? document.body.innerText : "" };
     })()`,
   });
   const v = result.value;
   const { metrics: pm } = await s("Performance.getMetrics");
   const get = (k: string) => pm.find((x: any) => x.name === k)?.value ?? 0;
   const heap = await s("Runtime.getHeapUsage");
-  add(`web.${page}.dom_content_loaded_ms`, "ms", "lower", `${page}.html: navigation start to DOMContentLoaded`, v.dcl);
-  add(`web.${page}.load_ms`, "ms", "lower", `${page}.html: navigation start to load`, v.load);
-  add(`web.${page}.fcp_ms`, "ms", "lower", `${page}.html: first contentful paint`, v.fcp);
-  add(`web.${page}.ready_ms`, "ms", "lower", `${page}.html: the page's content is up (${page === "reader" ? "it called ReaderPage.Painted" : "#root has content"})`, ready);
-  add(`web.${page}.script_ms`, "ms", "lower", `${page}.html: V8 compile + run time to then (Performance ScriptDuration)`, get("ScriptDuration") * 1000);
-  add(`web.${page}.task_ms`, "ms", "lower", `${page}.html: main-thread task time to then (TaskDuration)`, get("TaskDuration") * 1000);
-  add(`web.${page}.layout_style_ms`, "ms", "lower", `${page}.html: layout + style recalculation`, (get("LayoutDuration") + get("RecalcStyleDuration")) * 1000);
-  add(`web.${page}.js_heap_mb`, "MB", "lower", `${page}.html: JS heap used after boot`, heap.usedSize / 1048576);
-  add(`web.${page}.dom_nodes`, "count", "lower", `${page}.html: DOM nodes after boot`, get("Nodes"));
-  add(`web.${page}.decoded_kb`, "KB", "lower", `${page}.html: bytes of resources it loaded (decoded)`, v.bytes / 1024);
-  if (v.errors.length) notes.push(`${page}: page errors with the stub bridge: ${v.errors.slice(0, 3).join(" | ")}`);
-  notes.push(`${page}: boot calls ${JSON.stringify(v.calls.slice(0, 12))}`);
+  const label = name === page ? `${page}.html` : `${page}.html (${locale})`;
+  add(`web.${name}.dom_content_loaded_ms`, "ms", "lower", `${label}: navigation start to DOMContentLoaded`, v.dcl);
+  add(`web.${name}.load_ms`, "ms", "lower", `${label}: navigation start to load`, v.load);
+  add(`web.${name}.fcp_ms`, "ms", "lower", `${label}: first contentful paint`, v.fcp);
+  add(`web.${name}.ready_ms`, "ms", "lower", `${label}: the page's content is up (${readyDesc[page]})`, ready);
+  add(`web.${name}.script_ms`, "ms", "lower", `${label}: V8 compile + run time to then (Performance ScriptDuration)`, get("ScriptDuration") * 1000);
+  add(`web.${name}.task_ms`, "ms", "lower", `${label}: main-thread task time to then (TaskDuration)`, get("TaskDuration") * 1000);
+  add(`web.${name}.layout_style_ms`, "ms", "lower", `${label}: layout + style recalculation`, (get("LayoutDuration") + get("RecalcStyleDuration")) * 1000);
+  add(`web.${name}.js_heap_mb`, "MB", "lower", `${label}: JS heap used after boot`, heap.usedSize / 1048576);
+  add(`web.${name}.dom_nodes`, "count", "lower", `${label}: DOM nodes after boot`, get("Nodes"));
+  add(`web.${name}.decoded_kb`, "KB", "lower", `${label}: bytes of resources it loaded (decoded)`, v.bytes / 1024);
+  if (page === "compose") {
+    add(`web.${name}.editor_ms`, "ms", "lower", `${label}: the editor holds the draft's body`, v.editor);
+    add(`web.${name}.wit_ms`, "ms", "lower", `${label}: the Wit panel's tray shows`, v.wit);
+  }
+  const raw = String(v.text).match(rawKey);
+  if (raw) notes.push(`${name}: shows an i18n key as text: ${raw[0]}`);
+  if (v.errors.length) notes.push(`${name}: page errors with the stub bridge: ${v.errors.slice(0, 3).join(" | ")}`);
+  notes.push(`${name}: boot calls ${JSON.stringify(v.calls.slice(0, 12))}`);
   await send("Target.closeTarget", { targetId });
 }
 
 for (let i = 0; i < runs; i++) {
   await loadPage("reader", "window.__pb && window.__pb.painted");
   await loadPage("wit", "(() => { const r = document.getElementById('root'); return r && r.childElementCount > 0 ? performance.now() : 0 })()");
+  await loadPage("compose", "window.__pb && window.__pb.ready");
+  await loadPage("compose", "window.__pb && window.__pb.ready", "compose_fr", "fr");
 }
 ws.close();
 proc.kill();
