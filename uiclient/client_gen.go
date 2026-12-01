@@ -157,6 +157,10 @@ func (cl *Client) CancelTrayQuit(ctx context.Context) error {
 	return callErr(cl, ctx, "CancelTrayQuit")
 }
 
+func (cl *Client) Changes(ctx context.Context, since uint64) (core.Delta, error) {
+	return call[core.Delta](cl, ctx, "Changes", since)
+}
+
 func (cl *Client) CheckAccount(ctx context.Context, in core.AccountInput) (core.CheckReport, error) {
 	return call[core.CheckReport](cl, ctx, "CheckAccount", in)
 }
@@ -191,6 +195,10 @@ func (cl *Client) ConfirmSummaryService(ctx context.Context) error {
 
 func (cl *Client) ContactAvatar(ctx context.Context, addr string) (core.Avatar, error) {
 	return call[core.Avatar](cl, ctx, "ContactAvatar", addr)
+}
+
+func (cl *Client) ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error) {
+	return call[[]core.Avatar](cl, ctx, "ContactAvatars", addrs)
 }
 
 func (cl *Client) ContactDetail(ctx context.Context, addr string) (core.ContactDetail, error) {
@@ -551,6 +559,10 @@ func (cl *Client) OpenPGPStatus(ctx context.Context) (core.GPGInfo, error) {
 
 func (cl *Client) OpenServerDraft(ctx context.Context, messageID int64) (int64, error) {
 	return call[int64](cl, ctx, "OpenServerDraft", messageID)
+}
+
+func (cl *Client) OpenThread(ctx context.Context, threadID int64, messageID int64) (core.OpenedThread, error) {
+	return call[core.OpenedThread](cl, ctx, "OpenThread", threadID, messageID)
 }
 
 func (cl *Client) PendingLabels(ctx context.Context) (int, error) {
@@ -999,6 +1011,10 @@ func (cl *Client) ThreadDeadline(ctx context.Context, threadID int64) (core.Read
 
 func (cl *Client) ThreadLabels(ctx context.Context, threadIDs []int64) (map[int64][]core.AppliedLabel, error) {
 	return call[map[int64][]core.AppliedLabel](cl, ctx, "ThreadLabels", threadIDs)
+}
+
+func (cl *Client) ThreadRows(ctx context.Context, v core.View, ids []int64) ([]core.ThreadSummary, error) {
+	return call[[]core.ThreadSummary](cl, ctx, "ThreadRows", v, ids)
 }
 
 func (cl *Client) TrayShown(ctx context.Context) (bool, error) {

@@ -6,8 +6,10 @@ CachedAttachments
 CachedImage
 CachedImageDims
 CancelTrayQuit
+Changes
 ConfirmSummaryService
 ContactAvatar
+ContactAvatars
 CountUnrepliedToSummarize
 DevPreviewSignInCode
 DownloadRecognitionModelStream
@@ -22,6 +24,7 @@ InlineImagesStream
 InstallPluginFromRegistryStream
 ModelServiceAvatar
 OpenPGPMessage
+OpenThread
 PluginReadme
 PrepareModelStream
 PreviewAccountImportFile
@@ -43,6 +46,7 @@ SummarizeUnreplied
 SummaryArrivalState
 SystemTranslatorLanguages
 ThreadDeadline
+ThreadRows
 TrayShown
 UndoRemoveAppAndWitDeadlines
 UndoSetThreadDeadline

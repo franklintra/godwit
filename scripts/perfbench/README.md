@@ -77,19 +77,19 @@ The report's `breakdown` cuts the opening at the backend's trace marks (`main`, 
 
 **Memory pressure** (`pressured.*`, needs `PERF_CGROUP=1`). The same openings with the backend in a cgroup of `-mem` (350 MiB), page cache included. A 2.8 GB database cannot stay cached there, as on a Mac whose memory and swap are full. After the openings: `pressured.hot.*`, the calls that were slow on the Mac (ListAccounts, the Gmail-sized account's folder counts, SavedViews, each view's contents, the unified inbox), and the cgroup's peak, page cache and anonymous memory.
 
-**Contention** (`contention.*`, and `pressured.contention.*` with `PERF_CGROUP=1`). A new account's initial sync writes 10,000 messages from loopback IMAP. The tray's loads (its `readSnapshot`) repeat every second on their own connection, a probe calls ListAccounts every 250 ms, and the interface opens 5 times (quick 3) against the busy backend.
+**Contention** (`contention.*`, and `pressured.contention.*` with `PERF_CGROUP=1`). A new account's initial sync writes 10,000 messages from loopback IMAP. The backend runs its own menu-bar tray (`GODWIT_PERF_TRAY=1`), so its reads are the real ones, a probe calls ListAccounts every 250 ms, and the interface opens 5 times (quick 3) against the busy backend.
 
 - `open_ms`, `boot_list_accounts_ms`, `boot_saved_views_ms`, `probe_list_accounts_ms`: the latencies.
 - `probe_list_accounts_sql_wait_ms` and `_sql_exec_ms`, `boot_sql_wait_ms` and `_exec_ms`, `ui_query_wait_ms` and `_exec_ms` (per statement): queue wait apart from execution.
 - `boot_conn_busy_background_pct`: the share of a boot during which the connection runs the backend's own work.
 - The notes list the 5 longest background statements during the boots, and the connection time per client.
 
-**Window during sync** (`contention.window.*`, and `pressured.contention.window.*`; runs with `contention`, or alone with `-only window`). What Franklin feels with his window open while a sync writes: a fresh copy, a new account's initial sync from loopback IMAP, the App attached (it reloads on every mail event, SavedViews recount included), the tray's loads every second. Before the sync, the copy gets what the fixture lacks: a signature with two images per account, and with `-window-views franklin` (default) only the reply-based view (his "À traiter"; `fixture` keeps all four). Then `-window-rounds` rounds (8, quick 4; they stop when the sync ends), each on a user connection, with 0.5 s pauses:
+**Window during sync** (`contention.window.*`, and `pressured.contention.window.*`; runs with `contention`, or alone with `-only window`). What Franklin feels with his window open while a sync writes: a fresh copy, a new account's initial sync from loopback IMAP, the App attached (it reloads on every mail event, SavedViews recount included), the backend's own tray (`GODWIT_PERF_TRAY=1`). Before the sync, the copy gets what the fixture lacks: a signature with two images per account, and with `-window-views franklin` (default) only the reply-based view (his "À traiter"; `fixture` keeps all four). Then `-window-rounds` rounds (8, quick 4; they stop when the sync ends), each on a user connection, with 0.5 s pauses:
 
 - view switch: ListThreads of the unified inbox, the largest INBOX and starred, ViewContents of the reply-based view (`view.*_ms`, together `view_switch_ms`);
 - new message: NewDraft then the compose page's Load, as `webui.ComposePage` calls it (`new_message_ms`, split in `new_draft_ms` and `compose_load_ms`);
 - avatars: ContactAvatar for 12 list senders at once (`avatars_ms`, `avatar_call_ms`);
-- message open: the next 10 mails of the unified inbox, one after the other, each shown 300 ms, with the reader's calls in its order and concurrency (`openMail` in `window.go`): `open.thread_ms` (GetThread, ThreadLabels), `message_open_ms` (until the newest body is read, when the reader switches), `open.all_ms` (until the mail's last call answered: ThreadDeadline, cards, tags, SetFlags, skills, avatar, unsubscribe, OpenPGP), `open.thread_deadline_ms`, and `scroll_ms` for the 10;
+- message open: the next 10 mails of the unified inbox, one after the other, each shown 300 ms, with a model of the reader's calls in its order and concurrency (`openMail` and `prefetcher` in `reader.go`: OpenThread or a prefetched open, SetFlags at once, the other calls 50 ms later for the page's paint, the row ahead read ahead): `open.thread_ms`, `message_open_ms` (until the newest body is read, when the reader switches), `open.all_ms` (until the mail's last call answered: ThreadDeadline, cards, tags, SetFlags, skills, avatar, unsubscribe, OpenPGP), `open.thread_deadline_ms`, `open.prefetched_pct`, `scroll_ms` for the 10, and `scroll_work_ms` (`scroll_ms` less the 10 dwells: 3,000 ms is `scroll_ms`'s floor);
 - first round only: the palette's Find with nothing typed (`palette_find_ms`; its contacts scan is the one a recipient completion runs).
 
 Per probe group, `*_sql_wait_ms` and `*_sql_exec_ms` split its statements' time into queued and running. Per round, `conn_busy_pct` (the connection busy at all), `conn_busy_background_pct` (the backend's own work), `conn_busy_window_pct` and `conn_busy_user_pct`. `window_saved_views_per_min` and `window_list_threads_per_min` count the App's reloads (on the Mac, SavedViews ran about every 3.5 s during sync). The notes give the connection time per client, the window's calls, and the 12 statements that held the connection longest.
@@ -102,12 +102,43 @@ Per probe group, `*_sql_wait_ms` and `*_sql_exec_ms` split its statements' time 
 
 **Sync** (`sync.*`; 3 runs, quick 1). A fresh backend on an empty data directory adds an account on the loopback IMAP INBOX (10,000 messages, quick 4,000). The clock runs from `AddAccount` until every message is stored: messages and MB per second, peak RSS, CPU seconds, the largest GC heap, database size.
 
-**Web** (`web.*`, `bundle.*`, with `--web`). `web/webboot.ts` (Bun, no npm dependency) serves the build's `web/dist` and loads `reader.html` and `wit.html` in Playwright's Chromium headless shell over the DevTools protocol, with the HTTP cache off. A stand-in for MyGo's bridge (`globalThis.mygo`) answers the pages' calls, and the reader gets the fixture's largest body. Per page: DOMContentLoaded, load, first contentful paint, ready, V8 script time, task time, layout and style, JS heap, DOM nodes. `bundle.*` gives what each page loads before it runs, raw and gzip, and what only dynamic imports load.
+**Web** (`web.*`, `bundle.*`, with `--web`). `web/webboot.ts` (Bun, no npm dependency) serves the build's `web/dist` and loads `reader.html`, `wit.html` and `compose.html` in Playwright's Chromium headless shell over the DevTools protocol, with the HTTP cache off. A stand-in for MyGo's bridge (`globalThis.mygo`) answers the pages' calls, and the reader gets the fixture's largest body. The compose page gets a reply draft (six paragraphs, a 60-line quote, an HTML signature with an image), Wit enabled and Follow's empty history; it is ready when the editor holds the body and the Wit panel's tray shows (`editor_ms` and `wit_ms` give each), and it loads a second time in French (`web.compose_fr.*`). Per page: DOMContentLoaded, load, first contentful paint, ready, V8 script time, task time, layout and style, JS heap, DOM nodes, and the bytes it loaded (`decoded_kb`, dynamic imports included). A page that shows an i18n key as text gets a note. `bundle.*` gives what each page loads before it runs, raw and gzip, and what only dynamic imports load.
+
+## A real database
+
+`-db <file>` runs the parts on a copy of a real Godwit database instead of the fixture. On the VPS, a `VACUUM INTO` copy of Franklin's database is at `/srv/devdata/godwit-realdb/godwit-real.db`. It holds private mail and his real accounts.
+
+```sh
+~/Developer/godwit/.worktrees/vps-test <worktree> \
+  'scripts/perfbench/run.sh -db /srv/devdata/godwit-realdb/godwit-real.db -runs 3 -label <x>'
+```
+
+What the mode does:
+
+- `run.sh` builds as usual, then starts perfbench in a container with `docker run --network none`: the container has its own loopback and no other interface. The source is mounted read-only. The one copy lives in `scratch-<label>/` beside the source (on the encrypted devdata volume). `run.sh` deletes that directory when the run ends, also on failure. A second run with the same label refuses to start while the directory exists.
+- perfbench refuses to start unless only loopback is up and no outside address or host service (for example the IMAP gateway on `127.0.0.1:1143`) answers.
+- Before the build's first start on each copy, perfbench points every account's servers at `127.0.0.1:1`, and the endpoints of model services, MCP servers and address books at nothing, with a raw SQLite connection (no migration). The backends get an empty keyring. Then the first start runs the build's migrations, timed as `open.first.*`.
+- The parts are `open`, `mem`, `hot`, `idle`, `contention` and `window` (the default). `pressure` needs a cgroup the container does not get, `sync` measures an empty database, and `web` would put a real body in a page: they are skipped. Each part that writes starts from a new copy (about 4 GB, about 30 s).
+- The hot paths take their targets from the copy: the largest account (by messages), its INBOX, Archive (or All Mail) and Sent, the longest thread, the largest HTML body, the top label, and fixed search words (`projet`, `facture`, `meeting`, `github`, a made-up word).
+- The window part keeps the database's own views and signatures. Its 10,000-message sync comes from the loopback IMAP server, as with the fixture. It adds 3 small status accounts (`-status-accounts`), each on its own loopback IMAP server, and runs a `SyncNow` on one of them every 5 s (`-status-every`) during the probes. These rounds find nothing new and stand in for the rounds of accounts that reach their server: each writes the account's status and sends the events the App reloads on. The real accounts' own rounds fail on `127.0.0.1:1` and retry with backoff, as in the fixture.
+- The window part's SQL trace (statement starts, no values) is kept in `results/<label>-<time>-contention-sql.tsv`, and the notes hold a profile: connection time per caller, and per probe (message open, the rest of a mail's calls, view switch, new message) which callers held the connection while it queued.
+- The report holds no mail content, address or subject. Accounts are named `account-<id>`, and backend log lines in errors lose their addresses.
+
+`-status-accounts N` and `-status-every D` also work on the fixture (default 0 there).
+
+## The body move (fork rewrites)
+
+The fork moves mail bodies out of `messages` into `message_bodies` (ADR 0053), in the background, after the build's first open of a database that holds them inline. The fixture and the real database both do. So that no part measures the move by accident:
+
+- **premove** (`-premove`, on by default): after each copy's first open, perfbench starts the build again, without the interface, and waits until every fork rewrite is done. It records `premove.time_to_done_s`, `premove.wal_peak_mb` (sampled every 250 ms) and `premove.file_growth_mb` and `_pct` (the main file after the move against the copy before its first open). It also records each phase of the rewrites, as the watcher saw it in `meta`: `premove.move_s` and `premove.compress_s` (with `_wal_peak_mb` for each), the pages and free pages when the compression started and when all was done (`premove.pages_at_compress_mb`, `premove.free_at_done_mb`, ...; the compression frees pages, and `Reclaim` gives them back later in paced passes, which premove does not wait for), and `premove.file_after_mb`. `-premove=false` measures the copy as the first open left it.
+- **migrate** (only with `-only ...,migrate`): on a copy the build opened once, the build again with no premove; a client opens mail as the window part does (`GetThread`, `ThreadLabels`, `GetMessageLazyImages`, `ImagesAllowed`) and lists the unified inbox, every 200 ms, until the move is done (`migrate.during.*`), during the compression (`migrate.compress.*`), then as many times after it (`migrate.after.*`). It records the move as premove does, under `migrate.*`.
+- **killmove** (only with `-only ...,killmove`): on a copy the build never opened, a SHA3 of every message's (id, body_text, body_html) and of the full-text index's shadow tables; then the build is killed (SIGKILL) 30 s into the move of its first start and again 30 s into the move of a second start (60 s of move time); after each kill, `PRAGMA quick_check`, the count of bodies in both places and in neither, and the count of bodies moved and still inline, which must both be above 0 (`kill<n>.mid_move`: the kill landed in the middle of the move); then a start is killed 5 s into the compression (the bodies, read through `store.BodyString`, must hash as before; `killmove.kill3.*`, `in_compress` is 0 when the phase ended first); then a start runs the rewrites to their end, and the FTS `integrity-check` and both SHA3 sums must equal the ones before. Each check is a metric `killmove.*` with 1 for a pass. It reads every body twice: about 10 minutes on the real database.
 
 ## Traces in the godwit binary
 
 These traces stay in the binary that ships. Each costs one check of a package variable unless its environment variable is set.
 
+- `GODWIT_PERF_TRAY=1`: a headless backend runs its menu-bar tray with a platform that shows nothing (`cmd/godwit/perftray.go`), so the window and contention parts count the tray's real reads on Linux.
 - `GODWIT_STARTUP_TRACE=<file>`: one line `<step> <unix ns>` per mark (`internal/perftrace`). It also makes SIGUSR1 write the runtime's memory metrics to `<file>.mem` (Unix).
 - `GODWIT_SQL_TRACE=<file>`: one line per database call (start, end, kind, the `client/method#n` of the Local API call it serves, the statement's start), from `core/store.DB`. All calls share one SQLite connection, so perfbench gets each call's queue wait from the order of the ends.
 
@@ -123,6 +154,8 @@ These traces stay in the binary that ships. Each costs one check of a package va
 - `fixture.go`, `mailgen.go`, `mailserver.go`, `keyring.go`: the fixture.
 - `run.go`, `open.go`, `backend.go`, `boot.go`, `platform.go`, `rpctrace.go`, `proc.go`: openings, memory, idle.
 - `cgroup.go`, `contention.go`, `window.go`, `sqltrace.go`: memory pressure, contention, the window during sync, the SQL trace's analysis.
+- `rewrite.go`: the body move: premove, migrate, killmove.
 - `hot.go`, `syncbench.go`, `web.go`, `web/webboot.ts`: the other parts.
+- `realdb.go`, `rounds.go`, `profile.go`: the real-database mode, the status accounts' rounds, the window part's profile.
 - `report.go`: the JSON, the table and the comparison.
 - `run.sh`: build and run on the VPS.

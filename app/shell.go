@@ -16,6 +16,7 @@ import (
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
 	"github.com/godwit-email/godwit/internal/theme"
+	"github.com/godwit-email/godwit/rpc"
 )
 
 // pageView is a top-level page in the window's frame. refresh re-reads what
@@ -140,6 +141,11 @@ func (a *App) setRoute(r Route) {
 // events also update the sync status at once.
 func (a *App) onEvent(ev events.Event) {
 	a.events++
+	// What it says changed, as the journal reads it: each reader re-reads
+	// it with what the journal adds (changes).
+	a.loadWant.addEvent(ev)
+	a.mail.listWant.addEvent(ev)
+	a.mail.readerWant.addEvent(ev)
 	switch ev.Type {
 	case events.RunsChanged: // only the Wit sidebar shows it: no refresh of the rest
 		if p, ok := a.pages[PageWit].(*askPage); ok && a.route.Page == PageWit {
@@ -215,6 +221,7 @@ func (a *App) onEvent(ev events.Event) {
 			r.loadSkills(true)
 		}
 	}
+	a.mail.reader.prefetchEvent(ev) // at once: a refresh may come after the next open
 	a.dirty = append(a.dirty, ev)
 	a.refreshSoon()
 }
@@ -233,9 +240,13 @@ func (a *App) refreshSoon() {
 
 // refresh re-reads the accounts, settings and unread counts, and what the
 // page shows. While mail events keep coming, the counts wait (countsLater):
-// the list alone is read, and the counts once countsEvery has passed.
+// the list alone is read, and the counts once countsEvery has passed. A
+// refresh for events reads only what changed (a.scoped, changes); one with
+// none (a page shown again, an import) reads everything.
 func (a *App) refresh(dirty []events.Event) {
 	a.refreshes++
+	a.scoped = len(dirty) > 0
+	defer func() { a.scoped = false }()
 	if len(dirty) > 0 && !slices.ContainsFunc(dirty, func(ev events.Event) bool { return ev.Type != events.SkillsChanged }) {
 		if a.route.Page == PageSettings && a.pages[PageSettings].(*settingsPage).showsSkills() {
 			a.page().refresh(dirty)
@@ -331,6 +342,194 @@ func (a *App) mailWritten() {
 	}
 	a.countsOwed = true
 	a.trailCounts(writeCountsEvery)
+}
+
+// changes is what a reader of the App's state (the load, the list, the
+// reader) has to read again: the union of the change journal's deltas
+// (core.Delta, ADR 0054) since that reader's last read, of the events the
+// App took meanwhile, read as the journal reads them, and of the explicit
+// asks for everything (all). Each reader takes it when its read starts, asks
+// Changes from its own generation, and puts it back if the read fails.
+type changes struct {
+	all bool // read everything: an explicit reload, a Reset, no journal
+	// The ids, or every one: a change named none.
+	accounts, mail, threads          map[int64]bool
+	allAccounts, allMail, allThreads bool
+	// The flags of core.Delta the App reads apart.
+	settings, labels, signatures, books, identities, outbox, tasks bool
+}
+
+// maxChangedThreads is the most changed threads a list re-reads by id
+// (ThreadRows); past it, it re-reads its range, as before the journal.
+const maxChangedThreads = 2000
+
+func addIDs(m *map[int64]bool, ids ...int64) {
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if *m == nil {
+			*m = map[int64]bool{}
+		}
+		(*m)[id] = true
+	}
+}
+
+// addDelta adds what the journal says changed.
+func (c *changes) addDelta(d core.Delta) {
+	if d.Reset {
+		c.all = true
+		return
+	}
+	addIDs(&c.accounts, d.Accounts...)
+	addIDs(&c.mail, d.Mail...)
+	if !c.allThreads {
+		addIDs(&c.threads, d.Threads...)
+	}
+	c.allAccounts = c.allAccounts || d.AllAccounts
+	c.allMail = c.allMail || d.AllMail
+	c.capThreads(d.AllThreads)
+	c.settings = c.settings || d.Settings || d.SenderLists
+	c.labels = c.labels || d.Labels || d.Views
+	c.signatures = c.signatures || d.Signatures
+	c.books = c.books || d.AddressBooks
+	c.identities = c.identities || d.Identities
+	c.outbox = c.outbox || d.Outbox || d.Drafts
+	c.tasks = c.tasks || d.Models || d.Skills || d.Plugins || d.MCP
+}
+
+// addEvent adds what ev says changed, as the journal reads it (classify in
+// core/journal.go): an event that names no threads may stand for any. An
+// event the App does not know here asks for everything.
+func (c *changes) addEvent(ev events.Event) {
+	d := core.Delta{}
+	mail := func() {
+		if ev.AccountID == 0 {
+			d.AllMail = true
+		} else {
+			d.Mail = []int64{ev.AccountID}
+		}
+		if len(ev.ThreadIDs) == 0 {
+			d.AllThreads = true
+		} else {
+			d.Threads = ev.ThreadIDs
+		}
+	}
+	acc := func() {
+		if ev.AccountID == 0 {
+			d.AllAccounts = true
+		} else {
+			d.Accounts = []int64{ev.AccountID}
+		}
+	}
+	switch ev.Type {
+	case events.MessageReceived, events.MessagesChanged:
+		mail()
+	case events.FoldersChanged:
+		mail()
+		d.AllThreads = true
+	case events.LabelsChanged:
+		d.Labels = true
+		if len(ev.ThreadIDs) == 0 {
+			d.AllThreads = true
+		} else {
+			d.Threads = ev.ThreadIDs
+		}
+	case events.SyncFinished:
+		acc()
+		if ev.AccountID == 0 {
+			d.AllMail = true
+		} else {
+			d.Mail = []int64{ev.AccountID}
+		}
+	case events.AccountsChanged:
+		acc()
+	case events.SettingsChanged:
+		d.Settings = true
+	case events.SignaturesChanged:
+		d.Signatures, d.AllAccounts = true, true
+	case events.AddressBooksChanged:
+		d.AddressBooks, d.AllAccounts = true, true
+	case events.IdentitiesChanged:
+		d.Identities = true
+		acc()
+	case events.OutboxChanged:
+		d.Outbox = true
+	case events.DraftsChanged, events.DraftConflict:
+		d.Drafts = true
+	case events.ModelsChanged, events.SkillsChanged, events.PluginsChanged, events.MCPChanged:
+		d.Models = true
+	case events.ApprovalsChanged, events.RunsChanged, events.MCPSendsChanged, events.SyncStarted, events.SyncFailed,
+		events.ImportProgress, events.Dropped:
+		// Nothing the load, the list or the reader shows; a loss is in the
+		// journal, which each reader asks.
+	default:
+		if !events.Command(ev.Type) {
+			d.Reset = true
+		}
+	}
+	c.addDelta(d)
+}
+
+// merge adds o.
+func (c *changes) merge(o changes) {
+	c.all = c.all || o.all
+	for id := range o.accounts {
+		addIDs(&c.accounts, id)
+	}
+	for id := range o.mail {
+		addIDs(&c.mail, id)
+	}
+	for id := range o.threads {
+		if c.allThreads {
+			break
+		}
+		addIDs(&c.threads, id)
+	}
+	c.allAccounts, c.allMail = c.allAccounts || o.allAccounts, c.allMail || o.allMail
+	c.capThreads(o.allThreads)
+	c.settings, c.labels, c.signatures = c.settings || o.settings, c.labels || o.labels, c.signatures || o.signatures
+	c.books, c.identities = c.books || o.books, c.identities || o.identities
+	c.outbox, c.tasks = c.outbox || o.outbox, c.tasks || o.tasks
+}
+
+// capThreads notes an unnamed set of threads (all), or too many named
+// ones: then any thread may have changed, and the ids are dropped.
+func (c *changes) capThreads(all bool) {
+	if all || len(c.threads) > maxChangedThreads {
+		c.allThreads, c.threads = true, nil
+	}
+}
+
+// anyMail reports whether some mail may have changed: messages, flags,
+// labels or the folders that hold them.
+func (c *changes) anyMail() bool {
+	return c.all || c.allMail || c.allThreads || len(c.mail) > 0 || len(c.threads) > 0
+}
+
+// folders reports whether account acc's folders (and their counts) may
+// have changed.
+func (c *changes) folders(acc int64) bool {
+	return c.all || c.allMail || c.allAccounts || c.mail[acc] || c.accounts[acc]
+}
+
+// rows reports whether a list row may have changed in a way ThreadRows
+// cannot catch by id: what every row shows (who is "me", contact names,
+// settings) or an unnamed set of threads.
+func (c *changes) rows() bool {
+	return c.all || c.allThreads || c.settings || c.identities || c.books || c.allAccounts
+}
+
+// thread reports whether thread id, as the reader shows it, may have
+// changed.
+func (c *changes) thread(id int64) bool {
+	return c.rows() || c.threads[id]
+}
+
+// laneBackground marks ctx's calls as the interface's background work
+// (ADR 0052): a refresh's reads yield to the user's clicks.
+func laneBackground(ctx context.Context) context.Context {
+	return rpc.WithLaneHint(ctx, "ui-background")
 }
 
 // tick redraws once a minute, so the sync age stays current.

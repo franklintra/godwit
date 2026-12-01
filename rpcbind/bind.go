@@ -258,12 +258,15 @@ var hidden = map[string]bool{
 // by default (testdata/full_methods.txt).
 var uiOnly = map[string]bool{
 	// Remote fetches for the interface's avatars and directory dialog.
-	"SenderAvatar": true, "ContactAvatar": true, "ModelServiceAvatar": true, "PluginReadme": true,
+	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.
 	"InstallPluginFromRegistryStream": true, "PrepareModelStream": true, "DownloadRecognitionModelStream": true,
 	// The reader's two-step body load, remote images downloaded into the disk cache and read
 	// from it (CachedImage fetches a caller-given URL), and the multi-attachment save stream.
 	"GetMessageLazyImages": true, "InlineImagesStream": true, "FetchAttachmentsStream": true,
+	// The reader's one call to open a thread: the thread, its labels and its message's body with
+	// remote images left out, as GetThread, ThreadLabels and GetMessageLazyImages read them.
+	"OpenThread": true,
 	// Attachment cache paths in the data directory, for a same-machine interface's drag
 	// (ADR 0044); full reads attachments with GetAttachment.
 	"CachedAttachments": true,
@@ -315,6 +318,12 @@ var uiOnly = map[string]bool{
 	// last 30 days' unreplied mail send mail to a model unattended, so only the user's click
 	// gives them; the two reads only feed those controls.
 	"SummaryArrivalState": true, "ConfirmSummaryService": true, "CountUnrepliedToSummarize": true, "SummarizeUnreplied": true,
+	// The change journal (ADR 0054) feeds the interface's targeted refresh. It names
+	// changed ids only; programs read what they need and Subscribe for wake-ups.
+	"Changes": true,
+	// The rows of a list that a change touched, re-read after Changes; programs page with
+	// ListThreads.
+	"ThreadRows": true,
 }
 
 // Expose picks the *core.Service methods callable by the full role: every
@@ -365,6 +374,7 @@ func ListenWith(dataDir string, svc *core.Service, opts ListenOptions) (*rpc.Ser
 		Codec:           NewCodec(),
 		Redact:          svc.Redact,
 		UIDispatcher:    ui,
+		CallContext:     callContext,
 		Context: func(ctx context.Context, role string) context.Context {
 			switch role {
 			case rpc.RoleFull:

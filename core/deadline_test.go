@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap/v2"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/internal/testllm"
 	"github.com/godwit-email/godwit/core/store"
 	"github.com/stretchr/testify/assert"
@@ -145,9 +146,11 @@ func TestDeadlineEndsWithReplyAndArchive(t *testing.T) {
 
 	_, err = e.s.db.Execute(bg, `UPDATE messages SET flags = flags || ' \Answered' WHERE id = ?`, q)
 	require.NoError(t, err)
+	e.s.bus.Publish(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{tid}}) // as the sync that brings the flag does
 	assert.Nil(t, e.deadlineOf(t, "q@x"), "answered in another client")
 	_, err = e.s.db.Execute(bg, `UPDATE messages SET flags = replace(flags, ' \Answered', '') WHERE id = ?`, q)
 	require.NoError(t, err)
+	e.s.bus.Publish(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{tid}}) // as the sync that brings the flag does
 	require.NotNil(t, e.deadlineOf(t, "q@x"))
 
 	// A reply sent from another client syncs in, then Bob writes again: the old date stays ended.

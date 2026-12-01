@@ -559,12 +559,22 @@ func (s *Service) SetLabel(ctx context.Context, messageIDs []int64, labelID int6
 	if len(messageIDs) == 0 {
 		return nil
 	}
-	rows, err := s.db.Query(ctx, "SELECT count(*) FROM messages WHERE id IN ("+placeholders(len(messageIDs))+")", int64Args(messageIDs)...)
+	rows, err := s.db.Query(ctx, "SELECT thread_id FROM messages WHERE id IN ("+placeholders(len(messageIDs))+")", int64Args(messageIDs)...)
 	if err != nil {
 		return err
 	}
-	if int(store.Int(rows.Values[0][0])) != len(slices.Compact(slices.Sorted(slices.Values(messageIDs)))) {
+	if len(rows.Values) != len(slices.Compact(slices.Sorted(slices.Values(messageIDs)))) {
 		return errors.New("some messages no longer exist")
+	}
+	// The change journal (ADR 0054) takes the threads; a message with none
+	// leaves them out, so the event says "any thread".
+	threads := make([]int64, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		if r[0] == nil {
+			threads = nil
+			break
+		}
+		threads = append(threads, store.Int(r[0]))
 	}
 	stmts := make([]sqlite.Statement, 0, len(messageIDs)+2)
 	if on { // label rules run on messages that did not have it on
@@ -588,7 +598,7 @@ func (s *Service) SetLabel(ctx context.Context, messageIDs []int64, labelID int6
 		return err
 	}
 	s.notifyHooks()
-	s.bus.Publish(events.Event{Type: events.LabelsChanged})
+	s.bus.Publish(events.Event{Type: events.LabelsChanged, MessageIDs: messageIDs, ThreadIDs: slices.Compact(slices.Sorted(slices.Values(threads)))})
 	// The server learns of it as an IMAP keyword; the label is set either way.
 	if err := s.pushLabelKeyword(ctx, messageIDs, labelID, on); err != nil {
 		slog.Warn("label keyword not queued", "label", labelID, "err", err)

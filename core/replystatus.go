@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -38,8 +39,8 @@ type logicalMail struct {
 	mid               string
 	id, date          int64
 	from, replyTo     string
-	listID, listUnsub string // listHeaders: read only where directMail asks
-	auto, precedence  string // listHeaders too
+	listID, listUnsub string // listHeadersRead: read only where directMail asks
+	auto, precedence  string // listHeadersRead too
 	to, cc            []string
 	roles             []string
 	answered          bool
@@ -135,14 +136,55 @@ func ownKey(addr string) string {
 }
 
 func (s *Service) mailPeople(ctx context.Context, roles map[int64]string) (mailPeople, error) {
-	p := mailPeople{own: map[string]bool{}, known: map[string]bool{}}
-	acc, err := s.db.Query(ctx, ownEmails) // accounts' and 发件身份' addresses
+	own, err := s.ownAddresses(ctx)
 	if err != nil {
-		return p, err
+		return mailPeople{}, err
 	}
+	sent, err := s.sentMailPeople(ctx, roles)
+	if err != nil {
+		return mailPeople{}, err
+	}
+	return sent.with(own), nil
+}
+
+// sentPeople is what the newest Sent mail says of mailPeople: the addresses
+// it came from (own) and went to (known).
+type sentPeople struct {
+	own, known map[string]bool
+}
+
+// with is mailPeople of the accounts' and identities' addresses own (by
+// ownKey) and the Sent mail of p. It makes new maps: the reply cache hands
+// them out.
+func (p sentPeople) with(own map[string]bool) mailPeople {
+	out := mailPeople{own: maps.Clone(own), known: p.known}
+	if out.own == nil {
+		out.own = map[string]bool{}
+	}
+	if out.known == nil {
+		out.known = map[string]bool{}
+	}
+	maps.Copy(out.own, p.own)
+	return out
+}
+
+// ownAddresses is the accounts' and 发件身份' addresses, by ownKey.
+func (s *Service) ownAddresses(ctx context.Context) (map[string]bool, error) {
+	acc, err := s.db.Query(ctx, ownEmails)
+	if err != nil {
+		return nil, err
+	}
+	own := make(map[string]bool, len(acc.Values))
 	for _, r := range acc.Values {
-		p.own[ownKey(store.Str(r[0]))] = true
+		own[ownKey(store.Str(r[0]))] = true
 	}
+	return own, nil
+}
+
+// sentMailPeople reads the newest sentMailRead messages of the Sent folders
+// of roles.
+func (s *Service) sentMailPeople(ctx context.Context, roles map[int64]string) (sentPeople, error) {
+	p := sentPeople{own: map[string]bool{}, known: map[string]bool{}}
 	var sent []int64
 	for id, r := range roles {
 		if r == "sent" {
@@ -174,46 +216,28 @@ func (p mailPeople) mine(m *logicalMail) bool { return m.in("sent") || p.own[own
 
 // replyStatuses computes the 回复状态 of every conversation that has any: they
 // are read, never stored, so that the passage of time needs no job. Only those
-// active in the last replyStatusDays days can have one.
+// active in the last replyStatusDays days can have one. The reply cache
+// (replycache.go) keeps what they read from the mail.
 func (s *Service) replyStatuses(ctx context.Context, now int64) (map[int64]replyStatus, error) {
-	roles, err := s.folderRoles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return nil, err
-	}
-	return s.replyStatusesWith(ctx, now, roles, people)
-}
-
-// replyStatusesWith is replyStatuses with the folder roles and mailPeople the
-// caller has already read.
-func (s *Service) replyStatusesWith(ctx context.Context, now int64, roles map[int64]string, people mailPeople) (map[int64]replyStatus, error) {
-	return s.replyStatusesOf(ctx, now, roles, people, nil)
+	statuses, _, _, err := s.replyStatusesCached(ctx, now, nil, true)
+	return statuses, err
 }
 
 // threadReplyStatuses is replyStatuses of threadIDs only, as replyStatuses
 // has them: a conversation's status reads its own mail, archive mark and
 // replies, and mailPeople. The reader asks it for every message it opens,
-// so it must not read the whole mailbox.
+// so it must not read the whole mailbox: a cache that needs a full read
+// leaves it to read these conversations alone.
 func (s *Service) threadReplyStatuses(ctx context.Context, now int64, threadIDs ...int64) (map[int64]replyStatus, error) {
 	if len(threadIDs) == 0 {
 		return map[int64]replyStatus{}, nil
 	}
-	roles, err := s.folderRoles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return nil, err
-	}
-	return s.replyStatusesOf(ctx, now, roles, people, threadIDs)
+	statuses, _, _, err := s.replyStatusesCached(ctx, now, threadIDs, false)
+	return statuses, err
 }
 
-// replyStatusesOf is replyStatusesWith of the conversations in (nil: every
-// one).
+// replyStatusesOf is replyStatuses of the conversations in (nil: every
+// one) read from the mail, with the folder roles and mailPeople given.
 func (s *Service) replyStatusesOf(ctx context.Context, now int64, roles map[int64]string, people mailPeople, in []int64) (map[int64]replyStatus, error) {
 	cutoff := now - replyStatusDays*86400
 	cond, args := "t.last_date >= ?", []any{cutoff}
@@ -223,76 +247,34 @@ func (s *Service) replyStatusesOf(ctx context.Context, now int64, roles map[int6
 		// the full read.
 		cond, args = "t.id IN (SELECT value FROM json_each(?)) AND "+cond, []any{intList(in), cutoff}
 	}
-	threads, err := s.logicalMails(ctx, roles, cond, args...)
+	facts, err := s.replyFactsOf(ctx, roles, people, cond, args...)
 	if err != nil {
 		return nil, err
 	}
-	marks, err := s.archiveMarks(ctx, in)
-	if err != nil {
-		return nil, err
-	}
-	repliedAt, err := s.repliedAt(ctx, in)
-	if err != nil {
-		return nil, err
-	}
-	type active struct {
-		tid     int64
-		newest  *logicalMail
-		engaged bool // the user took part in it, or has written to its sender
-	}
-	var convs []active
-	var undecided []*logicalMail // newest mail only directMail's headers can decide on: it needs listHeaders
-	for tid, msgs := range threads {
-		var newest *logicalMail
-		engaged := false
-		for _, m := range msgs {
-			if m.counted() && (newest == nil || m.date > newest.date || m.date == newest.date && m.id > newest.id) {
-				newest = m
-			}
-			engaged = engaged || people.mine(m)
-		}
-		if newest == nil || newest.date < cutoff {
-			continue
-		}
-		engaged = engaged || people.known[gomail.AddrKey(newest.from)] || people.known[gomail.AddrKey(newest.replyTo)]
-		convs = append(convs, active{tid, newest, engaged})
-		// Mail its addresses already rule out as direct needs no headers:
-		// directMail is false whatever they say.
-		if _, _, decided := settledReplyStatus(newest, people, marks[tid], repliedAt[tid]); !decided && directByAddrs(newest, people, engaged) {
-			undecided = append(undecided, newest)
-		}
-	}
-	if err := s.listHeaders(ctx, undecided); err != nil {
-		return nil, err
-	}
-	out := map[int64]replyStatus{}
-	strangers := map[int64]int64{} // unreplied mail from who the user never wrote to: its row, to its conversation
-	for _, c := range convs {
-		tid, msgs, newest, engaged := c.tid, threads[c.tid], c.newest, c.engaged
-		if st, ok := threadReplyStatus(newest, people, engaged, marks[tid], repliedAt[tid]); ok {
-			st.Settled, st.Newest = settled(msgs, people, marks[tid], repliedAt[tid]), newest.id
-			out[tid] = st
-			if st.Kind == ReplyStatusUnreplied && !engaged {
-				strangers[newest.id] = tid
-			}
-		}
-	}
-	return out, s.dropMassMail(ctx, out, strangers)
+	return s.evalReplyFacts(ctx, now, people, facts, in)
 }
 
 // logicalMails is the mail of the conversations whose messages m (joined to
-// their thread t) meet cond, by conversation, without listHeaders.
+// their thread t) meet cond, by conversation, without listHeadersRead.
 func (s *Service) logicalMails(ctx context.Context, roles map[int64]string, cond string, args ...any) (map[int64]map[string]*logicalMail, error) {
+	threads, _, err := s.logicalMailsLast(ctx, roles, cond, args...)
+	return threads, err
+}
+
+// logicalMailsLast is logicalMails, and each conversation's last_date.
+func (s *Service) logicalMailsLast(ctx context.Context, roles map[int64]string, cond string, args ...any) (map[int64]map[string]*logicalMail, map[int64]int64, error) {
 	rows, err := s.db.Query(ctx, logicalMailsSQL(cond), args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	threads := map[int64]map[string]*logicalMail{}
+	last := map[int64]int64{}
 	for _, r := range rows.Values {
 		tid, id, mid := store.Int(r[0]), store.Int(r[1]), store.Str(r[2])
 		key := "\x00" + store.Str(r[1])
 		if threads[tid] == nil {
 			threads[tid] = map[string]*logicalMail{}
+			last[tid] = store.Int(r[10])
 		}
 		m := threads[tid][key]
 		if m == nil {
@@ -305,30 +287,31 @@ func (s *Service) logicalMails(ctx context.Context, roles map[int64]string, cond
 		}
 		m.answered = m.answered || strings.Contains(store.Str(r[8]), `\Answered`)
 	}
-	return threads, nil
+	return threads, last, nil
 }
 
 // logicalMailsSQL is the query logicalMails runs with cond. Its columns all
 // come before the bodies in a messages row (CREATE TABLE messages), so a
-// row's body overflow pages are never read; listHeaders reads the columns
+// row's body overflow pages are never read; listHeadersRead reads the columns
 // added after them. CROSS JOIN keeps threads outer: the date condition reads
 // threads_last_date, then messages_thread gives each conversation's mail.
 // With a plain JOIN, ORDER BY m.id made SQLite scan every message row in id
 // order, a read of the whole table that the page cache does not hold.
 func logicalMailsSQL(cond string) string {
 	return `SELECT m.thread_id, m.id, COALESCE(m.message_id, ''), COALESCE(m.date, 0), m.from_addr, m.to_addrs, m.cc_addrs, m.reply_to,
-		m.flags, ` + shownFolders + ` FROM threads t CROSS JOIN messages m ON m.thread_id = t.id
+		m.flags, ` + shownFolders + `, COALESCE(t.last_date, 0) FROM threads t CROSS JOIN messages m ON m.thread_id = t.id
 		WHERE ` + cond + ` AND ` + notPurgedCond + ` ORDER BY m.id`
 }
 
-// listHeaders reads the list and automation headers of msgs, which
+// listHeadersRead reads the list and automation headers of msgs, which
 // directMail asks: these columns come after the bodies in a messages row, so
 // reading them walks each body's overflow pages. Only the newest mail of a
 // conversation that nothing else has decided on, and that directByAddrs
-// leaves to the headers, needs them.
-func (s *Service) listHeaders(ctx context.Context, msgs []*logicalMail) error {
+// leaves to the headers, needs them. It returns the ids it found.
+func (s *Service) listHeadersRead(ctx context.Context, msgs []*logicalMail) (map[int64]bool, error) {
+	read := make(map[int64]bool, len(msgs))
 	if len(msgs) == 0 {
-		return nil
+		return read, nil
 	}
 	byID := make(map[int64]*logicalMail, len(msgs))
 	ids := make([]int64, len(msgs))
@@ -338,13 +321,14 @@ func (s *Service) listHeaders(ctx context.Context, msgs []*logicalMail) error {
 	rows, err := s.db.Query(ctx, `SELECT id, list_id, list_unsubscribe, auto_submitted, precedence FROM messages
 		WHERE id IN (SELECT value FROM json_each(?))`, intList(ids))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, r := range rows.Values {
 		m := byID[store.Int(r[0])]
 		m.listID, m.listUnsub, m.auto, m.precedence = store.Str(r[1]), store.Str(r[2]), store.Str(r[3]), store.Str(r[4])
+		read[m.id] = true
 	}
-	return nil
+	return read, nil
 }
 
 // threadsIn is the condition that column col is one of threads (nil: no
@@ -409,10 +393,11 @@ func (s *Service) dropMassMail(ctx context.Context, out map[int64]replyStatus, s
 	args := []any{intList(ids)}
 	has := make([]string, len(massMailWords))
 	for i, w := range massMailWords {
-		has[i] = "instr(lower(COALESCE(body_text, '')), ?) > 0"
+		has[i] = "instr(t, ?) > 0"
 		args = append(args, w)
 	}
-	rows, err := s.db.Query(ctx, "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND ("+strings.Join(has, " OR ")+")", args...)
+	// MATERIALIZED: each body is read and lowered once, not once per word.
+	rows, err := s.db.Query(ctx, "WITH b AS MATERIALIZED (SELECT id, lower(COALESCE("+bodyText("messages")+", '')) AS t FROM messages WHERE id IN (SELECT value FROM json_each(?))) SELECT id FROM b WHERE "+strings.Join(has, " OR "), args...)
 	if err != nil {
 		return err
 	}
@@ -420,42 +405,6 @@ func (s *Service) dropMassMail(ctx context.Context, out map[int64]replyStatus, s
 		delete(out, strangers[store.Int(r[0])])
 	}
 	return nil
-}
-
-// threadReplyStatus is the status of a conversation whose newest counted mail
-// is m, with its archive mark, and repliedAt the latest reply queued (0: none).
-// Unless settledReplyStatus decides, m needs its listHeaders.
-func threadReplyStatus(m *logicalMail, p mailPeople, engaged bool, mark archiveMark, repliedAt int64) (replyStatus, bool) {
-	if st, ok, decided := settledReplyStatus(m, p, mark, repliedAt); decided {
-		return st, ok
-	}
-	if !directMail(m, p, engaged) {
-		return replyStatus{}, false
-	}
-	return replyStatus{Kind: ReplyStatusUnreplied, NewReply: mark.has}, true
-}
-
-// settledReplyStatus is threadReplyStatus as far as it goes without asking
-// directMail: decided is false when only that is left, so m is 未回复 if it
-// is direct mail and has no status otherwise.
-func settledReplyStatus(m *logicalMail, p mailPeople, mark archiveMark, repliedAt int64) (st replyStatus, ok, decided bool) {
-	marked := mark.has && (m.mid != "" && mark.mid == m.mid || m.date <= mark.date)
-	if marked {
-		return replyStatus{}, false, true
-	}
-	if p.mine(m) {
-		return replyStatus{Kind: ReplyStatusWaiting, Since: max(m.date, repliedAt)}, true, true
-	}
-	if m.in("archive") && !m.in("inbox") { // archived on another device
-		return replyStatus{}, false, true
-	}
-	if repliedAt >= m.date {
-		return replyStatus{Kind: ReplyStatusWaiting, Since: repliedAt}, true, true
-	}
-	if m.answered {
-		return replyStatus{}, false, true
-	}
-	return replyStatus{}, false, false
 }
 
 // Sender addresses nobody waits for an answer from, by the words of their
@@ -520,7 +469,7 @@ func directByAddrs(m *logicalMail, p mailPeople, engaged bool) bool {
 	return engaged || !slices.ContainsFunc(senders, impersonalSender)
 }
 
-// bulkHeaders is whether m's headers (listHeaders) say a list or a machine
+// bulkHeaders is whether m's headers (listHeadersRead) say a list or a machine
 // sent it.
 func bulkHeaders(m *logicalMail) bool {
 	if m.listID != "" || m.listUnsub != "" {

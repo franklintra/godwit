@@ -19,18 +19,24 @@ import (
 
 type runConfig struct {
 	bin, root, out, label, commit, webDir, web      string
+	db, scratch, native                             string
 	scale                                           float64
 	seed                                            uint64
 	runs, hotRounds, viewRounds, syncMsgs, syncRuns int
 	contMsgs, contBoots, pressRounds, winRounds     int
 	mem                                             int64
 	pressure, winViews                              string
-	idle                                            time.Duration
-	quick                                           bool
+	backendEnv                                      string
+	idle, statusEvery                               time.Duration
+	statusAccounts                                  int
+	quick, premove                                  bool
 	only                                            map[string]bool
 }
 
 func (c runConfig) want(part string) bool { return len(c.only) == 0 || c.only[part] }
+
+// named is true for a part that runs only when -only names it.
+func (c runConfig) named(part string) bool { return c.only[part] }
 
 func cmdRun(ctx context.Context, args []string) error {
 	fl := flag.NewFlagSet("run", flag.ExitOnError)
@@ -47,12 +53,19 @@ func cmdRun(ctx context.Context, args []string) error {
 	quick := fl.Bool("quick", false, "fewer runs and shorter windows")
 	runs := fl.Int("runs", 0, "opening runs, cold and warm each (default 5, quick 3)")
 	idle := fl.Duration("idle", 0, "idle window (default 60s, quick 15s)")
-	only := fl.String("only", "", "comma list of parts: open,mem,hot,idle,pressure,contention,window,sync,web (default all; contention includes window)")
+	only := fl.String("only", "", "comma list of parts: open,mem,hot,idle,pressure,contention,window,sync,web (default all; contention includes window); migrate and killmove run only when named")
+	fl.BoolVar(&c.premove, "premove", true, "after each copy's first open, run the build until its fork rewrites are done (the body move) before the parts measure it, and record the move as premove.*")
 	winRounds := fl.Int("window-rounds", 0, "probe rounds of the window part, while its sync writes (default 8, quick 4)")
 	fl.StringVar(&c.winViews, "window-views", "franklin", "saved views the window part keeps: franklin (only the reply-based one, as his database) or fixture (all four)")
 	mem := fl.String("mem", "350M", "memory.max of the pressured backend, page cache included")
 	fl.StringVar(&c.pressure, "pressure", "auto", "pressured parts: auto (when PERFBENCH_CGROUP is set), on, off")
+	fl.StringVar(&c.backendEnv, "backend-env", "", "extra KEY=VALUE settings for every backend, comma-separated (a diagnosis, such as MALLOC_ARENA_MAX=2)")
 	fl.IntVar(&c.syncMsgs, "sync-messages", 10000, "messages in the folder the sync and contention parts sync (quick: 4000)")
+	fl.StringVar(&c.db, "db", "", "measure a copy of this real database instead of the fixture (see README: run.sh -db isolates the run)")
+	fl.StringVar(&c.scratch, "scratch", "", "with -db: the directory the one copy lives in (required)")
+	fl.StringVar(&c.native, "native-cache", "", "with -db: mygo's native-module cache to give each backend (default: the user cache dir's mygo)")
+	statusAccounts := fl.Int("status-accounts", -1, "window part: small loopback accounts whose idle sync rounds run during the probes (default 0, with -db 3)")
+	fl.DurationVar(&c.statusEvery, "status-every", 5*time.Second, "window part: the time between two status rounds (SyncNow on the next status account)")
 	fl.Parse(args)
 	c.quick = *quick
 	c.runs, c.idle, c.hotRounds, c.viewRounds, c.syncRuns, c.contMsgs, c.contBoots, c.pressRounds = 5, 60*time.Second, 20, 5, 3, 10000, 5, 3
@@ -88,6 +101,15 @@ func cmdRun(ctx context.Context, args []string) error {
 			c.only[strings.TrimSpace(p)] = true
 		}
 	}
+	c.statusAccounts = *statusAccounts
+	if c.db != "" {
+		if err := realConfig(&c); err != nil {
+			return err
+		}
+	}
+	if c.statusAccounts < 0 {
+		c.statusAccounts = 0
+	}
 	if c.bin == "" {
 		return fmt.Errorf("-godwit is required")
 	}
@@ -112,40 +134,102 @@ func cmdRun(ctx context.Context, args []string) error {
 func run(ctx context.Context, c runConfig) error {
 	debug.SetMemoryLimit(1536 << 20) // the harness shares vps-test's 3 GB with the backend and the IMAP server's mail
 	started := time.Now()
-	fxDir, meta, err := ensureFixture(ctx, c.root, c.scale, c.seed, c.bin)
-	if err != nil {
+	var (
+		fxDir string
+		meta  fixtureMeta
+		rdb   *realDB
+		err   error
+	)
+	if c.db != "" {
+		if err := checkIsolated(); err != nil {
+			return fmt.Errorf("-db: %w", err)
+		}
+		rdb = &realDB{src: c.db, native: c.native}
+	} else if fxDir, meta, err = ensureFixture(ctx, c.root, c.scale, c.seed, c.bin); err != nil {
 		return fmt.Errorf("fixture: %w", err)
 	}
 	rep := &report{Format: 1, Label: c.label, Commit: c.commit, Started: started.UTC().Format(time.RFC3339), Quick: c.quick, Fixture: meta, Host: hostInfo()}
 	rep.Host["pressure_mem"] = fmt.Sprintf("%d MiB", c.mem>>20)
 	scratch := filepath.Join(c.root, fmt.Sprintf("scratch-%d", os.Getpid()))
+	if rdb != nil {
+		scratch = filepath.Join(c.scratch, "copy") // c.scratch itself may be a mount point
+	}
 	defer os.RemoveAll(scratch)
-	// fresh copies the fixture into scratch (gone first): each part that
-	// writes starts from the same bytes, with a fresh WAL. The copy's first
-	// open runs in g when it is not nil.
-	fresh := func(g *pressureGroup) (*opener, error) {
+	targets := false // the real database's targets: read once, from the first copy
+	// fresh copies the fixture (or the real database: realDB.fresh) into
+	// scratch (gone first): each part that writes starts from the same
+	// bytes, with a fresh WAL. The copy's first open runs in g when it is
+	// not nil.
+	// copyOnly copies the fixture (or the real database: realDB.fresh) into
+	// scratch (gone first): each part that writes starts from the same
+	// bytes, with a fresh WAL. It returns the copy's opener and its size.
+	copyOnly := func() (*opener, int64, error) {
 		os.RemoveAll(scratch)
 		t0 := time.Now()
-		if err := copyFixture(fxDir, scratch); err != nil {
-			return nil, fmt.Errorf("copy fixture: %w", err)
+		if rdb != nil {
+			m, err := rdb.fresh(scratch)
+			if err != nil {
+				return nil, 0, fmt.Errorf("copy the database: %w", err)
+			}
+			if !targets {
+				meta = m
+			}
+		} else {
+			if err := copyFixture(fxDir, scratch); err != nil {
+				return nil, 0, fmt.Errorf("copy fixture: %w", err)
+			}
+			log.Printf("copied the fixture in %s", time.Since(t0).Round(time.Millisecond))
 		}
-		log.Printf("copied the fixture in %s", time.Since(t0).Round(time.Millisecond))
 		o := &opener{bin: c.bin, data: filepath.Join(scratch, meta.DataDir), settle: 1500 * time.Millisecond,
 			env: backendEnv(scratch, filepath.Join(scratch, meta.KeyringFile), filepath.Join(scratch, meta.KeyringKey))}
+		if c.backendEnv != "" {
+			o.env = append(o.env, strings.Split(c.backendEnv, ",")...)
+			log.Printf("backend env: %s", c.backendEnv)
+		}
+		return o, fileSize(filepath.Join(o.data, "godwit.db")), nil
+	}
+	// fresh is copyOnly, then the build's first open of the copy (in g
+	// when g is not nil), then, with -premove and move true, the build
+	// again until its fork rewrites are done.
+	fresh := func(g *pressureGroup, move bool) (*opener, int64, error) {
+		o, before, err := copyOnly()
+		if err != nil {
+			return nil, 0, err
+		}
 		// the build's first open of this copy, not an opening: what it does
 		// once (a fork step, a new migration) is recorded apart, as open.first
 		o.group = g
 		r, _, _, err := o.open(ctx, false, false)
 		o.group = nil
 		if err != nil {
-			return nil, fmt.Errorf("first open: %w", err)
+			return nil, 0, fmt.Errorf("first open: %w", err)
 		}
 		prefix := "open.first"
 		if g != nil {
 			prefix = "pressured.open.first"
 		}
 		r.recordFirst(rep, prefix)
-		return o, nil
+		if move && c.premove {
+			o.group = g
+			if err := premove(ctx, o, before, rep, "premove"); err != nil {
+				return nil, 0, err
+			}
+			// the move read and wrote every body through the page cache:
+			// forget it, and open once more, so the part starts as it
+			// does without a move (after one open of a cold copy)
+			dropCache(o.data)
+			if _, _, _, err := o.open(ctx, false, false); err != nil {
+				return nil, 0, fmt.Errorf("open after the move: %w", err)
+			}
+			o.group = nil
+		}
+		if rdb != nil && !targets {
+			if err := rdb.targets(ctx, filepath.Join(o.data, "godwit.db"), &meta); err != nil {
+				return nil, 0, fmt.Errorf("targets: %w", err)
+			}
+			rep.Fixture, targets = meta, true
+		}
+		return o, before, nil
 	}
 	var group *pressureGroup
 	if c.pressure == "on" {
@@ -160,12 +244,16 @@ func run(ctx context.Context, c runConfig) error {
 		if !unpressured {
 			first = group
 		}
-		o, err := fresh(first)
+		o, _, err := fresh(first, true)
 		if err != nil {
 			return err
 		}
 		if c.want("open") {
+			if rdb != nil { // the last warm opening's SQL trace (statement starts, no values)
+				o.warmSQL = filepath.Join(c.root, "results", fmt.Sprintf("%s-%s-open-warm-sql.tsv", slugify(c.label), started.UTC().Format("20060102-150405")))
+			}
 			cold, warm, order, last, err := runOpenings(ctx, o, c.runs, "open", rep)
+			o.warmSQL = ""
 			if err != nil {
 				return err
 			}
@@ -211,7 +299,7 @@ func run(ctx context.Context, c runConfig) error {
 				prefix = "pressured.contention"
 			}
 			if c.want("contention") {
-				o, err := fresh(nil)
+				o, _, err := fresh(nil, true)
 				if err != nil {
 					return err
 				}
@@ -221,14 +309,36 @@ func run(ctx context.Context, c runConfig) error {
 				}
 			}
 			// the window part on its own copy: its sync starts fresh
-			o, err := fresh(nil)
+			o, _, err := fresh(nil, true)
 			if err != nil {
 				return err
 			}
 			o.group = g
-			if err := runWindow(ctx, o, mail, meta, c.winRounds, c.winViews, prefix+".window", rep); err != nil {
+			wo := windowOpts{rounds: c.winRounds, views: c.winViews, statusAccounts: c.statusAccounts, statusEvery: c.statusEvery, seed: c.seed}
+			if rdb != nil { // the SQL trace (statement starts, no values) stays, for a later profile
+				wo.keepSQL = filepath.Join(c.root, "results", fmt.Sprintf("%s-%s-%s-sql.tsv", slugify(c.label), started.UTC().Format("20060102-150405"), slugify(prefix)))
+			}
+			if err := runWindow(ctx, o, mail, meta, wo, prefix+".window", rep); err != nil {
 				return fmt.Errorf("%s.window: %w", prefix, err)
 			}
+		}
+	}
+	if c.named("migrate") { // on a copy the build opened once: the move is under way
+		o, before, err := fresh(nil, false)
+		if err != nil {
+			return err
+		}
+		if err := runMigrate(ctx, o, before, rep); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	if c.named("killmove") { // on a copy the build never opened
+		o, _, err := copyOnly()
+		if err != nil {
+			return err
+		}
+		if err := runKillMove(ctx, o, []time.Duration{30 * time.Second, 60 * time.Second}, rep); err != nil {
+			return fmt.Errorf("killmove: %w", err)
 		}
 	}
 	os.RemoveAll(scratch)
@@ -282,13 +392,15 @@ func measureSession(ctx context.Context, c runConfig, o *opener, meta fixtureMet
 		return err
 	}
 	defer func() { d.close(); b.stop(); b.cleanup() }()
+	wal := walWatch(o.data)
+	defer wal()
 	addMem(rep, "first_list", "when the first list shows", r.Mem, r.GoMem)
 	hc, _, err := b.dialUI(ctx, time.Minute, nil, "perfbench-hot") // the hot paths' own connection: the App's stays idle
 	if err != nil {
 		return err
 	}
 	defer hc.Close()
-	if m, err := hc.GetMessageLazyImages(ctx, meta.BigMessage, false); err == nil {
+	if m, err := hc.GetMessageLazyImages(ctx, meta.BigMessage, false); err == nil && !meta.Real { // the web part's reader body: never a real one
 		saveReaderBody(m.ID, m.HTML, m.Text)
 	}
 	if c.want("hot") || c.want("mem") {
@@ -329,6 +441,7 @@ func measureSession(ctx context.Context, c runConfig, o *opener, meta fixtureMet
 		m, _ := readMem(b.pid)
 		addMem(rep, "idle_end", "after the idle window", m, b.goMem())
 	}
+	addWAL(rep, "session", "the session (views, hot paths, idle)", wal)
 	m, _ := readMem(b.pid)
 	rep.add("mem.session.peak_rss_mb", "MB", "lower", "backend VmHWM over the session (start, views, hot paths, idle)", float64(m.HWMKB)/1024)
 	g := readGC(b.logPath)
