@@ -52,3 +52,21 @@ test("names the files that failed", () => {
   );
   expect(screen.getByRole("alert").textContent).toBe("未能添加：a.bin, b.bin");
 });
+
+test("a click on a file opens it, even frozen", async () => {
+  const onOpen = vi.fn();
+  const onRemove = vi.fn();
+  render(
+    <Attachments
+      items={[{ id: 7, filename: "a.pdf", size: 9 }]}
+      tooLarge={[]}
+      frozen
+      onOpen={onOpen}
+      onRemove={onRemove}
+      t={t}
+    />,
+  );
+  await userEvent.click(screen.getByText("a.pdf"));
+  expect(onOpen).toHaveBeenCalledWith(7);
+  expect(onRemove).not.toHaveBeenCalled();
+});

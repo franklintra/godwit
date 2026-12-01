@@ -30,6 +30,7 @@ type Service interface {
 	BlockSender(ctx context.Context, from string) error
 	BlockedSenders(ctx context.Context) ([]string, error)
 	CachedAttachments(ctx context.Context, attachmentIDs []int64) (map[int64]string, error)
+	DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]core.DraftFile, error)
 	CancelOAuth(flowID string)
 	CancelOutbox(ctx context.Context, id int64) error
 	CancelPluginLogin(ctx context.Context, name, flow string) error
