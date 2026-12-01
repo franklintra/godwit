@@ -97,7 +97,7 @@ func (s *Service) SetDraftSimpleLoginAlias(ctx context.Context, draftID, aliasID
 	if res[0].Changes == 0 {
 		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", draftID)
 	}
-	s.programChanged(ctx, nil)
+	s.programChanged(ctx, draftID, nil)
 	return s.GetDraft(ctx, draftID)
 }
 

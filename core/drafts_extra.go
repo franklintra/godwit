@@ -210,7 +210,7 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 	if res[0].Changes == 0 {
 		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", id)
 	}
-	s.programChanged(ctx, nil)
+	s.programChanged(ctx, id, nil)
 	s.draftChanged(ctx, id)
 	return s.GetDraft(ctx, id)
 }
