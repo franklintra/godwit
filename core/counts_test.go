@@ -251,22 +251,10 @@ func plan(t *testing.T, s *Service, q string, args ...any) string {
 	return strings.Join(lines, "\n")
 }
 
-// listThreadsSQL is ListThreads's query for the view, first page or a
-// cursor page.
-func listThreadsSQL(t *testing.T, v View, cursor bool) (string, []any) {
-	cond, args, err := viewCond(v)
-	require.NoError(t, err)
-	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + ")"
-	if cursor {
-		where += " AND (t.last_date < ? OR (t.last_date = ? AND t.id < ?))"
-		args = append(args, 1_700_050_000, 1_700_050_000, 99)
-	}
-	return "SELECT t.id, t.subject, t.last_date FROM threads t WHERE " + where + " ORDER BY t.last_date DESC, t.id DESC LIMIT ?", append(args, 51)
-}
-
-// The counts read unread mail through messages_unseen and the unified
-// lists walk threads_last_date. Without sqlite_stat1 the planner decides
-// on the schema alone, so the plans here are the plans on a large store.
+// The folder counts read unread mail through messages_unseen and the
+// unified inbox walks threads_last_date. Without sqlite_stat1 the planner
+// decides on the schema alone, so the plans here are the plans on a large
+// store. TestStarredPlans holds the starred lists and counts.
 func TestCountAndListPlans(t *testing.T) {
 	s := countsStore(t, 1)
 	p := plan(t, s, folderUnread, 1)
@@ -276,15 +264,12 @@ func TestCountAndListPlans(t *testing.T) {
 	t.Logf("ListFolders totals:\n%s", p)
 	assert.Contains(t, p, "message_locations_list")
 	assert.NotRegexp(t, `SCAN m\b`, p, "no scan of messages")
-	p = plan(t, s, `SELECT m.account_id, count(*) FROM messages m
-		WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND `+notPurgedCond+` GROUP BY m.account_id`)
-	t.Logf("StarredCounts:\n%s", p)
-	assert.Contains(t, p, "messages_unseen")
-	for _, v := range []View{{Unified: "inbox"}, {Unified: "starred"}} {
-		for _, cursor := range []bool{false, true} {
-			q, args := listThreadsSQL(t, v, cursor)
+	for _, v := range []View{{Unified: "inbox"}} {
+		for _, cursor := range []string{"", encodeCursor(1_700_050_000, 99)} {
+			q, args, err := s.listThreadsQuery(t.Context(), v, cursor, 51)
+			require.NoError(t, err)
 			p := plan(t, s, q, args...)
-			t.Logf("ListThreads %s, cursor %v:\n%s", v.Unified, cursor, p)
+			t.Logf("ListThreads %s, cursor %q:\n%s", v.Unified, cursor, p)
 			assert.Contains(t, p, "threads_last_date")
 			assert.NotContains(t, p, "TEMP B-TREE FOR ORDER BY")
 		}

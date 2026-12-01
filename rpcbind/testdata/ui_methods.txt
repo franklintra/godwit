@@ -6,6 +6,7 @@ CachedAttachments
 CachedImage
 CachedImageDims
 CancelTrayQuit
+Changes
 ConfirmSummaryService
 ContactAvatar
 ContactAvatars
@@ -45,6 +46,7 @@ SummarizeUnreplied
 SummaryArrivalState
 SystemTranslatorLanguages
 ThreadDeadline
+ThreadRows
 TrayShown
 UndoRemoveAppAndWitDeadlines
 UndoSetThreadDeadline

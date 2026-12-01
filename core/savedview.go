@@ -300,18 +300,9 @@ type viewEval struct {
 
 func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	now := s.clk().Now().Unix()
-	// The folders and mailPeople are read once here and handed on: the sent
-	// mail scan behind mailPeople is the dearest read of the eval.
-	folders, err := s.folderRows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	roles := rolesOf(folders)
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return nil, err
-	}
-	statuses, err := s.replyStatusesWith(ctx, now, roles, people)
+	// The statuses come with the folder roles and mailPeople they were
+	// computed with, handed on: the reply cache keeps them between calls.
+	statuses, roles, people, err := s.replyStatusesCached(ctx, now, nil, true)
 	if err != nil {
 		return nil, err
 	}

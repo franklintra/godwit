@@ -392,6 +392,8 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		if _, derr := s.db.Transaction(uctx, stmts); derr != nil {
 			return errors.Join(err, derr)
 		}
+		// A reader may have seen the half-made account.
+		s.accountsChanged(0)
 		if sigID != 0 { // apart: the account goes even if this cannot
 			if _, derr := s.db.Transaction(uctx, []sqlite.Statement{
 				{SQL: "DELETE FROM signatures WHERE id = ?", Args: []any{sigID}}, unusedSignatureImages}); derr != nil {
@@ -430,6 +432,7 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 	if g.AccessToken != "" && in.receiving() != auth.Graph {
 		s.cacheToken(id, g.Grant)
 	}
+	s.accountsChanged(0) // a new default account clears the old one's flag
 	s.startWorker(id)
 	return s.account(ctx, id)
 }
@@ -459,6 +462,7 @@ func (s *Service) AddLocalArchive(ctx context.Context, name string) (Account, er
 	if err != nil {
 		return Account{}, err
 	}
+	s.accountsChanged(res[0].LastInsertID)
 	return s.account(ctx, res[0].LastInsertID)
 }
 
@@ -599,8 +603,11 @@ func (s *Service) ReorderAccounts(ctx context.Context, ids []int64) error {
 	for i, id := range ids {
 		stmts[i] = sqlite.Statement{SQL: "UPDATE accounts SET position = ? WHERE id = ?", Args: []any{slots[i], id}}
 	}
-	_, err = s.db.Transaction(ctx, stmts)
-	return err
+	if _, err = s.db.Transaction(ctx, stmts); err != nil {
+		return err
+	}
+	s.accountsChanged(0)
+	return nil
 }
 
 // RemoveAccount deletes the account, its keychain entry, its cache directory
@@ -631,6 +638,9 @@ func (s *Service) RemoveAccount(ctx context.Context, id int64) error {
 	if _, err := s.db.DurableExecute(ctx, "DELETE FROM accounts WHERE id = ?", id); err != nil { // cascades to its address book
 		return err
 	}
+	// The account's row goes, and its mail with it (a default moves on).
+	s.accountsChanged(0)
+	s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: id})
 	var abErrs []error
 	for _, r := range linked.Values {
 		abErrs = append(abErrs, s.forgetAddressBook(store.Int(r[0])))
@@ -720,18 +730,18 @@ func (s *Service) updatePassword(ctx context.Context, id int64, password string,
 		return fmt.Errorf("save credentials to keychain: %w", err)
 	}
 	if !send {
-		if _, err := s.db.Execute(ctx, "UPDATE accounts SET receive_only = ?, features = COALESCE(?, features) WHERE id = ?", b2i(err != nil && !sendApart), encodeFeatures(r.desc), id); err != nil {
+		if _, err := s.execAccount(ctx, id, "UPDATE accounts SET receive_only = ?, features = COALESCE(?, features) WHERE id = ?", b2i(err != nil && !sendApart), encodeFeatures(r.desc), id); err != nil {
 			return err
 		}
 	} else if acc.ReceiveOnly != (err != nil) {
-		if _, err := s.db.Execute(ctx, "UPDATE accounts SET receive_only = ? WHERE id = ?", b2i(err != nil), id); err != nil {
+		if _, err := s.execAccount(ctx, id, "UPDATE accounts SET receive_only = ? WHERE id = ?", b2i(err != nil), id); err != nil {
 			return err
 		}
 	}
 	if err := s.credentialsUpdated(ctx, id, nil); err != nil || !sendApart {
 		return err
 	}
-	_, err = s.db.Execute(context.WithoutCancel(ctx), "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", id)
+	_, err = s.execAccount(context.WithoutCancel(ctx), id, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", id)
 	return err
 }
 
@@ -827,7 +837,7 @@ func (s *Service) saveClient(ctx context.Context, id int64, c OAuthClient) error
 	if err != nil {
 		return fmt.Errorf("save the OAuth client secret to keychain: %w", err)
 	}
-	_, err = s.db.Execute(ctx, "UPDATE accounts SET oauth_client_id = ? WHERE id = ?", c.ID, id)
+	_, err = s.execAccount(ctx, id, "UPDATE accounts SET oauth_client_id = ? WHERE id = ? AND oauth_client_id IS NOT ?", c.ID, id, c.ID)
 	return err
 }
 
@@ -983,8 +993,9 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET " + strings.Join(cols, ", ") + " WHERE id = ?",
 			Args: append(args, id)})
 	}
-	if p.Servers != nil && (p.Servers.Receiving.Host != acc.Receiving.Host || p.Servers.Receiving.Port != acc.Receiving.Port ||
-		p.Servers.Receiving.Path != acc.Receiving.Path || serverInput(acc.Email, *p.Servers).username() != acc.Username) {
+	moved := p.Servers != nil && (p.Servers.Receiving.Host != acc.Receiving.Host || p.Servers.Receiving.Port != acc.Receiving.Port ||
+		p.Servers.Receiving.Path != acc.Receiving.Path || serverInput(acc.Email, *p.Servers).username() != acc.Username)
+	if moved {
 		// Another mailbox: its server locations are not the old one's even where
 		// they read the same. They and the cursors are forgotten, as a
 		// FolderReset of every folder would, so downloads find no location,
@@ -1018,6 +1029,16 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	}
 	if err != nil {
 		return Account{}, err
+	}
+	if len(stmts) > 0 || p.Servers != nil {
+		if p.IsDefault != nil && *p.IsDefault {
+			s.accountsChanged(0) // the old default's flag went too
+		} else {
+			s.accountsChanged(id)
+		}
+	}
+	if moved { // the old server's locations went
+		s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: id})
 	}
 	if p.Servers != nil || p.Sync != nil || p.ServerDrafts != nil && *p.ServerDrafts && !acc.ServerDrafts {
 		s.wakeWorker(id) // the next round dials the new servers, backfills or stores the drafts

@@ -63,26 +63,12 @@ type Thread struct {
 
 // ListThreads lists threads with at least one message in the view, newest first.
 func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit int) (ThreadPage, error) {
-	q, err := s.listCond(ctx, v)
+	limit = clampLimit(limit)
+	q, args, err := s.listThreadsQuery(ctx, v, cursor, limit+1)
 	if err != nil {
 		return ThreadPage{}, err
 	}
-	where, args := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND "+q.cond+")", q.args
-	if q.threads != "" { // a mailbox's conversations, read once, not every conversation walked
-		where = q.threads + " AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + q.inThread + ")"
-		args = append(slices.Clone(q.threadArgs), q.inArgs...)
-	}
-	if cursor != "" {
-		d, id, err := decodeCursor(cursor)
-		if err != nil {
-			return ThreadPage{}, err
-		}
-		where += " AND (t.last_date < ? OR (t.last_date = ? AND t.id < ?))"
-		args = append(args, d, d, id)
-	}
-	limit = clampLimit(limit)
-	rows, err := s.db.Query(ctx, "SELECT t.id, t.subject, t.last_date FROM threads t WHERE "+where+
-		" ORDER BY t.last_date DESC, t.id DESC LIMIT ?", append(args, limit+1)...)
+	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		return ThreadPage{}, err
 	}
@@ -99,6 +85,44 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 		return ThreadPage{}, err
 	}
 	return page, nil
+}
+
+// listThreadsQuery is ListThreads's query: the view's threads after the
+// cursor, newest first, at most n. A mailbox's view (listCond) reads its
+// conversations once, not every conversation walked.
+func (s *Service) listThreadsQuery(ctx context.Context, v View, cursor string, n int) (string, []any, error) {
+	q, err := s.listCond(ctx, v)
+	if err != nil {
+		return "", nil, err
+	}
+	where, args := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND "+q.cond+")", slices.Clone(q.args)
+	switch {
+	case q.threads != "":
+		where = q.threads + " AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + q.inThread + ")"
+		args = append(slices.Clone(q.threadArgs), q.inArgs...)
+	case starredView(v):
+		// Starred mail is a small part of all mail: read its threads from
+		// messages_flagged (cond holds its term as written) instead of
+		// walking every thread and loading its message rows to test the
+		// flag. The same threads, so the same order and pages.
+		where = "t.id IN (SELECT m.thread_id FROM messages m WHERE " + q.cond + ")"
+	}
+	if cursor != "" {
+		d, id, err := decodeCursor(cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		where += " AND (t.last_date < ? OR (t.last_date = ? AND t.id < ?))"
+		args = append(args, d, d, id)
+	}
+	return "SELECT t.id, t.subject, t.last_date FROM threads t WHERE " + where +
+		" ORDER BY t.last_date DESC, t.id DESC LIMIT ?", append(args, n), nil
+}
+
+// starredView reports whether v is the unified starred view or one
+// account's ("starred:<id>").
+func starredView(v View) bool {
+	return v.FolderID == 0 && v.LabelID == 0 && (v.Unified == "starred" || strings.HasPrefix(v.Unified, "starred:"))
 }
 
 // fillThreads completes summaries holding their ID from the threads' messages

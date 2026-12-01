@@ -19,8 +19,10 @@ Each feature branch stays based on upstream, so it can become an upstream PR on 
    (see `core/store/draft_headers_migration_test.go`).
 3. Renumber its ADR if the number is taken, and fix the references (`git grep 'ADR 00xx'`). The fork
    uses 0045 headers, 0046 network privacy, 0047 server drafts, 0048 identities, 0049 open from outside
-   (automation), 0050 OpenPGP, 0051 plain-text drafts, 0052 lanes by caller (perf/arch) and 0053 mail
-   bodies in their own table.
+   (automation), 0050 OpenPGP, 0051 plain-text drafts, 0052 lanes by caller (perf/arch), 0053 mail
+   bodies in their own table, 0054 attached accounts and 0055 identity mailboxes (linked mailboxes),
+   0056 SimpleLogin, and, from perf/arch's waves 2 and 3, 0057 change journal, 0058 compressed HTML
+   bodies and 0059 targeted refresh (perf/arch numbers them 0054 to 0056).
 4. Regenerate `uiclient/client_gen.go` (`go generate ./uiclient`) and `mcpserver/views/draft.html`
    (`cd web && bun run views`) if the merge changed their inputs, then run the checks in "Checks".
 
@@ -111,6 +113,15 @@ Before moving to a newer upstream release, also read its migrations and code for
 Stock Godwit still opens a fork database, and its writes stay correct (the safety triggers move what it
 stores inline), but it shows empty bodies for moved mail. To go back to stock Godwit, quit the fork and run
 `godwit fork-undo bodies` first.
+
+`fork.bodies_zstd` (ADR 0058) runs after `fork.bodies`: it stores `message_bodies.body_html` as a zstd
+frame (a BLOB; plain HTML is TEXT). `Reclaim`, now paced, gives the freed pages back on its next passes. `body_text` stays plain. Writers still
+store plain HTML; two fork triggers queue each such write in `message_bodies_plain`, and a later pass (the
+next start, or `Reclaim`) compresses the queue. So SQL may only return
+`body_html`, never compare, search or measure it: `TestBodiesNoSQLOnHTML` fails on such SQL. Go reads the
+value with `store.BodyString`, which decompresses. `godwit fork-undo bodies` decompresses first;
+`godwit fork-undo bodies_zstd` only decompresses. A fork build without this rewrite (or stock Godwit after
+`fork-undo` was skipped) shows the frame's bytes as the HTML.
 
 ## The macOS build
 

@@ -456,13 +456,13 @@ Brief: app-events.md P2, core part only. Core keeps an in-memory journal fed syn
 method `Changes(since) (Delta, error)` returns the union since `since`, or `Reset` after a rollover
 (4,096 entries). Close the gaps so the journal is exact: account status and features writes publish
 `AccountsChanged`; label writes carry thread ids; the bus marks a dropped event so a subscriber knows to
-pull. The UI does not change in this package. ADR 0054 "Change journal". Pitfalls: no DB access in the
+pull. The UI does not change in this package. ADR 0057 "Change journal". Pitfalls: no DB access in the
 journal; publish order equals commit order; Reset must be safe for any client.
 
 Files: `core/events/bus.go` (+ test), new `core/journal.go` (+ test), `core/service.go` (account status
 and features writes), `core/credentials.go`, `core/accounts.go`, `core/messages.go` (features write
 only), label write sites in `core/labels*.go`, `rpcbind/bind.go` (`uiOnly` entry),
-`rpcbind/testdata/{ui,full}_methods.txt`, `uiclient/client_gen.go`, `docs/adr/0054-*.md`. Stay out of:
+`rpcbind/testdata/{ui,full}_methods.txt`, `uiclient/client_gen.go`, `docs/adr/0057-*.md`. Stay out of:
 `core/security_scanner.go` (2B fills its ids), `core/threads.go`, `core/find.go`, `app/`.
 
 Acceptance:

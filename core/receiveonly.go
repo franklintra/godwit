@@ -39,7 +39,7 @@ func (s *Service) recheckSending(ctx context.Context, acc Account) (CheckReport,
 	if err != nil || !acc.ReceiveOnly {
 		return r, ctx.Err()
 	}
-	if _, err := s.db.Execute(ctx, "UPDATE accounts SET receive_only = 0 WHERE id = ?", acc.ID); err != nil {
+	if _, err := s.execAccount(ctx, acc.ID, "UPDATE accounts SET receive_only = 0 WHERE id = ?", acc.ID); err != nil {
 		return r, err
 	}
 	s.wakeWorker(acc.ID)

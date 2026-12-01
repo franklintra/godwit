@@ -233,6 +233,23 @@ var ForkMigrations = []ForkMigration{{
 			draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
 			alias TEXT NOT NULL)`,
 	},
+}, {
+	Name: "starred-index",
+	Stmts: []string{
+		// Starred mail only: the starred thread lists read the threads of
+		// their mail from it, not the message rows of every thread, and
+		// StarredCounts counts its unread part from it. It holds what
+		// notPurgedCond reads (account_id and message_id; id is the rowid)
+		// and flags, so neither reads a message row. A query uses it only
+		// when its WHERE holds this term as written,
+		// instr(m.flags, '\Flagged') > 0. account_id leads, so one
+		// account's starred list reads that account's entries only.
+		// Building it reads every message row once (the whole file while
+		// bodies are inline), so the step builds one index, not a second
+		// one for the unread part: starred mail is few, and the unread
+		// test reads flags from this index.
+		`CREATE INDEX messages_flagged ON messages(account_id, thread_id, message_id, flags) WHERE instr(flags, '\Flagged') > 0`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.
