@@ -47,7 +47,7 @@ func (s *Service) GetMessageText(ctx context.Context, id int64) (MessageText, er
 		body.HTML, _, _ = mail.Sanitize(raw, nil, false) // as mailForModel: the HTML the reader shows
 	}
 	m.Text = modelBody(body)
-	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, inline FROM attachments WHERE message_id = ? ORDER BY id", id)
+	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, "+shownInline+" FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return MessageText{}, err
 	}

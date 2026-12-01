@@ -151,7 +151,7 @@ func (s *Service) newestByAccount(ctx context.Context, q FindQuery, query string
 // a body; the filters apply to their messages.
 func (s *Service) findAttachments(ctx context.Context, q FindQuery) (FindGroup[FoundAttachment], error) {
 	fcond, fargs := searchFilter(q.SearchQuery)
-	cond := `a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
+	cond := `NOT (a.inline = 1 AND a.content_type LIKE 'image/%') AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
 	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
 	from := " FROM attachments a JOIN messages m ON m.id = a.message_id WHERE "
 	count := "SELECT count(*)" + from + cond

@@ -392,7 +392,7 @@ func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail
 }
 
 func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64) error {
-	rows, err := s.db.Query(ctx, "SELECT id FROM attachments WHERE message_id = ? AND inline = 0 ORDER BY id", messageID)
+	rows, err := s.db.Query(ctx, "SELECT id FROM attachments WHERE message_id = ? AND NOT "+shownInline+" ORDER BY id", messageID)
 	if err != nil {
 		return err
 	}

@@ -51,7 +51,7 @@ type attRow struct {
 }
 
 func (s *Service) loadAttachment(ctx context.Context, id int64) (attRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT a.part, a.encoding, a.charset, a.filename, a.content_type, a.size, a.inline, a.cache_path,
+	rows, err := s.db.Query(ctx, `SELECT a.part, a.encoding, a.charset, a.filename, a.content_type, a.size, (a.inline = 1 AND a.content_type LIKE 'image/%'), a.cache_path,
 		m.account_id, f.server_ref, l.server_ref, m.content_hash
 		FROM attachments a JOIN messages m ON m.id = a.message_id LEFT JOIN `+serverLocation+`
 		WHERE a.id = ?`, id)
