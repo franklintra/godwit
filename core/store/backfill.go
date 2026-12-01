@@ -37,8 +37,8 @@ type Backfill struct {
 }
 
 // Backfills run one after the other, in this order, at every start until
-// each is done.
-var Backfills = []Backfill{{Name: bodiesMove, Step: moveBodies}}
+// each is done: bodies_zstd compresses what bodies_move moved.
+var Backfills = []Backfill{{Name: bodiesMove, Step: moveBodies}, {Name: bodiesZstd, Step: compressBodies}}
 
 // Backfill states in meta, under the backfill's Name.
 const (
