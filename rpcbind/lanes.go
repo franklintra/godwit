@@ -20,7 +20,7 @@ var interactiveMethods = map[string]bool{
 	"GetThread": true, "GetMessage": true, "GetMessageLazyImages": true, "InlineImagesStream": true,
 	"ThreadDeadline": true, "ThreadLabels": true, "ImagesAllowed": true, "TrustedImageSenders": true,
 	"UnsubscribeMethod": true, "PluginCards": true, "PluginTags": true, "CachedAttachments": true,
-	"SummaryArrivalState": true, "MessageLabels": true,
+	"SummaryArrivalState": true, "MessageLabels": true, "OpenThread": true,
 	// Switching a view, searching.
 	"ListThreads": true, "ListMessages": true, "ViewContents": true, "ViewGroupPage": true, "Search": true,
 	// What the window and compose read for their frame.

@@ -40,6 +40,7 @@ MoveFrom
 MoveToRole
 NewDraft
 NewMailtoDraft
+OpenThread
 PluginCards
 PluginTags
 ReadingLanguage

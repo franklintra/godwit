@@ -8,6 +8,7 @@ CachedImageDims
 CancelTrayQuit
 ConfirmSummaryService
 ContactAvatar
+ContactAvatars
 CountUnrepliedToSummarize
 DevPreviewSignInCode
 DownloadRecognitionModelStream
@@ -21,6 +22,7 @@ InboxOnly
 InlineImagesStream
 InstallPluginFromRegistryStream
 ModelServiceAvatar
+OpenThread
 PluginReadme
 PrepareModelStream
 PreviewAccountImportFile
