@@ -89,3 +89,31 @@ func TestGetMessageTextIsVisibleText(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Your invoice is due", m.Text)
 }
+
+// exchangePDF is a plain-text mail whose PDF Exchange delivered with a
+// Content-ID and an inline disposition.
+const exchangePDF = "Message-ID: <xp@x>\r\nFrom: Bob <bob@example.com>\r\nTo: alice@example.com\r\n" +
+	"Subject: scan\r\nDate: Mon, 05 Oct 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=MX\r\n\r\n" +
+	"--MX\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nthe scan is attached\r\n" +
+	"--MX\r\nContent-Type: application/pdf; name=\"s.pdf\"\r\nContent-ID: <5EC1@PROD.OUTLOOK.COM>\r\n" +
+	"Content-Disposition: inline; filename=\"s.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--MX--\r\n"
+
+// Only images show inline: a part the body cannot show is a file, listed
+// by the reader and the MCP tools and kept when the mail is forwarded.
+func TestInlinePDFIsAFile(t *testing.T) {
+	e := newSyncEnv(t)
+	e.put(t, "INBOX", exchangePDF)
+	e.sync(t)
+	id := e.idOf(t, "xp@x")
+
+	m, err := e.s.GetMessageText(bg, id)
+	require.NoError(t, err)
+	require.Len(t, m.Attachments, 1)
+	assert.Equal(t, "s.pdf", m.Attachments[0].Filename)
+	assert.False(t, m.Attachments[0].Inline)
+
+	full, err := e.s.GetMessage(bg, id, false)
+	require.NoError(t, err)
+	require.Len(t, full.Attachments, 1)
+	assert.False(t, full.Attachments[0].Inline)
+}
