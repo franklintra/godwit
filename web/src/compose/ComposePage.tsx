@@ -1204,6 +1204,7 @@ function Compose({
                   tooLarge={tooLarge}
                   failed={failed}
                   frozen={locked}
+                  onOpen={(id) => void api.openAttachment(id).catch(failure)}
                   onRemove={(id) =>
                     change((rev) =>
                       api

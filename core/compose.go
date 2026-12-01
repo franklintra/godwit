@@ -753,6 +753,33 @@ func bumpRevision(ctx context.Context, draftID int64) sqlite.Statement {
 		Args: []any{time.Now().Unix(), fromProgram(ctx), draftID}}
 }
 
+// DraftFile is a draft attachment's stored file and the name it is sent under.
+type DraftFile struct {
+	ID       int64
+	Filename string
+	Path     string
+}
+
+// DraftAttachmentFiles returns the stored files of the requested attachments
+// of this draft, in ID order; an ID not in the draft is left out. The native
+// interface reads them locally to open them (ADR 0038).
+func (s *Service) DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]DraftFile, error) {
+	ids, err := json.Marshal(attachmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT id, filename, path FROM draft_attachments
+		WHERE draft_id = ? AND path IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id`, draftID, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DraftFile, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		out = append(out, DraftFile{ID: store.Int(r[0]), Filename: store.Str(r[1]), Path: store.Str(r[2])})
+	}
+	return out, nil
+}
+
 // RemoveAttachment deletes the attachment from the draft and its file.
 func (s *Service) RemoveAttachment(ctx context.Context, draftID, attachmentID int64) error {
 	_, err := s.removeAttachment(ctx, draftID, attachmentID, -1)
