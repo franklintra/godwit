@@ -137,11 +137,6 @@ func (s *openRecorder) RunSkill(ctx context.Context, name string, t core.Target)
 	return s.Service.RunSkill(ctx, name, t)
 }
 
-func (s *openRecorder) ContactAvatar(ctx context.Context, addr string) (core.Avatar, error) {
-	s.rec("ContactAvatar")
-	return s.Service.ContactAvatar(ctx, addr)
-}
-
 func (s *openRecorder) ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error) {
 	s.rec("ContactAvatars")
 	return s.Service.ContactAvatars(ctx, addrs)

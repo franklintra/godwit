@@ -181,10 +181,6 @@ func (cl *Client) ConfirmSummaryService(ctx context.Context) error {
 	return callErr(cl, ctx, "ConfirmSummaryService")
 }
 
-func (cl *Client) ContactAvatar(ctx context.Context, addr string) (core.Avatar, error) {
-	return call[core.Avatar](cl, ctx, "ContactAvatar", addr)
-}
-
 func (cl *Client) ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error) {
 	return call[[]core.Avatar](cl, ctx, "ContactAvatars", addrs)
 }

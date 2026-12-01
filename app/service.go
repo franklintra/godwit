@@ -229,7 +229,6 @@ type Service interface {
 	SetThreadDeadline(ctx context.Context, threadID int64, d core.Deadline) (core.RemovedDeadline, error)
 	UndoSetThreadDeadline(ctx context.Context, before core.RemovedDeadline) error
 	AddAddressBook(ctx context.Context, in core.AddressBookInput) (core.AddressBook, error)
-	ContactAvatar(ctx context.Context, addr string) (core.Avatar, error)
 	ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error)
 	ListAddressBookPresets() []core.AddressBookPreset
 	ListAddressBooks(ctx context.Context) ([]core.AddressBook, error)
