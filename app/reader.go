@@ -2597,10 +2597,12 @@ func (r *reader) column(c *ui.Context) ui.Element {
 	return ui.Column(c).FillWidth().MaxWidth(r.p.a.readerMaxWidth()).AlignSelf(ui.Center)
 }
 
-// attachments lists every part attached, the images the body shows
-// inline included (after the files), so each can be chosen, previewed,
-// opened or saved: a click chooses one, Space previews it, a double click
-// opens it; when several are attached, they can be selected and saved together.
+// attachments lists every part attached in one quiet line above the body,
+// the images the body shows inline included (after the files): a summary
+// with Save all, then a pill per file. As in Finder, a click chooses a file,
+// Cmd-click adds or drops one, Shift-click takes the run up to it; Space
+// previews the chosen file, a double click or Enter opens it, its menu
+// opens, previews or saves it, and Save saves what is chosen, else all.
 func (r *reader) attachments(c *ui.Context, b *msgBody) {
 	var files, images []core.AttachmentInfo
 	for _, att := range b.msg.Attachments {
@@ -2615,125 +2617,158 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 		return
 	}
 	t, th := theme.Of(c), c.Theme()
-	multi := len(files) >= 2
-	ui.Column(c).FillWidth().Gap(th.Space(2)).Children(func() {
-		if multi {
-			var selCount, selSize, totalSize int
-			var selected []core.AttachmentInfo
-			for _, att := range files {
-				totalSize += att.Size
-				if b.attSel[att.ID] {
-					selCount++
-					selSize += att.Size
-					selected = append(selected, att)
-				}
-			}
-			ui.Row(c).FillWidth().Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-				all := selCount == len(files)
-				if kit.Checkbox(c.Key("select-all"), &all, i18n.T("reader.attachments.select_all")).Changed() {
-					if all {
-						if b.attSel == nil {
-							b.attSel = map[int64]bool{}
-						}
-						for _, att := range files {
-							b.attSel[att.ID] = true
-						}
-					} else {
-						clear(b.attSel)
-					}
-				}
-				summary := i18n.Plural("reader.attachments.count", len(files)) + " · " + byteSize(totalSize)
-				if selCount > 0 {
-					summary = i18n.Tf("reader.attachments.selected", selCount, len(files)) + " · " + byteSize(selSize)
-				}
-				kit.Text(c, summary, t.Text.Xs).TextColor(t.Muted)
-				ui.Spacer(c)
-				if selCount > 0 {
-					kit.Button(c, i18n.T("reader.attachments.save_selected"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "download"}).
-						OnClick(func() { r.saveAttachments(b.msg.ID, selected) })
-				} else {
-					kit.Button(c, i18n.T("reader.attachments.save_all"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "download"}).
-						OnClick(func() { r.saveAttachments(b.msg.ID, files) })
-				}
-			})
+	var selected []core.AttachmentInfo
+	var selSize, totalSize int
+	for _, att := range files {
+		totalSize += att.Size
+		if b.attSel[att.ID] {
+			selected = append(selected, att)
+			selSize += att.Size
 		}
-		ui.Row(c).FillWidth().Wrap().Gap(th.Space(2)).Children(func() {
-			for _, att := range files {
-				c := c.Key(att.ID)
-				name := core.FileName(att.Filename, "attachment")
-				checked := multi && b.attSel[att.ID]
-				chip := ui.Row(c).Width(theme.AttachmentWidth).Gap(th.Space(1.5)).Padding(th.Space(2), th.Space(2.5)).
-					Radius(t.Radius.Lg).AlignItems(ui.Center)
-				dragged := false
-				// shortcut: a copy the system removed still drags (a dead file URL), as DragDataFrom cannot decline a drag; stat at drag start once mygo can.
-				if path, ok := r.p.a.staged[att.ID]; ok { // dragging it out hands over its copy
-					if data, err := transfer.FileData(path); err == nil {
-						chip.DragData(data, transfer.DragOptions{Operations: transfer.Copy})
-						dragged = true
-					}
-				}
-				if !dragged && r.p.a.downloadState(att.ID) == downloadNone {
-					kit.Tooltip(c, chip, i18n.T("reader.attachments.drag_hint"))
-				}
-				kit.ChoiceCard(c, chip, kit.ChoiceCardOpts{Selected: checked}, func() {
-					if multi {
-						if kit.Checkbox(c.Key("sel"), &checked, "").Shrink(0).Label(i18n.Tf("reader.attachments.select_item", name)).Changed() {
-							if checked {
-								if b.attSel == nil {
-									b.attSel = map[int64]bool{}
-								}
-								b.attSel[att.ID] = true
-							} else {
-								delete(b.attSel, att.ID)
-							}
-						}
-					}
-					// As in Finder: a click chooses the file, Space previews it,
-					// a double click or Enter opens it in its app.
-					file := kit.Pressable(c, kit.PressableOpts{Selected: b.attFocus == att.ID}).Grow(1).Shrink(1).Gap(th.Space(2.5))
-					switch {
-					case file.DoubleClicked() || file.Shortcut(0, ui.KeyEnter):
-						r.p.a.openAttachment(att)
-					case file.Shortcut(0, ui.KeySpace):
-						r.p.a.quickLookAttachment(att)
-					case file.Clicked():
-						b.attFocus = att.ID
-						file.Focus()
-					}
-					file.Children(func() {
-						if img := r.p.a.typeIcon(iconExt(att.Filename)); img != nil {
-							ui.Image(c, img).Size(th.Space(8.5), th.Space(8.5)).Fit(ui.Contain).Shrink(0)
-						} else {
-							kit.Tile(c, th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
-								kit.Text(c, fileKind(att), t.Text.Xs).TextColor(t.Muted)
-							})
-						}
-						ui.Column(c).Shrink(1).Children(func() {
-							ui.Text(c, name).SingleLine() // the name it opens and saves under
-							kit.Text(c, byteSize(att.Size), t.Text.Xs).TextColor(t.Muted)
-						})
-					})
-					if r.p.a.downloadState(att.ID) == downloadNone {
-						kit.IconButton(c, "download", i18n.T("reader.save_as"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-							OnClick(func() { r.p.a.saveAttachment(att) })
-						return
-					}
-					// Queued or downloading: a spinner that turns into the cancel under the pointer or keyboard focus.
-					ui.Box(c).Shrink(0).Children(func() {
-						cancel := kit.IconButton(c.Key("cancel"), "x", i18n.Tf("reader.attachments.cancel_download", name), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-							OnClick(func() { r.p.a.cancelDownload(att.ID) })
-						if chip.Hovered() || cancel.FocusVisible() {
-							return
-						}
-						cancel.Opacity(0)
-						ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-							kit.Spinner(c).Size(theme.IconSm, theme.IconSm).Label(i18n.Tf("reader.attachments.downloading", name))
-						})
-					})
-				})
+	}
+	save := func() {
+		switch {
+		case len(files) == 1:
+			r.p.a.saveAttachment(files[0])
+		case len(selected) > 0:
+			r.saveAttachments(b.msg.ID, selected)
+		default:
+			r.saveAttachments(b.msg.ID, files)
+		}
+	}
+	ui.Column(c).FillWidth().Gap(th.Space(1.5)).Children(func() {
+		ui.Row(c).FillWidth().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icons.Get("paperclip")).Size(theme.IconXs, theme.IconXs).Shrink(0).TextColor(t.Muted)
+			summary := i18n.Plural("reader.attachments.count", len(files)) + " · " + byteSize(totalSize)
+			if len(files) > 1 && len(selected) > 0 {
+				summary = i18n.Tf("reader.attachments.selected", len(selected), len(files)) + " · " + byteSize(selSize)
+			}
+			kit.Text(c, summary, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+			ui.Spacer(c)
+			label := i18n.T("reader.attachments.save_all")
+			switch {
+			case len(files) == 1:
+				label = i18n.T("reader.save_as")
+			case len(selected) > 0:
+				label = i18n.T("reader.attachments.save_selected")
+			}
+			kit.Button(c, label, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Shrink(0).OnClick(save)
+		})
+		ui.Row(c).FillWidth().Wrap().Gap(th.Space(1.5)).Children(func() {
+			for i, att := range files {
+				r.attachmentPill(c.Key(att.ID), b, files, i, save)
 			}
 		})
 	})
+}
+
+// attachmentPill is one file of attachments: its icon, name and size, a
+// spinner and cancel while it downloads.
+func (r *reader) attachmentPill(c *ui.Context, b *msgBody, files []core.AttachmentInfo, i int, save func()) {
+	t, th := theme.Of(c), c.Theme()
+	a, att := r.p.a, files[i]
+	name := core.FileName(att.Filename, "attachment")
+	chip := ui.Row(c).MaxWidth(theme.AttachmentWidth).Gap(th.Space(0.5)).Padding(0, th.Space(0.5), 0, 0).
+		Radius(t.Radius.Md).AlignItems(ui.Center)
+	dragged := false
+	// shortcut: a copy the system removed still drags (a dead file URL), as DragDataFrom cannot decline a drag; stat at drag start once mygo can.
+	if path, ok := a.staged[att.ID]; ok { // dragging it out hands over its copy
+		if data, err := transfer.FileData(path); err == nil {
+			chip.DragData(data, transfer.DragOptions{Operations: transfer.Copy})
+			dragged = true
+		}
+	}
+	if !dragged && a.downloadState(att.ID) == downloadNone {
+		kit.Tooltip(c, chip, i18n.T("reader.attachments.drag_hint"))
+	}
+	chip.Menu(func(m *ui.Menu) {
+		if m.Item(i18n.T("link.open")).Chosen() {
+			a.openAttachment(att)
+		}
+		if m.Item(i18n.T("palette.act_preview")).Chosen() {
+			a.quickLookAttachment(att)
+		}
+		m.Separator()
+		if m.Item(i18n.T("reader.save_as")).Chosen() {
+			a.saveAttachment(att)
+		}
+		if len(files) > 1 && b.attSel[att.ID] && len(b.attSel) > 1 {
+			if m.Item(i18n.T("reader.attachments.save_selected")).Chosen() {
+				save()
+			}
+		}
+	})
+	kit.ChoiceCard(c, chip, kit.ChoiceCardOpts{Selected: b.attSel[att.ID]}, func() {
+		file := kit.Pressable(c, kit.PressableOpts{Bare: true}).Shrink(1).Height(th.Space(8)).
+			Padding(0, th.Space(2), 0, th.Space(1.5)).Gap(th.Space(2)).AlignItems(ui.Center).Radius(t.Radius.Md)
+		switch {
+		case file.DoubleClicked() || file.Shortcut(0, ui.KeyEnter):
+			a.openAttachment(att)
+		case file.Shortcut(0, ui.KeySpace):
+			a.quickLookAttachment(att)
+		case file.Clicked():
+			r.chooseAttachment(b, files, i, file.ClickModifiers())
+			file.Focus()
+		}
+		file.Children(func() {
+			if img := a.typeIcon(iconExt(att.Filename)); img != nil {
+				ui.Image(c, img).Size(th.Space(5), th.Space(5)).Fit(ui.Contain).Shrink(0)
+			} else {
+				ui.Icon(c, icons.Get("file-text")).Size(theme.IconSm, theme.IconSm).Shrink(0).TextColor(t.Muted).Label(fileKind(att))
+			}
+			ui.Text(c, name).SingleLine().Shrink(1) // the name it opens and saves under
+			kit.Text(c, byteSize(att.Size), t.Text.Xs).TextColor(t.Muted).Shrink(0)
+		})
+		if a.downloadState(att.ID) == downloadNone {
+			return
+		}
+		// Queued or downloading: a spinner that turns into the cancel under the pointer or keyboard focus.
+		ui.Box(c).Shrink(0).Children(func() {
+			cancel := kit.IconButton(c.Key("cancel"), "x", i18n.Tf("reader.attachments.cancel_download", name), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
+				OnClick(func() { a.cancelDownload(att.ID) })
+			if chip.Hovered() || cancel.FocusVisible() {
+				return
+			}
+			cancel.Opacity(0)
+			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+				kit.Spinner(c).Size(theme.IconSm, theme.IconSm).Label(i18n.Tf("reader.attachments.downloading", name))
+			})
+		})
+	})
+}
+
+// chooseAttachment applies a click on files[i] to the choice, as Finder:
+// alone it chooses that file only, with Cmd it adds or drops it, with
+// Shift it chooses the run from the last file clicked.
+func (r *reader) chooseAttachment(b *msgBody, files []core.AttachmentInfo, i int, mods ui.Modifiers) {
+	id := files[i].ID
+	if b.attSel == nil {
+		b.attSel = map[int64]bool{}
+	}
+	switch {
+	case mods&ui.Cmd != 0:
+		if b.attSel[id] {
+			delete(b.attSel, id)
+		} else {
+			b.attSel[id] = true
+		}
+	case mods&ui.Shift != 0:
+		from := i
+		for j, att := range files {
+			if att.ID == b.attFocus {
+				from = j
+			}
+		}
+		clear(b.attSel)
+		for j := min(from, i); j <= max(from, i); j++ {
+			b.attSel[files[j].ID] = true
+		}
+		return // the run keeps its anchor
+	default:
+		clear(b.attSel)
+		b.attSel[id] = true
+	}
+	b.attFocus = id
 }
 
 // fileKind is a short type for an attachment's icon: its extension, else
