@@ -110,7 +110,7 @@ func mygoHeadlessDesktop() *headlessDesktop {
 			})
 			defer offClick()
 			// A mailto: or godwit: link the system handed this process, the
-			// same bundle as the interface (ADR 0045): the interface opens it.
+			// same bundle as the interface (ADR 0047): the interface opens it.
 			offURL := mygo.App.OnOpenURL(func(u string) {
 				if svc != nil && app.IsOpenURL(u) {
 					_ = showUI(svc, dataDir, u) // logged there

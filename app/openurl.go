@@ -13,7 +13,7 @@ import (
 	"github.com/godwit-email/godwit/internal/kit"
 )
 
-// Links from outside Godwit (ADR 0045): the system hands Godwit the mailto:
+// Links from outside Godwit (ADR 0047): the system hands Godwit the mailto:
 // links it is the mail app for and godwit: links, and `godwit open` and
 // `godwit --open` take them too. All of them only show something or start a
 // draft the user reviews: none sends, deletes or changes mail.

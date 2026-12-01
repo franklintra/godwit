@@ -76,7 +76,7 @@ godwit --version
 
 ### Show a draft or a message from a script
 
-A program can prepare a draft and put it on screen for you to review; nothing is sent until you click Send ([ADR 0045](docs/adr/0045-open-from-outside.md)). With the Local API on:
+A program can prepare a draft and put it on screen for you to review; nothing is sent until you click Send ([ADR 0047](docs/adr/0047-open-from-outside.md)). With the Local API on:
 
 ```sh
 godwit call FindMessagesByMessageID '["<CAF=abc@mail.example.com>"]'  # account, thread and folder of each copy

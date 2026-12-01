@@ -140,7 +140,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 		}
 		a.Open(openArg(args))
 	})
-	// A mailto: or godwit: link the system hands Godwit (ADR 0045), or one a
+	// A mailto: or godwit: link the system hands Godwit (ADR 0047), or one a
 	// later launch was given, which mygo also finds among its arguments
 	// (App.Open drops it the second time). Before Run, to get the one that
 	// launched it.

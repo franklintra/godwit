@@ -54,13 +54,14 @@ func (s *Service) OpenDraft(ctx context.Context, draftID int64) error {
 // OpenMessage shows message messageID to the user in Godwit's main window,
 // as a click on its notification does: its conversation in the folder it
 // shows in. It reads nothing for the caller and changes no mail beyond what
-// showing it in the reader does for the user.
+// showing it in the reader does for the user. A message outside the mcp
+// role's access scope is not found, as a missing one (ADR 0045).
 func (s *Service) OpenMessage(ctx context.Context, messageID int64) error {
 	id, err := s.resolveID(ctx, messageID)
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.Query(ctx, "SELECT 1 FROM messages m WHERE m.id = ? AND "+notPurgedCond, id)
+	rows, err := s.db.Query(ctx, "SELECT 1 FROM messages m WHERE m.id = ? AND "+notPurgedCond+" AND "+s.accessScope(ctx).messages("m"), id)
 	if err != nil {
 		return err
 	}
