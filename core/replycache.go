@@ -19,7 +19,8 @@ import (
 // and the reader then compute statuses from it instead of reading every
 // recent message on each call. It follows the change journal (ADR 0054): a
 // conversation the journal names is read again with the per-conversation
-// query, and what the journal cannot name (a Reset, a mail change without
+// query, and one deleted since (a thread merge names only the one it keeps)
+// is dropped. What the journal cannot name (a Reset, a mail change without
 // thread ids, a folder change), a change of folder roles or of the user's own
 // addresses, a cutoff older than the cached one, or ten minutes since the last
 // full read, reads them all again. Archive marks, queued replies and the time
@@ -405,6 +406,18 @@ func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64
 				}
 			}
 		}
+		if len(dirty) > 0 {
+			// A thread merge deletes the merged-away conversations, and its
+			// event names only the one it keeps (mailsync never names a
+			// deleted thread): drop the facts of conversations gone since.
+			gone, err := s.goneThreads(ctx, slices.Collect(maps.Keys(c.facts)))
+			if err != nil {
+				return nil, nil, mailPeople{}, false, false, err
+			}
+			for _, tid := range gone {
+				delete(c.facts, tid)
+			}
+		}
 		if cutoff > c.cutoff+86400 { // the cutoff moved a day: drop what it left behind
 			maps.DeleteFunc(c.facts, func(_ int64, f *replyFact) bool { return f.last < cutoff })
 			c.cutoff = cutoff
@@ -418,6 +431,22 @@ func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64
 		s.checkReplyCache(ctx, now, roles, people, in, statuses)
 	}
 	return statuses, roles, people, true, false, nil
+}
+
+// goneThreads is the conversations of tids that no longer exist.
+func (s *Service) goneThreads(ctx context.Context, tids []int64) ([]int64, error) {
+	if len(tids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(ctx, "SELECT value FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM threads WHERE threads.id = value)", intList(tids))
+	if err != nil {
+		return nil, err
+	}
+	gone := make([]int64, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		gone = append(gone, store.Int(r[0]))
+	}
+	return gone, nil
 }
 
 // carryMemo keeps what old knew of a conversation's newest mail in facts,

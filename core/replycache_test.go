@@ -159,8 +159,8 @@ func (st *replyCacheSteps) step() string {
 		st.mb.threads = slices.DeleteFunc(st.mb.threads, func(t int64) bool { return t == ta })
 		st.mb.msgs[tb] = append(st.mb.msgs[tb], st.mb.msgs[ta]...)
 		delete(st.mb.msgs, ta)
-		// mailsync's result.merged names the deleted thread too.
-		st.publish(events.MessagesChanged, ta, tb)
+		// mailsync's event names only the conversation it keeps.
+		st.publish(events.MessagesChanged, tb)
 		return "merge"
 	case 10: // a folder role changes
 		f := st.one("SELECT id, account_id FROM folders")
@@ -275,9 +275,9 @@ func TestReplyCacheMatchesFullRecompute(t *testing.T) {
 	}
 }
 
-// A sync that merges two conversations deletes one; its event names it, so
-// the cache drops its status and the summary does not count the merged
-// conversation twice.
+// A sync that merges two conversations deletes one, and names only the one
+// it keeps: the cache drops the deleted one's status, so the summary does
+// not count the merged conversation twice.
 func TestReplyCacheSyncMergeDropsTheMergedAway(t *testing.T) {
 	t.Setenv("GODWIT_REPLY_CACHE", "")
 	e := newSendEnv(t, false)
