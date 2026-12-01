@@ -1083,7 +1083,7 @@ func (a *App) tempCopy(ctx context.Context, att core.AttachmentInfo) (dst string
 		if err != nil {
 			return err
 		}
-		dst = filepath.Join(dir, core.FileName(att.Filename, "attachment"))
+		dst = filepath.Join(dir, core.AttachmentName(att.Filename, att.ContentType))
 		return copyFile(src, dst)
 	})
 	return dst, err
@@ -1094,7 +1094,7 @@ func (a *App) saveAttachment(att core.AttachmentInfo) {
 	plat := a.plat
 	var dst string
 	a.do(func(context.Context) (err error) {
-		dst, err = plat.SaveFile(core.FileName(att.Filename, "attachment"))
+		dst, err = plat.SaveFile(core.AttachmentName(att.Filename, att.ContentType))
 		return err
 	}, func(err error) {
 		if err != nil || dst == "" {
@@ -1223,7 +1223,7 @@ func replaceFile(src, dst string) error {
 func (a *App) writeAttachmentsToDir(ctx context.Context, dir string, items []core.AttachmentInfo, mode attConflictMode, existing map[string]bool) (int, error) {
 	var ids []int64
 	for _, att := range items {
-		name := core.FileName(att.Filename, "attachment")
+		name := core.AttachmentName(att.Filename, att.ContentType)
 		if mode == attConflictSkip && existing[name] {
 			continue
 		}
@@ -1247,7 +1247,7 @@ func (a *App) writeAttachmentsToDir(ctx context.Context, dir string, items []cor
 		if err := ctx.Err(); err != nil { // the stream still hands over what it had buffered: a cancel stops at the file in hand
 			return err
 		}
-		name := core.FileName(info.Filename, "attachment")
+		name := core.AttachmentName(info.Filename, info.ContentType)
 		if mode == attConflictReplace && existing[name] && !sameWritten(name) {
 			dst := filepath.Join(dir, name)
 			if err := replaceFile(src, dst); err != nil {
@@ -1307,7 +1307,7 @@ func (r *reader) saveAttachments(msgID int64, items []core.AttachmentInfo) {
 		existing = map[string]bool{}
 		var conflictFiles []os.FileInfo
 		for _, att := range items {
-			name := core.FileName(att.Filename, "attachment")
+			name := core.AttachmentName(att.Filename, att.ContentType)
 			st, err := os.Lstat(filepath.Join(dir, name))
 			if err != nil {
 				continue
@@ -2667,7 +2667,7 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 func (r *reader) attachmentPill(c *ui.Context, b *msgBody, files []core.AttachmentInfo, i int, save func()) {
 	t, th := theme.Of(c), c.Theme()
 	a, att := r.p.a, files[i]
-	name := core.FileName(att.Filename, "attachment")
+	name := core.AttachmentName(att.Filename, att.ContentType)
 	chip := ui.Row(c).MaxWidth(theme.AttachmentWidth).Gap(th.Space(0.5)).Padding(0, th.Space(0.5), 0, 0).
 		Radius(t.Radius.Md).AlignItems(ui.Center)
 	dragged := false
@@ -2711,7 +2711,7 @@ func (r *reader) attachmentPill(c *ui.Context, b *msgBody, files []core.Attachme
 			file.Focus()
 		}
 		file.Children(func() {
-			if img := a.typeIcon(iconExt(att.Filename)); img != nil {
+			if img := a.typeIcon(iconExt(name)); img != nil {
 				ui.Image(c, img).Size(th.Space(5), th.Space(5)).Fit(ui.Contain).Shrink(0)
 			} else {
 				ui.Icon(c, icons.Get("file-text")).Size(theme.IconSm, theme.IconSm).Shrink(0).TextColor(t.Muted).Label(fileKind(att))
