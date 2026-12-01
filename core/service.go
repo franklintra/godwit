@@ -144,7 +144,8 @@ type Service struct {
 	skillsMu  sync.Mutex
 	db        *store.DB
 	bus       *events.Bus
-	journal   *journal // what each published event changed (Changes, ADR 0054)
+	journal   *journal   // what each published event changed (Changes, ADR 0054)
+	replies   replyCache // what 回复状态 reads from the mail, kept current from the journal
 	dataDir   string
 	opts      Options
 	installID string // namespaces this data directory's keychain entries
