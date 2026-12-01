@@ -25,7 +25,8 @@ import {
 import { type T, timeZone, useT } from "@/shared/i18n";
 import { material } from "@/shared/material";
 import { applyTheme, type Theme } from "@/shared/theme";
-import { formRound, Panel as WitPanel, witError } from "@/wit/Panel";
+import { witError } from "@/wit/errors";
+import { formRound } from "@/wit/questions";
 import { useResume } from "@/wit/resume";
 import { approvalsOf, WitTransport } from "@/wit/transport";
 import { Attachments } from "./Attachments";
@@ -43,6 +44,27 @@ import { SendBar } from "./SendBar";
 import { createSaver, type Saver } from "./saver";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// The Wit panel and what it needs (the AI SDK, Markdown, the trace and question cards) load on
+// demand: the editor does not wait for them. A draft with Wit enabled starts the import as soon as
+// the draft is loaded, while the editor renders. Not React.lazy: React holds a resolved Suspense
+// boundary back up to 300 ms (its reveal throttle), which showed in the panel's arrival.
+type WitPanelType = typeof import("@/wit/Panel").Panel;
+let witPanel: WitPanelType | undefined;
+let witPanelLoading: Promise<WitPanelType> | undefined;
+function loadWitPanel(): Promise<WitPanelType> {
+  witPanelLoading ??= import("@/wit/Panel").then(
+    (m) => {
+      witPanel = m.Panel;
+      return m.Panel;
+    },
+    (e) => {
+      witPanelLoading = undefined; // the next window or retry imports again
+      throw e;
+    },
+  );
+  return witPanelLoading;
+}
 
 /** What the toasts rise above and line up with: the bottom bar, and the send button in it. */
 interface Dock {
@@ -138,7 +160,9 @@ export function ComposePage() {
       setFailed(undefined);
       api.load().then(
         (st) => {
-          if (n === req) setState(st);
+          if (n !== req) return;
+          if (st.wit.enabled) void loadWitPanel().catch(() => {}); // the Compose's effect reports a failure
+          setState(st);
         },
         (e) => {
           if (n === req) setFailed(message(e));
@@ -168,6 +192,13 @@ export function ComposePage() {
   if (!state) return <main />;
   return (
     <Compose state={state} saver={saver} gate={gate.current} frozen={frozen} dock={dock.current} />
+  );
+}
+
+/** The Wit panel's card while its code loads: the same place, empty, so nothing moves when it comes. */
+function WitPanelLoading() {
+  return (
+    <div className="h-full w-full rounded-xl border-[0.5px] bg-background shadow-(--shadow-xs)" />
   );
 }
 
@@ -366,6 +397,7 @@ function Compose({
   // Wit, when a model is configured. The page tracks what locks the body: a run streaming in the
   // panel or a ⌘K run, an edit waiting (reviewed in place of the body), a reload in flight.
   const [wit, setWit] = useState<{ tr: WitTransport; history: WitHistory; n: number }>();
+  const [WitPanel, setWitPanel] = useState(() => witPanel); // its code, once loaded
   // The conversation's model and reasoning effort, as the next question asks on them (the Wit
   // page's chip): the history's, until one is picked.
   const pick = useRef({ model: "", effort: "" });
@@ -539,6 +571,11 @@ function Compose({
     });
     trRef.current = tr;
     let live = true;
+    // The panel's code and the conversation, side by side (ComposePage started the import).
+    loadWitPanel().then(
+      (P) => live && setWitPanel(() => P),
+      (e) => live && toast.error(witError(message(e), currentT.current)),
+    );
     tr.follow().then(
       (history) => {
         if (!live || !history) return;
@@ -1186,95 +1223,99 @@ function Compose({
         {wit && <ResizableHandle label={t("shell.resize")} />}
         {wit && (
           <ResizablePanel id="wit" defaultSize={320} minSize={280} maxSize="50%">
-            <WitPanel
-              info={state.wit}
-              history={wit.history}
-              key={wit.n}
-              locked={locked || witLocked}
-              review={
-                reviewing
-                  ? {
-                      approval: reviewing.approval,
-                      summary: reviewSummary(reviewing, t),
-                      // only Wit's own update_draft is in the history the follow-up runs on: a
-                      // skill's proposal is not, and a ⌘K one is in a conversation of its own
-                      onAdjust:
-                        current?.tool === "update_draft" && current.callId !== "skill"
-                          ? () => setAdjusting((v) => !v)
-                          : undefined,
-                      adjusting: adjusting && (
-                        <AdjustInput
-                          busy={deciding}
-                          onSend={adjust}
-                          onCancel={() => setAdjusting(false)}
-                          t={t}
-                        />
-                      ),
-                      actions: (
-                        <>
-                          <Button
-                            size="sm"
-                            disabled={deciding}
-                            onClick={() => decide((id) => api.decide(id, true), true)}
-                          >
-                            {t("wit.compose.accept_all")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={deciding}
-                            onClick={() => decide((id) => api.decide(id, false), false)}
-                          >
-                            {t("wit.compose.reject_all")}
-                          </Button>
-                        </>
-                      ),
-                    }
-                  : undefined
-              }
-              ask={handed}
-              onAsked={() => setHanded(undefined)}
-              resume={witResume.resume}
-              onLink={(url) => api.openLink(url)}
-              onCite={(id) =>
-                api.openCited(id).catch((e) => {
-                  toast.error(witError(message(e), t));
-                  throw e;
-                })
-              }
-              onCheckCited={(id) =>
-                api.checkCited(id).catch((e) => {
-                  toast.error(witError(message(e), t));
-                  throw e;
-                })
-              }
-              models={{
-                ref: modelRef,
-                list: () => api.models(),
-                pick: (r) => {
-                  pick.current.model = r;
-                  setModelRef(r);
-                  void api.setModel(r).catch((e) => toast.error(witError(message(e), t)));
-                },
-              }}
-              effort={{
-                value: effort,
-                pick: (e) => {
-                  pick.current.effort = e;
-                  setEffort(e);
-                },
-              }}
-              onRunning={setPanelRunning}
-              onDecide={decideTool}
-              onAnswer={answerTool}
-              onSearch={(q) => api.searchMail(q)}
-              model={state.wit.model}
-              onModels={() =>
-                void api.openModels().catch((e) => toast.error(witError(message(e), t)))
-              }
-              transport={wit.tr}
-              t={t}
-            />
+            {!WitPanel ? (
+              <WitPanelLoading />
+            ) : (
+              <WitPanel
+                info={state.wit}
+                history={wit.history}
+                key={wit.n}
+                locked={locked || witLocked}
+                review={
+                  reviewing
+                    ? {
+                        approval: reviewing.approval,
+                        summary: reviewSummary(reviewing, t),
+                        // only Wit's own update_draft is in the history the follow-up runs on: a
+                        // skill's proposal is not, and a ⌘K one is in a conversation of its own
+                        onAdjust:
+                          current?.tool === "update_draft" && current.callId !== "skill"
+                            ? () => setAdjusting((v) => !v)
+                            : undefined,
+                        adjusting: adjusting && (
+                          <AdjustInput
+                            busy={deciding}
+                            onSend={adjust}
+                            onCancel={() => setAdjusting(false)}
+                            t={t}
+                          />
+                        ),
+                        actions: (
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={deciding}
+                              onClick={() => decide((id) => api.decide(id, true), true)}
+                            >
+                              {t("wit.compose.accept_all")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={deciding}
+                              onClick={() => decide((id) => api.decide(id, false), false)}
+                            >
+                              {t("wit.compose.reject_all")}
+                            </Button>
+                          </>
+                        ),
+                      }
+                    : undefined
+                }
+                ask={handed}
+                onAsked={() => setHanded(undefined)}
+                resume={witResume.resume}
+                onLink={(url) => api.openLink(url)}
+                onCite={(id) =>
+                  api.openCited(id).catch((e) => {
+                    toast.error(witError(message(e), t));
+                    throw e;
+                  })
+                }
+                onCheckCited={(id) =>
+                  api.checkCited(id).catch((e) => {
+                    toast.error(witError(message(e), t));
+                    throw e;
+                  })
+                }
+                models={{
+                  ref: modelRef,
+                  list: () => api.models(),
+                  pick: (r) => {
+                    pick.current.model = r;
+                    setModelRef(r);
+                    void api.setModel(r).catch((e) => toast.error(witError(message(e), t)));
+                  },
+                }}
+                effort={{
+                  value: effort,
+                  pick: (e) => {
+                    pick.current.effort = e;
+                    setEffort(e);
+                  },
+                }}
+                onRunning={setPanelRunning}
+                onDecide={decideTool}
+                onAnswer={answerTool}
+                onSearch={(q) => api.searchMail(q)}
+                model={state.wit.model}
+                onModels={() =>
+                  void api.openModels().catch((e) => toast.error(witError(message(e), t)))
+                }
+                transport={wit.tr}
+                t={t}
+              />
+            )}
           </ResizablePanel>
         )}
       </ResizablePanelGroup>
