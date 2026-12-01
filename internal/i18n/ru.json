@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Нет псевдонимов",
   "settings_simplelogin_alias_counts": "Переслано {arg1}, отвечено {arg2}",
   "settings_simplelogin_alias_switch": "Пересылать почту на {arg1}",
-  "settings_simplelogin_save": "Сохранить"
+  "settings_simplelogin_save": "Сохранить",
+  "compose_from_other_alias": "Другой псевдоним…",
+  "compose_alias_pick_title": "Выбрать псевдоним",
+  "compose_alias_pick_search": "Искать псевдонимы",
+  "compose_alias_pick_none": "Нет подходящих псевдонимов"
 }

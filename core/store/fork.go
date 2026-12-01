@@ -232,6 +232,12 @@ var ForkMigrations = []ForkMigration{{
 		`CREATE TABLE simplelogin_drafts (
 			draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
 			alias TEXT NOT NULL)`,
+		// When an alias last sent: through Godwit (simplelogin_sent, kept across
+		// refreshes) or, as SimpleLogin last reported, a reply through it from
+		// anywhere (last_reply_at, Unix seconds; 0 none). The From menu lists the
+		// aliases used last.
+		`ALTER TABLE simplelogin_aliases ADD COLUMN last_reply_at INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE simplelogin_sent (alias TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
 	},
 }, {
 	Name: "starred-index",

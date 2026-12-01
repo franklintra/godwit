@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Sem aliases",
   "settings_simplelogin_alias_counts": "{arg1} reencaminhados, {arg2} respondidos",
   "settings_simplelogin_alias_switch": "Reencaminhar o e-mail enviado para {arg1}",
-  "settings_simplelogin_save": "Guardar"
+  "settings_simplelogin_save": "Guardar",
+  "compose_from_other_alias": "Outro alias…",
+  "compose_alias_pick_title": "Escolher um alias",
+  "compose_alias_pick_search": "Pesquisar aliases",
+  "compose_alias_pick_none": "Nenhum alias corresponde"
 }

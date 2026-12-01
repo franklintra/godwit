@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "エイリアスはありません",
   "settings_simplelogin_alias_counts": "転送 {arg1} 件、返信 {arg2} 件",
   "settings_simplelogin_alias_switch": "{arg1} 宛てのメールを転送",
-  "settings_simplelogin_save": "保存"
+  "settings_simplelogin_save": "保存",
+  "compose_from_other_alias": "ほかのエイリアス…",
+  "compose_alias_pick_title": "エイリアスを選択",
+  "compose_alias_pick_search": "エイリアスを検索",
+  "compose_alias_pick_none": "一致するエイリアスはありません"
 }

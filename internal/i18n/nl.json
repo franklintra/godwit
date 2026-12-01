@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Geen aliassen",
   "settings_simplelogin_alias_counts": "{arg1} doorgestuurd, {arg2} beantwoord",
   "settings_simplelogin_alias_switch": "E-mail naar {arg1} doorsturen",
-  "settings_simplelogin_save": "Bewaren"
+  "settings_simplelogin_save": "Bewaren",
+  "compose_from_other_alias": "Andere alias…",
+  "compose_alias_pick_title": "Kies een alias",
+  "compose_alias_pick_search": "Aliassen zoeken",
+  "compose_alias_pick_none": "Geen alias komt overeen"
 }

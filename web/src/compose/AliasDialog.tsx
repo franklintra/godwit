@@ -136,3 +136,83 @@ export function AliasDialog({
     </Dialog>
   );
 }
+
+/** An alias of AliasPicker's list, with the accounts that can send from it. */
+export interface PickableAlias {
+  alias: Alias;
+  accounts: number[];
+}
+
+/**
+ * "Other alias…" of the From menu (ADR 0056): every alias, filtered as one types on its address,
+ * name and note, used last first; choosing one sends the draft from it.
+ */
+export function AliasPicker({
+  open,
+  aliases,
+  onPick,
+  onClose,
+  t,
+}: {
+  open: boolean;
+  aliases: PickableAlias[];
+  onPick(a: PickableAlias): void;
+  onClose(): void;
+  t: T;
+}) {
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (open) setQuery("");
+  }, [open]);
+  const q = query.trim().toLowerCase();
+  const shown = aliases
+    .filter(
+      (x) =>
+        !q || [x.alias.email, x.alias.name, x.alias.note].some((f) => f?.toLowerCase().includes(q)),
+    )
+    .sort(
+      (x, y) =>
+        (y.alias.lastSent ?? 0) - (x.alias.lastSent ?? 0) ||
+        x.alias.email.localeCompare(y.alias.email),
+    );
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent size="md" close={t("common.close")}>
+        <DialogHeader>
+          <DialogTitle>{t("compose.alias.pick.title")}</DialogTitle>
+        </DialogHeader>
+        <Input
+          autoFocus
+          aria-label={t("compose.alias.pick.search")}
+          placeholder={t("compose.alias.pick.search")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && shown.length > 0) onPick(shown[0]);
+          }}
+        />
+        <ul className="max-h-80 overflow-y-auto text-sm" aria-label={t("compose.alias.pick.title")}>
+          {shown.map((x) => (
+            <li key={x.alias.id}>
+              <button
+                type="button"
+                className="flex w-full flex-col items-start rounded-md px-2 py-1.5 text-left hover:bg-(--hover-tint)"
+                onClick={() => onPick(x)}
+              >
+                <span className="truncate">{x.alias.email}</span>
+                {(x.alias.name || x.alias.note) && (
+                  <span className="truncate text-muted-foreground text-xs">
+                    {[x.alias.name, x.alias.note].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+          {shown.length === 0 && (
+            <li className="px-2 py-1.5 text-muted-foreground">{t("compose.alias.pick.none")}</li>
+          )}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  );
+}

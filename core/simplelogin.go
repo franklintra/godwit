@@ -125,6 +125,9 @@ type SimpleLoginAlias struct {
 	AccountIDs                []int64 // the accounts whose address is one of Mailboxes: those that can send from it
 	CreatedAt                 time.Time
 	Forwards, Replies, Blocks int
+	// LastSentAt is when the alias last sent, through Godwit or (as
+	// SimpleLogin last reported) a reply from anywhere; zero for never.
+	LastSentAt time.Time
 }
 
 // hasMailbox reports whether addr is one of the alias's mailboxes.
@@ -512,14 +515,17 @@ func simpleLoginAliasStmt(a simplelogin.Alias) sqlite.Statement {
 		mbs = append(mbs, mb{m.ID, strings.ToLower(m.Email)})
 	}
 	b, _ := json.Marshal(mbs)
-	domain := ""
+	domain, replied := "", int64(0)
 	if a.LatestActivity != nil {
 		domain = addrDomain(a.LatestActivity.Contact.ReverseAlias)
+		if a.LatestActivity.Action == "reply" {
+			replied = a.LatestActivity.Timestamp
+		}
 	}
 	return sqlite.Statement{SQL: `INSERT OR REPLACE INTO simplelogin_aliases(id, email, name, note, enabled, pinned, mailboxes,
-		created_at, forwards, replies, blocks, reverse_domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		created_at, forwards, replies, blocks, reverse_domain, last_reply_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		Args: []any{a.ID, strings.ToLower(a.Email), a.Name, a.Note, b2i(a.Enabled), b2i(a.Pinned), string(b),
-			a.Created, a.Forwards, a.Replies, a.Blocks, domain}}
+			a.Created, a.Forwards, a.Replies, a.Blocks, domain, replied}}
 }
 
 // addrDomain is the domain of the address addr ("Name <x@d>" or bare),
@@ -567,7 +573,8 @@ func (s *Service) simpleLoginMailboxes(ctx context.Context) ([]SimpleLoginMailbo
 	return out, nil
 }
 
-const simpleLoginAliasCols = "id, email, name, note, enabled, pinned, mailboxes, created_at, forwards, replies, blocks"
+const simpleLoginAliasCols = "id, email, name, note, enabled, pinned, mailboxes, created_at, forwards, replies, blocks, " +
+	"max(last_reply_at, COALESCE((SELECT at FROM simplelogin_sent WHERE simplelogin_sent.alias = simplelogin_aliases.email), 0))"
 
 // simpleLoginAliases are the cached aliases matching where (with args),
 // pinned first, then by address, each with the accounts that can send from
@@ -588,6 +595,9 @@ func (s *Service) simpleLoginAliases(ctx context.Context, where string, args ...
 			Replies: int(store.Int(r[9])), Blocks: int(store.Int(r[10]))}
 		if c := store.Int(r[7]); c > 0 {
 			a.CreatedAt = time.Unix(c, 0)
+		}
+		if at := store.Int(r[11]); at > 0 {
+			a.LastSentAt = time.Unix(at, 0)
 		}
 		var mbs []struct {
 			ID    int64

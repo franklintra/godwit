@@ -104,9 +104,9 @@ drop the mail and only tell the user by mail), and when it is to be signed
 or encrypted with OpenPGP (`ErrSimpleLoginOpenPGP`: the key names the
 mailbox).
 
-**Replies follow the alias by themselves.** A reply or reply-all to a
-believed forwarded mail is bound to its alias when it is created, and the
-alias leaves its recipients; so is a reply whose recipients are reverse
+**Replies follow the alias by themselves.** A reply, reply-all or forward
+of a believed forwarded mail is bound to its alias when it is created, and
+the alias leaves its recipients; so is a reply whose recipients are reverse
 aliases of exactly one alias (following up mail sent from it). The
 recipient is already a reverse alias. Picking another From in the compose
 window (`SetDraftFrom`, `SetDraftAccount`) unbinds it.
@@ -157,10 +157,17 @@ off.
 instance, the switch, the mailbox mode, the mailboxes with their accounts
 and the aliases with their on/off switches. The reader marks a forward
 "via <alias>" and shows the real sender's address. The compose window's
-From menu lists each account's aliases after its identities, and "New
-SimpleLogin alias…" (random, or a prefix and one of SimpleLogin's
-suffixes) creates one forwarding to the account and sends from it. MCP's
-`list_accounts` lists the aliases each account can send from, and
+From menu keeps SimpleLogin short and last: the accounts and identities
+come first, then, under a "SimpleLogin" heading, the draft's alias, the
+four aliases used last, "Other alias…" (a dialog that filters every alias
+by address, name and note as one types) and "New SimpleLogin alias…"
+(random, or a prefix and one of SimpleLogin's suffixes, forwarding to the
+account). An alias was used when Godwit queued mail from it
+(`simplelogin_sent`, kept across refreshes) or when SimpleLogin's latest
+activity for it is a reply (`simplelogin_aliases.last_reply_at`): users
+with dozens of aliases see the few they write from, and a user who never
+did sees only the last two entries. MCP's `list_accounts` lists the
+aliases each account can send from, used last first, and
 `create_draft`'s `from` takes one.
 
 ## Considered Options

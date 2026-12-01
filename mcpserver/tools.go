@@ -23,7 +23,7 @@ import (
 const maxBody = 64 << 10
 
 var tools = []tool{
-	{"list_accounts", "List the mail accounts: ID, address, name and which one is the default, the other addresses (identities) each can send as, and the SimpleLogin aliases each can send from.", true,
+	{"list_accounts", "List the mail accounts: ID, address, name and which one is the default, the other addresses (identities) each can send as, and the SimpleLogin aliases each can send from, those used last first.", true,
 		`{"type":"object","additionalProperties":false}`, listAccounts},
 	{"list_folders", "List an account's folders with their IDs, roles and unread counts.", true,
 		`{"type":"object","properties":{"account_id":{"type":"integer","minimum":1}},"required":["account_id"],"additionalProperties":false}`, listFolders},
@@ -47,7 +47,7 @@ var tools = []tool{
 		draftArgs, getDraft},
 	{"find_message_by_message_id", "Find a message by its RFC 5322 Message-ID header (with or without the angle brackets), in every account: each match's message, thread, folder and account ID. The same message is listed once per account that has it.", true,
 		`{"type":"object","properties":{"rfc822_message_id":{"type":"string","minLength":1}},"required":["rfc822_message_id"],"additionalProperties":false}`, findByMessageID},
-	{"create_draft", "Create a draft for the user to review and send; it is not sent. For a reply give reply_to_message_id, or the replied message's Message-ID header as reply_to_rfc822_message_id (and reply_all to answer everyone): the draft is in that message's account, addressed and quoted for you, and to, cc and subject override only if given. A new draft needs to and subject and uses account_id or the default account. from picks the address the draft is sent as: the account's own, one of its identities, or one of its SimpleLogin aliases from list_accounts (a name and address, or just the address; from an alias, a new draft goes from an account the alias can send from, and its recipients get reverse aliases when it is sent); left out, a reply goes from the address the message was sent to and a new draft from the account's default. body is plain text. bcc adds blind-copy recipients and reply_to sets the address replies go to; request_read_receipt asks the recipients for a read receipt, sent back to the draft's From address. headers adds header fields the sent message carries (to tag it, so a reply can be matched to it later). format is how it is sent: html (HTML with a text version) or plain (text only); left out, the user's default for the account. The user sees all of these before sending. open: true also opens the draft in a Godwit compose window on the user's screen, for the user to review and send.", false,
+	{"create_draft", "Create a draft for the user to review and send; it is not sent. For a reply give reply_to_message_id, or the replied message's Message-ID header as reply_to_rfc822_message_id (and reply_all to answer everyone): the draft is in that message's account, addressed and quoted for you, and to, cc and subject override only if given. A new draft needs to and subject and uses account_id or the default account. from picks the address the draft is sent as: the account's own, one of its identities, or one of its SimpleLogin aliases from list_accounts (a name and address, or just the address; from an alias, a new draft goes from an account the alias can send from, and its recipients get reverse aliases when it is sent); left out, a reply goes from the address the message was sent to (for mail SimpleLogin forwarded, the alias it came through) and a new draft from the account's default. body is plain text. bcc adds blind-copy recipients and reply_to sets the address replies go to; request_read_receipt asks the recipients for a read receipt, sent back to the draft's From address. headers adds header fields the sent message carries (to tag it, so a reply can be matched to it later). format is how it is sent: html (HTML with a text version) or plain (text only); left out, the user's default for the account. The user sees all of these before sending. open: true also opens the draft in a Godwit compose window on the user's screen, for the user to review and send.", false,
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body":{"type":"string"},"account_id":{"type":"integer","minimum":1},"from":{"type":"string","minLength":1},"reply_to_message_id":{"type":"integer","minimum":1},"reply_to_rfc822_message_id":{"type":"string","minLength":1},"reply_all":{"type":"boolean"},"open":{"type":"boolean"},"format":` + formatArg + `,` + extraArgs + `},"required":["body"],"additionalProperties":false}`, createDraft},
 	{"update_draft", "Change a draft's subject, to, cc, bcc, reply_to (\"\" removes it), request_read_receipt, plain-text body, format (html or plain) or headers (which replace all of its header fields; {} removes them); fields left out stay as they are, and the quote and signature are kept. revision is the draft's from get_draft: if the draft changed since, nothing is saved; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"subject":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"body":{"type":"string"},"format":` + formatArg + `,` + extraArgs + `},"required":["draft_id","revision"],"additionalProperties":false}`, updateDraft},
@@ -86,6 +86,8 @@ func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string
 	}
 	var aliases []core.SimpleLoginAlias
 	_ = c.Call(ctx, "ListSimpleLoginAliases", &aliases, 0) // none while SimpleLogin is off
+	// The aliases used last first, as the compose window's From menu offers them.
+	slices.SortStableFunc(aliases, func(a, b core.SimpleLoginAlias) int { return b.LastSentAt.Compare(a.LastSentAt) })
 	var b strings.Builder
 	for _, a := range accs {
 		fmt.Fprintf(&b, "account %d · %s · %s", a.ID, a.Email, a.Name)
@@ -105,6 +107,9 @@ func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string
 		for _, al := range aliases {
 			if slices.Contains(al.AccountIDs, a.ID) {
 				fmt.Fprintf(&b, "  sends from SimpleLogin alias %s", al.Email)
+				if !al.LastSentAt.IsZero() {
+					fmt.Fprintf(&b, " · last sent %s", al.LastSentAt.UTC().Format("2006-01-02"))
+				}
 				if !al.Enabled {
 					b.WriteString(" · off (forwards nothing)")
 				}
