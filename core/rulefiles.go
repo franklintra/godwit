@@ -212,7 +212,7 @@ func (s *Service) ruleFiles(ctx context.Context, runID int64, a RuleAction, msgI
 	case ActionAttachments:
 		// Images the body shows inline are part of it, not attachments.
 		rows, err := s.db.Query(ctx, `SELECT id, filename FROM attachments WHERE message_id = ?
-			AND NOT (inline = 1 AND content_type LIKE 'image/%') ORDER BY id`, msgID)
+			AND NOT `+shownInline+` ORDER BY id`, msgID)
 		if err != nil {
 			return nil, "", err
 		}
