@@ -396,14 +396,16 @@ func TestThreadingOutOfOrder(t *testing.T) {
 	evs := collect(ch)
 	changed := ofType(evs, events.MessagesChanged)
 	require.Len(t, changed, 1)
-	assert.Equal(t, []int64{merged}, changed[0].ThreadIDs)
+	assert.Equal(t, []int64{merged, dropped}, changed[0].ThreadIDs, "the merged-away thread is gone: changed too")
 	if dropped == t2 {
 		assert.Equal(t, []int64{e.idOf(t, "y@t")}, changed[0].MessageIDs)
 	} else {
 		assert.ElementsMatch(t, []int64{e.idOf(t, "a@t"), e.idOf(t, "b@t"), e.idOf(t, "c@t")}, changed[0].MessageIDs)
 	}
 	for _, ev := range evs {
-		assert.NotContains(t, ev.ThreadIDs, dropped, ev.Type)
+		if ev.Type != events.MessagesChanged { // it names the deleted thread: its row goes (ADR 0056)
+			assert.NotContains(t, ev.ThreadIDs, dropped, ev.Type)
+		}
 	}
 	received := ofType(evs, events.MessageReceived)
 	require.Len(t, received, 1)
