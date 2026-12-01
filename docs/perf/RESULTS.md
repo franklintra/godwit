@@ -197,6 +197,6 @@ Notes:
   thread_deadline p95 34 ms meet the targets; view_switch p95 is 151 ms against < 150; WAL 24/24 MB
   and RSS after_views 101 MB are fine on WAL but RSS is above the 94 MB target (peak 125 against
   122); the DB file stays 4,092 MB until `Reclaim` runs (target 2,400 MB, not measured here); idle CPU
-  1,400 ms/min against 150 (that metric includes the background body move and reclaim of the first
-  minutes, so it needs a separate idle run). The 27 s `starred-indexes` step at first open is still
+  1,400 ms/min against 150 (wave 2: 2,250; the -db runs were not checked for what the app does in
+  that idle phase, so this needs its own look). The 27 s `starred-indexes` step at first open is still
   open from wave 2.
