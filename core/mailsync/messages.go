@@ -98,6 +98,9 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 		})
 	}
 	stmts = append(stmts, threadTail(a.id, f.id, ref, ids)...)
+	if p.SimpleLoginAlias != "" {
+		stmts = append(stmts, simpleLoginMail(f.id, ref, p))
+	}
 	verdict := ""
 	if _, final := secScanned.(int64); final {
 		verdict = secStatus

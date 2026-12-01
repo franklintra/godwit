@@ -8,6 +8,8 @@ import (
 	"log"
 	netmail "net/mail"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -271,7 +273,7 @@ func (p *ComposePage) Load(ctx context.Context) (ComposeState, error) {
 	if err != nil {
 		return ComposeState{}, err
 	}
-	out := ComposeState{SignatureHTML: sig, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
+	out := ComposeState{SignatureHTML: sig, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
 		ReplyTo: d.ReplyTo, Subject: d.Subject, Body: pageBody(d, editable), Quote: quoteOf(d, s.quote),
 		Attachments: attachments(d), Headers: headers(d), ReadReceipt: d.ReadReceipt, Revision: d.Revision, Format: d.Format,
 		UpdatedAt: d.UpdatedAt.UnixMilli(), Theme: ThemeOf(st), Locale: i18n.Language(), FromProgram: d.FromProgram, OpenPGP: pgp}
@@ -319,19 +321,60 @@ func senders(ctx context.Context, svc Service) ([]Account, error) {
 	if err != nil {
 		return nil, err
 	}
+	sl, err := svc.SimpleLogin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var aliases []core.SimpleLoginAlias
+	if sl.Enabled {
+		if aliases, err = svc.ListSimpleLoginAliases(ctx, 0); err != nil {
+			return nil, err
+		}
+	}
 	var out []Account
 	for _, a := range accs {
 		if a.Kind != core.KindLocalArchive && !a.ReceiveOnly { // no sender
-			acc := Account{ID: a.ID, Email: a.Email, Identities: []Identity{}}
+			acc := Account{ID: a.ID, Email: a.Email, Identities: []Identity{}, Aliases: []Alias{}}
 			for _, i := range ids {
 				if i.AccountID == a.ID {
 					acc.Identities = append(acc.Identities, Identity{ID: i.ID, Name: i.Name, Email: i.Email})
 				}
 			}
+			for _, al := range aliases {
+				if slices.Contains(al.AccountIDs, a.ID) {
+					acc.Aliases = append(acc.Aliases, aliasOfCore(al))
+				}
+			}
+			acc.SimpleLogin = sl.Enabled && slices.ContainsFunc(sl.Mailboxes, func(m core.SimpleLoginMailbox) bool { return m.AccountID == a.ID })
 			out = append(out, acc)
 		}
 	}
 	return out, nil
+}
+
+// aliasOfCore is a as the page lists it.
+func aliasOfCore(a core.SimpleLoginAlias) Alias {
+	out := Alias{ID: a.ID, Name: a.Name, Email: a.Email, Note: a.Note}
+	if !a.LastSentAt.IsZero() {
+		out.LastSent = a.LastSentAt.UnixMilli()
+	}
+	return out
+}
+
+// aliasOf is the id of the SimpleLogin alias d is sent from among accs'
+// aliases, 0 for none.
+func aliasOf(accs []Account, d core.Draft) int64 {
+	if d.SimpleLoginAlias == "" {
+		return 0
+	}
+	for _, a := range accs {
+		for _, al := range a.Aliases {
+			if strings.EqualFold(al.Email, d.SimpleLoginAlias) {
+				return al.ID
+			}
+		}
+	}
+	return 0
 }
 
 // Latest is the draft as stored now, as Load, for resolving a conflict: its
@@ -420,6 +463,76 @@ func (p *ComposePage) SetFrom(ctx context.Context, account, identity, revision i
 	s.adopt(d)
 	ch, err := changeOf(ctx, svc, d)
 	return FromChange{Change: ch, ReplyTo: d.ReplyTo, Cc: d.Cc}, err
+}
+
+// SetAlias sends the calling window's draft from SimpleLogin alias alias
+// (0: from its account again), as the From menu picks it (ADR 0056); the
+// draft's account must be one of the alias's mailboxes. revision must be
+// the stored one, else Conflict.
+func (p *ComposePage) SetAlias(ctx context.Context, alias, revision int64) (FromChange, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return FromChange{}, err
+	}
+	defer s.mu.Unlock()
+	d, err := svc.SetDraftSimpleLoginAlias(ctx, s.draftID, alias, revision)
+	if errors.Is(err, core.ErrStaleDraft) {
+		return FromChange{Change: conflict}, nil
+	}
+	if err != nil {
+		return FromChange{}, err
+	}
+	s.adopt(d)
+	ch, err := changeOf(ctx, svc, d)
+	return FromChange{Change: ch, ReplyTo: d.ReplyTo, Cc: d.Cc}, err
+}
+
+// AliasOptions is what a new SimpleLogin alias can be: the suffixes a
+// custom one ends with. It asks SimpleLogin.
+func (p *ComposePage) AliasOptions(ctx context.Context) (AliasOptions, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return AliasOptions{}, err
+	}
+	s.mu.Unlock()
+	o, err := svc.SimpleLoginAliasOptions(ctx, "")
+	if err != nil {
+		return AliasOptions{}, err
+	}
+	out := AliasOptions{CanCreate: o.CanCreate, Suffixes: []AliasSuffix{}}
+	for _, x := range o.Suffixes {
+		out.Suffixes = append(out.Suffixes, AliasSuffix{Suffix: x.Suffix, SignedSuffix: x.SignedSuffix})
+	}
+	return out, nil
+}
+
+// NewAlias creates a SimpleLogin alias forwarding to account's address
+// (random, or Prefix with one of AliasOptions' suffixes), for the From menu
+// to send from. The draft is not changed: SetAlias picks it.
+func (p *ComposePage) NewAlias(ctx context.Context, account int64, random bool, prefix, signedSuffix, note string) (Alias, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return Alias{}, err
+	}
+	s.mu.Unlock()
+	st, err := svc.SimpleLogin(ctx)
+	if err != nil {
+		return Alias{}, err
+	}
+	in := core.SimpleLoginAliasInput{Random: random, Prefix: prefix, SignedSuffix: signedSuffix, Note: note}
+	for _, m := range st.Mailboxes {
+		if m.AccountID == account {
+			in.MailboxIDs = []int64{m.ID}
+		}
+	}
+	if len(in.MailboxIDs) == 0 {
+		return Alias{}, core.ErrSimpleLoginMailbox
+	}
+	a, err := svc.CreateSimpleLoginAlias(ctx, in)
+	if err != nil {
+		return Alias{}, err
+	}
+	return aliasOfCore(a), nil
 }
 
 // SetOpenPGP sets whether the calling window's draft is signed and how it

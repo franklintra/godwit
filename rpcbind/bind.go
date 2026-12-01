@@ -115,6 +115,13 @@ var table = []Error{
 	{Code: "identity_exists", Err: core.ErrIdentityExists},
 	{Code: "identity_invalid", Err: core.ErrIdentityInvalid},
 	{Code: "account_parent", Err: core.ErrAccountParent},
+	{Code: "simplelogin_off", Err: core.ErrSimpleLoginOff},
+	{Code: "simplelogin_auth", Err: core.ErrSimpleLoginAuth},
+	{Code: "simplelogin_base_url", Err: core.ErrSimpleLoginBaseURL},
+	{Code: "simplelogin_alias_not_found", Err: core.ErrSimpleLoginAliasNotFound},
+	{Code: "simplelogin_mailbox", Err: core.ErrSimpleLoginMailbox},
+	{Code: "simplelogin_recipient", Err: core.ErrSimpleLoginRecipient},
+	{Code: "simplelogin_openpgp", Err: core.ErrSimpleLoginOpenPGP},
 	{Code: "invalid_rule", Err: core.ErrInvalidRule},
 	{Code: "invalid_view", Err: core.ErrInvalidView},
 	{Code: "deadline_invalid", Err: core.ErrDeadlineInvalid},
@@ -212,6 +219,10 @@ func NewCodec() *rpc.Codec {
 	rpc.RegisterType(c, "openpgp_keys_missing",
 		func(e *core.OpenPGPKeysMissingError) any { return *e },
 		rpc.DecodeDetail[core.OpenPGPKeysMissingError])
+	// SimpleLogin's own refusal (a quota, a plan), its message fit to show as it is.
+	rpc.RegisterType(c, "simplelogin_error",
+		func(e *core.SimpleLoginError) any { return *e },
+		rpc.DecodeDetail[core.SimpleLoginError])
 	rpc.RegisterType(c, "no_role_folder",
 		func(e *core.ErrNoRoleFolder) any { return *e },
 		rpc.DecodeDetail[core.ErrNoRoleFolder])

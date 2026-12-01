@@ -143,6 +143,14 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 	if err != nil {
 		return err
 	}
+	var froms []string
+	for _, r := range ms.Values {
+		froms = append(froms, store.Str(r[1]))
+	}
+	slPeople, err := s.simpleLoginPeople(ctx, froms) // a reverse alias shows as the person (ADR 0056)
+	if err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, r := range ms.Values {
 		t := &items[idx[store.Int(r[0])]]
@@ -180,7 +188,7 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 			t.Flagged++
 		}
 		t.HasAttachments = t.HasAttachments || store.Int(r[4]) != 0
-		name := explicitHeaderName(fromAddr)
+		name := cmp.Or(simpleLoginName(slPeople, fromAddr), explicitHeaderName(fromAddr))
 		if name == "" {
 			name = cmp.Or(bookNames[gomail.AddrKey(fromAddr)], displayName(fromAddr))
 		}

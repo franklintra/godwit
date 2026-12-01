@@ -752,13 +752,21 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 		}
 		mine[tid][key] = mine[tid][key] || people.mine(lm)
 	}
+	var tos []string
+	for _, l := range first {
+		tos = append(tos, l...)
+	}
+	sl, err := s.simpleLoginPeople(ctx, tos) // mail sent from an alias went to reverse aliases (ADR 0056)
+	if err != nil {
+		return err
+	}
 	for i, t := range items {
 		if slices.Contains(slices.Collect(maps.Values(mine[t.ID])), false) || len(first[t.ID]) == 0 {
 			continue
 		}
 		items[i].Participants = nil
 		for _, to := range first[t.ID] {
-			items[i].Participants = append(items[i].Participants, displayName(to))
+			items[i].Participants = append(items[i].Participants, cmp.Or(simpleLoginName(sl, to), displayName(to)))
 		}
 	}
 	return nil

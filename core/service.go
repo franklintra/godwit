@@ -297,6 +297,8 @@ type Service struct {
 	abWake           chan struct{}           // wakes the background address-book sync loop
 	addressBooksHook func(context.Context)   // optional instance callback invoked on AddressBooksChanged
 
+	sl simpleLoginState // the SimpleLogin integration (simplelogin.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -501,6 +503,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
+	s.startSimpleLogin()
 	perftrace.Mark("core.address_books")
 	if err := s.ledger.recover(ctx); err != nil {
 		s.Close()

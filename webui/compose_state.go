@@ -8,6 +8,25 @@ type Account struct {
 	// Identities are the account's 发件身份 (ADR 0048): other names and
 	// addresses it sends as, each also a sender to pick.
 	Identities []Identity `json:"identities"`
+	// Aliases are the SimpleLogin aliases it can send from (ADR 0056): its
+	// address is one of their mailboxes. Empty while SimpleLogin is off.
+	Aliases []Alias `json:"aliases,omitempty"`
+	// SimpleLogin: the integration is on, so the From menu offers new
+	// aliases too.
+	SimpleLogin bool `json:"simpleLogin,omitempty"`
+}
+
+// Alias is a SimpleLogin alias an account can send from.
+type Alias struct {
+	// ID names it to SetAlias; Name ("" none) and Email are what the From
+	// menu shows, Note what its search finds too.
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Note  string `json:"note,omitempty"`
+	// LastSent is when it last sent, in Unix milliseconds, 0 for never: the
+	// From menu lists the few used last and finds the others by search.
+	LastSent int64 `json:"lastSent,omitempty"`
 }
 
 // Identity is another name and address an account sends as.
@@ -17,6 +36,20 @@ type Identity struct {
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
+}
+
+// AliasOptions is what a new SimpleLogin alias can be: whether one can be
+// made, and the suffixes a custom one ends with.
+type AliasOptions struct {
+	CanCreate bool          `json:"canCreate"`
+	Suffixes  []AliasSuffix `json:"suffixes"`
+}
+
+// AliasSuffix is a suffix a custom alias can end with; SignedSuffix is what
+// NewAlias takes.
+type AliasSuffix struct {
+	Suffix       string `json:"suffix"`
+	SignedSuffix string `json:"signedSuffix"`
 }
 
 // Attachment is a file attached to the draft.
@@ -43,6 +76,9 @@ type ComposeState struct {
 	// draft is sent as, 0 for the account's own address.
 	From     int64 `json:"from"`
 	Identity int64 `json:"identity"`
+	// Alias is the SimpleLogin alias the draft is sent from, 0 for none: it
+	// then leaves from the account's address to reverse aliases (ADR 0056).
+	Alias int64 `json:"alias,omitempty"`
 	// To, Cc, Bcc, ReplyTo and Subject are the header fields as stored.
 	To      []string `json:"to"`
 	Cc      []string `json:"cc"`
