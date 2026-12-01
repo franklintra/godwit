@@ -303,6 +303,7 @@ func (p *platform) SetLanguage(uiLang, sysLang string) {
 }
 func (p *platform) OpenCompose(draftID int64) { p.windows.Open(draftID) }
 func (p *platform) DraftDeleted(id int64)     { p.windows.CloseDraft(id) }
+func (p *platform) DraftChanged(id int64)     { p.windows.DraftChanged(id) }
 func (p *platform) ComposeOpen(id int64) bool { return p.windows.IsOpen(id) }
 
 // readerShell is the physical WebView. Only its first assignment loads the document.
@@ -863,6 +864,11 @@ func (c composeWindow) Destroy() { c.w.Destroy() }
 func (c composeWindow) EmitClosing(gen int) {
 	if err := webui.Closing.Emit(c.w, gen); err != nil {
 		log.Printf("closing compose window %d: %v", c.w.ID(), err)
+	}
+}
+func (c composeWindow) EmitDraftChanged(draftID int64) {
+	if err := webui.DraftChanged.Emit(c.w, draftID); err != nil {
+		log.Printf("reloading compose window %d: %v", c.w.ID(), err)
 	}
 }
 

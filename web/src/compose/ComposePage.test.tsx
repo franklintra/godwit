@@ -6,6 +6,7 @@ import { ComposePage } from "./ComposePage";
 const h = vi.hoisted(() => ({
   closing: undefined as undefined | ((gen: number) => void),
   theme: undefined as undefined | ((t: unknown) => void),
+  draft: undefined as undefined | ((id: number) => void),
 }));
 vi.mock("@/mygo", () => ({
   ComposePage: {
@@ -39,6 +40,12 @@ vi.mock("@/mygo", () => ({
     theme: {
       on: (f: (t: unknown) => void) => {
         h.theme = f;
+        return () => {};
+      },
+    },
+    draft: {
+      on: (f: (id: number) => void) => {
+        h.draft = f;
         return () => {};
       },
     },
@@ -1060,4 +1067,41 @@ test("at 640 by 480 the fields and body scroll while the toolbar and Send stay p
   expect(bar.parentElement).toHaveClass("flex", "flex-col", "overflow-hidden", "h-full");
   expect(container.querySelector("main")).toHaveClass("h-screen", "flex-col");
   vi.unstubAllGlobals();
+});
+
+test("a program's change shows in the open window", async () => {
+  vi.mocked(api.latest).mockResolvedValue({
+    ...state,
+    subject: "程序的主题",
+    body: "程序改的",
+    revision: 30,
+  });
+  render(<ComposePage />);
+  await body();
+  await act(async () => h.draft?.(1));
+  expect(await body()).toHaveValue("程序改的");
+  expect(screen.getByRole("textbox", { name: "主题" })).toHaveValue("程序的主题");
+  await userEvent.type(await body(), "!");
+  await act(async () => h.closing?.(1));
+  expect(api.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ body: "程序改的!", revision: 30 }),
+  );
+});
+
+test("a program's change leaves input not yet saved alone", async () => {
+  vi.mocked(api.latest).mockResolvedValue({ ...state, body: "程序改的", revision: 30 });
+  vi.mocked(api.save).mockReturnValue(new Promise(() => {})); // the edit stays unsaved
+  render(<ComposePage />);
+  const el = await body();
+  fireEvent.change(el, { target: { value: "我的" } });
+  await act(async () => h.draft?.(1));
+  expect(el).toHaveValue("我的");
+});
+
+test("an older revision than the one shown is not taken", async () => {
+  vi.mocked(api.latest).mockResolvedValue({ ...state, body: "旧的", revision: 7 });
+  render(<ComposePage />);
+  await body();
+  await act(async () => h.draft?.(1));
+  expect(await body()).toHaveValue("正文");
 });

@@ -268,7 +268,7 @@ func (s *Service) SetDraftOpenPGP(ctx context.Context, draftID, revision int64, 
 	if _, ok := encryptRank[o.Encrypt]; !ok {
 		return Draft{}, fmt.Errorf("unknown encryption choice %q", o.Encrypt)
 	}
-	defer func() { s.programChanged(ctx, err) }()
+	defer func() { s.programChanged(ctx, draftID, err) }()
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	d, err := s.GetDraft(ctx, draftID)

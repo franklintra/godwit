@@ -4,9 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -99,4 +101,55 @@ func attachSrc(t *testing.T, name string) string {
 	src := filepath.Join(t.TempDir(), name)
 	require.NoError(t, os.WriteFile(src, []byte("x"), 0o600))
 	return src
+}
+
+// A program's write or delete names the draft, so its open compose window
+// reloads or closes; the interface's own writes and deletes publish none.
+func TestProgramDraftChangeNamesDraft(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	acc := e.AddAccount(t, "alice@example.com")
+	ui := core.WithUISession(ctx, e.Svc)
+	api := core.WithExternalSource(ctx, core.AuditLocalAPI)
+	evs, unsub := e.Svc.Subscribe()
+	defer unsub()
+	next := func() (events.Event, bool) {
+		t.Helper()
+		for {
+			select {
+			case ev := <-evs:
+				if ev.Type == events.DraftsChanged {
+					return ev, true
+				}
+			case <-time.After(200 * time.Millisecond):
+				return events.Event{}, false
+			}
+		}
+	}
+
+	d, err := e.Svc.SaveDraft(ui, core.Draft{AccountID: acc.ID, Mode: "new", HTML: "<p>mine</p>"})
+	require.NoError(t, err)
+	d.HTML = "<p>a program's</p>"
+	d, err = e.Svc.SaveDraft(api, d)
+	require.NoError(t, err)
+	ev, ok := next()
+	require.True(t, ok, "a program's save")
+	assert.Equal(t, d.ID, ev.DraftID)
+	assert.Empty(t, ev.Kind)
+
+	d.HTML = "<p>mine again</p>"
+	_, err = e.Svc.SaveDraft(ui, d)
+	require.NoError(t, err)
+	_, ok = next()
+	assert.False(t, ok, "the interface's save")
+
+	require.NoError(t, e.Svc.DeleteDraft(api, d.ID))
+	ev, ok = next()
+	require.True(t, ok, "a program's delete")
+	assert.Equal(t, events.Event{Type: events.DraftsChanged, DraftID: d.ID, Kind: "deleted"}, ev)
+
+	own, err := e.Svc.SaveDraft(ui, core.Draft{AccountID: acc.ID, Mode: "new", HTML: "<p>x</p>"})
+	require.NoError(t, err)
+	require.NoError(t, e.Svc.DeleteDraft(ui, own.ID))
+	_, ok = next()
+	assert.False(t, ok, "the interface's delete")
 }

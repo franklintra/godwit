@@ -451,18 +451,19 @@ func fromProgram(ctx context.Context) int {
 	return 0
 }
 
-// programChanged tells the interface a program's draft write succeeded
-// (err nil), so an open thread shows the draft as it is now (GetThread).
-func (s *Service) programChanged(ctx context.Context, err error) {
+// programChanged tells the interface a program's write to draftID succeeded
+// (err nil), so an open thread shows the draft as it is now (GetThread) and
+// the draft's open compose window reloads it.
+func (s *Service) programChanged(ctx context.Context, draftID int64, err error) {
 	if err == nil && fromProgram(ctx) == 1 {
-		s.bus.Publish(events.Event{Type: events.DraftsChanged})
+		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: draftID})
 	}
 }
 
 // saveDraft is SaveDraft, unaudited.
 func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error) {
 	defer func() {
-		s.programChanged(ctx, err)
+		s.programChanged(ctx, out.ID, err)
 		if err == nil {
 			s.draftChanged(ctx, out.ID)
 		}
@@ -711,7 +712,7 @@ func (s *Service) addAttachment(ctx context.Context, draftID, rev int64, filenam
 		return DraftAttachment{}, now, errors.Join(err, derr)
 	}
 	now, err := s.draftRevision(ctx, draftID)
-	s.programChanged(ctx, err)
+	s.programChanged(ctx, draftID, err)
 	s.draftChanged(ctx, draftID)
 	return DraftAttachment{ID: id, Filename: filename, ContentType: contentType, Size: len(data)}, now, err
 }
@@ -805,7 +806,7 @@ func (s *Service) removeAttachment(ctx context.Context, draftID, attachmentID, r
 		{SQL: "DELETE FROM draft_attachments WHERE id = ?", Args: []any{attachmentID}}, bumpRevision(ctx, draftID)}); err != nil {
 		return 0, err
 	}
-	s.programChanged(ctx, nil) // removed: the file left behind changes nothing shown
+	s.programChanged(ctx, draftID, nil) // removed: the file left behind changes nothing shown
 	s.draftChanged(ctx, draftID)
 	if err := os.Remove(store.Str(rows.Values[0][0])); err != nil && !os.IsNotExist(err) {
 		return 0, err
@@ -824,6 +825,9 @@ func (s *Service) deleteDraft(ctx context.Context, id int64) error {
 	}
 	s.serverDraftFlush.Delete(id)
 	s.draftGone(copies)
+	if fromProgram(ctx) == 1 { // its open compose window closes (the interface's own deletes close it themselves)
+		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: id, Kind: "deleted"})
+	}
 	return os.RemoveAll(s.draftDir(id))
 }
 

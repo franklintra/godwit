@@ -158,7 +158,7 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	if _, err := s.db.Execute(ctx, "DELETE FROM simplelogin_drafts WHERE draft_id = ?", id); err != nil {
 		return Draft{}, err
 	}
-	s.programChanged(ctx, nil)
+	s.programChanged(ctx, id, nil)
 	s.draftChanged(ctx, id)
 	return s.GetDraft(ctx, id)
 }

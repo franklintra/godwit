@@ -26,7 +26,7 @@ const (
 	MCPSendsChanged     = "mcp_sends.changed"     // godwit mcp's send requests waiting for the user changed
 	ImportProgress      = "import.progress"       // an .eml import into AccountID handled Done of Total files
 	AddressBooksChanged = "address_books.changed" // address books, collections, order or synced cards changed
-	DraftsChanged       = "drafts.changed"        // a program created or changed a draft (ADR 0043)
+	DraftsChanged       = "drafts.changed"        // a program created, changed or deleted draft DraftID (ADR 0043); Kind "deleted" when it went
 	IdentitiesChanged   = "identities.changed"    // an account's 发件身份 were added, changed or removed (ADR 0048)
 	SimpleLoginChanged  = "simplelogin.changed"   // the SimpleLogin integration's settings, cached aliases or mailboxes changed (ADR 0056)
 	// DraftConflict: a server draft of AccountID changed both here and in
@@ -88,8 +88,12 @@ type Event struct {
 	Error      string
 	// Kind is a sync.failed's conn.FailureKind (dns, connect, timeout, tls,
 	// auth, protocol), or empty when the connection was fine; a
-	// drafts.conflict's kind of conflict.
+	// drafts.conflict's kind of conflict; "deleted" on a drafts.changed
+	// for a draft a program deleted.
 	Kind string
+	// DraftID is set on drafts.changed when a program wrote that draft, so
+	// its open compose window reloads it (or closes, Kind "deleted").
+	DraftID int64
 	// ConversationID is set on approvals.changed and runs.changed.
 	ConversationID int64
 	// Done and Total are set on import.progress.

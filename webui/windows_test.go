@@ -17,12 +17,14 @@ type fakeWin struct {
 	ws                         *Windows
 	async                      bool
 	focused, emitted, destroys atomic.Int32
+	changed                    atomic.Int32 // DraftChanged events
 	gen                        atomic.Int32 // the last Closing's
 }
 
-func (w *fakeWin) ID() int             { return w.id }
-func (w *fakeWin) Focus()              { w.focused.Add(1) }
-func (w *fakeWin) EmitClosing(gen int) { w.emitted.Add(1); w.gen.Store(int32(gen)) }
+func (w *fakeWin) ID() int                { return w.id }
+func (w *fakeWin) Focus()                 { w.focused.Add(1) }
+func (w *fakeWin) EmitClosing(gen int)    { w.emitted.Add(1); w.gen.Store(int32(gen)) }
+func (w *fakeWin) EmitDraftChanged(int64) { w.changed.Add(1) }
 func (w *fakeWin) Destroy() {
 	w.destroys.Add(1)
 	if !w.async {
@@ -558,4 +560,21 @@ func TestWindowsOnChangeAfterEmptyDelete(t *testing.T) {
 	assert.Equal(t, []bool{true}, opened)
 	f.ws.Closed(f.made[0].id)
 	assert.Equal(t, []bool{true}, gone, "told after the empty draft was deleted")
+}
+
+// A program's change reaches the draft's own idle window only: none while
+// it closes, none for another draft.
+func TestWindowsDraftChanged(t *testing.T) {
+	f := newWinFixture(t)
+	d1, d2 := f.draft(t, "new", 0), f.draft(t, "new", 0)
+	f.ws.Open(d1.ID)
+	f.ws.Open(d2.ID)
+	w1, w2 := f.made[0], f.made[1]
+	f.ws.DraftChanged(d1.ID)
+	assert.EqualValues(t, 1, w1.changed.Load())
+	assert.Zero(t, w2.changed.Load())
+	f.ws.DraftChanged(d1.ID + d2.ID + 100) // no window: nothing
+	f.ws.RequestClose(w1.id)
+	f.ws.DraftChanged(d1.ID)
+	assert.EqualValues(t, 1, w1.changed.Load(), "a closing window is not told")
 }
