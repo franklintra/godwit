@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -161,7 +162,7 @@ func (p *mailPage) draftPane(c *ui.Context) {
 					ui.Column(c).Padding(th.Space(4), 0, 0, 0).BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border).Children(func() {
 						richtext.Render(c, info.doc, richtext.RenderOptions{OnLink: p.a.openLink})
 					})
-					draftAttachments(c, d.Attachments)
+					draftAttachments(c, d.Attachments, func(att core.DraftAttachment) { p.a.openDraftAttachment(d.ID, att.ID) })
 				})
 			})
 		})
@@ -241,21 +242,54 @@ func (p *mailPage) draftFields(c *ui.Context, d core.Draft) {
 	})
 }
 
-func draftAttachments(c *ui.Context, atts []core.DraftAttachment) {
+// draftAttachments are the draft's attachments as the reader's chips; a
+// click on one opens it (open).
+func draftAttachments(c *ui.Context, atts []core.DraftAttachment, open func(core.DraftAttachment)) {
 	t, th := theme.Of(c), c.Theme()
 	ui.Row(c).Wrap().Gap(th.Space(2)).Children(func() {
 		for _, att := range atts {
-			kit.Block(c, ui.Row(c), kit.ToneOutline).Width(theme.DraftAttachmentWidth).Gap(th.Space(3)).Padding(th.Space(2), th.Space(3)).Children(func() {
-				kit.Tile(c, th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
-					kit.Text(c, fileKind(core.AttachmentInfo{Filename: att.Filename, ContentType: att.ContentType}), t.Text.Xs).TextColor(t.Muted)
-				})
-				ui.Column(c).Shrink(1).Children(func() {
-					ui.Text(c, att.Filename).SingleLine()
-					kit.Text(c, byteSize(att.Size), t.Text.Xs).TextColor(t.Muted)
+			kit.Block(c.Key(att.ID), ui.Row(c), kit.ToneOutline).Width(theme.DraftAttachmentWidth).Padding(th.Space(2), th.Space(3)).Children(func() {
+				kit.Pressable(c, kit.PressableOpts{OnClick: func() { open(att) }}).Grow(1).Shrink(1).Gap(th.Space(3)).Children(func() {
+					kit.Tile(c, th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
+						kit.Text(c, fileKind(core.AttachmentInfo{Filename: att.Filename, ContentType: att.ContentType}), t.Text.Xs).TextColor(t.Muted)
+					})
+					ui.Column(c).Shrink(1).Children(func() {
+						ui.Text(c, att.Filename).SingleLine()
+						kit.Text(c, byteSize(att.Size), t.Text.Xs).TextColor(t.Muted)
+					})
 				})
 			})
 		}
 	})
+}
+
+// openDraftAttachment opens attachment id of draft draftID with its
+// application, as openAttachment does a received one. UI thread.
+func (a *App) openDraftAttachment(draftID, id int64) {
+	a.do(func(ctx context.Context) error { return a.OpenDraftAttachment(ctx, draftID, id) }, a.toastErr)
+}
+
+// OpenDraftAttachment copies attachment id of draft draftID, under its own
+// name, to a new directory in the platform's temporary one, and opens it with
+// its application: the draft's file has no extension to choose one by. Close
+// removes the copies. Safe off the UI thread.
+func (a *App) OpenDraftAttachment(ctx context.Context, draftID, id int64) error {
+	files, err := a.svc.DraftAttachmentFiles(ctx, draftID, []int64{id})
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("attachment %d not found in draft %d", id, draftID)
+	}
+	dir, err := a.tempDir(a.plat.TempDir())
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, core.FileName(files[0].Filename, "attachment"))
+	if err := cloneFile(files[0].Path, dst); err != nil {
+		return err
+	}
+	return a.plat.OpenPath(dst)
 }
 
 func (p *mailPage) deleteDraft(id int64) {

@@ -246,8 +246,9 @@ var uiOnly = map[string]bool{
 	// The reader's two-step body load, remote images downloaded into the disk cache and read
 	// from it (CachedImage fetches a caller-given URL), and the multi-attachment save stream.
 	"GetMessageLazyImages": true, "InlineImagesStream": true, "FetchAttachmentsStream": true,
-	// The local interface reads stored files for attachment drags and draft image previews.
-	"CachedAttachments": true, "DraftImageFiles": true,
+	// The local interface reads stored files for attachment drags, draft image previews and
+	// opening a draft's attachments.
+	"CachedAttachments": true, "DraftImageFiles": true, "DraftAttachmentFiles": true,
 	"CachedImage": true, "CachedImageDims": true, "ForgetImageFailure": true,
 	// Results too large for one response, written as 0600 files in the data directory: a
 	// message's original (up to MaxMessageBytes) and the account export.

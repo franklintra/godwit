@@ -288,7 +288,7 @@ func TestComposeBoundSurface(t *testing.T) {
 	}
 	sort.Strings(names)
 	assert.Equal(t, []string{"AddAttachments", "AddImage", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "Decide", "DecideAll", "DecideWithArgs", "Finish", "Follow", "Latest", "Load",
-		"Models", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount",
+		"Models", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount",
 		"SetModel", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "ToastBar", "Undo", "WitInfo"}, names)
 }
 
@@ -903,4 +903,27 @@ func TestComposeInlineImages(t *testing.T) {
 	assert.Equal(t, []string{img.CID, pasted.Images[0].CID}, mail.CIDs(st.Body))
 	assert.Equal(t, map[string]string{img.CID: img.URL, pasted.Images[0].CID: pasted.Images[0].URL}, st.Images)
 	assert.Empty(t, st.Attachments)
+}
+
+// OpenAttachment opens an attachment of the calling window's draft only.
+func TestComposeOpenAttachment(t *testing.T) {
+	f := newFixture(t)
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	type opened struct{ draft, id int64 }
+	var got []opened
+	page := NewComposePage(f.c, PageDeps{
+		WinOf: func(ctx context.Context) (int, bool) {
+			w, ok := ctx.Value(winKey{}).(int)
+			return w, ok
+		},
+		OpenAttachment: func(_ context.Context, draftID, id int64) error {
+			got = append(got, opened{draftID, id})
+			return nil
+		},
+	})
+	require.NoError(t, page.OpenAttachment(f.ctx(1), 5))
+	assert.Equal(t, []opened{{d.ID, 5}}, got)
+	assert.ErrorIs(t, page.OpenAttachment(f.ctx(2), 5), ErrNoDraft, "a window without a draft opens nothing")
+	assert.Len(t, got, 1)
 }

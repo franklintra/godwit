@@ -1082,6 +1082,7 @@ function Compose({
                   failed={failed}
                   notImage={notImage}
                   frozen={locked}
+                  onOpen={(id) => void api.openAttachment(id).catch(failure)}
                   onRemove={(id) =>
                     change((rev) =>
                       api.removeAttachment(id, rev).then((c) => ({

@@ -265,6 +265,10 @@ func (cl *Client) DevPreviewSignInCode(ctx context.Context, messageID int64, lin
 	return callErr(cl, ctx, "DevPreviewSignInCode", messageID, link)
 }
 
+func (cl *Client) DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]core.DraftFile, error) {
+	return call[[]core.DraftFile](cl, ctx, "DraftAttachmentFiles", draftID, attachmentIDs)
+}
+
 func (cl *Client) DraftCounts(ctx context.Context) (map[int64]int, error) {
 	return call[map[int64]int](cl, ctx, "DraftCounts")
 }
