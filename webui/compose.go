@@ -334,7 +334,10 @@ func senders(ctx context.Context, svc Service) ([]Account, error) {
 	var out []Account
 	for _, a := range attachedAfterParent(accs) {
 		if a.Kind != core.KindLocalArchive && !a.ReceiveOnly { // no sender
-			acc := Account{ID: a.ID, Email: a.Email, Name: a.Name, ParentID: a.ParentID, Identities: []Identity{}, Aliases: []Alias{}}
+			acc := Account{ID: a.ID, Email: a.Email, ParentID: a.ParentID, Identities: []Identity{}, Aliases: []Alias{}}
+			if a.ParentID != 0 { // the From menu names an attached account only
+				acc.Name = a.Name
+			}
 			for _, i := range ids {
 				if i.AccountID == a.ID {
 					acc.Identities = append(acc.Identities, Identity{ID: i.ID, Name: i.Name, Email: i.Email})
