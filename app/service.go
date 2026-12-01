@@ -68,6 +68,7 @@ type Service interface {
 	DeleteView(ctx context.Context, id int64) error
 	DetectProvider(ctx context.Context, email string) (auth.Provider, auth.Source, error)
 	DownloadRecognitionModel(ctx context.Context, progress func(got, total int64)) error
+	DraftCounts(ctx context.Context) (map[int64]int, error)
 	DraftFromQuickReply(ctx context.Context, messageID int64, r core.QuickReply) (core.Draft, error)
 	EmptyFolder(ctx context.Context, folderID int64) ([]int64, error)
 	ExportAccountsFile(ctx context.Context) (string, error)
@@ -126,6 +127,7 @@ type Service interface {
 	MarkAllAsRead(ctx context.Context, v core.View) (int, error)
 	MarkViewRead(ctx context.Context, id int64) (int, error)
 	MaskingLog(ctx context.Context) ([]core.MaskRecord, error)
+	MCPScope(ctx context.Context) (core.MCPScope, error)
 	MessageGist(ctx context.Context, messageID int64) (string, error)
 	MessageLabels(ctx context.Context, ids []int64) (map[int64][]core.AppliedLabel, error)
 	ModelServiceAvatar(ctx context.Context, id int64) (core.Avatar, error)
@@ -203,6 +205,7 @@ type Service interface {
 	SetPurge(ctx context.Context, accountID int64, role string, days int) error
 	SetRoleFolder(ctx context.Context, accountID int64, role string, folderID int64) error
 	SetRuleEnabled(ctx context.Context, id int64, on bool) error
+	SetMCPScope(ctx context.Context, sc core.MCPScope) error
 	SetSettings(ctx context.Context, st core.Settings) (core.Settings, error)
 	SetSkillEnabled(ctx context.Context, name string, enabled bool) error
 	SetUIForeground(ctx context.Context, on bool) error

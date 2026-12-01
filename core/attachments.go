@@ -628,10 +628,11 @@ func readSection(lit io.Reader, encoding string, abort func()) ([]byte, error) {
 	r := lit
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "base64":
-		// Drop whitespace and '=' padding so the unpadded decoder accepts what
-		// mail.DecodePart accepts.
+		// Drop '=' padding and, as mail.DecodePart does, every byte outside the
+		// base64 alphabet (line breaks, a server's stray NUL), so the unpadded
+		// decoder accepts what mail.DecodePart accepts.
 		r = base64.NewDecoder(base64.RawStdEncoding, &byteFilter{r, func(c byte) bool {
-			return c == '=' || c == ' ' || c == '\t' || c == '\r' || c == '\n'
+			return !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/')
 		}})
 	case "quoted-printable":
 		// Drop raw NULs as mail.DecodePart does; the decoder fails on them.

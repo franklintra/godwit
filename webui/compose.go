@@ -2,11 +2,13 @@ package webui
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html"
 	"log"
 	netmail "net/mail"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,8 +43,34 @@ type session struct {
 	quote, signature string // HTML, kept as loaded
 	readReceipt      bool   // kept as loaded: the page shows it, never edits it
 	loaded           bool
-	closed           bool // released: calls get ErrNoDraft
-	gone             bool // sent: calls get ErrNoDraft, nothing to release
+	closed           bool            // released: calls get ErrNoDraft
+	gone             bool            // sent: calls get ErrNoDraft, nothing to release
+	dropped          map[string]bool // paths dropped on the window (Compose.Dropped); guarded by Compose.mu
+	// sigPicked: the user picked the signature in this window (SetSignature),
+	// sigID (0 for none); a From picked later keeps it (keepSignature).
+	sigPicked bool
+	sigID     int64
+}
+
+// keepSignature puts the signature the user picked in this window
+// (SetSignature) back into d, which a From change (SetDraftFrom,
+// SetDraftAccount) just signed with the new sender's own: the user's pick
+// wins over the sender's default. A picked signature deleted since is
+// forgotten, and d stays as the sender signed it; a draft changed elsewhere
+// meanwhile stays too, for the next save to find.
+func (s *session) keepSignature(ctx context.Context, svc Service, d core.Draft) (core.Draft, error) {
+	if !s.sigPicked {
+		return d, nil
+	}
+	nd, err := svc.SetDraftSignature(ctx, s.draftID, s.sigID, d.Revision)
+	switch {
+	case errors.Is(err, core.ErrSignatureNotFound):
+		s.sigPicked = false
+		return d, nil
+	case errors.Is(err, core.ErrStaleDraft):
+		return d, nil
+	}
+	return nd, err
 }
 
 // adopt keeps d's quote, signature and read receipt as the ones the page
@@ -125,6 +153,31 @@ func (c *Compose) Release(winID int) {
 	if err != nil {
 		log.Printf("releasing compose window %d: %v", winID, err)
 	}
+}
+
+// Dropped records paths as dropped on window winID from the file manager:
+// the only paths AttachDropped takes from its page.
+func (c *Compose) Dropped(winID int, paths []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.sessions[winID]
+	if s == nil {
+		return
+	}
+	if s.dropped == nil {
+		s.dropped = map[string]bool{}
+	}
+	for _, p := range paths {
+		s.dropped[p] = true
+	}
+}
+
+// wasDropped reports whether path was dropped on window winID.
+func (c *Compose) wasDropped(winID int, path string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.sessions[winID]
+	return s != nil && s.dropped[path]
 }
 
 // exists reports whether draft id is still stored.
@@ -276,12 +329,19 @@ func (p *ComposePage) Load(ctx context.Context) (ComposeState, error) {
 	if err != nil {
 		return ComposeState{}, err
 	}
-	out := ComposeState{SignatureHTML: sig, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
+	sigs, err := signatureChoices(ctx, svc)
+	if err != nil {
+		return ComposeState{}, err
+	}
+	out := ComposeState{SignatureHTML: sig, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
 		ReplyTo: d.ReplyTo, Subject: d.Subject, Body: pageBody(d, editable), Quote: quoteOf(d, s.quote),
 		Attachments: attachments(d), Headers: headers(d), ReadReceipt: d.ReadReceipt, Revision: d.Revision, Format: d.Format,
 		UpdatedAt: d.UpdatedAt.UnixMilli(), Theme: ThemeOf(st), Locale: i18n.Language(), FromProgram: d.FromProgram, OpenPGP: pgp}
 	if !d.ScheduledFor.IsZero() {
 		out.ScheduledFor = d.ScheduledFor.UnixMilli()
+	}
+	if out.Images, err = draftImageURLs(ctx, svc, d.ID, mail.CIDs(editable)); err != nil {
+		return ComposeState{}, err
 	}
 	return out, nil
 }
@@ -311,6 +371,27 @@ func signatureOf(ctx context.Context, svc Service, d core.Draft, block string) (
 		return html.EscapeString(mail.PlainText(block)), nil
 	}
 	return svc.SignatureShown(ctx, block)
+}
+
+// draftImageURLs are the draft's images among cids as data: URLs, by
+// Content-ID, for the page to show (never saved).
+func draftImageURLs(ctx context.Context, svc Service, draftID int64, cids []string) (map[string]string, error) {
+	urls := map[string]string{}
+	if len(cids) == 0 {
+		return urls, nil
+	}
+	files, err := svc.DraftImageFiles(ctx, draftID, cids)
+	if err != nil {
+		return nil, err
+	}
+	for _, img := range files {
+		data, err := os.ReadFile(img.Path)
+		if err != nil {
+			return nil, err
+		}
+		urls[img.CID] = "data:" + img.ContentType + ";base64," + base64.StdEncoding.EncodeToString(data)
+	}
+	return urls, nil
 }
 
 // senders are the accounts a draft can be sent from, each with its
@@ -407,6 +488,19 @@ func aliasOf(accs []Account, d core.Draft) int64 {
 	return 0
 }
 
+// signatureChoices are the signatures a draft can be signed with.
+func signatureChoices(ctx context.Context, svc Service) ([]SignatureChoice, error) {
+	sigs, err := svc.ListSignatures(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SignatureChoice, 0, len(sigs))
+	for _, s := range sigs {
+		out = append(out, SignatureChoice{ID: s.ID, Name: s.Name})
+	}
+	return out, nil
+}
+
 // Latest is the draft as stored now, as Load, for resolving a conflict: its
 // quote and signature become the ones saves keep.
 func (p *ComposePage) Latest(ctx context.Context) (ComposeState, error) { return p.Load(ctx) }
@@ -465,6 +559,9 @@ func (p *ComposePage) SetAccount(ctx context.Context, id, revision int64) (Chang
 	if errors.Is(err, core.ErrStaleDraft) {
 		return conflict, nil
 	}
+	if err == nil {
+		d, err = s.keepSignature(ctx, svc, d)
+	}
 	if err != nil {
 		return Change{}, err
 	}
@@ -474,7 +571,8 @@ func (p *ComposePage) SetAccount(ctx context.Context, id, revision int64) (Chang
 
 // SetFrom sends the calling window's draft from account as its identity
 // (0: the account's own address), as the From menu picks it: the
-// identity's signature (else the account's) replaces the old one, and its
+// identity's signature (else the account's) replaces the old one, unless
+// the user picked one in this window (SetSignature), which stays; its
 // Reply-To may replace the draft's (Change.ReplyTo). revision must be the
 // stored one, else Conflict.
 func (p *ComposePage) SetFrom(ctx context.Context, account, identity, revision int64) (FromChange, error) {
@@ -486,6 +584,9 @@ func (p *ComposePage) SetFrom(ctx context.Context, account, identity, revision i
 	d, err := svc.SetDraftFrom(ctx, s.draftID, account, identity, revision)
 	if errors.Is(err, core.ErrStaleDraft) {
 		return FromChange{Change: conflict}, nil
+	}
+	if err == nil {
+		d, err = s.keepSignature(ctx, svc, d)
 	}
 	if err != nil {
 		return FromChange{}, err
@@ -645,17 +746,40 @@ func (p *ComposePage) SetFormat(ctx context.Context, format string, revision int
 	return bodyChange(ctx, svc, s, err)
 }
 
+// SetSignature puts signature id (0 for none) in the calling window's draft
+// in place of the one it has; revision must be the stored one, else Conflict.
+// The pick holds for this window: a From picked later keeps it, where it
+// would otherwise sign with the new sender's own (SetFrom).
+func (p *ComposePage) SetSignature(ctx context.Context, id, revision int64) (Change, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return Change{}, err
+	}
+	defer s.mu.Unlock()
+	d, err := svc.SetDraftSignature(ctx, s.draftID, id, revision)
+	if errors.Is(err, core.ErrStaleDraft) {
+		return conflict, nil
+	}
+	if err != nil {
+		return Change{}, err
+	}
+	s.sigPicked, s.sigID = true, id
+	s.adopt(d)
+	return changeOf(ctx, svc, d)
+}
+
 // AddAttachments asks for files in a dialog on the calling window and adds
 // each to its draft, if the draft is at revision (else Conflict, without the
-// dialog). A file over the limit or failing is reported, not an error; a
-// write from elsewhere stops the adding with Conflict, the files added so
-// far in Attachments.
+// dialog). With inline, each is an image for the body (core.Service
+// AddAttachment's inline), listed in Images, or in NotImage if it is none. A
+// file over the limit or failing is reported, not an error; a write from
+// elsewhere stops the adding with Conflict, the files added so far in
+// Attachments.
 //
 // The dialog runs without the session lock: Release does not wait for it
 // (AppKit gives no promise a sheet on a closed window ever ends), and once
 // the window is released the files are dropped (ErrNoDraft).
-func (p *ComposePage) AddAttachments(ctx context.Context, revision int64) (AttachResult, error) {
-	res := AttachResult{TooLarge: []string{}, Failed: []string{}}
+func (p *ComposePage) AddAttachments(ctx context.Context, revision int64, inline bool) (AttachResult, error) {
 	win, svc, s, err := p.open(ctx)
 	if err != nil {
 		return AttachResult{}, err
@@ -666,6 +790,7 @@ func (p *ComposePage) AddAttachments(ctx context.Context, revision int64) (Attac
 		return AttachResult{}, err
 	}
 	if d.Revision != revision {
+		res := newAttachResult()
 		res.Change = conflict
 		return res, nil
 	}
@@ -676,14 +801,75 @@ func (p *ComposePage) AddAttachments(ctx context.Context, revision int64) (Attac
 	if err != nil {
 		return AttachResult{}, err
 	}
-	_, svc, s, err = p.open(ctx)
+	return p.attach(ctx, revision, paths, inline, newAttachResult())
+}
+
+// newAttachResult is an AttachResult with every list empty, not nil.
+func newAttachResult() AttachResult {
+	return AttachResult{TooLarge: []string{}, Failed: []string{}, Images: []InlineImage{}, NotImage: []string{}}
+}
+
+// AddImage adds an image the page has the bytes of (pasted or dropped on the
+// body), data in base64 and name its file name, as AddAttachments with
+// inline does.
+func (p *ComposePage) AddImage(ctx context.Context, revision int64, name, data string) (AttachResult, error) {
+	b, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return AttachResult{}, err
+	}
+	dir, err := os.MkdirTemp("", "godwit-image")
+	if err != nil {
+		return AttachResult{}, err
+	}
+	defer os.RemoveAll(dir)
+	// The name the attachment keeps: a base name only, never a path.
+	name = filepath.Base(name)
+	if name == "." || name == "/" || name == ".." {
+		name = "image"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return AttachResult{}, err
+	}
+	return p.attach(ctx, revision, []string{path}, true, newAttachResult())
+}
+
+// AttachDropped adds the files at paths, dropped on the calling window
+// (Compose.Dropped), to its draft as AddAttachments does with the files
+// picked, as images for the body with inline; a path not dropped there is
+// Failed, so a page attaches no file the user did not hand it. A folder is
+// Failed too.
+func (p *ComposePage) AttachDropped(ctx context.Context, revision int64, paths []string, inline bool) (AttachResult, error) {
+	res := newAttachResult()
+	win, ok := p.d.WinOf(ctx)
+	if !ok {
+		return AttachResult{}, ErrNoDraft
+	}
+	var take []string
+	for _, path := range paths {
+		if p.c.wasDropped(win, path) {
+			take = append(take, path)
+		} else {
+			log.Printf("attaching %s: not dropped on window %d", path, win)
+			res.Failed = append(res.Failed, filepath.Base(path))
+		}
+	}
+	return p.attach(ctx, revision, take, inline, res)
+}
+
+// attach adds the files at paths to the calling window's draft from
+// revision on, as images for the body with inline (AddAttachments),
+// reporting into res.
+func (p *ComposePage) attach(ctx context.Context, revision int64, paths []string, inline bool, res AttachResult) (AttachResult, error) {
+	_, svc, s, err := p.open(ctx)
 	if err != nil {
 		return AttachResult{}, err
 	}
 	defer s.mu.Unlock()
 	rev, stale := revision, false
+	var cids []string
 	for _, path := range paths {
-		_, now, err := svc.AddAttachmentAt(ctx, s.draftID, rev, path)
+		a, now, err := svc.AddAttachmentAt(ctx, s.draftID, rev, path, inline)
 		if now != 0 {
 			rev = now
 		}
@@ -692,15 +878,27 @@ func (p *ComposePage) AddAttachments(ctx context.Context, revision int64) (Attac
 			stale = true
 		case errors.Is(err, core.ErrTooLarge):
 			res.TooLarge = append(res.TooLarge, filepath.Base(path))
+		case errors.Is(err, core.ErrInlineImage):
+			res.NotImage = append(res.NotImage, filepath.Base(path))
 		case err != nil:
 			log.Printf("attaching %s to draft %d: %v", path, s.draftID, err)
 			res.Failed = append(res.Failed, filepath.Base(path))
+		case a.ContentID != "":
+			cids = append(cids, a.ContentID)
 		}
 		if stale {
 			break
 		}
 	}
-	if d, err = svc.GetDraft(ctx, s.draftID); err != nil {
+	urls, err := draftImageURLs(ctx, svc, s.draftID, cids)
+	if err != nil {
+		return AttachResult{}, err
+	}
+	for _, cid := range cids {
+		res.Images = append(res.Images, InlineImage{CID: cid, URL: urls[cid]})
+	}
+	d, err := svc.GetDraft(ctx, s.draftID)
+	if err != nil {
 		return AttachResult{}, err
 	}
 	if res.Change, err = changeOf(ctx, svc, d); err != nil {
@@ -853,11 +1051,14 @@ func changeOf(ctx context.Context, svc Service, d core.Draft) (Change, error) {
 		UpdatedAt: d.UpdatedAt.UnixMilli(), OpenPGP: pgp}, err
 }
 
-// attachments is d's attachments for the page, never nil.
+// attachments is d's attachments for the page, never nil: its files, the
+// images for its body shown in the body instead.
 func attachments(d core.Draft) []Attachment {
 	out := []Attachment{}
 	for _, a := range d.Attachments {
-		out = append(out, Attachment{ID: a.ID, Filename: a.Filename, Size: a.Size})
+		if a.ContentID == "" {
+			out = append(out, Attachment{ID: a.ID, Filename: a.Filename, Size: a.Size})
+		}
 	}
 	return out
 }

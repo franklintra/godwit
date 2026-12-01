@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -139,7 +140,9 @@ func readScanCase(t *testing.T, s *Service, queries func(left, sent []any, acc i
 	require.NoError(t, err)
 	slices.Sort(hs)
 	c.headers["ann+bob"] = hs
-	imgs, err := s.signatureImages(ctx, false)
+	stored, err := s.signatureCIDs(ctx)
+	require.NoError(t, err)
+	imgs, err := s.signatureImages(ctx, slices.Sorted(maps.Keys(stored)), false)
 	require.NoError(t, err)
 	for cid, a := range imgs {
 		c.sigImages = append(c.sigImages, cid)

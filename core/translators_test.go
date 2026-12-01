@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -609,4 +610,20 @@ func TestPluginTranslateBlocksACodeApartFromItsLabel(t *testing.T) {
 	evs := e.run(t, "translate", Target{Kind: "message", ID: e.msg, PreserveHTML: true})
 	assert.Equal(t, []string{mask.Codes}, MaskBlocked(evs[len(evs)-1].Err))
 	assert.Empty(t, translateRequests(t, record))
+}
+
+// A native plugin's failure stays recognisable as an internal error's Detail,
+// the code rpcbind gives its sentinel, so the reader can name it (#951).
+func TestInternalErrKeepsPluginFailure(t *testing.T) {
+	for err, detail := range map[error]string{
+		fmt.Errorf("translation plugin dlx: %w", cleanErr{"exited", plugins.ErrNativeExited}): "plugin_exited",
+		errors.Join(fmt.Errorf("x: %w", plugins.ErrTimeout), nil):                             "plugin_timeout",
+		fmt.Errorf("x: %w", plugins.ErrNativeABI):                                             "plugin_abi",
+		errors.New("model file missing"):                                                      "",
+	} {
+		e := internalErr("shown", err)
+		assert.Equal(t, ai.CodeInternal, e.Code)
+		assert.Equal(t, "shown", e.Msg)
+		assert.Equal(t, detail, e.Detail, err.Error())
+	}
 }

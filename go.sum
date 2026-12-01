@@ -46,8 +46,8 @@ github.com/godwit-email/go-imap/v2 v2.0.0-beta.8.godwit.8 h1:+Y7WPwdOjrhJJJS1coz
 github.com/godwit-email/go-imap/v2 v2.0.0-beta.8.godwit.8/go.mod h1:dhoFe2Q0PwLrMD7oZw8ODuaD0vLYPe5uj2wcOMnvh48=
 github.com/godwit-email/go-jmap v0.5.4-godwit.3 h1:gnhzng7oXOkBUpHR/5bUHbmYI0l5kS9R5uiYsjNCT2I=
 github.com/godwit-email/go-jmap v0.5.4-godwit.3/go.mod h1:aOTCtwpZSINpDDSOkLGpHU0Kbbm5lcSDMcobX3ZtOjY=
-github.com/godwit-email/mailservers v0.20261106.1793937071 h1:Yp8Jhtuos4hlmn0hRg80tx8r74cG8gbq3tN3kXgfLco=
-github.com/godwit-email/mailservers v0.20261106.1793937071/go.mod h1:PkUlau0vkQz5EvISzlp/hUFydkKe1Lo9xOLmYxcrHCk=
+github.com/godwit-email/mailservers v0.20261123.1795438596 h1:/zyEotMGWtulU9LHsHwvJ3CWGcOkbaNZMxphh9SLWSw=
+github.com/godwit-email/mailservers v0.20261123.1795438596/go.mod h1:PkUlau0vkQz5EvISzlp/hUFydkKe1Lo9xOLmYxcrHCk=
 github.com/godwit-email/markitdown-go v0.0.0 h1:bef94w++ylf6g+/3ElXzMSqfTYynRpTLe4lDwK/p4A0=
 github.com/godwit-email/markitdown-go v0.0.0/go.mod h1:MNCMWEWmgk+hcq87wO75Ed8+P8+o4wt+8sruycnlG3M=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=

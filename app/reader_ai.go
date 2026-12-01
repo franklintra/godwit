@@ -1080,6 +1080,7 @@ func (r *reader) runError(c *ui.Context, err error, retry func()) {
 		if retry != nil {
 			kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(retry)
 		}
+		r.p.a.reportButton(c, err, kit.ToneDanger)
 	})
 }
 
@@ -1093,6 +1094,7 @@ func (r *reader) fetchErr(c *ui.Context, err error, loading bool, retry func()) 
 					OnClick(func() { a.do(func(context.Context) error { return a.plat.OpenURL(chatGPTUsageURL) }, a.toastErr) })
 			}
 			kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(retry)
+			r.p.a.reportButton(c, err, kit.ToneDanger)
 		})
 	}
 }

@@ -12,7 +12,7 @@ import (
 // Service is the subset of the mail engine the web UI pages call.
 type Service interface {
 	AccountOpenPGP(ctx context.Context, accountID int64) (core.AccountOpenPGP, error)
-	AddAttachmentAt(ctx context.Context, draftID, revision int64, srcPath string) (core.DraftAttachment, int64, error)
+	AddAttachmentAt(ctx context.Context, draftID, revision int64, srcPath string, inline bool) (core.DraftAttachment, int64, error)
 	AnswerQuestion(ctx context.Context, id int64, round int, answers [][]string) error
 	ApplyEditedProposal(ctx context.Context, approvalID int64, edited string) error
 	AskAgain(ctx context.Context, conversationID int64, turn string, input string, quoted []int64) (<-chan core.WitEvent, error)
@@ -26,6 +26,7 @@ type Service interface {
 	CompactConversation(ctx context.Context, id int64) error
 	DeleteDraftIfEmpty(ctx context.Context, id, revision int64) (deleted bool, err error)
 	DraftForApproval(ctx context.Context, approvalID int64) (int64, error)
+	DraftImageFiles(ctx context.Context, draftID int64, cids []string) ([]core.InlineImage, error)
 	FlushServerDraft(ctx context.Context, draftID int64) error
 	EditProposedRule(ctx context.Context, id int64) (core.Rule, error)
 	FailQuestion(ctx context.Context, conv int64, question string, quoted []int64, reason string) error
@@ -37,6 +38,7 @@ type Service interface {
 	ImagesAllowed(ctx context.Context, message int64) (bool, error)
 	InlineImages(ctx context.Context, id int64, each func(cid string, a mail.Attachment)) error
 	ListAccounts(ctx context.Context) ([]core.Account, error)
+	ListSignatures(ctx context.Context) ([]core.Signature, error)
 	ListApprovals(ctx context.Context, conversationID int64) ([]core.Approval, error)
 	ListConversations(ctx context.Context, kind string) ([]core.Conversation, error)
 	ListIdentities(ctx context.Context, accountID int64) ([]core.Identity, error)
@@ -73,6 +75,7 @@ type Service interface {
 	SetConversationModel(ctx context.Context, id int64, ref, effort string) error
 	SetDraftAccount(ctx context.Context, id, accountID, revision int64) (core.Draft, error)
 	SetDraftFrom(ctx context.Context, id, accountID, identityID, revision int64) (core.Draft, error)
+	SetDraftSignature(ctx context.Context, id, signatureID, revision int64) (core.Draft, error)
 	SetDraftModel(ctx context.Context, draftID int64, model string) error
 	SetDraftOpenPGP(ctx context.Context, draftID, revision int64, o core.DraftOpenPGP) (core.Draft, error)
 	SignatureEditor(ctx context.Context, id int64) (string, error)

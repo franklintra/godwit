@@ -6,6 +6,7 @@ branches, merged for one local build. Upstream PRs come from the feature branche
 ## Branches
 
 - Base: upstream v1.40.2 (`a6040c1`), the fork's `main`.
+- Upstream 1.42.1 (`b6efee5`) merged in on top; `store.ForkBase` is 88 from then on.
 - Merged, in this order: `feat/headers`, `feat/privacy`, `feat/server-drafts`, `feat/identities`,
   `feat/automation`, `feat/openpgp`, `feat/plaintext`.
 
@@ -18,9 +19,9 @@ Each feature branch stays based on upstream, so it can become an upstream PR on 
    The branch's own migration test then uses `store.ForkMigrations` instead of cutting `store.Migrations`
    (see `core/store/draft_headers_migration_test.go`).
 3. Renumber its ADR if the number is taken, and fix the references (`git grep 'ADR 00xx'`). The fork
-   uses 0045 headers, 0046 network privacy, 0047 server drafts, 0048 identities, 0049 open from outside
-   (automation), 0050 OpenPGP, 0051 plain-text drafts, 0052 lanes by caller (perf/arch), 0053 mail
-   bodies in their own table, 0054 attached accounts and 0055 identity mailboxes (linked mailboxes),
+   uses 0060 headers (0045 until upstream 1.42 took that number for the MCP access scope), 0046
+   network privacy, 0047 server drafts, 0048 identities, 0049 open from outside (automation), 0050
+   OpenPGP, 0051 plain-text drafts, 0052 lanes by caller (perf/arch), 0053 mail bodies in their own table, 0054 attached accounts and 0055 identity mailboxes (linked mailboxes),
    0056 SimpleLogin, and, from perf/arch's waves 2 and 3, 0057 change journal, 0058 compressed HTML
    bodies and 0059 targeted refresh (perf/arch numbers them 0054 to 0056).
 4. Regenerate `uiclient/client_gen.go` (`go generate ./uiclient`) and `mcpserver/views/draft.html`

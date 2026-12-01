@@ -6,6 +6,8 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/theme"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -558,5 +560,56 @@ func TestViewGroupDragReorder(t *testing.T) {
 	h.tt.Frame()
 	if got := e.box.Doc.Groups; len(got) != 2 || got[0].ID != "g2" || got[1].ID != "g1" {
 		t.Fatalf("after drag reorder: %+v", got)
+	}
+}
+
+// TestViewFolderConditionOffersGmailLabels: a folder condition offers every
+// folder of the account, Gmail's labels among them, not only the roles; the
+// view's preview, its condition text and 所有账户's names follow (#921).
+func TestViewFolderConditionOffersGmailLabels(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithGmail()}, "alice@gmail.com")
+	if err := h.env.IMAP(accs[0].ID).User.Create("Clients/Acme", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.put(accs[0], "Clients/Acme", coretest.Msg("anna@acme.example", "alice@gmail.com", "acme invoice", "x"))
+	h.put(accs[0], "INBOX", coretest.Msg("ben@other.example", "alice@gmail.com", "unrelated", "y"))
+	h.syncNow(accs[0])
+	p := h.app.mail
+	h.waitMail("the label's folder", func() bool {
+		return slices.ContainsFunc(p.folders[accs[0].ID], func(f core.Folder) bool { return f.Name == "Clients/Acme" })
+	})
+	label := h.folderNamed(accs[0], "Clients/Acme")
+	id := strconv.FormatInt(label.ID, 10)
+
+	offered := func(account int64) map[string]string {
+		out := map[string]string{}
+		for _, o := range folderOptions(h.app, p.folders, account) {
+			out[o.Value] = o.Label
+		}
+		return out
+	}
+	if got := offered(accs[0].ID); got[id] != "Clients/Acme" || got["inbox"] == "" {
+		t.Fatalf("the account's folder options: %v", got)
+	}
+	if got := offered(0)[id]; got != "Clients/Acme · "+accountName(accs[0]) {
+		t.Fatalf("every account's option for the label: %q", got)
+	}
+	cd := core.RuleCondition{Field: core.FieldFolder, Op: core.OpIs, Value: id}
+	if got := h.app.viewCondText(cd); !strings.Contains(got, "Clients/Acme") {
+		t.Fatalf("condition text: %q", got)
+	}
+
+	e := newViewEditor(p)
+	e.box.Name = "Acme"
+	e.box.Doc.Account = accs[0].ID
+	e.box.Doc.Conditions = []core.RuleCondition{cd}
+	p.openViewEditor(e)
+	h.see("Clients/Acme")
+	h.until("the preview", func() bool {
+		h.advance(debounce)
+		return h.tt.HasText("acme invoice") && !h.tt.HasText("unrelated")
+	})
+	if got := e.docProblem(); got != "" {
+		t.Fatalf("problem: %q", got)
 	}
 }

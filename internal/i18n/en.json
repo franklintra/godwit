@@ -86,6 +86,7 @@
   "common_retry": "Retry",
   "common_save": "Save",
   "compose_attach": "Attach files",
+  "compose_attach_drop": "Drop files to attach",
   "compose_attach_failed": "Couldn''t attach: {arg1}",
   "@compose_attach_failed": {
     "placeholders": {
@@ -96,6 +97,15 @@
   },
   "compose_attach_too_large": "Attachments can be at most {arg1}",
   "@compose_attach_too_large": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_image": "Insert image",
+  "compose_image_invalid": "Only a PNG, JPEG, GIF or WebP image can go in the message: {arg1}",
+  "@compose_image_invalid": {
     "placeholders": {
       "arg1": {
         "type": "String"
@@ -116,6 +126,9 @@
   "compose_format": "Formatting",
   "compose_from": "From",
   "compose_from_select": "Sending account",
+  "compose_signature": "Signature",
+  "compose_signature_select": "Signature to use",
+  "compose_signature_none": "No signature",
   "compose_invalid": "Invalid address: {arg1}",
   "@compose_invalid": {
     "placeholders": {
@@ -239,6 +252,14 @@
   "error_ai_bad_response": "The model service returned an unexpected response.",
   "error_ai_incomplete": "The response stopped before it finished.",
   "error_ai_internal": "Wit hit an internal error.",
+  "error_ai_internal_detail": "Wit hit an internal error: {arg1}",
+  "@error_ai_internal_detail": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
   "error_ai_rate_limited": "The model service is limiting requests. Try again later.",
   "error_ai_rate_limited_chatgpt_usage": "Your ChatGPT plan''s usage limit is reached",
   "error_ai_stale": "The content changed. Run it again.",
@@ -1352,6 +1373,10 @@
   "settings_about_star": "Star",
   "settings_about_changelog": "Release notes",
   "settings_about_feedback": "Report an issue",
+  "settings_about_diagnostics": "Diagnostics",
+  "settings_about_diagnostics_desc": "Godwit's recent log, with passwords, addresses and servers removed, to paste into an issue",
+  "settings_about_diagnostics_copy": "Copy",
+  "settings_about_diagnostics_copied": "Diagnostics copied",
   "settings_about_license": "License",
   "settings_about_version": "Version {arg1}",
   "@settings_about_version": {
@@ -2120,7 +2145,7 @@
   "settings_local_api_copied": "Copied",
   "settings_local_api_copy": "Copy configuration",
   "settings_local_api_copy_path": "Copy path",
-  "settings_local_api_foot": "The full Local API can read mail, send mail, and change accounts and settings; AI tools connected over MCP can only read mail and write drafts, and Send through MCP decides whether they can send.",
+  "settings_local_api_foot": "The full Local API can read mail, send mail, and change accounts and settings; AI tools connected over MCP can only read mail and write drafts, Mail AI tools can access decides which mail, and Send through MCP decides whether they can send.",
   "settings_local_api_help": "Lets AI tools (godwit mcp) and scripts (godwit call) on this computer connect to Godwit. Turn it on only if you trust what runs on this computer.",
   "settings_local_api_on": "Allow external apps and scripts",
   "settings_local_api_path": "Socket",
@@ -2626,6 +2651,7 @@
   "settings_show_tray_icon_help": "Sign-in code banners and recent codes need this icon. Without it, open Godwit from the Dock or taskbar.",
   "settings_unread_in_menu_bar": "Show the unread count in the menu bar",
   "settings_unread_on_app_icon": "Show the unread count on the app icon",
+  "settings_unread_on_app_icon_help": "Not shown while the main window is closed: Godwit then stays in the menu bar only, without a Dock icon.",
   "shell_back": "Back",
   "shell_forward": "Forward",
   "shell_nav_back_to": "Back to {arg1}",
@@ -4604,5 +4630,84 @@
   "compose_from_other_alias": "Other alias…",
   "compose_alias_pick_title": "Choose an alias",
   "compose_alias_pick_search": "Search aliases",
-  "compose_alias_pick_none": "No alias matches"
+  "compose_alias_pick_none": "No alias matches",
+  "settings_mcp_scope": "Mail AI tools can access",
+  "settings_mcp_scope_help": "Which mail Claude, ChatGPT and other AI tools connected over MCP can read.",
+  "settings_mcp_scope_sub": "Choose which mail AI tools connected over MCP can read. To them, mail, drafts and contacts outside it do not exist.",
+  "settings_mcp_scope_bypass": "AI tools that can run commands on this computer (such as Claude Code or Cursor) and scripts (godwit call) can get around this limit.",
+  "settings_mcp_scope_all": "All mail",
+  "settings_mcp_scope_selected": "Selected mail",
+  "settings_mcp_scope_all_desc": "{arg1, plural, one {AI tools can read the mail of your {arg1, number, ::group-off} account, and of accounts you add later.} other {AI tools can read the mail of all {arg1, number, ::group-off} accounts, and of accounts you add later.}}",
+  "@settings_mcp_scope_all_desc": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_mcp_scope_accounts": "{arg1, plural, one {{arg1, number, ::group-off} account} other {{arg1, number, ::group-off} accounts}}",
+  "@settings_mcp_scope_accounts": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_mcp_scope_partial": "{arg1, plural, one {Some mail of {arg1, number, ::group-off} account} other {Some mail of {arg1, number, ::group-off} accounts}}",
+  "@settings_mcp_scope_partial": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_mcp_scope_none": "No mail",
+  "settings_mcp_scope_foot": "Accounts you add later are not included. Deleted accounts, folders and labels leave it with them.",
+  "settings_mcp_scope_empty": "AI tools can't see any mail now",
+  "settings_mcp_scope_empty_help": "Tick at least one account, or go back to All mail.",
+  "settings_mcp_scope_account_allow": "Let AI tools access {arg1}",
+  "settings_mcp_scope_whole": "Whole account",
+  "settings_mcp_scope_part": "Some folders and labels",
+  "settings_mcp_scope_off": "Not given to AI tools",
+  "settings_account_mcp": "AI tools",
+  "settings_account_mcp_allow": "Let AI tools access",
+  "settings_account_mcp_allow_all": "AI tools can read all mail now. Turning this off turns off only this account; the others stay as they are.",
+  "settings_account_mcp_allow_whole": "AI tools can read all mail of this account.",
+  "settings_account_mcp_allow_part": "AI tools can read the folders and labels ticked in this account.",
+  "settings_account_mcp_allow_off": "While this is off, AI tools connected over MCP can't see this account's mail, drafts or contacts.",
+  "settings_account_mcp_range": "Scope",
+  "settings_account_mcp_range_help": "The whole account includes folders created later; some folders and labels covers only the ones ticked.",
+  "settings_account_mcp_foot": "The same setting as AI apps › Mail AI tools can access: change it in either place. AI tools that can run commands (such as Claude Code) and scripts can get around it.",
+  "settings_account_mcp_narrowed": "AI tools can now access only the selected accounts",
+  "settings_account_mcp_narrowed_one": "{arg1} still can.",
+  "settings_account_mcp_narrowed_part": "AI tools can now read only the ticked folders and labels of this account. {arg1}",
+  "settings_account_mcp_narrowed_many": "{arg1, plural, one {The other {arg1, number, ::group-off} account still can.} other {The other {arg1, number, ::group-off} accounts still can.}}",
+  "@settings_account_mcp_narrowed_many": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "onboarding_mcp_allow": "Let AI tools access this account",
+  "onboarding_mcp_allow_help": "You limited the mail AI tools can access, so new accounts are left out unless you tick this.",
+  "settings_mcp_scope_folder_list": "Folders",
+  "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} folder} other {{arg1, number, ::group-off} folders}}",
+  "@settings_mcp_scope_folders": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} label} other {{arg1, number, ::group-off} labels}}",
+  "@settings_mcp_scope_labels": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_account_mcp_folders": "Folders and labels",
+  "settings_account_mcp_folders_help": "Tick them in Mail AI tools can access."
 }

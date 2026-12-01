@@ -63,15 +63,15 @@ func bracketedMessageID(text string) (string, bool) {
 // FindMessagesByMessageID finds the synced messages whose RFC 5322
 // Message-ID is messageID, given with or without its angle brackets (or as
 // a mid: URL), in every account: the same message is stored once in each
-// account that has it. Newest first; mail being purged is left out. It
-// reads stored data only.
+// account that has it. Newest first; mail being purged, and mail outside
+// the mcp role's scope (ADR 0045), is left out. It reads stored data only.
 func (s *Service) FindMessagesByMessageID(ctx context.Context, messageID string) ([]MessageRef, error) {
 	mid := NormalizeMessageID(messageID)
 	if mid == "" {
 		return nil, errNoMessageID
 	}
 	rows, err := s.db.Query(ctx, "SELECT "+msgCols+", m.account_id FROM messages m WHERE "+messageIDCond+" AND "+notPurgedCond+
-		" ORDER BY m.date DESC, m.id DESC LIMIT ?", mid, maxMessageIDMatches)
+		" AND "+s.accessScope(ctx).messages("m")+" ORDER BY m.date DESC, m.id DESC LIMIT ?", mid, maxMessageIDMatches)
 	if err != nil {
 		return nil, err
 	}

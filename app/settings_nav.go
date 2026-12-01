@@ -73,13 +73,16 @@ func pageName(sec string) string {
 }
 
 // settingsParent is the sidebar page that the page sec belongs to: a
-// signature is a page of 签名, 脱敏记录 one of 隐私脱敏.
+// signature is a page of 签名, 脱敏记录 one of 隐私脱敏, AI 工具能访问的邮件
+// one of 接入 AI 应用.
 func settingsParent(sec string) string {
 	switch {
 	case strings.HasPrefix(sec, "signature:"):
 		return "signatures"
 	case sec == "masklog":
 		return "masking"
+	case sec == "mcpscope":
+		return "clients"
 	}
 	return sec
 }
@@ -98,6 +101,8 @@ func (p *settingsPage) Breadcrumb() (parent, current string, ok bool) {
 	switch {
 	case sec == "masklog":
 		return pageName("masking"), i18n.T("settings.masking.log"), true
+	case sec == "mcpscope":
+		return pageName("clients"), i18n.T("settings.mcp_scope"), true
 	case sec == "plugins" && p.ext.onDirectory && p.ext.reg.On:
 		return pageName("plugins"), i18n.T("settings.ext.directory"), true
 	case sec == "rules" && p.rules.editing:
@@ -110,9 +115,9 @@ func (p *settingsPage) Breadcrumb() (parent, current string, ok bool) {
 }
 
 // BreadcrumbUp is the breadcrumb's parent, clicked: up from the subpage open.
-// A signature or 脱敏记录 is a route of its own, and the history knows no way
-// to its parent (a signature opened from a link, say), so this goes there; the
-// plugin directory and the rule editor close in place.
+// A signature, 脱敏记录 or AI 工具能访问的邮件 is a route of its own, and the
+// history knows no way to its parent (a signature opened from a link, say), so
+// this goes there; the plugin directory and the rule editor close in place.
 func (p *settingsPage) BreadcrumbUp() {
 	sec, _ := p.section()
 	switch sec {

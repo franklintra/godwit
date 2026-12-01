@@ -499,7 +499,9 @@ func (s *Service) checkReplyCache(ctx context.Context, now int64, roles map[int6
 // read, or that another call holds, is left alone, and these few are
 // computed from the mail.
 func (s *Service) replyStatusesCached(ctx context.Context, now int64, in []int64, allowFull bool) (map[int64]replyStatus, map[int64]string, mailPeople, error) {
-	if !replyCacheOff() {
+	// The cache holds what every account's mail says: the mcp role under a
+	// scope (ADR 0045) reads only its own mail, past the cache.
+	if !replyCacheOff() && s.accessScope(ctx) == nil {
 		statuses, roles, people, ok, busy, err := s.cachedReplyStatuses(ctx, now, in, allowFull)
 		if err != nil || ok {
 			return statuses, roles, people, err

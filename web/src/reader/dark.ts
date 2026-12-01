@@ -448,9 +448,24 @@ export function adaptDarkMode(frame: HTMLIFrameElement, theme: Theme): () => voi
     }
   };
   run();
+  const unwatch = watchLayout(frame, doc, win, () => run());
+  return () => {
+    unwatch();
+    restore();
+  };
+}
+
+/**
+ * Calls rerun when the frame's colours may change: on width, or on any media rule changing its
+ * result. The frame's own height changes on every measure, so it alone is no reason.
+ */
+function watchLayout(
+  frame: HTMLIFrameElement,
+  doc: Document,
+  win: Window,
+  rerun: () => void,
+): () => void {
   let queued = 0;
-  // Colours depend on geometry only through media queries; the frame's own height changes on
-  // every measure, so recompute on width or on any media rule changing its result.
   const layout = () => {
     const matches: boolean[] = [];
     const visit = (rules: CSSRuleList) => {
@@ -471,7 +486,7 @@ export function adaptDarkMode(frame: HTMLIFrameElement, theme: Theme): () => voi
     if (queued) return;
     queued = requestAnimationFrame(() => {
       queued = 0;
-      run();
+      rerun();
     });
   };
   const observer = new ResizeObserver(resized);
@@ -483,6 +498,92 @@ export function adaptDarkMode(frame: HTMLIFrameElement, theme: Theme): () => voi
     observer.disconnect();
     window.removeEventListener("resize", resized);
     win.removeEventListener("resize", resized);
+  };
+}
+
+/**
+ * Mail with dark rules of its own (godwit-dark) skips adaptDarkMode: its author chose the dark
+ * colours. Those rules rarely cover everything, though: a reply chain's inline
+ * `color: rgb(0,0,0)` stays black on the dark canvas (#941). Only text unreadable on its backdrop
+ * is lifted, as little as it takes; readable author pairs and anything over artwork stay as sent.
+ */
+export function guardDarkText(frame: HTMLIFrameElement, theme: Theme): () => void {
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  const root = doc?.getElementById("godwit-body");
+  if (!doc || !win || !root?.classList.contains("godwit-dark")) return () => {};
+  const canvas: Color = parse(theme.dark?.["--background"] ?? "") ?? [10, 10, 10, 1];
+  const originals = new Map<HTMLElement, string | null>();
+  const restore = () => {
+    for (const [el, style] of originals) {
+      if (style === null) el.removeAttribute("style");
+      else el.setAttribute("style", style);
+    }
+    originals.clear();
+  };
+  const write = (el: HTMLElement, value: Color) => {
+    if (!originals.has(el)) originals.set(el, el.getAttribute("style"));
+    el.style.setProperty("color", css(value), "important");
+  };
+  const painted = (cs: CSSStyleDeclaration) =>
+    (parse(cs.backgroundColor || "transparent")?.[3] ?? 0) > 0 ||
+    (!!cs.backgroundImage && cs.backgroundImage !== "none");
+  const run = () => {
+    restore();
+    // Read everything before writing: a lifted colour is inherited by what lies inside it.
+    // backdrop: the opaque colour under the element; null under artwork or a table's column
+    // paint (outside cell ancestry) or a styled text pseudo, which is not modelled: left as sent.
+    const seen: { el: HTMLElement; fg: Color | null; lifted: Color | null }[] = [];
+    const backdrops = new Map<Element, Color | null>();
+    // ::first-line/::first-letter/::marker can paint their own background, unseen here.
+    const pseudo = textPseudoRegions(root);
+    for (const el of [root, ...root.querySelectorAll<HTMLElement>("*")]) {
+      if (["STYLE", "META", "LINK", "BR"].includes(el.tagName) || el.closest("[data-godwit-ui]"))
+        continue;
+      const cs = win.getComputedStyle(el);
+      const fg = parse(cs.color);
+      const entry = { el, fg, lifted: null as Color | null };
+      seen.push(entry);
+      const under = el === root ? canvas : backdrops.get(el.parentElement as Element);
+      if (
+        !under ||
+        pseudo.has(el) ||
+        (cs.backgroundImage && cs.backgroundImage !== "none") ||
+        (el.tagName === "TABLE" &&
+          [...el.querySelectorAll("col, colgroup")].some((c) => painted(win.getComputedStyle(c))))
+      ) {
+        backdrops.set(el, null);
+        continue;
+      }
+      const back = over(parse(cs.backgroundColor || "transparent") ?? [0, 0, 0, 0], under);
+      backdrops.set(el, back);
+      if (
+        !fg ||
+        fg[3] === 0 ||
+        ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim())
+      )
+        continue;
+      // A floor, not the full 4.5: an author's deliberately muted grey on dark is left alone.
+      if (contrast(fg, back) >= 3) continue;
+      // Near-black was meant as "the text colour": mirror greys, as the light→dark pass does.
+      entry.lifted = readable(neutral(fg) ? withLightness(fg, 1 - lightness(fg)) : fg, back, 4.5);
+    }
+    const lifted = new Set<Element>();
+    for (const { el, fg, lifted: to } of seen) {
+      if (to) {
+        write(el, to);
+        lifted.add(el);
+      } else if (fg && el.parentElement && lifted.has(el.parentElement)) {
+        // Inside a lifted element but readable as sent (a light card, artwork): keep its colour,
+        // which its own descendants then inherit as before.
+        write(el, fg);
+      }
+    }
+  };
+  run();
+  const unwatch = watchLayout(frame, doc, win, run);
+  return () => {
+    unwatch();
     restore();
   };
 }

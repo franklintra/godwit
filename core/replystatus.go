@@ -212,14 +212,18 @@ func (s *Service) sentMailPeople(ctx context.Context, roles map[int64]string, ow
 			sent = append(sent, id)
 		}
 	}
+	if len(sent) == 0 {
+		return p, nil
+	}
 	// The newest sent messages, found from their Sent locations
 	// (message_locations_list) rather than by walking every message: the IN
 	// keeps one row per message however many Sent folders hold it. m.date,
 	// not l.date, orders them as before: a merge (mailsync.merge) moves
-	// locations onto another message with the dates they had.
+	// locations onto another message with the dates they had. To the mcp
+	// role, only the sent mail in its scope says who the user wrote to.
 	rows, err := s.db.Query(ctx, `SELECT m.from_addr, m.to_addrs, m.cc_addrs, m.reply_to FROM messages m WHERE m.id IN
 		(SELECT l.message_id FROM message_locations l WHERE l.folder_id IN (SELECT value FROM json_each(?)) AND l.shown)
-		ORDER BY m.date DESC LIMIT ?`, intList(sent), sentMailRead)
+		AND `+s.accessScope(ctx).messages("m")+` ORDER BY m.date DESC LIMIT ?`, intList(sent), sentMailRead)
 	if err != nil {
 		return p, err
 	}
@@ -288,7 +292,9 @@ func (s *Service) threadReplyStatuses(ctx context.Context, now int64, threadIDs 
 }
 
 // replyStatusesOf is replyStatuses of the conversations in (nil: every
-// one) read from the mail, with the folder roles and mailPeople given.
+// one) read from the mail, with the folder roles and mailPeople given. To
+// the mcp role a conversation is its mail in the scope (ADR 0045): a reply
+// outside it never shows in its status.
 func (s *Service) replyStatusesOf(ctx context.Context, now int64, roles map[int64]string, people mailPeople, in []int64) (map[int64]replyStatus, error) {
 	cutoff := now - replyStatusDays*86400
 	cond, args := "t.last_date >= ?", []any{cutoff}
@@ -297,6 +303,9 @@ func (s *Service) replyStatusesOf(ctx context.Context, now int64, roles map[int6
 		// condition holds for all of a conversation's mail or none, as in
 		// the full read.
 		cond, args = "t.id IN (SELECT value FROM json_each(?)) AND "+cond, []any{intList(in), cutoff}
+	}
+	if sc := s.accessScope(ctx); sc != nil {
+		cond += " AND " + sc.messages("m")
 	}
 	facts, err := s.replyFactsOf(ctx, roles, people, cond, args...)
 	if err != nil {
@@ -392,11 +401,17 @@ func threadsIn(col string, threads []int64) (string, []any) {
 }
 
 // repliedAt is, by conversation of threads (nil: every one), when a reply was
-// last queued here (not failed).
+// last queued here (not failed). To the mcp role, only of the accounts given
+// whole: of one given in part, the reply shows once its copy in a chosen
+// folder does.
 func (s *Service) repliedAt(ctx context.Context, threads []int64) (map[int64]int64, error) {
 	in, args := threadsIn("r.thread_id", threads)
+	repliedScope := ""
+	if sc := s.accessScope(ctx); sc != nil {
+		repliedScope = " AND EXISTS (SELECT 1 FROM threads t WHERE t.id = r.thread_id AND " + sc.in("t.account_id") + ")"
+	}
 	replied, err := s.db.Query(ctx, `SELECT r.thread_id, max(r.at) FROM reply_records r LEFT JOIN outbox o ON o.id = r.outbox_id
-		WHERE `+in+` AND COALESCE(o.state, '') != 'failed' GROUP BY r.thread_id`, args...)
+		WHERE `+in+` AND COALESCE(o.state, '') != 'failed'`+repliedScope+` GROUP BY r.thread_id`, args...)
 	if err != nil {
 		return nil, err
 	}

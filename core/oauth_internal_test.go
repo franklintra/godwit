@@ -222,3 +222,48 @@ func TestUnclaimedFlowPurged(t *testing.T) {
 	_, ok := s.takeGrant(id)
 	assert.False(t, ok)
 }
+
+// TestOAuthTokenRequestsUseProxy: sign-in's token and device-code requests
+// go through the user's proxy, as mail does, so a provider reachable only
+// through the system proxy (Windows/macOS, #909) still signs in. oauth.test
+// resolves nowhere: only the proxy can reach it.
+func TestOAuthTokenRequestsUseProxy(t *testing.T) {
+	srv := testoauth.Start(t)
+	tu, err := url.Parse(srv.TokenURL)
+	require.NoError(t, err)
+	_, port, err := net.SplitHostPort(tu.Host)
+	require.NoError(t, err)
+	viaProxy := func(raw string) string {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		u.Host = net.JoinHostPort("oauth.test", port)
+		return u.String()
+	}
+	device := false
+	setFor(t, &oauthConfig, func(string) (auth.OAuthConfig, error) {
+		cfg := srv.Config("openid", "email", "offline_access")
+		if device {
+			cfg = srv.DeviceConfig("openid", "email", "offline_access")
+			cfg.DeviceURL = viaProxy(cfg.DeviceURL)
+		}
+		cfg.TokenURL = viaProxy(cfg.TokenURL)
+		return cfg, nil
+	})
+	proxyURL, asked := tcpConnectProxy(t, port)
+	s, err := New(context.Background(), Options{DataDir: t.TempDir(), SystemProxy: func(*url.URL) *url.URL { return proxyURL }})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	flowID, authURL, err := s.BeginOAuth(context.Background(), "outlook", "a@example.com", OAuthClient{})
+	require.NoError(t, err)
+	ch := await(s, flowID)
+	srv.Browse(t, authURL, "a@example.com")
+	r := recvAwait(t, ch)
+	require.NoError(t, r.err)
+	assert.Equal(t, "a@example.com", r.email)
+
+	device = true
+	_, _, err = s.BeginOAuth(context.Background(), "outlook", "a@example.com", OAuthClient{})
+	require.NoError(t, err)
+	assert.Contains(t, asked(), net.JoinHostPort("oauth.test", port))
+}

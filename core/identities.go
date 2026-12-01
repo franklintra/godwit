@@ -81,9 +81,11 @@ func scanIdentity(r []any) Identity {
 }
 
 // ListIdentities returns the account's identities, or every account's for
-// accountID 0, by account and then in the order they were added.
+// accountID 0, by account and then in the order they were added. Those of
+// accounts outside the mcp role's scope (ADR 0045) are not listed.
 func (s *Service) ListIdentities(ctx context.Context, accountID int64) ([]Identity, error) {
-	rows, err := s.db.Query(ctx, "SELECT "+identityCols+" FROM identities WHERE ?1 = 0 OR account_id = ?1 ORDER BY account_id, id", accountID)
+	rows, err := s.db.Query(ctx, "SELECT "+identityCols+" FROM identities WHERE (?1 = 0 OR account_id = ?1) AND "+
+		s.accessScope(ctx).accounts("account_id")+" ORDER BY account_id, id", accountID)
 	if err != nil {
 		return nil, err
 	}

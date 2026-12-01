@@ -320,12 +320,21 @@ func (s *Service) avatarOwnAddrs(ctx context.Context) (map[string]bool, error) {
 	return s.ownAddrSet(ctx)
 }
 
-// avatarCardComponents is enabledCardComponents(own), or the call's memo of it.
-func (s *Service) avatarCardComponents(ctx context.Context, own map[string]bool) ([]cardComponent, map[string]int, error) {
-	if m := avatarMemoOf(ctx); m != nil {
-		return m.comps, m.addrToComp, nil
+// avatarCardComponent is the enabledCardComponents component holding
+// email: its addresses and card IDs, or just email and no cards. A
+// ContactAvatars call takes it from its memo, which merged every card once
+// for all its addresses; a single call walks email's own cards
+// (enabledCardComponentOf).
+func (s *Service) avatarCardComponent(ctx context.Context, email string, own map[string]bool) ([]string, []int64, error) {
+	m := avatarMemoOf(ctx)
+	if m == nil {
+		return s.enabledCardComponentOf(ctx, email, own)
 	}
-	return s.enabledCardComponents(ctx, own)
+	idx, ok := m.addrToComp[email]
+	if !ok {
+		return []string{email}, nil, nil
+	}
+	return m.comps[idx].addrs, m.comps[idx].cardIDs, nil
 }
 
 // avatarLeftFolders is roleFolderIDs(avatarLeftRoles...), or the call's memo of it.
@@ -394,16 +403,11 @@ func (s *Service) carddavAvatar(ctx context.Context, email string, allowOwn bool
 		return scanCardDAVPhoto(rows.Values[0]), nil, true, nil
 	}
 
-	comps, addrToComp, err := s.avatarCardComponents(ctx, own)
-	if err != nil {
-		return Avatar{}, nil, false, err
+	addrs, cardIDs, err := s.avatarCardComponent(ctx, email, own)
+	if err != nil || len(cardIDs) == 0 {
+		return Avatar{}, addrs, false, err
 	}
-	idx, ok := addrToComp[email]
-	if !ok {
-		return Avatar{}, []string{email}, false, nil
-	}
-	comp := comps[idx]
-	cb, _ := json.Marshal(comp.cardIDs)
+	cb, _ := json.Marshal(cardIDs)
 	pRows, err := s.db.Query(ctx, `SELECT c.photo, c.photo_format, c.photo_width, c.photo_height
 		FROM address_book_cards c
 		JOIN address_book_collections col ON col.id = c.collection_id
@@ -412,7 +416,7 @@ func (s *Service) carddavAvatar(ctx context.Context, email string, allowOwn bool
 		ORDER BY `+abPriority+`, col.id ASC, c.href ASC
 		LIMIT 1`, string(cb))
 	if err != nil || len(pRows.Values) == 0 {
-		return Avatar{}, comp.addrs, false, err
+		return Avatar{}, addrs, false, err
 	}
-	return scanCardDAVPhoto(pRows.Values[0]), comp.addrs, false, nil
+	return scanCardDAVPhoto(pRows.Values[0]), addrs, false, nil
 }

@@ -46,7 +46,7 @@ func TestProgramDraftMarked(t *testing.T) {
 	d, err = e.Svc.GetDraft(ctx, d.ID)
 	require.NoError(t, err)
 	assert.False(t, d.FromProgram)
-	_, _, err = e.Svc.AddAttachmentAt(core.WithExternalSource(ctx, core.AuditLocalAPI), d.ID, d.Revision, attachSrc(t, "b.txt"))
+	_, _, err = e.Svc.AddAttachmentAt(core.WithExternalSource(ctx, core.AuditLocalAPI), d.ID, d.Revision, attachSrc(t, "b.txt"), false)
 	require.NoError(t, err)
 	d, err = e.Svc.GetDraft(ctx, d.ID)
 	require.NoError(t, err)
@@ -104,7 +104,7 @@ func attachSrc(t *testing.T, name string) string {
 }
 
 // A program's write or delete names the draft, so its open compose window
-// reloads or closes; the interface's own writes and deletes publish none.
+// reloads or closes; the interface's own writes and deletes name none.
 func TestProgramDraftChangeNamesDraft(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	acc := e.AddAccount(t, "alice@example.com")
@@ -117,7 +117,7 @@ func TestProgramDraftChangeNamesDraft(t *testing.T) {
 		for {
 			select {
 			case ev := <-evs:
-				if ev.Type == events.DraftsChanged {
+				if ev.Type == events.DraftsChanged && ev.DraftID != 0 { // one naming no draft only recounts the sidebar's drafts
 					return ev, true
 				}
 			case <-time.After(200 * time.Millisecond):

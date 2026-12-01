@@ -25,7 +25,7 @@ type View struct {
 
 // ThreadSummary is a conversation as listed. Count, Unread and Flagged cover the whole thread.
 type ThreadSummary struct {
-	ID               int64
+	ID, AccountID    int64
 	Subject, Snippet string
 	From             string
 	Participants     []string
@@ -68,6 +68,7 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 	if err != nil {
 		return ThreadPage{}, err
 	}
+	sc := s.accessScope(ctx)
 	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		return ThreadPage{}, err
@@ -79,44 +80,55 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 			page.NextCursor = encodeCursor(last.LastDate.Unix(), last.ID)
 			break
 		}
-		page.Items = append(page.Items, ThreadSummary{ID: store.Int(r[0]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
+		page.Items = append(page.Items, ThreadSummary{ID: store.Int(r[0]), AccountID: store.Int(r[3]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
 	}
-	if err := s.fillThreads(ctx, page.Items, ""); err != nil {
+	if err := s.fillThreads(ctx, page.Items, sc.messages("m")); err != nil { // counts, snippet and people of the mail in the scope
 		return ThreadPage{}, err
 	}
 	return page, nil
 }
 
 // listThreadsQuery is ListThreads's query: the view's threads after the
-// cursor, newest first, at most n. A mailbox's view (listCond) reads its
-// conversations once, not every conversation walked.
+// cursor, newest first, at most n, as the mcp role's scope shows them (ADR
+// 0045): only conversations with mail in it, ordered by that mail's date.
+// A mailbox's view (listCond) reads its conversations once, not every
+// conversation walked.
 func (s *Service) listThreadsQuery(ctx context.Context, v View, cursor string, n int) (string, []any, error) {
 	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return "", nil, err
 	}
-	where, args := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND "+q.cond+")", slices.Clone(q.args)
+	sc := s.accessScope(ctx)
+	in := " AND " + sc.messages("m")
+	where, args := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND "+q.cond+in+")", slices.Clone(q.args)
 	switch {
 	case q.threads != "":
-		where = q.threads + " AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + q.inThread + ")"
+		where = q.threads + " AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + q.inThread + in + ")"
 		args = append(slices.Clone(q.threadArgs), q.inArgs...)
 	case starredView(v):
 		// Starred mail is a small part of all mail: read its threads from
 		// messages_flagged (cond holds its term as written) instead of
 		// walking every thread and loading its message rows to test the
 		// flag. The same threads, so the same order and pages.
-		where = "t.id IN (SELECT m.thread_id FROM messages m WHERE " + q.cond + ")"
+		where = "t.id IN (SELECT m.thread_id FROM messages m WHERE " + q.cond + in + ")"
 	}
+	where += " AND " + sc.folder(v.FolderID)
+	last := sc.lastDate("t") // the mail in the scope's: so a page is ordered, and a cursor reads
 	if cursor != "" {
 		d, id, err := decodeCursor(cursor)
 		if err != nil {
 			return "", nil, err
 		}
-		where += " AND (t.last_date < ? OR (t.last_date = ? AND t.id < ?))"
+		where += " AND (" + last + " < ? OR (" + last + " = ? AND t.id < ?))"
 		args = append(args, d, d, id)
 	}
-	return "SELECT t.id, t.subject, t.last_date FROM threads t WHERE " + where +
-		" ORDER BY t.last_date DESC, t.id DESC LIMIT ?", append(args, n), nil
+	return threadsSelect(sc) + where + " ORDER BY " + last + " DESC, t.id DESC LIMIT ?", append(args, n), nil
+}
+
+// threadsSelect is the head of listThreadsQuery: each conversation's ID,
+// subject, newest date and account, as the scope sc shows them.
+func threadsSelect(sc *accessScope) string {
+	return "SELECT t.id, " + sc.subject("t") + ", " + sc.lastDate("t") + ", t.account_id FROM threads t WHERE "
 }
 
 // starredView reports whether v is the unified starred view or one
@@ -178,6 +190,9 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 	seen := map[string]bool{}
 	for _, r := range ms.Values {
 		t := &items[idx[store.Int(r[0])]]
+		if t.AccountID == 0 {
+			t.AccountID = store.Int(r[9])
+		}
 		fromAddr := store.Str(r[1])
 		secStatus := store.Str(r[6])
 		secReason := store.Str(r[7])
@@ -226,7 +241,8 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 
 // GetThread returns the thread's messages by date ascending.
 func (s *Service) GetThread(ctx context.Context, id int64) (Thread, error) {
-	rows, err := s.db.Query(ctx, "SELECT t.subject, a.email, a.id FROM threads t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?", id)
+	sc := s.accessScope(ctx)
+	rows, err := s.db.Query(ctx, "SELECT "+sc.subject("t")+", a.email, a.id FROM threads t JOIN accounts a ON a.id = t.account_id WHERE t.id = ? AND "+sc.threads("t"), id)
 	if err != nil {
 		return Thread{}, err
 	}
@@ -246,7 +262,7 @@ func (s *Service) GetThread(ctx context.Context, id int64) (Thread, error) {
 	for _, a := range selves {
 		keys[gomail.AddrKey(a)] = true
 	}
-	ms, err := s.db.Query(ctx, "SELECT "+msgCols+", m.in_reply_to, m.refs, m.reply_to FROM messages m WHERE m.thread_id = ? AND "+notPurgedCond+" ORDER BY m.date, m.id", id)
+	ms, err := s.db.Query(ctx, "SELECT "+msgCols+", m.in_reply_to, m.refs, m.reply_to FROM messages m WHERE m.thread_id = ? AND "+notPurgedCond+" AND "+sc.messages("m")+" ORDER BY m.date, m.id", id)
 	if err != nil {
 		return Thread{}, err
 	}
@@ -270,7 +286,7 @@ func (s *Service) GetThread(ctx context.Context, id int64) (Thread, error) {
 		return Thread{}, err
 	}
 	ds, err := s.db.Query(ctx, `SELECT d.id FROM drafts d JOIN messages m ON m.id = d.source_message_id
-		WHERE m.thread_id = ? AND d.from_program = 1 AND d.id NOT IN (SELECT draft_id FROM outbox WHERE draft_id IS NOT NULL) ORDER BY d.id`, id)
+		WHERE m.thread_id = ? AND d.from_program = 1 AND `+sc.drafts("d")+` AND d.id NOT IN (SELECT draft_id FROM outbox WHERE draft_id IS NOT NULL) ORDER BY d.id`, id)
 	if err != nil {
 		return Thread{}, err
 	}

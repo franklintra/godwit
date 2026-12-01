@@ -340,7 +340,8 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 	if err != nil {
 		return nil, "", err
 	}
-	imgs, err := s.signatureImages(ctx, true)
+	cids := mail.CIDs(d.HTML)
+	imgs, err := s.signatureImages(ctx, cids, true)
 	if err != nil {
 		return nil, "", err
 	}
@@ -350,11 +351,8 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Draft: true,
 		Headers: d.Headers, ReadReceipt: d.ReadReceipt, Plain: d.Format == FormatPlain,
 		Header: map[string]string{DraftIDHeader: token}}
-	for _, id := range mail.CIDs(d.HTML) {
-		if a, ok := imgs[id]; ok {
-			delete(imgs, id)
-			o.Related = append(o.Related, a)
-		}
+	if o.Related, err = s.bodyImages(ctx, d.ID, cids, imgs); err != nil {
+		return nil, "", err
 	}
 	src, err := s.threadHeaders(ctx, d, &o)
 	if err != nil {
@@ -662,7 +660,7 @@ func (s *Service) createDraft(ctx context.Context, d Draft, files []mail.Attachm
 		return Draft{}, err
 	}
 	for _, f := range files {
-		if _, _, err := s.addAttachment(ctx, nd.ID, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), f.Data); err != nil {
+		if _, _, err := s.addAttachment(ctx, nd.ID, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), "", f.Data); err != nil {
 			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), nd.ID))
 		}
 	}
@@ -690,7 +688,7 @@ func (s *Service) copyDraft(ctx context.Context, d Draft) (Draft, error) {
 // elsewhere (ErrStaleDraft). A draft in the outbox stays (ErrStaleDraft).
 // It returns the draft's new revision.
 func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []mail.Attachment) (int64, error) {
-	html, err := s.sanitizeDraft(ctx, d.HTML)
+	html, err := s.sanitizeDraft(ctx, id, d.HTML)
 	if err != nil {
 		return 0, err
 	}
@@ -718,7 +716,7 @@ func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []m
 		}
 	}
 	for _, f := range files {
-		if _, _, err := s.addAttachment(ctx, id, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), f.Data); err != nil {
+		if _, _, err := s.addAttachment(ctx, id, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), "", f.Data); err != nil {
 			return 0, err
 		}
 	}

@@ -3,6 +3,8 @@ package sysproxy
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -23,16 +25,17 @@ var (
 )
 
 // Dial opens a tunnel to target (host:port) through proxy: an http:// one
-// by CONNECT, a socks5:// one by SOCKS5, with the proxy's credentials when
-// it has some. ctx bounds the whole of it.
+// by CONNECT, an https:// one by CONNECT over TLS to the proxy, a socks5://
+// or socks5h:// one by SOCKS5 (the proxy resolves target's name either way),
+// with the proxy's credentials when it has some. ctx bounds the whole of it.
 func Dial(ctx context.Context, proxy *url.URL, target string) (net.Conn, error) {
 	d := proxyDialer{&net.Dialer{}}
 	addr := proxy.Host
 	if proxy.Port() == "" { // the scheme's default port
-		addr = net.JoinHostPort(proxy.Hostname(), map[string]string{"http": "80", "socks5": "1080"}[proxy.Scheme])
+		addr = net.JoinHostPort(proxy.Hostname(), map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}[proxy.Scheme])
 	}
 	switch proxy.Scheme {
-	case "socks5":
+	case "socks5", "socks5h":
 		var auth *xproxy.Auth
 		if u := proxy.User; u != nil {
 			pass, _ := u.Password()
@@ -52,10 +55,18 @@ func Dial(ctx context.Context, proxy *url.URL, target string) (net.Conn, error) 
 			err = fmt.Errorf("%w: %w", ErrRefused, err)
 		}
 		return c, err
-	case "http":
+	case "http", "https":
 		c, err := d.DialContext(ctx, "tcp", addr)
 		if err != nil {
 			return nil, err
+		}
+		if proxy.Scheme == "https" { // as net/http does: the proxy's certificate is checked against the system's roots
+			tc := tls.Client(c, &tls.Config{ServerName: proxy.Hostname(), RootCAs: proxyRoots})
+			if err := tc.HandshakeContext(ctx); err != nil {
+				c.Close()
+				return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
+			}
+			c = tc
 		}
 		if dl, ok := ctx.Deadline(); ok {
 			c.SetDeadline(dl)
@@ -92,6 +103,10 @@ func Dial(ctx context.Context, proxy *url.URL, target string) (net.Conn, error) 
 	}
 	return nil, fmt.Errorf("unsupported proxy %q", proxy.Scheme)
 }
+
+// proxyRoots verifies an https:// proxy's certificate, nil for the system's;
+// tests stand in for it.
+var proxyRoots *x509.CertPool
 
 // proxyDialer connects to the proxy itself; a failure wraps ErrUnreachable.
 type proxyDialer struct{ d *net.Dialer }

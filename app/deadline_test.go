@@ -500,6 +500,9 @@ func TestReaderPickReplyDate(t *testing.T) {
 	h.click("改日期")
 	h.click("选日期…")
 	h.click("不限时间")
+	if later.Month() != today.Month() {
+		h.click("上个月") // the calendar opens on the day set, a month past today's at a month's end
+	}
 	h.click(dayCell(today))
 	h.click("设定")
 	h.see("请选择一个将来的时间。")

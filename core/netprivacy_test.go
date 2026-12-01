@@ -101,22 +101,24 @@ func TestOfflineDefaults(t *testing.T) {
 	assert.Zero(t, hits.Load())
 }
 
-// The catalog goes through the proxy set in Godwit, as mail and images do.
+// The catalog goes through the proxy set in Godwit, as mail and images do:
+// models.dev.test resolves nowhere, only the proxy reaches it.
 func TestModelCatalogThroughProxy(t *testing.T) {
-	var asked atomic.Value
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked.Store(r.URL.String()) // an absolute URL: asked as a proxy
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, testCatalog)
 	}))
-	t.Cleanup(proxy.Close)
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	require.NoError(t, err)
+	proxyURL, asked := tcpConnectProxy(t, port)
 	dir := t.TempDir()
-	saveSettings(t, dir, func(st *Settings) { st.ProxyMode, st.ProxyURL = ProxyCustom, proxy.URL })
-	s, err := New(t.Context(), Options{DataDir: dir, ModelsDev: "http://models.dev.test/api.json"})
+	saveSettings(t, dir, func(st *Settings) { st.ProxyMode, st.ProxyURL = ProxyCustom, proxyURL.String() })
+	s, err := New(t.Context(), Options{DataDir: dir, ModelsDev: "http://" + net.JoinHostPort("models.dev.test", port) + "/api.json"})
 	require.NoError(t, err)
 	t.Cleanup(func() { s.Close() })
 	require.Eventually(t, func() bool { return s.historyBudget("https://llm.acme.test/v1", "big") == 80000 },
 		5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, "http://models.dev.test/api.json", asked.Load())
+	assert.Contains(t, asked(), net.JoinHostPort("models.dev.test", port))
 }
 
 // Each avatar source switched off is neither asked nor looked up in DNS;

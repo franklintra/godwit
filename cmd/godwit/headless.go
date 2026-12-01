@@ -94,6 +94,7 @@ func mygoHeadlessDesktop() *headlessDesktop {
 		run: func(ctx context.Context, ready func(stop func())) (bool, error) {
 			mygo.App.SetName("Godwit")
 			mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+			disableAutomaticTermination()
 			offClosed := mygo.App.OnWindowAllClosed(func() {}) // temporary PDF or banner windows close without quitting
 			defer offClosed()
 			offLocale := mygo.App.OnLocaleChanged(func(locale string) {
@@ -271,10 +272,19 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 		return nil, 1
 	}
 	opts.Keyring = kr
+	// The log on disk too, for a report after this process is gone; a report
+	// reads it, so its lines from before a restart go along.
+	logFile, logFileErr := core.OpenLogFile(dataDir)
+	if logFileErr == nil {
+		opts.RecentLog = func() string { return core.ReadLogTail(dataDir, core.RecentLogMax) }
+	}
 	perftrace.Mark("headless.prep")
 	svc, err := core.New(ctx, opts)
 	perftrace.Mark("core.New")
 	if err != nil {
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 		fmt.Fprintln(stderr, "godwit:", err)
 		if errors.Is(err, fs.ErrPermission) {
 			return nil, exitOpenDenied
@@ -283,10 +293,20 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 	}
 	show = func(what string) error { return showUI(svc, dataDir, what) }
 	old := slog.Default() // the log package follows slog's default
-	slog.SetDefault(slog.New(newLogHandler(logOutput(stderr), svc.Redact)))
+	out := logOutput(stderr)
+	if logFileErr == nil {
+		out = io.MultiWriter(out, bestEffort{logFile})
+	}
+	slog.SetDefault(slog.New(newLogHandler(out, svc.Redact)))
+	if logFileErr != nil {
+		slog.Warn("opening the log file", "err", logFileErr)
+	}
 	closeSvc := func() {
 		svc.Close() // still logging through Redact
 		slog.SetDefault(old)
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 	}
 
 	// No interface is in front yet: a backend the interface started follows

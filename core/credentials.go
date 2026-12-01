@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -334,7 +333,7 @@ func (s *Service) accessToken(ctx context.Context, acc Account, rejected string)
 	if acc.Receiving.Protocol == auth.Graph {
 		g, err = graphReadGrant(rctx, cfg, rt)
 	} else {
-		g, err = auth.Refresh(rctx, cfg, http.DefaultClient, rt)
+		g, err = auth.Refresh(rctx, cfg, oauthHTTP(), rt)
 	}
 	cancel()
 	if errors.Is(err, auth.ErrInvalidGrant) {
@@ -461,7 +460,7 @@ func graphGrant(ctx context.Context, cfg auth.OAuthConfig, rt string) (auth.Gran
 	if cfg.ClientSecret != "" {
 		cfg.TokenParams["client_secret"] = cfg.ClientSecret
 	}
-	g, err := auth.RefreshForm(ctx, cfg, http.DefaultClient, rt)
+	g, err := auth.RefreshForm(ctx, cfg, oauthHTTP(), rt)
 	if errors.Is(err, auth.ErrInvalidGrant) || err == nil && g.Scope != "" && !grantsScope(g.Scope, cfg.GraphSend) {
 		return auth.Grant{}, fmt.Errorf("graph token: %w", backend.ErrAuthFailed)
 	}
@@ -485,7 +484,7 @@ func graphReadGrant(ctx context.Context, cfg auth.OAuthConfig, rt string) (auth.
 	if cfg.ClientSecret != "" {
 		cfg.TokenParams["client_secret"] = cfg.ClientSecret
 	}
-	g, err := auth.RefreshForm(ctx, cfg, http.DefaultClient, rt)
+	g, err := auth.RefreshForm(ctx, cfg, oauthHTTP(), rt)
 	if err == nil && g.Scope != "" && !grantsScope(g.Scope, cfg.GraphRead) {
 		return auth.Grant{}, fmt.Errorf("graph token: %w", backend.ErrAuthFailed)
 	}

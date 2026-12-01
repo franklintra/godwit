@@ -426,7 +426,7 @@ func TestGenerateCodex(t *testing.T) {
 	srv.Script(testllm.Turn{Text: []string{"OK"}})
 	// The account ID's claim, in base64url with no padding, as a real token carries it.
 	tok := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"acct~~"}}`)) + ".s"
-	codex := Request{API: "openai-codex-responses", BaseURL: srv.URL + "/backend-api/codex", Model: "m", APIKey: tok, Prompt: "hi", Effort: "low"}
+	codex := Request{API: "openai-codex-responses", BaseURL: srv.URL + "/backend-api/codex", Model: "m", APIKey: tok, System: "s", Prompt: "hi", Effort: "low"}
 	res, err := Generate(t.Context(), http.DefaultClient, codex, Hooks{})
 	if err != nil || res.StopReason != "stop" {
 		t.Fatalf("result %+v, %v", res, err)
@@ -437,7 +437,17 @@ func TestGenerateCodex(t *testing.T) {
 		r.Header.Get("OpenAI-Beta") != "responses=experimental" || r.Header.Get("Authorization") != "Bearer "+tok {
 		t.Errorf("path %s, headers %v", r.Path, r.Header)
 	}
-	if b["instructions"] != "You are a helpful assistant." || b["text"] != nil {
+	// The system prompt goes as the leading developer item, as the Codex CLI
+	// sends it; top-level instructions would keep it out of the prompt cache.
+	in, _ := b["input"].([]any)
+	first, _ := func() (map[string]any, bool) {
+		if len(in) == 0 {
+			return nil, false
+		}
+		m, ok := in[0].(map[string]any)
+		return m, ok
+	}()
+	if _, ok := b["instructions"]; ok || b["text"] != nil || first["role"] != "developer" || first["content"] != "s" {
 		t.Errorf("body %s", r.Body)
 	}
 	if rs, _ := b["reasoning"].(map[string]any); rs["effort"] != "low" || rs["summary"] != "auto" {

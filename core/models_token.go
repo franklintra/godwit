@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/godwit-email/godwit/core/ai"
@@ -124,7 +123,7 @@ func (s *Service) modelCredential(ctx context.Context, m ModelService) (string, 
 	}
 	// Not the caller's: a refresh cut off after the server rotated the token would lose the new one.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
-	g, err := auth.RefreshForm(rctx, cfg, http.DefaultClient, rt)
+	g, err := auth.RefreshForm(rctx, cfg, oauthHTTP(), rt)
 	cancel()
 	if errors.Is(err, auth.ErrInvalidGrant) {
 		_ = s.putCapStatus(ctx, m.ID, m.Version, CapGen, CapStatus{State: "fail", Code: "auth", HTTPStatus: 401, At: time.Now()})

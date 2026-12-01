@@ -42,6 +42,8 @@ var logo = ui.MustParseSVG(assets.Logo)
 type settingsPage struct {
 	a *App
 
+	diagnostics string // 复制诊断信息's text, read off the UI thread, for the next frame to copy
+
 	// accounts
 	accountOrder  ui.ListState // the sidebar's accounts, dragged to reorder them
 	forms         map[int64]*accountForm
@@ -273,6 +275,8 @@ func (p *settingsPage) refresh(hints []events.Event) {
 		}
 	case sec == "rules" && slices.ContainsFunc(hints, func(ev events.Event) bool { return ev.Type == events.LabelsChanged }):
 		p.rules.load() // a run publishes it: the hit counts
+	case sec == "rules" && slices.ContainsFunc(hints, func(ev events.Event) bool { return ev.Type == events.SyncFinished }):
+		p.rules.loadFolders() // a sync may have added, renamed or removed folders
 	}
 }
 
@@ -341,6 +345,8 @@ func (p *settingsPage) Content(c *ui.Context) {
 						p.mcpPage(c)
 					case sec == "clients":
 						p.clientsPage(c)
+					case sec == "mcpscope":
+						p.scopePage(c)
 					case sec == "labels":
 						p.labels.view(c, p)
 					case sec == "rules":
@@ -577,7 +583,7 @@ func (a *App) localAPIPath() string {
 }
 
 // localAPIView is the Local API (本机 API), the 接入 AI 应用 page: its
-// switch and what godwit mcp may send, and the socket to copy while it runs;
+// switch, what godwit mcp may send and read, and the socket to copy while it runs;
 // then the AI apps and the MCP client config. What it can reach is the
 // section's footnote.
 func (p *settingsPage) localAPIView(c *ui.Context) {
@@ -611,6 +617,8 @@ func (p *settingsPage) localAPIView(c *ui.Context) {
 		if p.st.MCPSend == core.MCPSendDirect {
 			settingBlock(c, func() { kit.Alert(c, kit.ToneWarning, i18n.T("settings.local_api.send.risk"), nil) })
 		}
+	}, func() {
+		p.scopeLink(c, i18n.T("settings.mcp_scope"), i18n.T("settings.mcp_scope.help"), scopeSummary(p.a.mcpScope))
 	}}
 	path := a.localAPIPath()
 	if path != "" {
@@ -994,7 +1002,7 @@ func (p *settingsPage) aboutView(c *ui.Context) {
 	for _, l := range []struct{ key, value, url string }{
 		{"settings.about.site", "godwit.email", siteURL},
 		{"settings.about.changelog", "GitHub Releases", repoURL + "/releases"},
-		{"settings.about.feedback", "GitHub Issues", repoURL + "/issues"},
+		{"settings.about.feedback", "GitHub Issues", repoURL + "/issues/new/choose"}, // the forms, not the list
 	} {
 		rows = append(rows, func() {
 			settingRow(c, i18n.T(l.key), "", func() ui.Element {
@@ -1004,6 +1012,23 @@ func (p *settingsPage) aboutView(c *ui.Context) {
 				return ui.Element{}
 			})
 		})
+	}
+	rows = append(rows, func() {
+		settingRow(c, i18n.T("settings.about.diagnostics"), i18n.T("settings.about.diagnostics.desc"), func() ui.Element {
+			if value(i18n.T("settings.about.diagnostics.copy"), "copy") {
+				a.do(func(context.Context) error {
+					text := diagnostics(a.svc.RecentLog())
+					a.onUI(func() { p.diagnostics = text })
+					return nil
+				}, nil)
+			}
+			return ui.Element{}
+		})
+	})
+	if p.diagnostics != "" { // the clipboard needs a frame
+		c.WriteClipboard(p.diagnostics)
+		a.toastAs(kit.ToastSuccess, i18n.T("settings.about.diagnostics.copied"))
+		p.diagnostics = ""
 	}
 	settingsCard(c, rows...)
 }

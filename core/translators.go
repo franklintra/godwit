@@ -371,6 +371,23 @@ func (s *Service) callTranslator(ctx context.Context, plugin string, tr translat
 	return res, s.pluginSucceeded(ctx, plugin, rp.gen)
 }
 
+// internalErr is err, whose text is msg, as an internal error for a run's
+// result or event. A native plugin's failure keeps which one in Detail, the
+// code rpcbind gives its sentinel, so the interface can say that the plugin
+// failed instead of only "Wit 内部出错" (#951).
+func internalErr(msg string, err error) *ai.Error {
+	e := &ai.Error{Code: ai.CodeInternal, Msg: msg}
+	switch {
+	case errors.Is(err, plugins.ErrNativeExited):
+		e.Detail = "plugin_exited"
+	case errors.Is(err, plugins.ErrTimeout):
+		e.Detail = "plugin_timeout"
+	case errors.Is(err, plugins.ErrNativeABI):
+		e.Detail = "plugin_abi"
+	}
+	return e
+}
+
 // pluginDraftRun is a run that translates the draft HTML src (and optional subject) with plugin and
 // answers it as the model would, for assistSkill's proposal.
 func (s *Service) pluginDraftRun(plugin, src, target, subject string, translateSubject bool) runFunc {
@@ -382,7 +399,7 @@ func (s *Service) pluginDraftRun(plugin, src, target, subject string, translateS
 			defer close(events)
 			outHTML, err := s.translateDraftHTML(ctx, plugin, src, target)
 			if err != nil {
-				res = ai.Result{Err: cmp.Or(ai.Blocked(err), &ai.Error{Code: ai.CodeInternal, Msg: err.Error()})}
+				res = ai.Result{Err: cmp.Or(ai.Blocked(err), internalErr(err.Error(), err))}
 				return
 			}
 			out := outHTML

@@ -324,3 +324,16 @@ func TestDecodePartQuotedPrintableDropsNUL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "hi", string(got))
 }
+
+// Tencent Exmail returns a base64 part one byte longer than its data (#917):
+// bytes outside the base64 alphabet are ignored (RFC 2045 §6.8), so a stray
+// NUL or other junk no longer leaves the message showing raw base64.
+func TestDecodePartBase64IgnoresStrayBytes(t *testing.T) {
+	body := "5oiR5piv5rWL6K+V5YaF5a65CuaIkeaYr+a1i+ivleWGheWuuQrmiJHmmK/mtYvor5Xl\r\nhoXlrrk="
+	want := "我是测试内容\n我是测试内容\n我是测试内容"
+	for _, data := range []string{body, body + "\x00", body + "\r\n\x00", "\x00" + body, body + "\x1a"} {
+		got, err := mail.DecodePart([]byte(data), "BASE64", "utf-8")
+		require.NoError(t, err, "%q", data)
+		assert.Equal(t, want, string(got), "%q", data)
+	}
+}

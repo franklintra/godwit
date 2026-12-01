@@ -98,6 +98,7 @@ type onboarding struct {
 	report               core.CheckReport
 	checking, adding     bool
 	receiveOnly          bool   // the user chose to add it though only SMTP failed
+	mcpAllow             bool   // 允许 AI 工具访问这个账户, offered while the AI tools' scope is limited (ADR 0045)
 	confetti             *burst // thrown as the check passes, dropped once it lands
 	invalid, invalidNext string // the form's own settings-step failure, in words
 	name                 string
@@ -645,6 +646,7 @@ func (o *onboarding) finish(again bool) {
 		link = ""
 	}
 	var linkErr error
+	allow := o.mcpAllow && a.mcpScope.Scoped
 	a.do(func(ctx context.Context) error {
 		if id == 0 {
 			acc, err := add(ctx, in)
@@ -661,6 +663,10 @@ func (o *onboarding) finish(again bool) {
 		o.adding = false
 		if id != 0 && o.addedID == 0 {
 			o.addedID, o.flowID = id, "" // the account took the sign-in
+			if allow {
+				// Whole, saved as every scope change is: a failure shows, and the account stays out.
+				a.setMCPScope(scopeWith(a.mcpScope, a.accounts, id, true))
+			}
 			a.load()
 		}
 		if link == core.PresetGoogle {
@@ -1609,6 +1615,12 @@ func (o *onboarding) doneView(c *ui.Context) {
 	opts[0].Label = i18n.T("onboarding.sync.2000") // （推荐） here only
 	ui.Field(c, i18n.T("onboarding.sync"), func() { kit.SelectWith(c, kit.SelectOpts{Size: kit.SizeLg}, &o.sync, opts).Disabled(o.adding) }).
 		Description(i18n.T("onboarding.sync.help"))
+	if o.a.mcpScope.Scoped {
+		ui.Column(c).Gap(th.Space(1.5)).Children(func() {
+			kit.Checkbox(c, &o.mcpAllow, i18n.T("onboarding.mcp_allow")).Disabled(o.adding || o.addedID != 0) // saved with the account
+			kit.Text(c, i18n.T("onboarding.mcp_allow.help"), t.Text.Xs).TextColor(t.Muted)
+		})
+	}
 	if o.saveErr != nil {
 		kit.Alert(c, kit.ToneDanger, humanize(o.saveErr), func() {
 			kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(func() { o.finish(o.again) })

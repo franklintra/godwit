@@ -33,8 +33,7 @@ func draftsHarness(t *testing.T, subjects ...string) (*harness, []core.Draft) {
 		}
 		out = append(out, d)
 	}
-	h.waitMail("the drafts folder", func() bool { return h.tt.HasText("草稿") })
-	h.click("草稿")
+	h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}}) // the account's, not every account's
 	h.see(subjects[0])
 	return h, out
 }

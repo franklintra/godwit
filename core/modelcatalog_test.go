@@ -2,9 +2,12 @@ package core
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,4 +39,23 @@ func TestModelCatalogFetch(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	assert.Equal(t, 80000, s.historyBudget("https://llm.acme.test/v1", "big"), "the cache, at once")
 	assert.EqualValues(t, 1, hits.Load(), "a fresh cache is not fetched again")
+}
+
+// The catalog is fetched through the user's proxy, as mail is: models.test
+// resolves nowhere, only the proxy reaches it.
+func TestModelCatalogFetchUsesProxy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"acme": {"api": "https://llm.acme.test/v1", "models": {"big": {"name": "Big One", "limit": {"context": 100000}}}}}`)
+	}))
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	require.NoError(t, err)
+	proxyURL, asked := tcpConnectProxy(t, port)
+	s, err := New(t.Context(), Options{DataDir: t.TempDir(), ModelsDev: "http://" + net.JoinHostPort("models.test", port),
+		SystemProxy: func(*url.URL) *url.URL { return proxyURL }})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+	require.Eventually(t, func() bool { return s.historyBudget("https://llm.acme.test/v1", "big") == 80000 },
+		5*time.Second, 10*time.Millisecond, "fetched through the proxy")
+	assert.Contains(t, asked(), net.JoinHostPort("models.test", port))
 }

@@ -241,6 +241,9 @@ type App struct {
 	blocked       []string               // the blocked senders, as the last load read them or a block changed them
 	blockedVer    int                    // counts the blocks and unblocks made here: a load that began before one read the list without it
 	settings      core.Settings          // what the interface shows: the newest edit while one saves
+	mcpScope      core.MCPScope          // the mcp role's access scope (ADR 0045), as the last load read it or the newest edit set it
+	scopeVer      uint64                 // bumped per local scope change
+	scopeSavedVer uint64                 // the scopeVer whose save finished
 	taskModels    map[string]bool        // the reader's tasks ("summarize", "translate", "" quick replies) core has a model for, and "labels"
 	tasks         latest                 // refreshTasks' reads; only the newest answer counts
 
@@ -348,9 +351,10 @@ type App struct {
 	tempMu   sync.Mutex
 	tempDirs []string // made by tempDir; Close removes them
 
-	unread      map[int64]int // per account, summed over its folders
-	toasts      []ui.Toast    // shown on the next frame
-	closeToasts []string      // the IDs of toasts to close on the next frame
+	unread         map[int64]int           // per account, summed over its folders
+	accountFolders map[int64][]core.Folder // per account, as the last load read them: the scope page's folder trees
+	toasts         []ui.Toast              // shown on the next frame
+	closeToasts    []string                // the IDs of toasts to close on the next frame
 
 	undoToasts map[int64]bool // outbox items offered undo send: true while the toast shows
 	undoList   latest         // offerUndo's listing; only the newest counts
@@ -504,6 +508,9 @@ func (a *App) loadChanged() {
 	folders := map[int64][]core.Folder{}
 	fetch, ver, blockedVer := a.fetch, a.settingsVer, a.blockedVer
 	settled := ver == a.settingsSavedVer // no local change waits for its save
+	var scope core.MCPScope
+	scopeRead, scopeVer := false, a.scopeVer
+	scopeSettled := scopeVer == a.scopeSavedVer
 	a.loads.Run(a, func(ctx context.Context) error {
 		if bg {
 			ctx = laneBackground(ctx)
@@ -522,6 +529,11 @@ func (a *App) loadChanged() {
 		}
 		if st, accs, err = fetch(ctx); err != nil {
 			return err
+		}
+		if want.all || want.settings { // the scope's change is a settings change
+			if sc, err := a.svc.MCPScope(ctx); err == nil { // the settings pages' only: a failure keeps the last one
+				scope, scopeRead = sc, true
+			}
 		}
 		if want.all || want.labels || want.anyMail() { // their counts follow the mail
 			labels, _ = a.svc.ListLabels(ctx) // chips only: a failure keeps the last ones
@@ -601,7 +613,7 @@ func (a *App) loadChanged() {
 				break
 			}
 		}
-		a.accounts, a.accountsGen, a.unread, a.loaded = accs, a.loads.Gen(), unread, true
+		a.accounts, a.accountsGen, a.unread, a.accountFolders, a.loaded = accs, a.loads.Gen(), unread, folders, true
 		if b := a.syncBatch; b != nil { // a removed account no longer holds up or fails the batch
 			for id := range b.pending {
 				if !slices.ContainsFunc(accs, func(acc core.Account) bool { return acc.ID == id }) {
@@ -645,6 +657,9 @@ func (a *App) loadChanged() {
 		}
 		if accLabels != nil {
 			a.accountLabels = accLabels
+		}
+		if scopeRead && scopeSettled && scopeVer == a.scopeVer && scopeVer == a.scopeSavedVer { // else it may predate a local change
+			a.mcpScope = scope
 		}
 		if settled && ver == a.settingsVer && ver == a.settingsSavedVer { // else st may predate a local change
 			old := a.settings

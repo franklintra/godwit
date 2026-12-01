@@ -2,46 +2,70 @@ name: Bug report
 description: Something is broken or behaves wrongly
 labels: [bug, needs-triage]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Fastest way:** click **Report** (报告问题) on the error in Godwit. It fills in the version, system and a log with passwords, addresses and servers removed.
+        **最快的方式：** 在 Godwit 的错误提示上点「报告问题」，会自动填好版本、系统和已去掉密码、邮箱地址与服务器的日志。
+
+        If a screenshot fails to upload, type the text you see instead. 截图上传失败时，请把屏幕上的文字打出来。
   - type: input
     id: version
     attributes:
-      label: Godwit version
-      description: Find it in Settings › About
-      placeholder: "1.26.2"
+      label: Godwit version / 版本
+      description: Settings › About · 设置 › 关于
+      placeholder: "1.42.1"
     validations:
       required: true
   # A text input, not a dropdown: the app's 报告问题 link prefills it by this id.
   - type: input
     id: os
     attributes:
-      label: Operating system
+      label: Operating system / 系统
       placeholder: macOS 15, Windows 11, Debian 13
     validations:
       required: true
   - type: input
     id: provider
     attributes:
-      label: Mail provider or IMAP server
-      description: Fill this in if the problem involves mail
-      placeholder: Gmail, QQ, imap.example.com
+      label: Mail provider or IMAP server / 邮箱服务商
+      description: Write "none" if the problem doesn't involve mail · 与邮件无关请填「无」
+      placeholder: Gmail, Outlook, QQ, iCloud, imap.example.com
+    validations:
+      required: true
   - type: textarea
     id: what-happened
     attributes:
-      label: What happened
-      description: What you saw, and what you expected
+      label: What happened / 发生了什么
+      description: The exact error text, what you saw, and what you expected. A screenshot alone often isn't enough. 请写出完整的报错文字、看到了什么、本来期望什么，只有截图往往不够。
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: Steps to reproduce / 复现步骤
+      description: What you did right before it happened · 出问题前做了什么
       placeholder: |
         1.
         2.
         3.
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often / 出现频率
+      options:
+        - Every time · 每次都会
+        - Sometimes · 有时
+        - Only once · 只出现过一次
+    validations:
+      required: true
   - type: textarea
     id: logs
     attributes:
-      label: Error message or logs
-      description: Remove email addresses, passwords and other private details first
+      label: Error message or logs / 报错与日志
+      description: |
+        The Report button in Godwit fills this in. Otherwise, quit Godwit, start it from a terminal (macOS: `/Applications/Godwit.app/Contents/MacOS/Godwit`, Linux: `godwit`), repeat the problem and paste the output. Remove email addresses and other private details first.
+        Godwit 里的「报告问题」会自动填写这里。也可以完全退出 Godwit 后在终端启动它(macOS:`/Applications/Godwit.app/Contents/MacOS/Godwit`,Linux:`godwit`),复现问题后把输出贴上来，贴之前去掉邮箱地址等隐私信息。
       render: text

@@ -65,6 +65,7 @@ DeleteRule
 DeleteSignature
 DeleteView
 DetectProvider
+DraftCounts
 DraftForApproval
 DraftFromQuickReply
 EditProposedRule
@@ -122,6 +123,7 @@ ListSkills
 ListThreads
 ListTranslators
 LoadOlder
+MCPScope
 MailboxUnread
 MarkAllAsRead
 MarkViewRead
@@ -226,9 +228,11 @@ SetDraftAccount
 SetDraftFrom
 SetDraftModel
 SetDraftOpenPGP
+SetDraftSignature
 SetDraftSimpleLoginAlias
 SetFlags
 SetLabel
+SetMCPScope
 SetMCPServerEnabled
 SetMCPToolTrusted
 SetMessageSecurity

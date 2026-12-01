@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
+	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	gomail "github.com/godwit-email/godwit/core/mail"
@@ -418,6 +419,57 @@ func TestUnreadFilter(t *testing.T) {
 	}
 	h.click("全部")
 	h.see("old news")
+}
+
+// The unread filter keeps the mail open in its list once the reader marks it
+// read, through a refresh, until another mail opens or a filter is chosen.
+func TestUnreadFilterKeepsOpenMail(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	base := h.clock.Now()
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "first", "x", at(base, 1)))
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "second", "x", at(base, 2)))
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "old news", "x", at(base, 3)))
+	h.syncNow(accs[0])
+	h.waitMail("three threads", func() bool { return len(h.items()) == 3 })
+	old, err := h.env.Svc.GetThread(context.Background(), h.items()[2].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.env.Svc.SetFlags(context.Background(), []int64{old.Messages[0].ID}, []string{`\Seen`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.waitMail("old news read", func() bool { return h.items()[2].Unread == 0 })
+	shown := func() []string {
+		var out []string
+		for _, it := range h.app.mail.shown() {
+			out = append(out, it.Subject)
+		}
+		return out
+	}
+	want := func(desc string, subjects ...string) {
+		t.Helper()
+		h.waitMail(desc, func() bool { return slices.Equal(shown(), subjects) })
+	}
+
+	h.click("未读")
+	want("the unread mail", "first", "second")
+	h.click("first")
+	h.waitMail("first read by the reader", func() bool { return h.items()[0].Unread == 0 })
+	want("first kept while open", "first", "second")
+
+	h.click("first") // the list has the focus again
+	h.tt.Key(0, ui.KeyDown)
+	h.waitMail("second read by the reader", func() bool { return h.items()[1].Unread == 0 })
+	want("first gone, second kept", "second")
+
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "newest", "x", at(base, 0)))
+	h.syncNow(accs[0])
+	want("second kept through new mail", "newest", "second")
+
+	h.click("全部")
+	want("all the mail", "newest", "first", "second", "old news")
+	h.click("未读")
+	want("the filter applies to the open mail", "newest")
 }
 
 // An empty unread list is an answer, not a request to page the rest of the
@@ -1025,11 +1077,12 @@ func TestDraftsListRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.waitMail("the drafts folder", func() bool { return h.tt.HasText("草稿") })
-	if n := slices.Index(h.tt.Texts(), "草稿"); n < 0 || slices.Contains(h.tt.Texts()[n+1:], "草稿") {
-		t.Fatalf("one 草稿 entry expected: %q", h.tt.Texts())
+	h.waitMail("the drafts counted", func() bool { return h.app.mail.draftCount == 2 })
+	h.tt.Frame()
+	if n := h.countTexts("草稿"); n != 2 {
+		t.Fatalf("%d 草稿 entries, want every account's and the account's one: %q", n, h.tt.Texts())
 	}
-	h.click("草稿")
+	h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}})
 	h.see("Draft hello")
 	h.see("bob@example.com")
 	if err := h.tt.RightClick("Draft bye"); err != nil {
@@ -1592,4 +1645,710 @@ func TestContextMenuBlankListNoMarkAllRead(t *testing.T) {
 	if menu := h.tt.Menu(); slices.Contains(menu, markRead) {
 		t.Fatalf("trash's menu %v has %q", menu, markRead)
 	}
+}
+
+func TestMailListStaysAtTopOnNewMail(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	for i := range 30 {
+		h.put(accs[0], "INBOX", coretest.Msg(
+			"bob@example.com", "alice@example.com",
+			fmt.Sprintf("msg %03d", i), "body",
+			coretest.Date(base.Add(-time.Duration(i+10)*time.Minute)),
+		))
+	}
+	h.syncNow(accs[0])
+	h.waitMail("30 messages", func() bool { return len(h.items()) == 30 && h.tt.HasText("msg 000") })
+
+	// Select the current top email so we also verify selection stays with it.
+	h.click("msg 000")
+	chosen := h.items()[0]
+	if h.app.route.ThreadID != chosen.ID {
+		t.Fatalf("route %+v, want thread %d", h.app.route, chosen.ID)
+	}
+	if y := h.app.mail.main.scroll.Y; y != 0 {
+		t.Fatalf("initial scroll.Y = %v, want 0", y)
+	}
+	msg0Before, ok := h.tt.Find("msg 000")
+	if !ok {
+		t.Fatal("msg 000 not visible before arrival")
+	}
+
+	// While scrolled to the very top, a new email should become the first visible
+	// row and push msg 000 down without changing the user's selection.
+	h.put(accs[0], "INBOX", coretest.Msg(
+		"dan@example.com", "alice@example.com",
+		"Fresh arrival", "new mail",
+		coretest.Date(base.Add(-5*time.Minute)),
+	))
+	h.syncNow(accs[0])
+	h.waitMail("fresh arrival at top", func() bool { return len(h.items()) == 31 && h.items()[0].Subject == "Fresh arrival" })
+	h.tt.Frame()
+
+	if y := h.app.mail.main.scroll.Y; y > 0.5 {
+		t.Fatalf("after arrival at top: scroll.Y = %v, want 0", y)
+	}
+	if first, _ := h.app.mail.main.list.Visible(); first != 0 {
+		t.Fatalf("after arrival at top: first visible = %d, want 0", first)
+	}
+	freshRect, ok := h.tt.Find("Fresh arrival")
+	if !ok {
+		t.Fatal("Fresh arrival should be visible at the top")
+	}
+	msg0After, ok := h.tt.Find("msg 000")
+	if !ok {
+		t.Fatal("msg 000 should remain visible below Fresh arrival")
+	}
+	if freshRect.Y >= msg0After.Y || msg0After.Y <= msg0Before.Y {
+		t.Fatalf("expected Fresh arrival (Y=%v) above pushed-down msg 000 (Y=%v, was %v)", freshRect.Y, msg0After.Y, msg0Before.Y)
+	}
+	if h.app.route.ThreadID != chosen.ID || !h.app.mail.main.sel.Has(chosen.key()) || h.app.mail.main.sel.Len() != 1 {
+		t.Fatalf("selection moved: route %+v, sel %d", h.app.route, h.app.mail.main.sel.Len())
+	}
+
+	// Scroll down slightly (not even a full row): new mail must stay out of frame
+	// above and leave the current viewport anchored.
+	h.tt.Wheel(freshRect.X+freshRect.W/2, freshRect.Y+freshRect.H/2, 0, 20)
+	h.until("wheel glide settled", func() bool {
+		h.advance(50 * time.Millisecond)
+		return h.app.mail.main.scroll.Y >= 19.9
+	})
+	scrolledY := h.app.mail.main.scroll.Y
+	freshScrolled, ok := h.tt.Find("Fresh arrival")
+	if !ok {
+		t.Fatal("Fresh arrival should still be partially visible after small scroll")
+	}
+
+	h.put(accs[0], "INBOX", coretest.Msg(
+		"erin@example.com", "alice@example.com",
+		"Second arrival", "another mail",
+		coretest.Date(base.Add(-2*time.Minute)),
+	))
+	h.syncNow(accs[0])
+	h.waitMail("second arrival while scrolled", func() bool { return len(h.items()) == 32 && h.items()[0].Subject == "Second arrival" })
+	h.tt.Frame()
+
+	if y := h.app.mail.main.scroll.Y; y <= scrolledY+10 {
+		t.Fatalf("expected scroll.Y to grow past %v to keep anchor, got %v", scrolledY, y)
+	}
+	freshStill, ok := h.tt.Find("Fresh arrival")
+	if !ok {
+		t.Fatal("Fresh arrival should stay anchored in view")
+	}
+	if diff := freshStill.Y - freshScrolled.Y; diff < -1 || diff > 1 {
+		t.Fatalf("Fresh arrival shifted from Y=%v to Y=%v while scrolled", freshScrolled.Y, freshStill.Y)
+	}
+
+	// Scroll back to the very top: the next arrival should again appear at row 0.
+	h.app.mail.main.list.ScrollTo(0, ui.Start)
+	h.until("back at top", func() bool {
+		h.tt.Frame()
+		return h.app.mail.main.scroll.Y <= 0.5
+	})
+	h.put(accs[0], "INBOX", coretest.Msg(
+		"frank@example.com", "alice@example.com",
+		"Third arrival", "newest mail",
+		coretest.Date(base),
+	))
+	h.syncNow(accs[0])
+	h.waitMail("third arrival at top", func() bool { return len(h.items()) == 33 && h.items()[0].Subject == "Third arrival" })
+	h.tt.Frame()
+
+	if y := h.app.mail.main.scroll.Y; y > 0.5 {
+		t.Fatalf("after returning to top: scroll.Y = %v, want 0", y)
+	}
+	if first, _ := h.app.mail.main.list.Visible(); first != 0 {
+		t.Fatalf("after returning to top: first visible = %d, want 0", first)
+	}
+	thirdRect, ok := h.tt.Find("Third arrival")
+	if !ok {
+		t.Fatal("Third arrival should be visible at the top")
+	}
+	secondRect, ok := h.tt.Find("Second arrival")
+	if !ok {
+		t.Fatal("Second arrival should be visible below Third arrival")
+	}
+	if thirdRect.Y >= secondRect.Y {
+		t.Fatalf("expected Third arrival (Y=%v) above Second arrival (Y=%v)", thirdRect.Y, secondRect.Y)
+	}
+}
+
+func TestMailListStayAtTopAcrossDateGroupAndSettings(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	yesterday := base.Add(-24 * time.Hour)
+	for i := range 25 {
+		h.put(accs[0], "INBOX", coretest.Msg(
+			"bob@example.com", "alice@example.com",
+			fmt.Sprintf("old %02d", i), "body",
+			coretest.Date(yesterday.Add(-time.Duration(i)*time.Minute)),
+		))
+	}
+	h.syncNow(accs[0])
+	h.waitMail("25 yesterday messages", func() bool { return len(h.items()) == 25 && h.tt.HasText("old 00") })
+
+	// Leave Mail for Settings while at top, receive a Today message, then return.
+	h.openSettings("general")
+	h.put(accs[0], "INBOX", coretest.Msg(
+		"dan@example.com", "alice@example.com",
+		"Today arrival", "body",
+		coretest.Date(base.Add(-2*time.Minute)),
+	))
+	h.syncNow(accs[0])
+	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.waitMail("today arrival after returning from settings", func() bool {
+		return len(h.items()) == 26 && h.items()[0].Subject == "Today arrival"
+	})
+	h.tt.Frame()
+
+	if y := h.app.mail.main.scroll.Y; y > 0.5 {
+		t.Fatalf("returning from settings at top: scroll.Y = %v, want 0", y)
+	}
+	if first, _ := h.app.mail.main.list.Visible(); first != 0 {
+		t.Fatalf("returning from settings at top: first visible = %d, want 0", first)
+	}
+	if _, ok := h.tt.Find("Today arrival"); !ok {
+		t.Fatal("Today arrival should be visible at the top")
+	}
+
+	// Scroll down, leave for Settings, receive another message, then return:
+	// the scrolled row must remain anchored instead of being reset by TrackScroll.
+	es := h.app.mail.entries(h.items())
+	at := slices.IndexFunc(es, func(e listEntry) bool { return e.head == "" && e.row == 12 })
+	h.app.mail.main.list.ScrollTo(at, ui.Start)
+	h.until("scrolled to row 12", func() bool {
+		h.tt.Frame()
+		first, _ := h.app.mail.main.list.Visible()
+		return first > at-3 && first <= at && h.app.mail.main.scroll.Y > 100
+	})
+	top0, _ := h.app.mail.main.list.Visible()
+	anchorID := h.items()[rowOf(es, top0)].ID
+
+	h.openSettings("general")
+	h.put(accs[0], "INBOX", coretest.Msg(
+		"erin@example.com", "alice@example.com",
+		"Second today", "body",
+		coretest.Date(base),
+	))
+	h.syncNow(accs[0])
+	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.waitMail("second today after returning from settings", func() bool {
+		return len(h.items()) == 27 && h.items()[0].Subject == "Second today"
+	})
+	h.tt.Frame()
+
+	top1, _ := h.app.mail.main.list.Visible()
+	es1 := h.app.mail.entries(h.items())
+	if got := h.items()[rowOf(es1, top1)].ID; got != anchorID {
+		t.Fatalf("anchor moved across settings round-trip: top row is %q (id %d), want id %d", h.items()[rowOf(es1, top1)].Subject, got, anchorID)
+	}
+}
+
+func TestOptimisticDeleteHidesImmediatelyAndSurvivesRapidDeletes(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	for i, subj := range []string{"first", "second", "third", "fourth"} {
+		h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", subj, "body "+subj, at(base, i+1)))
+	}
+	h.syncNow(accs[0])
+	h.waitMail("four mails", func() bool { return len(h.items()) == 4 && h.tt.HasText("first") })
+
+	p := h.app.mail
+	origExec := p.exec
+	gate1, gate2 := make(chan struct{}), make(chan struct{})
+	closed1, closed2 := false, false
+	defer func() {
+		if !closed1 {
+			close(gate1)
+		}
+		if !closed2 {
+			close(gate2)
+		}
+	}()
+	started1, started2 := make(chan struct{}), make(chan struct{})
+	var call atomic.Int32
+	p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+		switch call.Add(1) {
+		case 1:
+			close(started1)
+			<-gate1
+		case 2:
+			close(started2)
+			<-gate2
+		}
+		return origExec(ctx, op, ids, from, folder)
+	}
+
+	h.click("first")
+	h.tt.Key(0, ui.KeyDelete)
+	h.tt.Frame()
+
+	// Before the first write finishes or refreshEvery elapses, "first" is already
+	// hidden from the list and the reader has advanced to "second".
+	if got := p.shown(); len(got) != 3 || got[0].Subject != "second" {
+		t.Fatalf("after first delete while write blocked: shown len=%d first=%v", len(got), got)
+	}
+	if h.app.route.ThreadID != h.items()[1].ID {
+		t.Fatalf("reader route %+v, want second thread %d", h.app.route, h.items()[1].ID)
+	}
+	h.until("reader switched to second while write 1 still blocked", func() bool {
+		return !h.tt.HasText("first")
+	})
+
+	// Delete "second" immediately while the first delete is still blocked.
+	h.tt.Key(0, ui.KeyDelete)
+	h.tt.Frame()
+	if got := p.shown(); len(got) != 2 || got[0].Subject != "third" {
+		t.Fatalf("after rapid second delete: shown len=%d first=%v", len(got), got)
+	}
+	if h.app.route.ThreadID != h.items()[2].ID {
+		t.Fatalf("reader route %+v, want third thread %d", h.app.route, h.items()[2].ID)
+	}
+	h.until("reader switched to third while writes still blocked", func() bool {
+		return !h.tt.HasText("second")
+	})
+
+	// Let write #1 finish and its reload complete while write #2 is still blocked:
+	// "second" must stay hidden and never flash back.
+	h.until("write 1 started", func() bool {
+		select {
+		case <-started1:
+			return true
+		default:
+			return false
+		}
+	})
+	closed1 = true
+	close(gate1)
+	h.until("write 2 started", func() bool {
+		select {
+		case <-started2:
+			return true
+		default:
+			return false
+		}
+	})
+	h.waitMail("first reload after write 1", func() bool { return len(h.items()) == 3 })
+	h.tt.Frame()
+	if got := p.shown(); len(got) != 2 || got[0].Subject != "third" {
+		t.Fatalf("during write 1 reload while write 2 in flight: shown len=%d first=%v", len(got), got)
+	}
+	if h.tt.HasText("second") {
+		t.Fatal("second flashed back while its delete was still in flight")
+	}
+
+	// Let write #2 finish; once its reload completes, leaving is pruned clean.
+	closed2 = true
+	close(gate2)
+	h.waitMail("second reload after write 2", func() bool {
+		return len(h.items()) == 2 && len(p.leaving) == 0
+	})
+	if got := p.shown(); len(got) != 2 || got[0].Subject != "third" {
+		t.Fatalf("final shown len=%d first=%v", len(got), got)
+	}
+}
+
+func TestOptimisticDeleteNonOpenRowAndFailureRestores(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	for i, subj := range []string{"keep open", "delete me", "fail me"} {
+		h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", subj, "body "+subj, at(base, i+1)))
+	}
+	h.syncNow(accs[0])
+	h.waitMail("three mails", func() bool { return len(h.items()) == 3 && h.tt.HasText("keep open") })
+
+	p := h.app.mail
+	origExec := p.exec
+	gate := make(chan struct{})
+	gateClosed := false
+	defer func() {
+		if !gateClosed {
+			close(gate)
+		}
+	}()
+	failWrite := false
+	p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+		if failWrite {
+			return core.ArchiveUndo{}, fmt.Errorf("boom")
+		}
+		<-gate
+		return origExec(ctx, op, ids, from, folder)
+	}
+
+	h.click("keep open")
+	keepID := h.app.route.ThreadID
+	delRow := h.items()[1]
+	if delRow.Subject != "delete me" {
+		t.Fatalf("items[1] = %q, want delete me", delRow.Subject)
+	}
+
+	// Deleting a non-open row hides it immediately without disturbing the open reader.
+	h.post(func() {
+		p.batch("delete", []mailItem{delRow})
+		p.advance([]mailItem{delRow})
+	})
+	h.drain()
+	h.tt.Frame()
+	if h.tt.HasText("delete me") {
+		t.Fatal("non-open deleted row should hide immediately")
+	}
+	if h.app.route.ThreadID != keepID {
+		t.Fatalf("deleting non-open row moved reader from %d to %d", keepID, h.app.route.ThreadID)
+	}
+	gateClosed = true
+	close(gate)
+	h.waitMail("delete me persisted", func() bool { return len(h.items()) == 2 && len(p.leaving) == 0 })
+
+	// A failed context-menu delete hides immediately while in flight, then restores
+	// the row once the write returns an error.
+	failWrite = true
+	if err := h.tt.RightClick("fail me"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.tt.ChooseMenuItem(i18n.T("mail.action.delete")); err != nil {
+		t.Fatal(err)
+	}
+	h.until("fail me restored after error", func() bool {
+		h.tt.Frame()
+		return len(p.leaving) == 0 && h.tt.HasText("fail me")
+	})
+}
+
+func TestOptimisticDeleteSkipsNonRemovingViews(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "starred item", "body", at(base, 1)))
+	h.syncNow(accs[0])
+	h.waitMail("one mail", func() bool { return len(h.items()) == 1 })
+
+	p := h.app.mail
+	h.post(func() { p.batch("star", h.items()) })
+	h.waitMail("starred", func() bool { return h.items()[0].Flagged == 1 })
+	h.click(i18n.T("mail.unified.starred"))
+	h.waitMail("in starred view", func() bool { return h.app.route.View.Unified == "starred" && h.tt.HasText("starred item") })
+
+	gate := make(chan struct{})
+	defer close(gate)
+	origExec := p.exec
+	p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+		<-gate
+		return origExec(ctx, op, ids, from, folder)
+	}
+
+	h.click("starred item")
+	h.tt.Key(0, ui.KeyDelete)
+	h.tt.Frame()
+	if !h.tt.HasText("starred item") || len(p.leaving) != 0 {
+		t.Fatalf("starred view should not optimistically hide on delete: leaving=%v", p.leaving)
+	}
+}
+
+func TestOptimisticDeleteReconcilesAndPartialFailureKeepsSucceededHidden(t *testing.T) {
+	// F1: if a reload already removed the row before exec's UI callback returns,
+	// finishLeaving cleans p.leaving immediately without leaking entries; and a
+	// no-op archive restores the row right away.
+	t.Run("reload_before_callback_and_noop_archive", func(t *testing.T) {
+		h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+		base := h.clock.Now()
+		h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "one", "body", at(base, 1)))
+		h.put(accs[0], "INBOX", coretest.Msg("carol@example.com", "alice@example.com", "two", "body", at(base, 2)))
+		h.syncNow(accs[0])
+		h.waitMail("two mails", func() bool { return len(h.items()) == 2 })
+
+		p := h.app.mail
+		origExec := p.exec
+		committed := make(chan struct{})
+		release := make(chan struct{})
+		released := false
+		defer func() {
+			if !released {
+				close(release)
+			}
+		}()
+		p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+			if op == "archive" {
+				return core.ArchiveUndo{}, nil // no-op archive: Moved is empty, no MessagesChanged
+			}
+			undo, err := origExec(ctx, op, ids, from, folder)
+			close(committed)
+			<-release
+			return undo, err
+		}
+
+		// Delete "one"; let the reload consume MessagesChanged and remove "one" from
+		// p.items BEFORE exec returns to finishLeaving.
+		h.click("one")
+		h.tt.Key(0, ui.KeyDelete)
+		h.until("delete committed", func() bool {
+			select {
+			case <-committed:
+				return true
+			default:
+				return false
+			}
+		})
+		h.waitMail("reload removed one before callback", func() bool { return len(h.items()) == 1 })
+		released = true
+		close(release)
+		h.until("leaving pruned immediately on finish", func() bool { return len(p.leaving) == 0 })
+
+		// No-op archive on "two" must restore it immediately rather than stranding it hidden.
+		h.click("two")
+		h.tt.Key(0, ui.KeyE)
+		h.until("noop archive restored two", func() bool {
+			h.tt.Frame()
+			return len(p.leaving) == 0 && h.tt.HasText("two")
+		})
+	})
+
+	// F2: on a Gmail / All-Mail account, archiving from a custom folder only strips
+	// INBOX and does not remove the row from that folder.
+	t.Run("gmail_custom_folder_archive_not_hidden", func(t *testing.T) {
+		h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+		if err := h.env.IMAP(accs[0].ID).User.Create("Work", nil); err != nil {
+			t.Fatal(err)
+		}
+		base := h.clock.Now()
+		h.put(accs[0], "Work", coretest.Msg("bob@example.com", "alice@example.com", "work item", "body", at(base, 1)))
+		h.syncNow(accs[0])
+		var work core.Folder
+		h.waitMail("work folder", func() bool {
+			for _, f := range h.app.mail.folders[accs[0].ID] {
+				if f.Name == "Work" {
+					work = f
+					return true
+				}
+			}
+			return false
+		})
+		h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: work.ID}}) })
+		h.waitMail("in Work folder", func() bool { return h.app.mail.view.FolderID == work.ID && h.tt.HasText("work item") })
+
+		p := h.app.mail
+		gate := make(chan struct{})
+		defer close(gate)
+		origExec := p.exec
+		p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+			<-gate
+			return origExec(ctx, op, ids, from, folder)
+		}
+		h.click("work item")
+		// Set after the last drain: an accounts load landing later would replace it.
+		for i := range h.app.accounts {
+			if h.app.accounts[i].ID == accs[0].ID {
+				h.app.accounts[i].Features = map[backend.Feature]backend.Support{
+					backend.FeatureAllMail: {Level: backend.LevelSupported},
+				}
+			}
+		}
+		h.tt.Key(0, ui.KeyE)
+		h.tt.Frame()
+		if !h.tt.HasText("work item") || len(p.leaving) != 0 {
+			t.Fatalf("Gmail custom folder should not optimistically hide on archive: leaving=%v", p.leaving)
+		}
+	})
+
+	// F3: in a multi-account batch where account A succeeds and account B fails,
+	// only account B's row reappears while account A's row stays hidden.
+	t.Run("partial_multi_account_failure", func(t *testing.T) {
+		h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com", "carol@example.com")
+		base := h.clock.Now()
+		h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "accA ok", "body", at(base, 1)))
+		h.put(accs[1], "INBOX", coretest.Msg("dan@example.com", "carol@example.com", "accB fail", "body", at(base, 2)))
+		h.syncNow(accs[0])
+		h.syncNow(accs[1])
+		h.waitMail("both mails", func() bool { return len(h.items()) == 2 })
+
+		p := h.app.mail
+		origExec := p.exec
+		accAThread := h.items()[0]
+		accBThread := h.items()[1]
+		if accAThread.Subject != "accA ok" {
+			accAThread, accBThread = accBThread, accAThread
+		}
+		thB, err := h.env.Svc.GetThread(context.Background(), accBThread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgBID := thB.Messages[0].ID
+		var doneCount atomic.Int32
+		p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+			defer doneCount.Add(1)
+			if slices.Contains(ids, msgBID) {
+				return core.ArchiveUndo{}, fmt.Errorf("account B failed")
+			}
+			return origExec(ctx, op, ids, from, folder)
+		}
+
+		h.post(func() { p.batch("delete", h.items()) })
+		h.until("both account writes finished", func() bool { return doneCount.Load() == 2 })
+		h.drain()
+		h.tt.Frame()
+
+		// Before refreshEvery triggers a reload, accB's failed row is back while
+		// accA's succeeded row stays hidden without flashing back.
+		if p.leaving[accBThread.key()] != nil {
+			t.Fatal("failed account B row should be removed from leaving immediately")
+		}
+		if got := p.shown(); len(got) != 1 || got[0].Subject != "accB fail" {
+			t.Fatalf("shown after partial failure = %v, want only accB fail", got)
+		}
+		h.waitMail("post-commit reload settled", func() bool { return len(h.items()) == 1 && len(p.leaving) == 0 })
+	})
+}
+
+func TestOptimisticDeleteRapidAdvanceAndEmptyStates(t *testing.T) {
+	// F4: rapid removing actions in views that don't optimistically hide rows
+	// (saved-view archive and search delete) still advance without bouncing back.
+	t.Run("rapid_advance_in_saved_view_and_search", func(t *testing.T) {
+		h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+		base := h.clock.Now()
+		h.put(accs[0], "INBOX", coretest.Msg("anna@acme.example", "alice@example.com", "acme first", "body", at(base, 2)))
+		h.put(accs[0], "INBOX", coretest.Msg("ben@acme.example", "alice@example.com", "acme second", "body", at(base, 1)))
+		h.syncNow(accs[0])
+		if _, err := h.env.Svc.SaveView(context.Background(), core.SavedView{Name: "Acme", Icon: "team", Doc: core.SavedViewDoc{Match: core.MatchAll,
+			Conditions: []core.RuleCondition{{Field: core.FieldFrom, Op: core.OpContains, Value: "acme"}}}}); err != nil {
+			t.Fatal(err)
+		}
+		h.savedViewNamed("Acme")
+		h.click("Acme")
+		h.waitMail("two threads in Acme", func() bool { return len(h.items()) == 2 })
+
+		h.click("acme first")
+		h.click("acme first") // list has focus
+		h.tt.Key(0, ui.KeyE)
+		h.tt.Key(0, ui.KeyE) // before reload lands
+		if r := h.app.route; r.ThreadID != 0 || r.MessageID != 0 {
+			t.Fatalf("rapid saved-view archive bounced back to %+v, want closed reader", r)
+		}
+		h.waitMail("both archived", func() bool { return h.folderOf(accs[0], "archive").Total == 2 })
+
+		// Search results: rapid delete twice before search reloads closes reader.
+		p := h.app.mail
+		h.post(func() {
+			p.searchOpen = true
+			p.query = "acme"
+			p.runSearch()
+		})
+		h.until("two search results", func() bool { return p.searched && len(p.results) == 2 })
+		h.tt.Frame()
+		h.click("acme first")
+		h.click("acme first")
+		h.tt.Key(0, ui.KeyDelete)
+		h.tt.Key(0, ui.KeyDelete)
+		if r := h.app.route; r.ThreadID != 0 || r.MessageID != 0 {
+			t.Fatalf("rapid search delete bounced back to %+v, want closed reader", r)
+		}
+		h.waitMail("both trashed", func() bool { return h.folderOf(accs[0], "trash").Total == 2 })
+	})
+
+	// F5: deleting the last row in a folder stays on the empty state while the
+	// post-commit reload is in flight instead of flashing skeleton placeholders.
+	t.Run("deleting_last_row_shows_empty_not_skeleton_during_reload", func(t *testing.T) {
+		h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+		base := h.clock.Now()
+		h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "only one", "body", at(base, 1)))
+		h.syncNow(accs[0])
+		h.waitMail("one mail", func() bool { return len(h.items()) == 1 })
+
+		p := h.app.mail
+		reloadStarted := make(chan struct{})
+		reloadGate := make(chan struct{})
+		var gated atomic.Bool
+		p.fetched = func() {
+			if gated.CompareAndSwap(false, true) {
+				close(reloadStarted)
+				<-reloadGate
+			}
+		}
+
+		writeGate := make(chan struct{})
+		origExec := p.exec
+		p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+			<-writeGate
+			return origExec(ctx, op, ids, from, folder)
+		}
+
+		h.click("only one")
+		h.click("only one")
+		h.tt.Key(0, ui.KeyDelete)
+		h.tt.Frame()
+		if len(p.shown()) != 0 || len(p.leaving) != 1 {
+			t.Fatalf("expected optimistic empty list: shown=%d leaving=%d", len(p.shown()), len(p.leaving))
+		}
+
+		// The delete held in flight, a reload starts and is held too, so
+		// p.list.loading == true while the list is optimistically empty.
+		h.post(p.reload)
+		h.until("reload started", func() bool {
+			select {
+			case <-reloadStarted:
+				return true
+			default:
+				return false
+			}
+		})
+		h.tt.Frame()
+		if !p.list.loading {
+			t.Fatal("expected reload to still be loading")
+		}
+		if !h.tt.HasText(i18n.T("mail.empty")) {
+			t.Fatal("expected mail.empty instead of skeleton placeholder while post-delete reload is loading")
+		}
+
+		close(writeGate)
+		close(reloadGate)
+		h.waitMail("reload finished", func() bool { return !p.list.loading && len(p.items) == 0 && len(p.leaving) == 0 })
+	})
+
+	// F6: deleting rows in a grouped saved view decrements the group's visible
+	// count and hides the group header once all of its rows are optimistically gone.
+	t.Run("grouped_saved_view_hides_empty_group_header_and_decrements_count", func(t *testing.T) {
+		h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+		base := h.clock.Now()
+		h.put(accs[0], "INBOX", coretest.Msg("anna@acme.example", "alice@example.com", "reply one", "body", at(base, 2)))
+		h.put(accs[0], "INBOX", coretest.Msg("ben@acme.example", "alice@example.com", "reply two", "body", at(base, 1)))
+		h.syncNow(accs[0])
+		if _, err := h.env.Svc.SaveView(context.Background(), core.SavedView{Name: "Acme", Icon: "team", Doc: core.SavedViewDoc{Match: core.MatchAll,
+			Conditions: []core.RuleCondition{{Field: core.FieldFrom, Op: core.OpContains, Value: "acme"}},
+			Groups: []core.ViewGroup{{ID: "r", Name: "To reply", Match: core.MatchAll,
+				Conditions: []core.RuleCondition{{Field: core.FieldSubject, Op: core.OpContains, Value: "reply"}}}}}}); err != nil {
+			t.Fatal(err)
+		}
+		h.savedViewNamed("Acme")
+		h.click("Acme")
+		h.waitMail("two grouped rows", func() bool { return len(h.items()) == 2 })
+
+		p := h.app.mail
+		origExec := p.exec
+		gate := make(chan struct{})
+		p.exec = func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) {
+			<-gate
+			return origExec(ctx, op, ids, from, folder)
+		}
+
+		h.click("reply one")
+		h.click("reply one")
+		h.tt.Key(0, ui.KeyDelete)
+		h.tt.Frame()
+		es := p.entries(p.shown())
+		if len(es) != 2 || es[0].group != "r" || es[0].count != 1 {
+			t.Fatalf("after deleting 1 of 2 grouped rows: entries=%+v, want 1 header (count=1) + 1 row", es)
+		}
+
+		h.tt.Key(0, ui.KeyDelete)
+		h.tt.Frame()
+		if es := p.entries(p.shown()); len(es) != 0 {
+			t.Fatalf("after deleting all grouped rows: entries=%+v, want empty (no stale group header)", es)
+		}
+		if h.tt.HasText("To reply") {
+			t.Fatal("stale group heading 'To reply' should not render above empty view")
+		}
+		if !h.tt.HasText(i18n.T("view.empty")) {
+			t.Fatal("expected view.empty after deleting all rows in grouped saved view")
+		}
+
+		close(gate)
+		h.waitMail("both deleted in saved view", func() bool { return len(p.items) == 0 && len(p.leaving) == 0 })
+	})
 }

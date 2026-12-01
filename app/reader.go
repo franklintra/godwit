@@ -1083,7 +1083,7 @@ func (a *App) tempCopy(ctx context.Context, att core.AttachmentInfo) (dst string
 		if err != nil {
 			return err
 		}
-		dst = filepath.Join(dir, core.FileName(att.Filename, "attachment"))
+		dst = filepath.Join(dir, att.Name())
 		return copyFile(src, dst)
 	})
 	return dst, err
@@ -1094,7 +1094,7 @@ func (a *App) saveAttachment(att core.AttachmentInfo) {
 	plat := a.plat
 	var dst string
 	a.do(func(context.Context) (err error) {
-		dst, err = plat.SaveFile(core.FileName(att.Filename, "attachment"))
+		dst, err = plat.SaveFile(att.Name())
 		return err
 	}, func(err error) {
 		if err != nil || dst == "" {
@@ -1223,7 +1223,7 @@ func replaceFile(src, dst string) error {
 func (a *App) writeAttachmentsToDir(ctx context.Context, dir string, items []core.AttachmentInfo, mode attConflictMode, existing map[string]bool) (int, error) {
 	var ids []int64
 	for _, att := range items {
-		name := core.FileName(att.Filename, "attachment")
+		name := att.Name()
 		if mode == attConflictSkip && existing[name] {
 			continue
 		}
@@ -1247,7 +1247,7 @@ func (a *App) writeAttachmentsToDir(ctx context.Context, dir string, items []cor
 		if err := ctx.Err(); err != nil { // the stream still hands over what it had buffered: a cancel stops at the file in hand
 			return err
 		}
-		name := core.FileName(info.Filename, "attachment")
+		name := info.Name()
 		if mode == attConflictReplace && existing[name] && !sameWritten(name) {
 			dst := filepath.Join(dir, name)
 			if err := replaceFile(src, dst); err != nil {
@@ -1307,7 +1307,7 @@ func (r *reader) saveAttachments(msgID int64, items []core.AttachmentInfo) {
 		existing = map[string]bool{}
 		var conflictFiles []os.FileInfo
 		for _, att := range items {
-			name := core.FileName(att.Filename, "attachment")
+			name := att.Name()
 			st, err := os.Lstat(filepath.Join(dir, name))
 			if err != nil {
 				continue
@@ -1475,6 +1475,7 @@ func (r *reader) draw(c *ui.Context, next *session) {
 		col.Children(func() {
 			kit.Alert(c, kit.ToneDanger, humanize(r.loadErr), func() {
 				kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { r.sync(true) })
+				r.p.a.reportButton(c, r.loadErr, kit.ToneDanger)
 			})
 		})
 		return
@@ -1826,6 +1827,15 @@ func (p *mailPage) titleActions(c *ui.Context) {
 		return
 	}
 	t, th := theme.Of(c), c.Theme()
+	// ⌘R and ⇧⌘R are the reply group's first two buttons; a held key drafts once.
+	if p.reader.prev == nil {
+		if c.Shortcut(ui.Cmd, ui.KeyR) && !c.ShortcutRepeated() {
+			r.draft("reply")
+		}
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) && !c.ShortcutRepeated() {
+			r.draft("reply_all")
+		}
+	}
 	// While a switch builds, the pane keeps the thread before it and ignores input; so do its actions.
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).IgnoreInput(p.reader.prev != nil).Children(func() {
 		kit.ButtonGroup(c,
@@ -2466,6 +2476,7 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 			case b != nil && b.err != nil && !b.read.loading:
 				kit.Alert(c, kit.ToneDanger, humanize(b.err), func() {
 					kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(func() { r.loadBody(m.ID) })
+					r.p.a.reportButton(c, b.err, kit.ToneDanger)
 				})
 				return
 			case b == nil || !b.ready:
@@ -2667,7 +2678,7 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 func (r *reader) attachmentPill(c *ui.Context, b *msgBody, files []core.AttachmentInfo, i int, save func()) {
 	t, th := theme.Of(c), c.Theme()
 	a, att := r.p.a, files[i]
-	name := core.FileName(att.Filename, "attachment")
+	name := att.Name()
 	chip := ui.Row(c).MaxWidth(theme.AttachmentWidth).Gap(th.Space(0.5)).Padding(0, th.Space(0.5), 0, 0).
 		Radius(t.Radius.Md).AlignItems(ui.Center)
 	dragged := false
@@ -2711,7 +2722,7 @@ func (r *reader) attachmentPill(c *ui.Context, b *msgBody, files []core.Attachme
 			file.Focus()
 		}
 		file.Children(func() {
-			if img := a.typeIcon(iconExt(att.Filename)); img != nil {
+			if img := a.typeIcon(iconExt(name)); img != nil {
 				ui.Image(c, img).Size(th.Space(5), th.Space(5)).Fit(ui.Contain).Shrink(0)
 			} else {
 				ui.Icon(c, icons.Get("file-text")).Size(theme.IconSm, theme.IconSm).Shrink(0).TextColor(t.Muted).Label(fileKind(att))
@@ -2772,13 +2783,16 @@ func (r *reader) chooseAttachment(b *msgBody, files []core.AttachmentInfo, i int
 }
 
 // fileKind is a short type for an attachment's icon: its extension, else
-// its media subtype.
+// its media subtype when that fits the tile, else "FILE".
 func fileKind(att core.AttachmentInfo) string {
-	if ext := strings.TrimPrefix(filepath.Ext(att.Filename), "."); ext != "" && len(ext) <= 4 {
+	if ext := strings.TrimPrefix(filepath.Ext(att.Name()), "."); ext != "" && len(ext) <= 4 {
 		return strings.ToUpper(ext)
 	}
-	_, sub, _ := strings.Cut(att.ContentType, "/")
-	return strings.ToUpper(cmp.Or(sub, "FILE"))
+	// A subtype as long as "octet-stream" overflows the tile (#942).
+	if _, sub, _ := strings.Cut(att.ContentType, "/"); sub != "" && len(sub) <= 4 {
+		return strings.ToUpper(sub)
+	}
+	return "FILE"
 }
 
 // typeIconPx is the size typeIcon asks for: sharp at up to 4x for the

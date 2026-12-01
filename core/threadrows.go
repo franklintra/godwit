@@ -32,10 +32,10 @@ func (s *Service) ThreadRows(ctx context.Context, v View, ids []int64) ([]Thread
 			return nil, err
 		}
 		for _, r := range rows.Values {
-			out = append(out, ThreadSummary{ID: store.Int(r[0]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
+			out = append(out, ThreadSummary{ID: store.Int(r[0]), AccountID: store.Int(r[3]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
 		}
 	}
-	if err := s.fillThreads(ctx, out, ""); err != nil {
+	if err := s.fillThreads(ctx, out, s.accessScope(ctx).messages("m")); err != nil {
 		return nil, err
 	}
 	sortThreadRows(out)
@@ -49,7 +49,7 @@ func (s *Service) threadRowsQuery(ctx context.Context, v View, ids []int64) (str
 	if err != nil {
 		return "", nil, err
 	}
-	const head = "SELECT t.id, t.subject, t.last_date FROM threads t WHERE "
+	head := threadsSelect(s.accessScope(ctx))
 	if !strings.HasPrefix(q, head) {
 		return "", nil, errors.New("thread rows: unexpected list query")
 	}

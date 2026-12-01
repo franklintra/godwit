@@ -89,7 +89,11 @@ func (s *Service) SetThreadDeadline(ctx context.Context, threadID int64, d Deadl
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	before := RemovedDeadline{ThreadID: threadID}
-	stmts, err := s.deadlineWrites(ctx, source, threadID, d, &before)
+	prev := &before
+	if s.accessScope(ctx) != nil { // the row may cite mail outside the caller's scope; only the ui undoes (ADR 0045)
+		prev = nil
+	}
+	stmts, err := s.deadlineWrites(ctx, source, threadID, d, prev)
 	if err != nil {
 		return before, err
 	}
@@ -332,10 +336,14 @@ func (s *Service) deadlinesIn(ctx context.Context, now time.Time, statuses map[i
 	if len(threadIDs) == 0 {
 		return out, nil
 	}
+	// Out of the mcp scope: the conversation, and a date quoting mail outside it.
+	sc := s.accessScope(ctx)
 	rows, err := s.db.Query(ctx, `SELECT d.thread_id, COALESCE(d.due_date, ''), d.due_time, d.source, COALESCE(d.message_id, 0), d.quote, d.set_at,
 		COALESCE(m.thread_id, 0), COALESCE(m.date, 0), COALESCE(a.archived_at, 0), d.set_version, COALESCE(a.archived_version, 0)
 		FROM thread_deadlines d LEFT JOIN messages m ON m.id = d.message_id
-		LEFT JOIN archive_marks a ON a.thread_id = d.thread_id WHERE d.thread_id IN (SELECT value FROM json_each(?))`, intList(threadIDs))
+		LEFT JOIN archive_marks a ON a.thread_id = d.thread_id WHERE d.thread_id IN (SELECT value FROM json_each(?))
+		AND EXISTS (SELECT 1 FROM threads t WHERE t.id = d.thread_id AND `+sc.threads("t")+`)
+		AND (d.message_id IS NULL OR EXISTS (SELECT 1 FROM messages sm WHERE sm.id = d.message_id AND `+sc.messages("sm")+`))`, intList(threadIDs))
 	if err != nil {
 		return nil, err
 	}

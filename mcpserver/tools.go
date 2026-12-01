@@ -9,6 +9,7 @@ import (
 	"html"
 	"maps"
 	netmail "net/mail"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +24,7 @@ import (
 const maxBody = 64 << 10
 
 var tools = []tool{
-	{"list_accounts", "List the mail accounts: ID, address, name and which one is the default, the other addresses (identities) each can send as, and the SimpleLogin aliases each can send from, those used last first.", true,
+	{"list_accounts", "List the mail accounts these tools can reach: ID, address, name and which one is the default, the other addresses (identities) each can send as, and the SimpleLogin aliases each can send from, those used last first.", true,
 		`{"type":"object","additionalProperties":false}`, listAccounts},
 	{"list_folders", "List an account's folders with their IDs, roles and unread counts.", true,
 		`{"type":"object","properties":{"account_id":{"type":"integer","minimum":1}},"required":["account_id"],"additionalProperties":false}`, listFolders},
@@ -49,12 +50,14 @@ var tools = []tool{
 		`{"type":"object","properties":{"rfc822_message_id":{"type":"string","minLength":1}},"required":["rfc822_message_id"],"additionalProperties":false}`, findByMessageID},
 	{"create_draft", "Create a draft for the user to review and send; it is not sent. For a reply give reply_to_message_id, or the replied message's Message-ID header as reply_to_rfc822_message_id (and reply_all to answer everyone): the draft is in that message's account, addressed and quoted for you, and to, cc and subject override only if given. A new draft needs to and subject and uses account_id or the default account. from picks the address the draft is sent as: the account's own, one of its identities, or one of its SimpleLogin aliases from list_accounts (a name and address, or just the address; from an alias, a new draft goes from an account the alias can send from, and its recipients get reverse aliases when it is sent); left out, a reply goes from the address the message was sent to (for mail SimpleLogin forwarded, the alias it came through) and a new draft from the account's default. body is plain text. bcc adds blind-copy recipients and reply_to sets the address replies go to; request_read_receipt asks the recipients for a read receipt, sent back to the draft's From address. headers adds header fields the sent message carries (to tag it, so a reply can be matched to it later). format is how it is sent: html (HTML with a text version) or plain (text only); left out, the user's default for the account. The user sees all of these before sending. open: true also opens the draft in a Godwit compose window on the user's screen, for the user to review and send.", false,
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body":{"type":"string"},"account_id":{"type":"integer","minimum":1},"from":{"type":"string","minLength":1},"reply_to_message_id":{"type":"integer","minimum":1},"reply_to_rfc822_message_id":{"type":"string","minLength":1},"reply_all":{"type":"boolean"},"open":{"type":"boolean"},"format":` + formatArg + `,` + extraArgs + `},"required":["body"],"additionalProperties":false}`, createDraft},
-	{"update_draft", "Change a draft's subject, to, cc, bcc, reply_to (\"\" removes it), request_read_receipt, plain-text body, format (html or plain) or headers (which replace all of its header fields; {} removes them); fields left out stay as they are, and the quote and signature are kept. revision is the draft's from get_draft: if the draft changed since, nothing is saved; read it again.", false,
+	{"update_draft", "Change a draft's subject, to, cc, bcc, reply_to (\"\" removes it), request_read_receipt, plain-text body, format (html or plain) or headers (which replace all of its header fields; {} removes them); fields left out stay as they are, and the quote and signature are kept, as are the images in the body (after the new text). revision is the draft's from get_draft: if the draft changed since, nothing is saved; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"subject":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"body":{"type":"string"},"format":` + formatArg + `,` + extraArgs + `},"required":["draft_id","revision"],"additionalProperties":false}`, updateDraft},
 	{"open_draft", "Open a draft in a Godwit compose window on the user's screen and bring Godwit to the front, for the user to review, edit and send it themselves. It sends nothing and returns nothing of the draft (use get_draft). Call it only when the user wants to see or finish the draft in Godwit.", false,
 		draftArgs, openDraft},
 	{"open_message", "Open a message in Godwit's main window on the user's screen (its conversation, in the folder it shows in) and bring Godwit to the front. It returns nothing of the message (use get_message). Call it only when the user wants to see the message in Godwit.", false,
 		`{"type":"object","properties":{"message_id":{"type":"integer","minimum":1}},"required":["message_id"],"additionalProperties":false}`, openMessage},
+	{"add_draft_image", "Read an image file on this computer and put it in a draft's body, after the text and before the quote and signature, for the user to review; it is not sent. path is the file's path. Only a png, jpeg, gif or webp (by its content) is taken, stored without its metadata (location, camera, text); nothing is fetched from a URL. The image counts toward the message's size limit and is sent inline with the message. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
+		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"path":{"type":"string","minLength":1}},"required":["draft_id","revision","path"],"additionalProperties":false}`, addDraftImage},
 	{"send_draft", "Ask Godwit to send a draft as it is at revision (from get_draft). The user's Send through MCP setting decides: off fails; confirm (the default) returns at once while Godwit asks the user, who may decline; direct queues it in the outbox. If the draft changed since revision, nothing is sent; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1}},"required":["draft_id","revision"],"additionalProperties":false}`, sendDraft},
 	{"set_draft_openpgp", "Choose how a draft is protected with OpenPGP when it is sent, through the user's own GnuPG: sign (with its account's key) and encrypt (off; auto: only when every recipient has a valid key in the user's keyring; on: sending fails until every recipient has one). Fields left out stay as they are. You can only turn protection on or up: turning signing or encryption off or down is refused, and only the user does it in Godwit. revision is the draft's from get_draft. It sends nothing and looks no key up.", false,
@@ -525,11 +528,15 @@ func (e edit) apply(d *core.Draft) {
 		d.Subject = *e.Subject
 	}
 	if e.Body != nil {
+		ed, quote, sig := mail.SplitDraft(d.HTML)
 		body := paragraphs(*e.Body)
 		if d.Format == core.FormatPlain {
 			body = mail.PlainHTML(*e.Body)
+		} else {
+			for _, id := range mail.CIDs(ed) { // add_draft_image's images stay, after the text
+				body += image(id)
+			}
 		}
-		_, quote, sig := mail.SplitDraft(d.HTML)
 		d.HTML = mail.JoinDraft(body, quote, sig)
 	}
 	if e.Headers != nil { // a JSON object has no order: by name
@@ -611,6 +618,9 @@ func resolveFrom(ctx context.Context, c *rpc.Client, account int64, from string)
 	}
 	return 0, fmt.Errorf("account %d cannot send as %s; it sends as %s", account, from, strings.Join(addrs, ", "))
 }
+
+// image is the body's <img> of Content-ID id.
+func image(id string) string { return `<img src="cid:` + html.EscapeString(id) + `">` }
 
 func createDraft(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
 	var a struct {
@@ -855,6 +865,51 @@ func openpgpLine(o core.DraftOpenPGP) string {
 	return "openpgp: " + sign + ", encrypt " + cmp.Or(o.Encrypt, core.OpenPGPEncryptOff)
 }
 
+// addDraftImage adds the image to the draft at revision (AddAttachmentAt,
+// inline) and shows it at the end of the body's editable part.
+func addDraftImage(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
+	var a struct {
+		DraftID  int64  `json:"draft_id"`
+		Revision int64  `json:"revision"`
+		Path     string `json:"path"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	path, err := filepath.Abs(a.Path) // relative to where godwit mcp runs, not Godwit
+	if err != nil {
+		return "", err
+	}
+	var raw []json.RawMessage
+	if err := c.Call(ctx, "AddAttachmentAt", &raw, a.DraftID, a.Revision, path, true); err != nil {
+		return "", err
+	}
+	var at core.DraftAttachment
+	var rev int64
+	if len(raw) != 2 || json.Unmarshal(raw[0], &at) != nil || json.Unmarshal(raw[1], &rev) != nil || at.ContentID == "" {
+		return "", errors.New("unexpected reply to AddAttachmentAt")
+	}
+	var d core.Draft
+	if err := c.Call(ctx, "GetDraft", &d, a.DraftID); err != nil {
+		return "", err
+	}
+	if d.Revision != rev { // changed since: the image is stored but not shown, so never sent
+		return "", core.ErrStaleDraft
+	}
+	ed, quote, sig := mail.SplitDraft(d.HTML)
+	if !slices.Contains(mail.CIDs(ed), at.ContentID) {
+		ed += image(at.ContentID)
+	}
+	d.HTML = mail.JoinDraft(ed, quote, sig)
+	if err := c.Call(ctx, "SaveDraft", &d, d); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("image added to the body; it is not sent\n")
+	draft(&b, d, true)
+	return b.String(), nil
+}
+
 // sendDraft relays the request; Godwit's core decides by the setting.
 func sendDraft(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
 	var a struct {
@@ -974,7 +1029,11 @@ func draft(b *strings.Builder, d core.Draft, full bool) {
 	untrusted(b, id, "quote", text(quote))
 	untrusted(b, id, "signature", text(sig))
 	for _, at := range d.Attachments {
-		fmt.Fprintf(b, "attachment %d · %d bytes\n", at.ID, at.Size)
+		fmt.Fprintf(b, "attachment %d · %d bytes", at.ID, at.Size)
+		if at.ContentID != "" {
+			b.WriteString(" · image in the body")
+		}
+		b.WriteByte('\n')
 		untrusted(b, id, "attachment_name", at.Filename)
 		untrusted(b, id, "attachment_type", at.ContentType)
 	}

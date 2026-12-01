@@ -218,6 +218,7 @@ func (s *Service) enabledCardComponents(ctx context.Context, skip map[string]boo
 		FROM address_book_cards c
 		JOIN address_book_collections col ON col.id = c.collection_id AND col.enabled = 1
 		JOIN address_books ab ON ab.id = col.address_book_id
+		WHERE `+s.accessScope(ctx).books("ab")+`
 		ORDER BY `+abPriority+`, col.id ASC, c.href ASC`)
 	if err != nil || len(cardRows.Values) == 0 {
 		return nil, nil, err
@@ -362,9 +363,18 @@ func shownOutside(folders string) string {
 // table. They run on every Find, so each message costs one read of its
 // locations (shownOutside), not three.
 func contactQueries(left, sent []any, accountID int64) contactsSQL {
+	return contactQueriesIn(left, sent, accountID, "")
+}
+
+// contactQueriesIn is contactQueries with each statement's mail also
+// meeting scope, a condition on messages alias m ("" none).
+func contactQueriesIn(left, sent []any, accountID int64, scope string) contactsSQL {
 	acc, accArgs := "", []any(nil)
+	if scope != "" {
+		acc = " AND " + scope
+	}
 	if accountID != 0 {
-		acc, accArgs = " AND +m.account_id = ?", []any{accountID}
+		acc, accArgs = acc+" AND +m.account_id = ?", []any{accountID}
 	}
 	from := " FROM messages m WHERE " + shownOutside("("+placeholders(len(left))+")") + acc
 	args := append(slices.Clone(left), accArgs...)
@@ -385,6 +395,42 @@ func contactQueries(left, sent []any, accountID int64) contactsSQL {
 		args:     args,
 		oursArgs: append(slices.Clone(sent), accArgs...),
 	}
+}
+
+// enabledCardComponentOf is the enabledCardComponents component holding email
+// (a non-own AddrKey), found from email's cards outward instead of merging
+// every card: its addresses and card IDs, or just email and no cards when no
+// enabled card has it. Cards join only through non-own addresses, as there.
+func (s *Service) enabledCardComponentOf(ctx context.Context, email string, skip map[string]bool) ([]string, []int64, error) {
+	addrs := []string{email}
+	seen := map[string]bool{email: true}
+	var cardIDs []int64
+	seenCard := map[int64]bool{}
+	for next := addrs; len(next) > 0; {
+		nb, _ := json.Marshal(next)
+		rows, err := s.db.Query(ctx, `SELECT e.card_id, e.addr_key
+			FROM address_book_emails e
+			JOIN address_book_cards c ON c.id = e.card_id
+			JOIN address_book_collections col ON col.id = c.collection_id AND col.enabled = 1
+			WHERE e.card_id IN (SELECT card_id FROM address_book_emails WHERE addr_key IN (SELECT value FROM json_each(?)))
+			ORDER BY e.card_id ASC, e.pos ASC`, string(nb))
+		if err != nil {
+			return nil, nil, err
+		}
+		next = nil
+		for _, r := range rows.Values {
+			if cid := store.Int(r[0]); !seenCard[cid] {
+				seenCard[cid] = true
+				cardIDs = append(cardIDs, cid)
+			}
+			if key := store.Str(r[1]); key != "" && !skip[key] && !seen[key] {
+				seen[key] = true
+				addrs = append(addrs, key)
+				next = append(next, key)
+			}
+		}
+	}
+	return addrs, cardIDs, nil
 }
 
 // contacts gathers the contacts of accountID's mail (0: every account's plus
@@ -414,7 +460,11 @@ func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, err
 	if err != nil {
 		return nil, err
 	}
-	q := contactQueries(left, sent, accountID)
+	var scope string
+	if sc := s.accessScope(ctx); sc != nil {
+		scope = sc.messages("m") // to the mcp role, only the mail in its scope (ADR 0045)
+	}
+	q := contactQueriesIn(left, sent, accountID, scope)
 	// shortcut: gathers every contact in Go on each call; keep a contacts table if large stores get slow.
 	rows, err := s.db.Query(ctx, q.received, q.args...)
 	if err != nil {

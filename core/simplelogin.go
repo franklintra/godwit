@@ -636,7 +636,8 @@ func (s *Service) simpleLoginAlias(ctx context.Context, where string, args ...an
 // ListSimpleLoginAliases returns the cached aliases, pinned first and then
 // by address; accountID > 0 keeps those the account can send from (its
 // address is one of their mailboxes). It reads only the cache: nothing is
-// asked of SimpleLogin.
+// asked of SimpleLogin. The mcp role sees them as its scope shows them
+// (scopeAliases).
 func (s *Service) ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]SimpleLoginAlias, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
@@ -651,7 +652,10 @@ func (s *Service) ListSimpleLoginAliases(ctx context.Context, accountID int64) (
 		return nil, ErrSimpleLoginOff
 	}
 	all, err := s.simpleLoginAliases(ctx, "1")
-	if err != nil || accountID == 0 {
+	if err != nil {
+		return nil, err
+	}
+	if all, err = s.scopeAliases(ctx, all); err != nil || accountID == 0 {
 		return all, err
 	}
 	out := []SimpleLoginAlias{}
@@ -659,6 +663,35 @@ func (s *Service) ListSimpleLoginAliases(ctx context.Context, accountID int64) (
 		if slices.Contains(a.AccountIDs, accountID) {
 			out = append(out, a)
 		}
+	}
+	return out, nil
+}
+
+// scopeAliases is all as the mcp role's scope shows it (ADR 0045): only
+// the aliases one of its accounts can send from, with the mailboxes and
+// accounts outside it left out (a mailbox of no account stays), so an
+// alias names no account the caller cannot read. Unscoped, all as it is.
+func (s *Service) scopeAliases(ctx context.Context, all []SimpleLoginAlias) ([]SimpleLoginAlias, error) {
+	sc := s.accessScope(ctx)
+	if sc == nil {
+		return all, nil
+	}
+	rows, err := s.db.Query(ctx, "SELECT id FROM accounts WHERE "+sc.accounts("id"))
+	if err != nil {
+		return nil, err
+	}
+	in := map[int64]bool{}
+	for _, r := range rows.Values {
+		in[store.Int(r[0])] = true
+	}
+	out := []SimpleLoginAlias{}
+	for _, a := range all {
+		a.AccountIDs = slices.DeleteFunc(a.AccountIDs, func(id int64) bool { return !in[id] })
+		if len(a.AccountIDs) == 0 {
+			continue
+		}
+		a.Mailboxes = slices.DeleteFunc(a.Mailboxes, func(m SimpleLoginMailbox) bool { return m.AccountID != 0 && !in[m.AccountID] })
+		out = append(out, a)
 	}
 	return out, nil
 }

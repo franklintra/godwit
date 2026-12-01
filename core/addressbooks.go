@@ -1103,8 +1103,7 @@ func (s *Service) addressBookCredentials(ctx context.Context, rec addressBookRec
 	}
 
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
-	hc := &http.Client{Transport: conn.HTTPTransport(), Timeout: refreshTimeout}
-	g, err := auth.Refresh(rctx, cfg, hc, rt)
+	g, err := auth.Refresh(rctx, cfg, oauthHTTP(), rt)
 	cancel()
 	switch {
 	case errors.Is(err, auth.ErrInvalidGrant):

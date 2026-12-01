@@ -1120,42 +1120,59 @@ func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail
 // reads the account's unread mail through the messages_unseen index, so
 // both scale with what they count, not with the account's mail.
 func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, account_id, name, CASE WHEN role IN ('inbox', 'flagged') THEN role ELSE '' END, delim
-		FROM folders WHERE account_id = ? ORDER BY id`, accountID)
+	sc := s.accessScope(ctx)
+	// Roles resolve over every folder, as mailsync.RoleFolder does; the scope only hides rows (ADR 0045).
+	rows, err := s.db.Query(ctx, `SELECT id, account_id, name, COALESCE(role, ''), role_override, delim, `+sc.folders("f")+`
+		FROM folders f WHERE account_id = ? ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
 	}
-	totals, err := s.db.Query(ctx, folderTotals, accountID)
+	if len(rows.Values) == 0 {
+		return []Folder{}, nil
+	}
+	total, unseen, err := s.folderCounts(ctx, accountID, sc)
 	if err != nil {
 		return nil, err
 	}
-	unread, err := s.db.Query(ctx, folderUnread, accountID)
-	if err != nil {
-		return nil, err
-	}
+	// Resolve each overridable role with the same precedence as mailsync.RoleFolder:
+	// role_override == role, else role_override == '' and role == role, else AltRole(role), lowest id first.
 	roles := map[int64]string{}
 	for _, role := range mailsync.Roles {
-		id, _, err := mailsync.RoleFolder(ctx, s.db, accountID, role)
-		if err != nil {
-			return nil, err
+		alt := mailsync.AltRole(role)
+		bestID, bestPri := int64(0), 0
+		for _, r := range rows.Values {
+			id, det, over := store.Int(r[0]), store.Str(r[3]), store.Str(r[4])
+			pri := 0
+			switch {
+			case over == role && det == role:
+				pri = 4
+			case over == role:
+				pri = 3
+			case over == "" && det == role:
+				pri = 2
+			case over == "" && det == alt:
+				pri = 1
+			}
+			if pri > bestPri {
+				bestID, bestPri = id, pri
+			}
 		}
-		if id != 0 {
-			roles[id] = role
+		if bestID != 0 {
+			roles[bestID] = role
 		}
 	}
-	byFolder := func(vals [][]any) map[int64]int {
-		m := make(map[int64]int, len(vals))
-		for _, v := range vals {
-			m[store.Int(v[0])] = int(store.Int(v[1]))
-		}
-		return m
-	}
-	total, unseen := byFolder(totals.Values), byFolder(unread.Values)
 	out := make([]Folder, 0, len(rows.Values))
 	for _, r := range rows.Values {
+		if store.Int(r[6]) == 0 {
+			continue
+		}
 		id := store.Int(r[0])
+		det := store.Str(r[3])
+		if det != "inbox" && det != "flagged" {
+			det = ""
+		}
 		out = append(out, Folder{ID: id, AccountID: store.Int(r[1]), Name: store.Str(r[2]),
-			Role: cmp.Or(roles[id], store.Str(r[3])), Delim: store.Str(r[4]), Unread: unseen[id], Total: total[id]})
+			Role: cmp.Or(roles[id], det), Delim: store.Str(r[5]), Unread: unseen[id], Total: total[id]})
 	}
 	if err := s.hideMailboxUnread(ctx, accountID, out); err != nil { // an only identity's mail counts on its row
 		return nil, err
@@ -1164,6 +1181,47 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 		return nil, err
 	}
 	return out, nil
+}
+
+// folderCounts is how many messages, and how many unread, each folder of
+// accountID shows. Unscoped it reads folderTotals and folderUnread, which
+// scale with what they count; under the mcp role's scope (ADR 0045) it
+// counts the mail in the scope only.
+func (s *Service) folderCounts(ctx context.Context, accountID int64, sc *accessScope) (total, unseen map[int64]int, err error) {
+	if sc != nil {
+		rows, err := s.db.Query(ctx, `SELECT l.folder_id,
+			SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
+			COUNT(*)
+			FROM folders f
+			JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+			JOIN messages m ON m.id = l.message_id
+			WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
+			GROUP BY l.folder_id`, accountID)
+		if err != nil {
+			return nil, nil, err
+		}
+		total, unseen = make(map[int64]int, len(rows.Values)), make(map[int64]int, len(rows.Values))
+		for _, r := range rows.Values {
+			unseen[store.Int(r[0])], total[store.Int(r[0])] = int(store.Int(r[1])), int(store.Int(r[2]))
+		}
+		return total, unseen, nil
+	}
+	totals, err := s.db.Query(ctx, folderTotals, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	unread, err := s.db.Query(ctx, folderUnread, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	byFolder := func(vals [][]any) map[int64]int {
+		m := make(map[int64]int, len(vals))
+		for _, v := range vals {
+			m[store.Int(v[0])] = int(store.Int(v[1]))
+		}
+		return m
+	}
+	return byFolder(totals.Values), byFolder(unread.Values), nil
 }
 
 // locPurgeWaits is mailsync.PurgeWaits on location alias l: a permanent

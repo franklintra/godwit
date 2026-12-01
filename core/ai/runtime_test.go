@@ -850,7 +850,7 @@ func TestCodexRequestShape(t *testing.T) {
 	assert.Equal(t, "acct-9", req.Header.Get("chatgpt-account-id"))
 	assert.Equal(t, "godwit", req.Header.Get("originator"))
 	assert.Equal(t, "responses=experimental", req.Header.Get("OpenAI-Beta"))
-	assert.Contains(t, string(req.Body), `"instructions":"You are a helpful assistant."`)
+	assert.NotContains(t, string(req.Body), `"instructions"`) // no system prompt, no instructions
 	assert.Contains(t, string(req.Body), `"store":false`)
 
 	for _, turn := range []testllm.Turn{{Status: http.StatusTooManyRequests}, {Status: http.StatusBadRequest, Code: "usage_not_included"}} {

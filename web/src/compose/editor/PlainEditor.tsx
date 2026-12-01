@@ -30,7 +30,12 @@ export function PlainEditor(props: {
   const { readOnly, placeholder, onChange, t, attach, toolbarSlot, ref } = props;
   const [text, setText] = useState(() => plainText(props.initial));
   const area = useRef<HTMLTextAreaElement>(null);
-  useImperativeHandle(ref, () => ({ setValue: (html) => setText(plainText(html)) }), []);
+  // A plain-text draft shows no image in its body: one dropped is attached instead.
+  useImperativeHandle(
+    ref,
+    () => ({ setValue: (html) => setText(plainText(html)), insertImages: () => {} }),
+    [],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text
   useLayoutEffect(() => {
     const el = area.current;

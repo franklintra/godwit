@@ -134,11 +134,10 @@ func (s *Service) runBodyTranslation(ctx context.Context, end func(), sk skills.
 		if err != nil {
 			ae := ai.Blocked(err)
 			if ae == nil && !errors.As(err, &ae) {
-				code := ai.CodeInternal
+				ae = internalErr(s.cleanError(err).Error(), err)
 				if errors.Is(err, context.Canceled) {
-					code = ai.CodeCanceled
+					ae = &ai.Error{Code: ai.CodeCanceled, Msg: ae.Msg}
 				}
-				ae = &ai.Error{Code: code, Msg: s.cleanError(err).Error()}
 			}
 			out <- ai.Event{Kind: "error", Err: ae}
 			return

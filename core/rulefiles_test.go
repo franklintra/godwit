@@ -73,3 +73,24 @@ func TestNumberedName(t *testing.T) {
 		assert.Equal(t, tc.want, numberedName(tc.name, tc.n), "%s #%d", tc.name, tc.n)
 	}
 }
+
+// A forwarded message (message/rfc822) the sender left unnamed, or named
+// after its subject alone, still opens as an .eml (#942).
+func TestAttachmentInfoName(t *testing.T) {
+	for _, tc := range []struct {
+		filename, contentType, want string
+	}{
+		{"report.pdf", "application/pdf", "report.pdf"},
+		{"", "application/pdf", "attachment"},
+		{"", "application/octet-stream", "attachment"},
+		{"", "message/rfc822", "attachment.eml"},
+		{"", "Message/RFC822", "attachment.eml"},
+		{"", "message/global", "attachment.eml"},
+		{"Re: Q3 report v1.2", "message/rfc822", "Re_ Q3 report v1.2.eml"},
+		{"forwarded.EML", "message/rfc822", "forwarded.EML"},
+		{"a/b.eml", "message/rfc822", "a_b.eml"},
+	} {
+		got := AttachmentInfo{Filename: tc.filename, ContentType: tc.contentType}.Name()
+		assert.Equal(t, tc.want, got, "%q %q", tc.filename, tc.contentType)
+	}
+}

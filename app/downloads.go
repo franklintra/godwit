@@ -143,7 +143,7 @@ func (a *App) stageCached(items []core.AttachmentInfo) {
 			if err != nil {
 				return err
 			}
-			dst := filepath.Join(dir, core.FileName(at.Filename, "attachment"))
+			dst := filepath.Join(dir, at.Name())
 			if cloneFile(src, dst) == nil {
 				staged[at.ID] = dst
 			}

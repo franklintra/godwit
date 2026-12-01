@@ -267,3 +267,42 @@ func TestSaveAllWritesNothingAfterCancel(t *testing.T) {
 		t.Errorf("b.pdf written after the cancel: %v", err)
 	}
 }
+
+// A forwarded message attached without a name shows and opens as an .eml,
+// not an extensionless "attachment" the system has no application for (#942).
+func TestOpenUnnamedForwardedMessageAsEML(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	raw := "From: bob@example.com\r\nTo: " + accs[0].Email + "\r\nSubject: Fwd\r\nDate: Mon, 30 Nov 2026 10:00:00 +0000\r\n" +
+		"Message-ID: <fwd-942@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b942\r\n\r\n" +
+		"--b942\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nsee attached\r\n" +
+		"--b942\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n" +
+		"From: carol@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nthe original\r\n" +
+		"--b942--\r\n"
+	m := h.deliverOne(accs[0], []byte(raw))
+	h.plat.mu.Lock()
+	h.plat.tempDir = t.TempDir()
+	h.plat.mu.Unlock()
+	h.openThread(m.ThreadID)
+	h.see("attachment.eml")
+	h.see("EML")
+	h.openFile("attachment.eml") // a click chooses the chip, Enter opens it
+	if got := h.callArg("OpenPath"); filepath.Base(got) != "attachment.eml" {
+		t.Fatalf("opened %q", got)
+	}
+}
+
+// The type tile holds at most four letters: a long subtype says FILE (#942).
+func TestFileKindFitsTile(t *testing.T) {
+	for _, tc := range []struct{ name, ctype, want string }{
+		{"report.pdf", "application/pdf", "PDF"},
+		{"", "application/pdf", "PDF"},
+		{"", "application/octet-stream", "FILE"},
+		{"", "message/rfc822", "EML"},
+		{"", "", "FILE"},
+		{"data.parquet", "application/vnd.apache.parquet", "FILE"},
+	} {
+		if got := fileKind(core.AttachmentInfo{Filename: tc.name, ContentType: tc.ctype}); got != tc.want {
+			t.Errorf("fileKind(%q, %q) = %q, want %q", tc.name, tc.ctype, got, tc.want)
+		}
+	}
+}

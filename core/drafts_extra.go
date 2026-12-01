@@ -76,7 +76,12 @@ func (s *Service) SetDraftAccount(ctx context.Context, id, accountID, revision i
 // source stay, and the revision grows by one. revision must be the stored
 // one (ErrStaleDraft).
 func (s *Service) SetDraftFrom(ctx context.Context, id, accountID, identityID, revision int64) (Draft, error) {
-	if err := s.auditMCPDraft(ctx, "SetDraftFrom", id); err != nil {
+	// Audited once the draft, the account and the identity are all in the
+	// scope: a From outside it is not found, as one that does not exist.
+	sc := s.accessScope(ctx)
+	found := s.draftFound(ctx) + " AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = ? AND " + sc.accounts("a.id") +
+		") AND (? = 0 OR EXISTS (SELECT 1 FROM identities i WHERE i.id = ? AND i.account_id = ?))"
+	if err := s.auditMCPDraft(ctx, "SetDraftFrom", id, found, id, accountID, identityID, identityID, accountID); err != nil {
 		return Draft{}, err
 	}
 	return s.setDraftFrom(ctx, id, accountID, identityID, revision)
@@ -116,7 +121,7 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	if d.Revision != revision {
 		return Draft{}, ErrStaleDraft
 	}
-	cids, err := s.signatureCIDs(ctx)
+	cids, err := s.draftCIDs(ctx, id) // the draft's own images stay in its body
 	if err != nil {
 		return Draft{}, err
 	}
@@ -157,6 +162,55 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	// A From picked here is not a SimpleLogin alias (ADR 0056).
 	if _, err := s.db.Execute(ctx, "DELETE FROM simplelogin_drafts WHERE draft_id = ?", id); err != nil {
 		return Draft{}, err
+	}
+	s.programChanged(ctx, id, nil)
+	s.draftChanged(ctx, id)
+	return s.GetDraft(ctx, id)
+}
+
+// SetDraftSignature puts signature signatureID in the body in place of the
+// one it has, whatever the draft is sent from: 0 leaves the draft without
+// one. The account, the 发件身份 and the rest stay, and the revision grows by
+// one. revision must be the stored one (ErrStaleDraft). A From picked later
+// (SetDraftFrom) puts that From's signature back.
+func (s *Service) SetDraftSignature(ctx context.Context, id, signatureID, revision int64) (Draft, error) {
+	s.sigMu.Lock() // the signature read stays the one stored, its images with it (NewDraft)
+	defer s.sigMu.Unlock()
+	var sig Signature
+	if signatureID != 0 {
+		var err error
+		if sig, err = s.signature(ctx, signatureID); err != nil {
+			return Draft{}, err
+		}
+	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	d, err := s.GetDraft(ctx, id)
+	if err != nil {
+		return Draft{}, err
+	}
+	if err := s.checkWritable(ctx, id); err != nil {
+		return Draft{}, err
+	}
+	if d.Revision != revision {
+		return Draft{}, ErrStaleDraft
+	}
+	cids, err := s.draftCIDs(ctx, id) // the draft's own images stay in its body
+	if err != nil {
+		return Draft{}, err
+	}
+	st, err := s.loadSettings(ctx)
+	if err != nil {
+		return Draft{}, err
+	}
+	body := mail.SanitizeDraft(withSignature(d.HTML, sig.HTML, cids, st.SignatureDelimiter), cids)
+	r, err := s.db.Execute(ctx, `UPDATE drafts SET body_html = ?, updated_at = ?, revision = revision + 1,
+		from_program = MAX(from_program, ?) WHERE id = ? AND revision = ?`, body, time.Now().Unix(), fromProgram(ctx), id, revision)
+	if err != nil {
+		return Draft{}, err
+	}
+	if r.Changes == 0 {
+		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", id)
 	}
 	s.programChanged(ctx, id, nil)
 	s.draftChanged(ctx, id)
@@ -311,9 +365,13 @@ func (s *Service) DeleteDraftIfEmpty(ctx context.Context, id, revision int64) (d
 }
 
 // AddAttachmentAt is AddAttachment for exactly that revision of the draft
-// (else ErrStaleDraft, nothing added); it returns the new revision.
-func (s *Service) AddAttachmentAt(ctx context.Context, draftID, revision int64, srcPath string) (DraftAttachment, int64, error) {
-	return s.addAttachmentFile(ctx, draftID, max(revision, 0), srcPath)
+// (else ErrStaleDraft, nothing added); it returns the new revision. With
+// inline, it adds an image for the body to show (AddAttachment).
+func (s *Service) AddAttachmentAt(ctx context.Context, draftID, revision int64, srcPath string, inline bool) (DraftAttachment, int64, error) {
+	if err := s.auditMCPDraft(ctx, "AddAttachmentAt", draftID, s.draftFound(ctx), draftID); err != nil {
+		return DraftAttachment{}, 0, err
+	}
+	return s.addAttachmentFile(ctx, draftID, max(revision, 0), srcPath, inline)
 }
 
 // RemoveAttachmentAt is RemoveAttachment for exactly that revision of the

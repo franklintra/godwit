@@ -568,21 +568,33 @@ func (a *App) toastAs(kind, msg string) {
 	a.toasts = append(a.toasts, ui.Toast{ID: msg, Title: msg, Type: kind})
 }
 
-// toastErr shows err in words; a cancellation shows nothing. An error
-// humanize has no words for offers to report it as a GitHub issue, which
-// the user reads and submits in the browser.
+// toastErr shows err in words; a cancellation shows nothing. A reportable
+// error offers to report it as a GitHub issue, which the user reads and
+// submits in the browser.
 func (a *App) toastErr(err error) {
 	msg := humanize(err)
 	switch {
 	case msg == "":
-	case msg == i18n.Tf("error.unknown", err.Error()):
-		errText := err.Error()
+	case reportable(err):
 		a.toasts = append(a.toasts, ui.Toast{ID: msg, Title: msg, Type: kit.ToastError,
-			Action: i18n.T("error.report"), OnAction: func() {
-				a.do(func(context.Context) error { return a.plat.OpenURL(issueURL(errText, a.svc.RecentLog())) }, a.toastErr)
-			}})
+			Action: i18n.T("error.report"), OnAction: a.report(err)})
 	default:
 		a.toastAs(kit.ToastError, msg)
+	}
+}
+
+// report opens a GitHub issue reporting err with the recent log.
+func (a *App) report(err error) func() {
+	errText := err.Error()
+	return func() {
+		a.do(func(context.Context) error { return a.plat.OpenURL(issueURL(errText, a.svc.RecentLog())) }, a.toastErr)
+	}
+}
+
+// reportButton offers, in an error's alert, to report a reportable err.
+func (a *App) reportButton(c *ui.Context, err error, tone kit.Tone) {
+	if reportable(err) {
+		kit.Button(c, i18n.T("error.report"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: tone}).Shrink(0).OnClick(a.report(err))
 	}
 }
 

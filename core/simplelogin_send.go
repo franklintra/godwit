@@ -42,7 +42,7 @@ func (s *Service) simpleLoginDraft(ctx context.Context, d *Draft) error {
 // SimpleLogin until the draft is sent. The revision grows by one; revision
 // must be the stored one (ErrStaleDraft).
 func (s *Service) SetDraftSimpleLoginAlias(ctx context.Context, draftID, aliasID, revision int64) (Draft, error) {
-	if err := s.auditMCPDraft(ctx, "SetDraftSimpleLoginAlias", draftID); err != nil {
+	if err := s.auditMCPDraft(ctx, "SetDraftSimpleLoginAlias", draftID, s.draftFound(ctx), draftID); err != nil {
 		return Draft{}, err
 	}
 	ctx, end, err := s.begin(ctx, 0)

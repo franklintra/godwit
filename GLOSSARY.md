@@ -273,6 +273,10 @@ _Avoid_: 脱敏（指这件事时）
 拥有者在 `godwit.sock` 上提供的 JSON-RPC，按 `ui`、`full` 或 `mcp` 角色限权。
 _Avoid_: 本地服务器
 
+**访问范围**：
+用户在「本机 API」里给 `mcp` 角色限定的账户，以及可选的其中的文件夹和标签；范围外的邮件、会话、草稿和联系人对它来说不存在。`full` 不受约束（ADR 0045，提议中）。
+_Avoid_: 权限范围、scope（指这件事时）
+
 **错误 code**：
 一个错误在本机 API 上稳定的名字（如 `stale_draft`），改名就是破坏 API。界面文案的 key 默认是 `error.<code>`，只在 `rpcbind` 的错误表里登记一次。
 _Avoid_: wire code、错误码（指数字的 JSON-RPC code 时）

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/core/auth"
 )
 
@@ -27,6 +28,17 @@ var oauthConfig = func(providerID string) (auth.OAuthConfig, error) {
 		return auth.OAuthConfig{}, fmt.Errorf("provider %q does not sign in with OAuth", providerID)
 	}
 	return *p.OAuth, nil
+}
+
+// oauthHTTP is the client of an OAuth token or device-code request: through
+// the user's proxy, as mail is (conn.HTTPTransport), so a provider reachable
+// only through the system or custom proxy still signs in and refreshes
+// (#909). http.DefaultClient would follow *_PROXY only. A transport per
+// request keeps no idle connection: token requests are rare.
+func oauthHTTP() *http.Client {
+	t := conn.HTTPTransport()
+	t.DisableKeepAlives = true
+	return &http.Client{Transport: t}
 }
 
 // OAuthClient is the user's own OAuth client for a mail provider without one of
@@ -59,9 +71,9 @@ func (s *Service) BeginOAuth(ctx context.Context, providerID, loginHint string, 
 	}
 	var f flow
 	if cfg.DeviceURL != "" {
-		f, err = auth.StartDevice(ctx, cfg, http.DefaultClient)
+		f, err = auth.StartDevice(ctx, cfg, oauthHTTP())
 	} else {
-		f, err = auth.StartFlow(cfg, loginHint, http.DefaultClient)
+		f, err = auth.StartFlow(cfg, loginHint, oauthHTTP())
 	}
 	if err != nil {
 		return "", "", err

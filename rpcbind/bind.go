@@ -109,6 +109,7 @@ var table = []Error{
 	{Code: "closed", Err: core.ErrClosed},
 	{Code: "signature_image", Err: core.ErrSignatureImage},
 	{Code: "signature_image_count", Err: core.ErrSignatureImageCount},
+	{Code: "inline_image", Err: core.ErrInlineImage},
 	{Code: "signature_not_found", Err: core.ErrSignatureNotFound},
 	{Code: "signature_name", Err: core.ErrSignatureName},
 	{Code: "identity_not_found", Err: core.ErrIdentityNotFound},
@@ -279,9 +280,9 @@ var uiOnly = map[string]bool{
 	// The reader's one call to open a thread: the thread, its labels and its message's body with
 	// remote images left out, as GetThread, ThreadLabels and GetMessageLazyImages read them.
 	"OpenThread": true,
-	// Attachment cache paths in the data directory, for a same-machine interface's drag
-	// (ADR 0044); full reads attachments with GetAttachment.
-	"CachedAttachments": true,
+	// The local interface reads stored files for attachment drags (ADR 0044; full reads
+	// attachments with GetAttachment) and draft image previews.
+	"CachedAttachments": true, "DraftImageFiles": true,
 	// Draft attachment files, for opening one from the compose window or the Drafts pane.
 	"DraftAttachmentFiles": true,
 	"CachedImage":          true, "CachedImageDims": true, "ForgetImageFailure": true,

@@ -305,11 +305,14 @@ func DecodePart(data []byte, encoding, cs string) ([]byte, error) {
 	qp := false
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "base64":
+		// RFC 2045 §6.8: bytes outside the base64 alphabet are ignored. Line
+		// breaks are the usual ones, but a server may also append a NUL after
+		// the data (Tencent Exmail, #917), which must not cost the whole part.
 		clean := bytes.Map(func(r rune) rune {
-			if unicode.IsSpace(r) {
-				return -1
+			if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '/' || r == '=' {
+				return r
 			}
-			return r
+			return -1
 		}, data)
 		var err error
 		if data, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(string(clean), "=")); err != nil {

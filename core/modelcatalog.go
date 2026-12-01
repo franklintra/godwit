@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/store"
 )
@@ -197,7 +198,10 @@ func (s *Service) fetchCatalogOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	res, err := s.proxyClient(0).Do(req) // catalogTimeout's context limits it
+	// through the user's proxy, as mail and sign-in go; DefaultClient would follow *_PROXY only
+	t := conn.HTTPTransport()
+	t.DisableKeepAlives = true // one request a day
+	res, err := (&http.Client{Transport: t}).Do(req)
 	if err != nil {
 		return err
 	}

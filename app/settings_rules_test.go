@@ -12,7 +12,23 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/kit"
 )
+
+// A folder synced while the rules settings are open is offered to a folder
+// condition there, without going back to Mail.
+func TestSettingsRulesFolderConditionFollowsSync(t *testing.T) {
+	h, acc := withAccount(t)
+	p := h.openSettings("rules")
+	if err := h.env.IMAP(acc.ID).User.Create("Clients", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.syncNow(acc)
+	h.until("the new folder offered", func() bool {
+		h.advance(refreshEvery)
+		return slices.ContainsFunc(folderOptions(h.app, p.rules.folders, acc.ID), func(o kit.Option[string]) bool { return o.Label == "Clients" })
+	})
+}
 
 // saveRule saves the rule in the editor through the save sheet.
 func (h *harness) saveRule() {

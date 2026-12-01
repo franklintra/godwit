@@ -3,7 +3,7 @@ import { type ReactNode, type Ref, useId, useImperativeHandle, useRef, useState 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { type PopupMenu, popupUnder, separator } from "@/components/wit-menu";
-import type { Account, Alias, ContactHit, MenuEntry } from "@/mygo";
+import type { Account, Alias, ContactHit, MenuEntry, SignatureChoice } from "@/mygo";
 import type { T } from "@/shared/i18n";
 import { AddressInput } from "./AddressInput";
 import { commit, invalid } from "./address";
@@ -163,6 +163,8 @@ export function Fields({
   onAlias,
   onNewAlias,
   onPickAlias,
+  signatures,
+  onSignature,
   menu,
   to,
   cc,
@@ -188,6 +190,9 @@ export function Fields({
   onNewAlias?(account: number): void;
   /** Asks which of all the aliases to send from ("Other alias…"). */
   onPickAlias?(): void;
+  /** The signatures a draft can take, and the one chosen (0 for none) to put in it. */
+  signatures: SignatureChoice[];
+  onSignature(id: number): void;
   /** Shows the accounts and their identities as the system's menu (the pages' PopupMenu). */
   menu: PopupMenu;
   to: string[];
@@ -370,6 +375,31 @@ export function Fields({
           <RiArrowDownSLine className="size-3.5 shrink-0" />
         </button>,
       )}
+      {signatures.length > 0 &&
+        row(
+          "signature",
+          t("compose.signature"),
+          // The signature to put in this mail, whatever the account's default is: the system's menu
+          // lists them, then none. The body shows the one in place.
+          <button
+            type="button"
+            id={`${id}signature`}
+            aria-label={t("compose.signature.select")}
+            disabled={frozen}
+            className="flex h-6 min-w-0 items-center gap-1 rounded-md bg-(--hover-tint) px-2 font-medium text-xs transition-colors hover:bg-(--tint-2) focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+            onClick={async (e) => {
+              const chosen = await popupUnder(menu, e.currentTarget, [
+                ...signatures.map((s) => ({ id: String(s.id), label: s.name })),
+                separator,
+                { id: "0", label: t("compose.signature.none") },
+              ]);
+              if (chosen && !frozenNow.current) onSignature(Number(chosen)); // "0" is none
+            }}
+          >
+            <span className="min-w-0 truncate">{t("compose.signature.select")}</span>
+            <RiArrowDownSLine className="size-3.5 shrink-0" />
+          </button>,
+        )}
     </div>
   );
 }

@@ -534,6 +534,7 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 	}
 	settingsSection(c, i18n.T("settings.account.basic"), "", basic...)
 	p.addressBooks.accountSection(c, acc)
+	p.accountScopeSection(c, acc)
 	usage := "…"
 	if n, ok := p.usage[acc.ID]; ok {
 		usage = formatBytes(n)

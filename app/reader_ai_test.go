@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -965,5 +966,22 @@ func TestSummaryThinkingBeforeFirstToken(t *testing.T) {
 	h.until("summary done", func() bool { s := r.ai[m.ID]; return s != nil && s.summary.done })
 	if h.tt.HasText("生成中") || h.tt.HasText("思考中") {
 		t.Fatalf("phase label lingered after done: %q", h.tt.Texts())
+	}
+}
+
+// An internal error says its cause and offers a report carrying it, where
+// it used to read only "Wit 内部出错" with nothing to report (#951).
+func TestInternalErrorReports(t *testing.T) {
+	h, acc, _ := aiHarness(t, true, noSummary)
+	m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Question", "can you?"))
+	h.app.mail.reader.quickFn = func(context.Context, int64) ([]core.QuickReply, error) {
+		return nil, &ai.Error{Code: ai.CodeInternal, Msg: "dlx: model file missing"}
+	}
+	h.openThread(m.ThreadID)
+	h.see("Wit 内部出错：dlx: model file missing")
+	h.click("报告问题")
+	u, err := url.Parse(h.callArg("OpenURL"))
+	if err != nil || !strings.Contains(u.Query().Get("what-happened"), "dlx: model file missing") {
+		t.Fatalf("opened %v (%v)", u, err)
 	}
 }

@@ -48,6 +48,7 @@ const html = (ps: string[]) => ps.map((p) => `<p>${p}</p>`).join("");
 export const compose = (mode: "light" | "dark", withBody: boolean): ComposeState => ({
   draftId: 1,
   accounts: [{ id: 1, email: "you@example.com", identities: [] }],
+  signatures: [],
   from: 1,
   identity: 0,
   to: ["Lena Fischer <lena@partner.example>"],
@@ -62,6 +63,7 @@ export const compose = (mode: "light" | "dark", withBody: boolean): ComposeState
   attachments: [],
   headers: [],
   readReceipt: false,
+  images: {},
   revision: 1,
   theme: theme(mode),
   updatedAt: new Date().setHours(9, 52, 0, 0),

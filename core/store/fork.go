@@ -24,7 +24,7 @@ import (
 // open an older schema (Migrations cut short) see upstream's alone.
 // TestMigrationsAreUpstreams fails when len(Migrations) differs: a merged
 // branch put a numbered migration in schema.go instead of here.
-var ForkBase = 86
+var ForkBase = 88
 
 // ForkMigration is one fork feature's schema: statements that only add,
 // each an ALTER TABLE … ADD COLUMN, a CREATE TABLE or a CREATE [UNIQUE]

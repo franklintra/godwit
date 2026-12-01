@@ -262,7 +262,7 @@ func (s *Service) draftOpenPGP(ctx context.Context, accountID int64, sign, encry
 // or encryption on or up, never off or down (ErrOpenPGPDowngrade): only the
 // user sends a draft less protected than it was.
 func (s *Service) SetDraftOpenPGP(ctx context.Context, draftID, revision int64, o DraftOpenPGP) (out Draft, err error) {
-	if err := s.auditMCPDraft(ctx, "SetDraftOpenPGP", draftID); err != nil {
+	if err := s.auditMCPDraft(ctx, "SetDraftOpenPGP", draftID, s.draftFound(ctx), draftID); err != nil {
 		return Draft{}, err
 	}
 	if _, ok := encryptRank[o.Encrypt]; !ok {

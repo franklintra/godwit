@@ -967,6 +967,7 @@ func TestReadSectionTolerance(t *testing.T) {
 		"padded":     enc,
 		"spaces":     enc[:8] + " \t" + enc[8:16] + "\r\n " + enc[16:],
 		"unpadded+w": strings.TrimRight(enc, "=")[:10] + "\t\r\n" + strings.TrimRight(enc, "=")[10:],
+		"stray NUL":  enc + "\r\n\x00", // Tencent Exmail, #917
 	} {
 		got, err := readSection(strings.NewReader(in), "base64", func() {})
 		require.NoError(t, err, name)

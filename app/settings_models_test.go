@@ -42,7 +42,7 @@ func TestJudgeThresholdSetting(t *testing.T) {
 	h.until("judge threshold control", func() bool { return h.tt.HasText("决策阈值") })
 	h.see("80%")
 	h.see("生成模型兼任时只返回 0% 或 100%，无法细调。")
-	for i := 0; i < 30 && !h.tt.Focused("决策阈值"); i++ {
+	for i := 0; i < 60 && !h.tt.Focused("决策阈值"); i++ { // the page's stops before it: 31 since 1.42
 		h.tt.Key(0, ui.KeyTab)
 		h.tt.Frame()
 	}

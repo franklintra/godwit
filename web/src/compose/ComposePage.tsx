@@ -1,4 +1,10 @@
-import { RiArrowRightSLine, RiAttachment2, RiFileTextLine, RiRefreshLine } from "@remixicon/react";
+import {
+  RiArrowRightSLine,
+  RiAttachment2,
+  RiFileTextLine,
+  RiImageLine,
+  RiRefreshLine,
+} from "@remixicon/react";
 import { cn } from "cn";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -41,6 +47,7 @@ import {
   type FieldsEdit,
   type FieldsHandle,
 } from "./fields/Fields";
+import { useFileDrop } from "./fileDrop";
 import { Headers } from "./Headers";
 import { Notices } from "./Notices";
 import { OpenPGP } from "./OpenPGP";
@@ -214,6 +221,21 @@ const pendingEdit = (a: Approval) =>
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** A file the body can show, by its name (Go sniffs its content again). */
+const IMAGE_PATH = /\.(png|jpe?g|gif|webp)$/i;
+
+/** A file's bytes in base64, as ComposePage.AddImage takes them. */
+const base64 = (f: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => {
+      const url = String(r.result);
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(f);
+  });
+
 /** update_draft's HTML from its call's JSON arguments; "" for none. */
 function draftHTML(args: string): string {
   try {
@@ -313,6 +335,7 @@ function Compose({
   const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
   const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
   const [accounts, setAccounts] = useState(state.accounts);
+  const [signatures, setSignatures] = useState(state.signatures);
   const [fromProgram, setFromProgram] = useState(state.fromProgram); // ADR 0043: check before sending
   const [pgp, setPgp] = useState(state.openpgp); // ADR 0050: signed, encrypted
   const [pgpMissing, setPgpMissing] = useState<string[]>([]); // recipients without a key
@@ -324,6 +347,10 @@ function Compose({
   const [readReceipt, setReadReceipt] = useState(state.readReceipt); // read-only, as headers
   const [tooLarge, setTooLarge] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
+  const [notImage, setNotImage] = useState<string[]>([]);
+  // The draft's images by Content-ID, as data: URLs: the body shows them. A draft only gains images.
+  const [images, setImages] = useState<Record<string, string>>(state.images);
+  const addImages = (more: Record<string, string>) => setImages((m) => ({ ...m, ...more }));
   // at: the Send later time (unix ms) the warnings were for; 0 for a send of now.
   const [warnings, setWarnings] = useState<{ list: SendWarning[]; digest: string; at: number }>({
     list: [],
@@ -442,6 +469,7 @@ function Compose({
       setFormat(l.format);
       if (reformat) setInitial((i) => ({ body: l.body, n: i.n + 1 }));
       setAccounts(l.accounts); // the account may be one added since the window opened
+      setSignatures(l.signatures);
       setFrom(l.from);
       setIdentity(l.identity);
       setAlias(l.alias ?? 0);
@@ -452,6 +480,7 @@ function Compose({
       setAttachments(l.attachments);
       setHeaders(l.headers);
       setReadReceipt(l.readReceipt);
+      if ("images" in l) addImages(l.images);
       setSavedAt(fmt(new Date(l.updatedAt)));
     });
     if (!reformat) editorRef.current?.setValue(l.body);
@@ -737,6 +766,17 @@ function Compose({
       failure(e);
     }
   };
+  const onSignature = async (id: number) => {
+    if (!sv) return;
+    try {
+      const r = await sv.run((rev) => api.setSignature(id, rev));
+      if (!r || r.conflict) return;
+      setSignature(sigOf(r));
+      setSavedAt(fmt(new Date(r.updatedAt)));
+    } catch (e) {
+      failure(e);
+    }
+  };
   const change = async (op: (rev: number) => ReturnType<typeof api.addAttachments>) => {
     if (!sv) return;
     try {
@@ -749,10 +789,33 @@ function Compose({
       }
       setTooLarge(r.tooLarge ?? []);
       setFailed(r.failed ?? []);
+      setNotImage(r.notImage ?? []);
+      if (r.images?.length) {
+        flushSync(() => addImages(Object.fromEntries(r.images.map((i) => [i.cid, i.url]))));
+        editorRef.current?.insertImages(r.images.map((i) => i.cid)); // the body's save follows
+      }
     } catch (e) {
       failure(e);
     }
   };
+  // Image files pasted or dropped on the body, added one after the other.
+  const onImageFiles = async (files: File[]) => {
+    for (const file of files) {
+      await change((rev) => base64(file).then((data) => api.addImage(rev, file.name, data)));
+    }
+  };
+  // Files dropped on the window are attached as the attach button's are, and only when it is enabled.
+  // Image files dropped on the body go in it (#812), as a pasted one does; the rest are attached.
+  const dragging = useFileDrop(!locked && !witLocked, ({ paths, x, y }) => {
+    const onBody =
+      formatRef.current !== "plain" && !!document.elementFromPoint?.(x, y)?.closest("[data-body]");
+    const images = onBody ? paths.filter((p) => IMAGE_PATH.test(p)) : [];
+    const rest = paths.filter((p) => !images.includes(p));
+    void (async () => {
+      if (images.length) await change((rev) => api.attachDropped(rev, images, true));
+      if (rest.length) await change((rev) => api.attachDropped(rev, rest, false));
+    })();
+  });
   // A body operation (a decision, undo) in the saver's queue; its BodyChange is adopted at once.
   const bodyOp = async (op: () => Promise<BodyChange>) => {
     if (!sv) return null;
@@ -891,6 +954,7 @@ function Compose({
       setLatestFailed(false);
       flushSync(() => {
         setAccounts(l.accounts);
+        setSignatures(l.signatures);
         setFrom(l.from);
         setIdentity(l.identity);
         setAlias(l.alias ?? 0);
@@ -901,6 +965,7 @@ function Compose({
         setAttachments(l.attachments);
         setHeaders(l.headers);
         setReadReceipt(l.readReceipt);
+        addImages(l.images);
       });
       if (mine) {
         await sv.keepMine(l.revision);
@@ -934,13 +999,26 @@ function Compose({
       className="size-7 rounded-md text-foreground/80 disabled:opacity-100"
       aria-label={t("compose.attach")}
       disabled={locked || witLocked} // an attachment bumps the revision: a waiting edit would go stale
-      onClick={() => change((rev) => api.addAttachments(rev))}
+      onClick={() => change((rev) => api.addAttachments(rev, false))}
     >
       <RiAttachment2 className="size-3.75" />
     </Button>
   );
+  const insertImage = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="size-7 rounded-md text-foreground/80 disabled:opacity-100"
+      aria-label={t("compose.image")}
+      disabled={locked || witLocked}
+      onClick={() => change((rev) => api.addAttachments(rev, true))}
+    >
+      <RiImageLine className="size-3.75" />
+    </Button>
+  );
   const plain = format === "plain";
-  // The format switch, then attach: what every toolbar ends in.
+  // The format switch, then (HTML only: a plain-text body shows no image) insert image, then
+  // attach: what every toolbar ends in.
   const tools = (
     <>
       <Button
@@ -955,6 +1033,7 @@ function Compose({
       >
         <RiFileTextLine className="size-3.75" />
       </Button>
+      {!plain && insertImage}
       {attach}
     </>
   );
@@ -1062,6 +1141,8 @@ function Compose({
                 onAlias={onAlias}
                 onNewAlias={setAliasFor}
                 onPickAlias={() => setPickAlias(true)}
+                signatures={signatures}
+                onSignature={onSignature}
                 to={f.to}
                 cc={f.cc}
                 bcc={f.bcc}
@@ -1138,6 +1219,7 @@ function Compose({
                   <Review
                     key={reviewing.approval}
                     review={reviewing}
+                    images={images}
                     busy={deciding}
                     onDecide={(accept) => decide((id) => api.decide(id, accept), accept)}
                     onFinish={(ds) => decide((id) => api.finish(id, ds), ds.includes(1))}
@@ -1150,6 +1232,7 @@ function Compose({
                 <div
                   data-locked={running || undefined}
                   hidden={!!reviewing}
+                  data-body
                   className={`${BODY} data-locked:bg-sidebar`}
                   onMouseDown={(e) => {
                     if (e.target !== e.currentTarget) return;
@@ -1190,6 +1273,10 @@ function Compose({
                         }
                         toolbarSlot={showEditor ? toolbarSlot : null}
                         attach={tools}
+                        images={images}
+                        onImageFiles={
+                          locked || witLocked ? undefined : (fs) => void onImageFiles(fs)
+                        }
                         popover={
                           cmdk &&
                           !locked &&
@@ -1212,13 +1299,18 @@ function Compose({
                   items={attachments}
                   tooLarge={tooLarge}
                   failed={failed}
+                  notImage={notImage}
                   frozen={locked}
                   onOpen={(id) => void api.openAttachment(id).catch(failure)}
                   onRemove={(id) =>
                     change((rev) =>
-                      api
-                        .removeAttachment(id, rev)
-                        .then((c) => ({ ...c, tooLarge: [], failed: [] })),
+                      api.removeAttachment(id, rev).then((c) => ({
+                        ...c,
+                        tooLarge: [],
+                        failed: [],
+                        images: [],
+                        notImage: [],
+                      })),
                     )
                   }
                   t={t}
@@ -1365,6 +1457,16 @@ function Compose({
           </ResizablePanel>
         )}
       </ResizablePanelGroup>
+      {dragging && (
+        // Shows where files go without taking the drop: the editor's own drop still reaches it.
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-2 z-50 flex items-center justify-center gap-2 rounded-xl border-2 border-primary border-dashed bg-background/85 text-primary text-sm"
+        >
+          <RiAttachment2 className="size-4" aria-hidden />
+          {t("compose.attach.drop")}
+        </div>
+      )}
       <NativeToasts api={api} bar={dock.bar} input={dock.send} />
     </main>
   );

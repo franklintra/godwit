@@ -61,8 +61,9 @@ func (s *Service) netSwitched(stored, st Settings) {
 
 // proxyClient is a client whose requests go through Proxy, as mail's and
 // remote images' do, with the proxy resolving the host name, for the
-// requests to fixed, well-known hosts: the model catalog, the plugin
-// registry, the Store's catalog. timeout 0 leaves the limit to the
+// requests to fixed, well-known hosts: the plugin registry, the Store's
+// catalog, SimpleLogin (the model catalog takes conn.HTTPTransport, as
+// mail does). timeout 0 leaves the limit to the
 // request's context. A host a message names takes imagefetch's transport
 // instead, which reaches public addresses only.
 func (s *Service) proxyClient(timeout time.Duration) *http.Client {

@@ -24,7 +24,7 @@ func (a Account) Unsupported(f backend.Feature) string {
 // action: the UI greys out one the account's server cannot do, and Wit's
 // tool for it answers "unsupported:".
 var ActionFeatures = map[string]backend.Feature{
-	"inbox": backend.FeatureMove, "archive": backend.FeatureMove, "junk": backend.FeatureMove, "delete": backend.FeatureMove,
+	"inbox": backend.FeatureMove, "archive": backend.FeatureMove, "junk": backend.FeatureMove, "delete": backend.FeatureMove, "move": backend.FeatureMove,
 	"purge": backend.FeaturePurge,
 	"read":  backend.FeatureSeen, "unread": backend.FeatureSeen,
 	"star": backend.FeatureFlagged, "unstar": backend.FeatureFlagged,

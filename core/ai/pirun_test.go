@@ -75,7 +75,7 @@ func TestPiRunsAOneOffOfEveryKind(t *testing.T) {
 	assert.Equal(t, "/backend-api/codex/responses", r.Path)
 	assert.Equal(t, "acct~~", r.Header.Get("chatgpt-account-id"))
 	assert.Equal(t, "godwit", r.Header.Get("originator"))
-	assert.Contains(t, string(r.Body), `"instructions":"You are a helpful assistant."`)
+	assert.NotContains(t, string(r.Body), `"instructions"`) // no system prompt, no instructions
 }
 
 // effortConfig's mapping, per kind.

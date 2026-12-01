@@ -52,8 +52,10 @@ function service(req: Request) {
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     // pi-ai would send a reasoning model's system prompt as "developer" and
     // store: false to any service it does not know; many compatible services
-    // reject both, and the Genkit path sends neither.
-    compat: { supportsDeveloperRole: false, supportsStore: false },
+    // reject both, and the Genkit path sends neither. The Codex backend is
+    // OpenAI's own and takes the system prompt as a leading "developer" item,
+    // as the Codex CLI sends it (pi-ai no longer sends it as instructions).
+    compat: { supportsDeveloperRole: req.api === "openai-codex-responses", supportsStore: false },
   };
   const st = {
     code: "", // the error code the service last answered with

@@ -90,6 +90,9 @@ func (s *Service) RequestMCPSend(ctx context.Context, draftID, revision int64) (
 	revision = max(revision, 0) // a negative one would mean any
 	switch level := cmp.Or(st.MCPSend, MCPSendConfirm); {
 	case level == MCPSendDirect:
+		if _, err := s.GetDraft(ctx, draftID); err != nil { // out of the scope (ADR 0045), or gone: whether a window has it is no one's business
+			return false, err
+		}
 		if s.IsComposeOpen(draftID) {
 			return false, ErrMCPSendComposing
 		}

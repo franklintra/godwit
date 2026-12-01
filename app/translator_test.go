@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/plugins"
 	"github.com/godwit-email/godwit/internal/kit"
@@ -127,5 +129,31 @@ func TestHumanizeNativeFailures(t *testing.T) {
 		if got := humanize(err); got != want {
 			t.Errorf("humanize(%v) = %q, want %q", err, got, want)
 		}
+	}
+}
+
+// A native plugin's failure that reached the reader as Wit's internal error
+// reads in the same words, and every internal error with a cause is reported.
+func TestHumanizeInternalErrors(t *testing.T) {
+	for err, want := range map[*ai.Error]string{
+		{Code: ai.CodeInternal, Detail: "plugin_exited", Msg: "panic: secret stack"}: "插件意外退出，请重试。",
+		{Code: ai.CodeInternal, Detail: "plugin_timeout", Msg: "x"}:                  "插件没有在时限内响应，请重试。",
+		{Code: ai.CodeInternal, Msg: "dlx: model file missing"}:                      "Wit 内部出错：dlx: model file missing",
+		{Code: ai.CodeInternal}: "Wit 内部出错。",
+	} {
+		if got := humanize(err); got != want {
+			t.Errorf("humanize(%+v) = %q, want %q", *err, got, want)
+		}
+		if reportable(err) != (err.Msg != "") {
+			t.Errorf("reportable(%+v) = %v", *err, reportable(err))
+		}
+	}
+	for _, err := range []error{core.ErrTooLarge, &ai.Error{Code: ai.CodeUnauthorized, Msg: "401"}, &ai.Error{Code: ai.CodeCanceled, Msg: "x"}, nil} {
+		if reportable(err) {
+			t.Errorf("reportable(%v)", err)
+		}
+	}
+	if !reportable(errors.New("disk on fire")) {
+		t.Error("an unknown error is not reportable")
 	}
 }

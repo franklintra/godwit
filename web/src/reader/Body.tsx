@@ -12,7 +12,7 @@ import {
 import { useT } from "@/shared/i18n";
 import { forwardShortcuts } from "@/shared/shortcuts";
 import { applyTheme, type Theme as PageTheme } from "@/shared/theme";
-import { adaptDarkMode, brightness, type Color, over, parse } from "./dark";
+import { adaptDarkMode, brightness, type Color, guardDarkText, over, parse } from "./dark";
 import { buildSrcdoc, foldQuotes, frameScheme, isDark } from "./frame";
 
 const ignore = () => {};
@@ -460,7 +460,7 @@ function attach(
     wrap.classList.remove("godwit-auto");
     foldQuotes(wrap);
   }
-  const offs: (() => void)[] = [adaptDarkMode(frame, theme)];
+  const offs: (() => void)[] = [adaptDarkMode(frame, theme), guardDarkText(frame, theme)];
   const on = <E extends Event>(
     t: EventTarget,
     type: string,

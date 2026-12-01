@@ -193,13 +193,29 @@ func (p *mailPage) viewLoadVisible(rows []mailItem, es []listEntry, first, last 
 // viewEntries are the list's lines of a view with groups: each group under
 // its heading and count.
 func (p *mailPage) viewEntries(rows []mailItem) []listEntry {
+	var hidden map[string]int
+	if len(p.leaving) > 0 {
+		hidden = map[string]int{}
+		for _, it := range p.items {
+			if p.leaving[it.key()] != nil {
+				hidden[it.Group]++
+			}
+		}
+	}
 	var out []listEntry
 	for _, g := range p.viewGroups {
-		out = append(out, listEntry{head: cmp.Or(g.name, i18n.T("view.other")), group: g.id, count: g.total})
+		var grp []int
 		for i, it := range rows {
 			if it.Group == g.id {
-				out = append(out, listEntry{row: i})
+				grp = append(grp, i)
 			}
+		}
+		if len(grp) == 0 && hidden[g.id] > 0 && g.total <= hidden[g.id] {
+			continue
+		}
+		out = append(out, listEntry{head: cmp.Or(g.name, i18n.T("view.other")), group: g.id, count: max(0, g.total-hidden[g.id])})
+		for _, i := range grp {
+			out = append(out, listEntry{row: i})
 		}
 	}
 	return out

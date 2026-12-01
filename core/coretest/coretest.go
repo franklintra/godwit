@@ -165,6 +165,9 @@ func WithoutIdle() Option {
 	return func(c *config) { c.imap = append(c.imap, testmail.WithoutIdle()) }
 }
 
+// WithGmail makes every account's IMAP server behave as Gmail (testmail.Gmail).
+func WithGmail() Option { return func(c *config) { c.imap = append(c.imap, testmail.Gmail()) } }
+
 // WithoutAutoSync starts no background sync; Deliver still syncs.
 func WithoutAutoSync() Option { return func(c *config) { c.autoSync = false } }
 

@@ -29,8 +29,8 @@ func (cl *Client) AddAddressBook(ctx context.Context, in core.AddressBookInput) 
 	return call[core.AddressBook](cl, ctx, "AddAddressBook", in)
 }
 
-func (cl *Client) AddAttachmentAt(ctx context.Context, draftID int64, revision int64, srcPath string) (core.DraftAttachment, int64, error) {
-	return call2[core.DraftAttachment, int64](cl, ctx, "AddAttachmentAt", draftID, revision, srcPath)
+func (cl *Client) AddAttachmentAt(ctx context.Context, draftID int64, revision int64, srcPath string, inline bool) (core.DraftAttachment, int64, error) {
+	return call2[core.DraftAttachment, int64](cl, ctx, "AddAttachmentAt", draftID, revision, srcPath, inline)
 }
 
 func (cl *Client) AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error) {
@@ -289,12 +289,20 @@ func (cl *Client) DraftAttachmentFiles(ctx context.Context, draftID int64, attac
 	return call[[]core.DraftFile](cl, ctx, "DraftAttachmentFiles", draftID, attachmentIDs)
 }
 
+func (cl *Client) DraftCounts(ctx context.Context) (map[int64]int, error) {
+	return call[map[int64]int](cl, ctx, "DraftCounts")
+}
+
 func (cl *Client) DraftForApproval(ctx context.Context, approvalID int64) (int64, error) {
 	return call[int64](cl, ctx, "DraftForApproval", approvalID)
 }
 
 func (cl *Client) DraftFromQuickReply(ctx context.Context, messageID int64, r core.QuickReply) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "DraftFromQuickReply", messageID, r)
+}
+
+func (cl *Client) DraftImageFiles(ctx context.Context, draftID int64, cids []string) ([]core.InlineImage, error) {
+	return call[[]core.InlineImage](cl, ctx, "DraftImageFiles", draftID, cids)
 }
 
 func (cl *Client) EditProposedRule(ctx context.Context, id int64) (core.Rule, error) {
@@ -499,6 +507,10 @@ func (cl *Client) ListTranslators(ctx context.Context) ([]core.TranslatorInfo, e
 
 func (cl *Client) LoadOlder(ctx context.Context, folderID int64) (bool, error) {
 	return call[bool](cl, ctx, "LoadOlder", folderID)
+}
+
+func (cl *Client) MCPScope(ctx context.Context) (core.MCPScope, error) {
+	return call[core.MCPScope](cl, ctx, "MCPScope")
 }
 
 func (cl *Client) MailboxUnread(ctx context.Context) (map[int64]int, error) {
@@ -889,6 +901,10 @@ func (cl *Client) SetDraftOpenPGP(ctx context.Context, draftID int64, revision i
 	return call[core.Draft](cl, ctx, "SetDraftOpenPGP", draftID, revision, o)
 }
 
+func (cl *Client) SetDraftSignature(ctx context.Context, id int64, signatureID int64, revision int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "SetDraftSignature", id, signatureID, revision)
+}
+
 func (cl *Client) SetDraftSimpleLoginAlias(ctx context.Context, draftID int64, aliasID int64, revision int64) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "SetDraftSimpleLoginAlias", draftID, aliasID, revision)
 }
@@ -903,6 +919,10 @@ func (cl *Client) SetGPGPath(ctx context.Context, path string) (core.GPGInfo, er
 
 func (cl *Client) SetLabel(ctx context.Context, messageIDs []int64, labelID int64, on bool) error {
 	return callErr(cl, ctx, "SetLabel", messageIDs, labelID, on)
+}
+
+func (cl *Client) SetMCPScope(ctx context.Context, sc core.MCPScope) error {
+	return callErr(cl, ctx, "SetMCPScope", sc)
 }
 
 func (cl *Client) SetMCPServerEnabled(ctx context.Context, id int64, enabled bool) error {

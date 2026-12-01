@@ -902,6 +902,24 @@ var Migrations = [][]string{{
 	// before, which compare by set_at and archived_at.
 	`ALTER TABLE thread_deadlines ADD COLUMN set_version INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE archive_marks ADD COLUMN archived_version INTEGER NOT NULL DEFAULT 0`,
+}, {
+	// An image in the draft's body (#812): its Content-ID, shown as
+	// cid:<cid> and sent inline in multipart/related. NULL for a file attached.
+	`ALTER TABLE draft_attachments ADD COLUMN cid TEXT`,
+}, {
+	// The mcp role's access scope (ADR 0045), kept on this device: (a, NULL,
+	// NULL) is the whole account a, (a, f, NULL) and (a, NULL, l) its chosen
+	// folders and labels. Deleting an account, folder or label drops its rows,
+	// so the scope only narrows; meta mcp_scoped says it is limited at all.
+	`CREATE TABLE mcp_scope (
+		account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		folder_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+		label_id INTEGER REFERENCES labels(id) ON DELETE CASCADE,
+		CHECK (folder_id IS NULL OR label_id IS NULL))`,
+	`CREATE UNIQUE INDEX mcp_scope_row ON mcp_scope(account_id, COALESCE(folder_id, 0), COALESCE(label_id, 0))`,
+	`CREATE TRIGGER mcp_scope_own_folder BEFORE INSERT ON mcp_scope
+		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
+		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

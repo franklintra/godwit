@@ -476,7 +476,7 @@ var ErrReceiveOnly = errors.New("the account only receives mail")
 
 // localArchive reports whether account id is a local archive.
 func (s *Service) localArchive(ctx context.Context, id int64) (bool, error) {
-	rows, err := s.db.Query(ctx, "SELECT kind FROM accounts WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT kind FROM accounts WHERE id = ? AND "+s.accessScope(ctx).accounts("id"), id)
 	if err != nil {
 		return false, err
 	}
@@ -514,7 +514,7 @@ var ErrAccountNotFound = errors.New("account not found")
 var ErrAccountExists = errors.New("this address is already an account")
 
 func (s *Service) account(ctx context.Context, id int64) (Account, error) {
-	rows, err := s.db.Query(ctx, "SELECT "+accountCols+" FROM accounts WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+accountCols+" FROM accounts WHERE id = ? AND "+s.accessScope(ctx).accounts("id"), id)
 	if err != nil {
 		return Account{}, err
 	}
@@ -562,9 +562,10 @@ func scanAccount(r []any) Account {
 // accounts and standalone address books share one sequence (ReorderAccountEntries).
 const nextListPosition = `SELECT COALESCE(MAX(p) + 1, 0) FROM (SELECT position AS p FROM accounts UNION ALL SELECT sort_order FROM address_books WHERE account_id IS NULL)`
 
-// ListAccounts returns all accounts in their order (ReorderAccounts), new ones last.
+// ListAccounts returns all accounts in their order (ReorderAccounts), new ones
+// last; for the mcp role, those in its scope (ADR 0045).
 func (s *Service) ListAccounts(ctx context.Context) ([]Account, error) {
-	rows, err := s.db.Query(ctx, "SELECT "+accountCols+" FROM accounts ORDER BY position, id")
+	rows, err := s.db.Query(ctx, "SELECT "+accountCols+" FROM accounts WHERE "+s.accessScope(ctx).accounts("id")+" ORDER BY position, id")
 	if err != nil {
 		return nil, err
 	}
