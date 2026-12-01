@@ -120,6 +120,8 @@ func (p *mailPage) Sidebar(c *ui.Context) {
 	th := c.Theme()
 	p.spring.beginFrame()
 	a.sidebarHead(c)
+	p.sideBegin()
+	defer p.sideEnd()
 	sidebarScroll(c, func() {
 		compose := kit.SidebarItem(c, kit.SidebarItemOpts{OnClick: p.compose}).Gap(th.Space(2.5))
 		compose.Children(func() {
@@ -292,6 +294,7 @@ func (p *mailPage) inboxAccountRow(c *ui.Context, acc core.Account, f core.Folde
 		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(name + " · " + i18n.T("mail.folder.inbox"))
 	p.folderDrop(c, item, sideFolder{Folder: f}, nil)
+	p.sideStop(item, v)
 	item.Children(func() {
 		p.a.accountMark(c, acc)
 		ui.Text(c, name).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
@@ -325,6 +328,7 @@ func (p *mailPage) navItem(c *ui.Context, icon, label string, v core.View, count
 	on := p.viewShown(v)
 	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }})
 	dropOver := v.Unified == "inbox" && p.allInboxesDrop(c, item)
+	p.sideStop(item, v)
 	item.Children(func() {
 		kit.SidebarIcon(c, item, icon, on || dropOver)
 		ui.Text(c, label).SingleLine().Grow(1).Shrink(1)
@@ -456,6 +460,9 @@ func (p *mailPage) folderRow(c *ui.Context, f sideFolder, open *bool) {
 	}
 	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 4 * float32(f.depth), OnClick: click})
 	dropOver := p.folderDrop(c, item, f, open)
+	if real {
+		p.sideStop(item, v)
+	}
 	item.Children(func() {
 		kit.SidebarIcon(c, item, cmp.Or(folderIcons[f.Role], "folder"), on || dropOver)
 		ui.Text(c, f.name).SingleLine().Grow(1).Shrink(1)
@@ -591,6 +598,7 @@ func (p *mailPage) accountLabelsNav(c *ui.Context, accID int64) {
 				v := core.View{AccountID: accID, LabelID: l.ID}
 				on := p.viewShown(v)
 				item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 8, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }})
+				p.sideStop(item, v)
 				item.Children(func() {
 					ui.Icon(c, icons.Get("label-"+l.Icon)).Size(theme.Icon, theme.Icon).TextColor(t.Label(l.Color).Text)
 					ui.Text(c, l.Name).SingleLine().Grow(1).Shrink(1)
