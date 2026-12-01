@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	netmail "net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,14 +101,11 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 
 	// Immediately mark any excluded folders (sent, drafts, trash) as scanned neutral if not already.
 	now := time.Now().Unix()
-	_, err = s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
-		WHERE security_scanned_at = 0
-		  AND NOT `+securityEligible, now)
-	if err != nil {
+	if err := s.settleExcludedSecurity(ctx, now); err != nil {
 		return 0, err
 	}
 
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim FROM messages m
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim, m.account_id, m.thread_id FROM messages m
 		WHERE m.security_scanned_at = 0
 		  AND NOT `+shownIn("(SELECT id FROM folders WHERE role IN ('sent', 'drafts', 'trash'))")+`
 		ORDER BY m.date DESC, m.id DESC LIMIT ?`, securityBatch)
@@ -251,10 +249,86 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		if res[1].Changes > 0 {
 			completed++
 			s.notifyHooks()
-			s.bus.Publish(events.Event{Type: events.MessagesChanged})
+			s.bus.Publish(scannedEvent(store.Int(r[4]), []int64{id}, []int64{store.Int(r[5])}))
 		}
 	}
 	return completed, scanErr
+}
+
+// securityQueueChunk is how many queued messages one statement of
+// settleExcludedSecurity reads (ADR 0052: Background statements stay short).
+const securityQueueChunk = 256
+
+// The statements of settleExcludedSecurity's chunks: the first dated one,
+// the next ones from the last row (date, date, id), then the undated ones
+// from the last id.
+const (
+	securityQueueCols    = `SELECT id, date, NOT ` + securityEligible + ` FROM messages WHERE security_scanned_at = 0`
+	securityQueueFirst   = securityQueueCols + ` AND date IS NOT NULL ORDER BY date DESC, id LIMIT ?`
+	securityQueueNext    = securityQueueCols + ` AND date <= ? AND (date < ? OR id > ?) ORDER BY date DESC, id LIMIT ?`
+	securityQueueUndated = securityQueueCols + ` AND date IS NULL AND id > ? ORDER BY id LIMIT ?`
+)
+
+// settleExcludedSecurity marks the queued messages (security_scanned_at = 0)
+// that show only in excluded folders (sent, drafts, trash) as scanned
+// neutral, as one UPDATE over the queue did. The queue can hold the whole
+// mailbox after a rescan, so it is read in chunks of securityQueueChunk
+// rows in the order of idx_messages_security (date DESC, then id; dated
+// rows first, then those with no date by id), so each chunk starts where
+// the last ended in the index, and only the excluded rows are written, in
+// batches of at most 100, each still guarded by the queue and folder
+// conditions. Like the single UPDATE it publishes no event: the scanner
+// never shows these rows a verdict.
+func (s *Service) settleExcludedSecurity(ctx context.Context, now int64) error {
+	var excluded []any
+	keep := func(rows [][]any) {
+		for _, v := range rows {
+			if store.Int(v[2]) != 0 {
+				excluded = append(excluded, v[0])
+			}
+		}
+	}
+	var date, id int64 // the last chunk's last row; started false before the first
+	started := false
+	var seen int64 // store.Chunks' key: rows seen so far, which always grows
+	err := store.Chunks(ctx, s.db, 0, securityQueueChunk, func(_ int64, limit int) (string, []any) {
+		if !started {
+			return securityQueueFirst, []any{limit}
+		}
+		return securityQueueNext, []any{date, date, id, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		last := rows.Values[len(rows.Values)-1]
+		started, id, date = true, store.Int(last[0]), store.Int(last[1])
+		keep(rows.Values)
+		seen += int64(len(rows.Values))
+		return seen, nil
+	})
+	if err != nil {
+		return err
+	}
+	err = store.Chunks(ctx, s.db, 0, securityQueueChunk, func(after int64, limit int) (string, []any) {
+		return securityQueueUndated, []any{after, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		keep(rows.Values)
+		return store.Int(rows.Values[len(rows.Values)-1][0]), nil
+	})
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(excluded, 100) {
+		_, err := s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
+			WHERE id IN (`+placeholders(len(batch))+`) AND security_scanned_at = 0 AND NOT `+securityEligible, append([]any{now}, batch...)...)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// scannedEvent is the MessagesChanged of security fields written for the
+// messages ids, of threads tids, of one account.
+func scannedEvent(account int64, ids, tids []int64) events.Event {
+	return events.Event{Type: events.MessagesChanged, AccountID: account, MessageIDs: ids, ThreadIDs: slices.Compact(slices.Sorted(slices.Values(tids)))}
 }
 
 // ErrSecurityScanBusy prevents a second request from resetting an active queue.

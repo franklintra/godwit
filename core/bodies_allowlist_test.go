@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,4 +87,116 @@ func TestBodiesReadThroughHelper(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Empty(t, bad, "read message bodies through bodyText/bodyHTML (core/bodysql.go), not messages.body_text or messages.body_html")
+}
+
+// message_bodies.body_html may hold a zstd frame (fork.bodies_zstd, ADR
+// 0053): SQL that compares, searches or measures it sees the frame, not
+// the HTML. So a statement may only return the HTML body: bodyHTML and
+// store.BodyHTMLSQL stand alone in a select list (after "SELECT" or ",",
+// before "," or "FROM"), and no statement on message_bodies tests
+// body_html. This fails on a merge that brings such SQL (FORK.md).
+func TestBodiesNoSQLOnHTML(t *testing.T) {
+	root, err := filepath.Abs("..")
+	require.NoError(t, err)
+	owners := map[string]bool{
+		"core/store/bodies.go":         true, // the helper, the triggers, the move
+		"core/store/bodies_zstd.go":    true, // the compression itself
+		"core/store/schema.go":         true, // upstream's migrations
+		"core/bodysql.go":              true, // bodyHTML itself
+		"scripts/perfbench/rewrite.go": true, // checks the layout itself
+		"scripts/perfbench/fixture.go": true, // picks targets by HTML length when it makes the stock fixture
+	}
+	predicate := regexp.MustCompile(`(?i)\bbody_html\b\s*(=|<|>|!|\bLIKE\b|\bGLOB\b|\bIS\b|\bIN\b|\bMATCH\b|\bREGEXP\b|\|\|)|\b(instr|length|lower|upper|substr|substring|replace|trim|like|glob|hex|json\w*|octet_length|unicode)\s*\(\s*([\w.]+\.)?body_html\b|\bWHERE\b[^;]*\bbody_html\b`)
+	bodies := regexp.MustCompile(`\bmessage_bodies\b`)
+	isHTMLCall := func(n ast.Expr) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		switch f := c.Fun.(type) {
+		case *ast.Ident:
+			return f.Name == "bodyHTML"
+		case *ast.SelectorExpr:
+			return f.Sel.Name == "BodyHTMLSQL"
+		}
+		return false
+	}
+	lit := func(n ast.Expr) (string, bool) {
+		b, ok := n.(*ast.BasicLit)
+		if !ok || b.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(b.Value)
+		return s, err == nil
+	}
+	before := regexp.MustCompile(`(?i)(\bSELECT|,)\s*$`)
+	after := regexp.MustCompile(`(?i)^\s*(,|FROM\b)`)
+	var bad []string
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "testdata" || rel == "web" || rel == "site" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || owners[rel] {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		calls := map[ast.Expr]bool{} // every bodyHTML call: true once seen standing alone
+		ast.Inspect(f, func(n ast.Node) bool {
+			if e, ok := n.(ast.Expr); ok {
+				if _, seen := calls[e]; !seen && isHTMLCall(e) {
+					calls[e] = false
+				}
+				if s, ok := lit(e); ok && bodies.MatchString(s) && predicate.MatchString(s) {
+					bad = append(bad, fset.Position(n.Pos()).String()+": a test of message_bodies.body_html")
+				}
+			}
+			b, ok := n.(*ast.BinaryExpr)
+			if !ok || b.Op != token.ADD {
+				return true
+			}
+			// the operands of a + chain, left to right
+			var ops []ast.Expr
+			var flat func(e ast.Expr)
+			flat = func(e ast.Expr) {
+				if x, ok := e.(*ast.BinaryExpr); ok && x.Op == token.ADD {
+					flat(x.X)
+					flat(x.Y)
+					return
+				}
+				ops = append(ops, e)
+			}
+			flat(b)
+			for i, op := range ops {
+				if !isHTMLCall(op) || i == 0 || i == len(ops)-1 {
+					continue
+				}
+				prev, ok1 := lit(ops[i-1])
+				next, ok2 := lit(ops[i+1])
+				if ok1 && ok2 && before.MatchString(prev) && after.MatchString(next) {
+					calls[op] = true
+				}
+			}
+			return true
+		})
+		for c, alone := range calls {
+			if !alone {
+				bad = append(bad, fset.Position(c.Pos()).String()+": bodyHTML not alone in a select list")
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, bad, "SQL may only return the HTML body, never test it: it may be a zstd frame (core/store/bodies_zstd.go)")
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -259,9 +260,9 @@ func (r realDB) targets(ctx context.Context, dbPath string, meta *fixtureMeta) e
 	if rs, err := q("SELECT thread_id, count(*) FROM messages GROUP BY thread_id ORDER BY 2 DESC LIMIT 1"); err == nil && len(rs) > 0 {
 		meta.BigThread, meta.BigThreadN = store.Int(rs[0][0]), int(store.Int(rs[0][1]))
 	}
-	html := store.BodyHTMLSQL("m") // the body wherever it is stored (ADR 0053)
-	meta.BigMessage = one("SELECT m.id FROM messages m ORDER BY length(" + html + ") DESC LIMIT 1")
-	meta.TypMessage = one("SELECT m.id FROM messages m WHERE " + html + " IS NOT NULL ORDER BY abs(length(" + html + ") - 6000), m.id LIMIT 1")
+	if meta.BigMessage, meta.TypMessage, err = htmlTargets(ctx, db); err != nil {
+		return err
+	}
 	meta.TopLabel = one("SELECT label_id FROM message_labels WHERE active = 1 GROUP BY label_id ORDER BY count(*) DESC LIMIT 1")
 	meta.SearchTerms = realSearchTerms
 	meta.TableMB = map[string]float64{}
@@ -364,4 +365,54 @@ func realConfig(c *runConfig) error {
 	}
 	redactLogs = true
 	return nil
+}
+
+// htmlTargets are the message with the largest HTML body and the one whose
+// HTML body is nearest 6,000 characters (the lowest id of equals), by the
+// plain HTML's length in characters as SQLite's length() counts them. The
+// HTML may be stored compressed (ADR 0053), where SQL sees only the
+// frame, so the lengths are taken in Go, a page of messages at a time.
+func htmlTargets(ctx context.Context, db *sqlite.DB) (big, typ int64, err error) {
+	bigN, typD := int64(-1), int64(-1)
+	last := int64(-1 << 62)
+	for {
+		r, err := db.Query(ctx, "SELECT m.id, "+store.BodyHTMLSQL("m")+" FROM messages m WHERE m.id > ? ORDER BY m.id LIMIT 500", last)
+		if err != nil {
+			return 0, 0, err
+		}
+		if len(r.Values) == 0 {
+			return big, typ, nil
+		}
+		for _, row := range r.Values {
+			id := store.Int(row[0])
+			last = id
+			if row[1] == nil {
+				continue
+			}
+			n := sqlLength(row[1])
+			if n > bigN {
+				big, bigN = id, n
+			}
+			if d := max(n-6000, 6000-n); typD < 0 || d < typD {
+				typ, typD = id, d
+			}
+		}
+	}
+}
+
+// sqlLength is SQLite's length() of the plain value: characters of text
+// (bytes that do not continue a UTF-8 sequence) before the first NUL,
+// bytes of a BLOB.
+func sqlLength(v any) int64 {
+	if b, ok := v.([]byte); ok && !bytes.HasPrefix(b, []byte{0x28, 0xB5, 0x2F, 0xFD}) {
+		return int64(len(b))
+	}
+	s := store.BodyString(v)
+	n := int64(0)
+	for i := 0; i < len(s) && s[i] != 0; i++ { // length() stops at the first NUL
+		if s[i]&0xC0 != 0x80 {
+			n++
+		}
+	}
+	return n
 }

@@ -404,7 +404,7 @@ func (s *Service) processOutbox(ctx context.Context, recv backend.Receiver, acco
 				// Not this message's fault: it is queued again, uncharged, and the
 				// outbox waits for new credentials instead of trying each item.
 				derr := s.ifCurrent(accountID, sa.ver, func() error {
-					_, err := s.db.Execute(wctx, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", accountID)
+					_, err := s.execAccount(wctx, accountID, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ? AND smtp_reauth = 0", accountID)
 					return err
 				})
 				return errors.Join(err, derr)
@@ -551,7 +551,7 @@ func (s *Service) toGraph(ctx context.Context, acc *Account, err error) bool {
 		return false
 	}
 	acc.Sending.Protocol = auth.Graph
-	if _, err := s.db.Execute(context.WithoutCancel(ctx), "UPDATE accounts SET send_protocol = ? WHERE id = ?", auth.Graph, acc.ID); err != nil {
+	if _, err := s.execAccount(context.WithoutCancel(ctx), acc.ID, "UPDATE accounts SET send_protocol = ? WHERE id = ?", auth.Graph, acc.ID); err != nil {
 		slog.Warn("graph sending not stored", "account", acc.ID, "err", err) // this round still sends through Graph
 	}
 	return true

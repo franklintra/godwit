@@ -217,7 +217,7 @@ func TestSyncNewMessages(t *testing.T) {
 	assert.Equal(t, "Bob <bob@example.com>", store.Str(r[0][3]))
 	assert.Zero(t, store.Int(r[0][4]))
 	r = e.rows(t, "SELECT "+bodyText("messages")+", "+bodyHTML("messages")+", snippet FROM messages WHERE message_id = 'h@x'")
-	assert.Contains(t, store.Str(r[0][1]), "<b>marmalade</b>")
+	assert.Contains(t, store.BodyString(r[0][1]), "<b>marmalade</b>")
 	assert.Equal(t, "Hello marmalade world", store.Str(r[0][2]))
 	r = e.rows(t, "SELECT "+bodyText("messages")+", has_attachments, id FROM messages WHERE message_id = 'a1@x'")
 	assert.Equal(t, "see é attached", strings.TrimSpace(store.Str(r[0][0])))
@@ -396,14 +396,16 @@ func TestThreadingOutOfOrder(t *testing.T) {
 	evs := collect(ch)
 	changed := ofType(evs, events.MessagesChanged)
 	require.Len(t, changed, 1)
-	assert.Equal(t, []int64{merged}, changed[0].ThreadIDs)
+	assert.Equal(t, []int64{merged, dropped}, changed[0].ThreadIDs, "the merged-away thread is gone: changed too")
 	if dropped == t2 {
 		assert.Equal(t, []int64{e.idOf(t, "y@t")}, changed[0].MessageIDs)
 	} else {
 		assert.ElementsMatch(t, []int64{e.idOf(t, "a@t"), e.idOf(t, "b@t"), e.idOf(t, "c@t")}, changed[0].MessageIDs)
 	}
 	for _, ev := range evs {
-		assert.NotContains(t, ev.ThreadIDs, dropped, ev.Type)
+		if ev.Type != events.MessagesChanged { // it names the deleted thread: its row goes (ADR 0056)
+			assert.NotContains(t, ev.ThreadIDs, dropped, ev.Type)
+		}
 	}
 	received := ofType(evs, events.MessageReceived)
 	require.Len(t, received, 1)
