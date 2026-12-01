@@ -82,7 +82,9 @@ func (r *result) gone(ids, tids []int64) {
 	r.changedThreads = append(r.changedThreads, tids...)
 }
 
-// merged repoints thread IDs collected so far from the merged-away threads to target.
+// merged repoints thread IDs collected so far from the merged-away threads to
+// target, and names target and the merged-away threads as changed: those are
+// deleted, and a reader keeping per-thread state must hear it.
 func (r *result) merged(target int64, others []int64) {
 	for _, l := range [][]int64{r.threads, r.changedThreads} {
 		for i, t := range l {
@@ -91,7 +93,7 @@ func (r *result) merged(target int64, others []int64) {
 			}
 		}
 	}
-	r.changedThreads = append(r.changedThreads, target)
+	r.changedThreads = append(append(r.changedThreads, target), others...)
 }
 
 // Fetch syncs the folders of the account in only (nil: every folder) through
@@ -624,7 +626,7 @@ func (r *result) publish(bus *events.Bus, accountID int64) {
 	if len(r.received) > 0 {
 		bus.Publish(events.Event{Type: events.MessageReceived, AccountID: accountID, MessageIDs: r.received, ThreadIDs: r.threads})
 	}
-	if len(r.changed) > 0 {
+	if len(r.changed) > 0 || len(r.changedThreads) > 0 {
 		bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: accountID, MessageIDs: slices.Compact(slices.Sorted(slices.Values(r.changed))),
 			ThreadIDs: slices.Compact(slices.Sorted(slices.Values(r.changedThreads)))})
 	}

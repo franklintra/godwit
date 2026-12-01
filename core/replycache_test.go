@@ -140,16 +140,27 @@ func (st *replyCacheSteps) step() string {
 			st.mb.s.bus.Publish(events.Event{Type: events.OutboxChanged})
 		}
 		return "reply failed"
-	case 9: // thread merge: one conversation's mail moves into another of its account
+	case 9: // thread merge as mailsync does it: a's mail and state move into b, a is deleted
 		a := st.one("SELECT id, account_id FROM threads")
 		b := st.one("SELECT id FROM threads WHERE account_id = ? AND id != ?", a[1], a[0])
 		if b == nil {
 			return "merge (none)"
 		}
-		st.q("UPDATE messages SET thread_id = ? WHERE thread_id = ?", b[0], a[0])
-		st.touch(store.Int(a[0]))
-		st.touch(store.Int(b[0]))
-		st.publish(events.MessagesChanged, store.Int(a[0]), store.Int(b[0]))
+		ta, tb := store.Int(a[0]), store.Int(b[0])
+		st.q("UPDATE messages SET thread_id = ? WHERE thread_id = ?", tb, ta)
+		st.q("UPDATE thread_refs SET thread_id = ? WHERE thread_id = ?", tb, ta)
+		st.q("UPDATE reply_records SET thread_id = ? WHERE thread_id = ?", tb, ta)
+		// The mark on the newest mail stays (mergeViewState).
+		st.q(`DELETE FROM archive_marks WHERE thread_id IN (?, ?) AND thread_id != (SELECT thread_id FROM archive_marks
+			WHERE thread_id IN (?, ?) ORDER BY date DESC, thread_id LIMIT 1)`, ta, tb, ta, tb)
+		st.q("UPDATE archive_marks SET thread_id = ? WHERE thread_id = ?", tb, ta)
+		st.q("DELETE FROM threads WHERE id = ?", ta)
+		st.touch(tb)
+		st.mb.threads = slices.DeleteFunc(st.mb.threads, func(t int64) bool { return t == ta })
+		st.mb.msgs[tb] = append(st.mb.msgs[tb], st.mb.msgs[ta]...)
+		delete(st.mb.msgs, ta)
+		// mailsync's result.merged names the deleted thread too.
+		st.publish(events.MessagesChanged, ta, tb)
 		return "merge"
 	case 10: // a folder role changes
 		f := st.one("SELECT id, account_id FROM folders")
@@ -262,6 +273,69 @@ func TestReplyCacheMatchesFullRecompute(t *testing.T) {
 			assert.Greater(t, s.replies.fulls, fulls, "unnamed changes and role changes read everything")
 		})
 	}
+}
+
+// A sync that merges two conversations deletes one; its event names it, so
+// the cache drops its status and the summary does not count the merged
+// conversation twice.
+func TestReplyCacheSyncMergeDropsTheMergedAway(t *testing.T) {
+	t.Setenv("GODWIT_REPLY_CACHE", "")
+	e := newSendEnv(t, false)
+	e.put(t, "INBOX", eml("a@x", "bob@acme.example", "alice@example.com", "a", e.viewAt(5), "Can you check this?"))
+	e.put(t, "INBOX", eml("b@x", "bob@acme.example", "alice@example.com", "b", e.viewAt(1), "And this one?"))
+	e.sync(t)
+	ta, tb := e.threadOf(t, "a@x"), e.threadOf(t, "b@x")
+	require.NotEqual(t, ta, tb)
+	now := e.s.userNow(bg).Unix()
+	got, err := e.s.replyStatuses(bg, now)
+	require.NoError(t, err)
+	require.Contains(t, got, ta, "a is unreplied")
+	require.Contains(t, got, tb, "b is unreplied")
+	fulls := e.s.replies.fulls
+
+	e.put(t, "INBOX", eml("m@x", "bob@acme.example", "alice@example.com", "bridge", e.viewAt(0.5), "And both?", "References: <a@x> <b@x>"))
+	e.sync(t)
+	kept := e.threadOf(t, "m@x")
+	require.Equal(t, kept, e.threadOf(t, "a@x"))
+	require.Equal(t, kept, e.threadOf(t, "b@x"))
+	gone := ta
+	if kept == ta {
+		gone = tb
+	}
+	now = e.s.userNow(bg).Unix()
+	want, err := refReplyStatuses(bg, e.s, now)
+	require.NoError(t, err)
+	got, err = e.s.replyStatuses(bg, now)
+	require.NoError(t, err)
+	require.Equal(t, fulls, e.s.replies.fulls, "the merge is read incrementally")
+	assert.Equal(t, want, got)
+	assert.NotContains(t, got, gone, "no status for the deleted conversation")
+	n, err := e.s.CountUnrepliedToSummarize(bg)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, n, 1, "the merged conversation counts once")
+}
+
+// The reader does not wait for a call that holds the cache: it computes its
+// conversations from the mail.
+func TestReplyCacheReaderSkipsABusyCache(t *testing.T) {
+	t.Setenv("GODWIT_REPLY_CACHE", "")
+	mb := newReplyMailbox(t, 6)
+	s := mb.s
+	now := s.userNow(bg).Unix()
+	want, err := refReplyStatuses(bg, s, now)
+	require.NoError(t, err)
+	s.replies.mu.Lock()
+	defer s.replies.mu.Unlock()
+	for _, tid := range mb.threads[:10] {
+		got, err := s.threadReplyStatuses(bg, now, tid)
+		require.NoError(t, err)
+		w := map[int64]replyStatus{}
+		if v, ok := want[tid]; ok {
+			w[tid] = v
+		}
+		require.Equal(t, w, got)
+	}
+	assert.Zero(t, s.replies.fulls)
 }
 
 // A conversation's status asked alone does not read the whole mailbox when

@@ -344,17 +344,23 @@ func (j *journal) replyChanges(since uint64) (gen uint64, threads []int64, full 
 // conversation) from the cache, with the folder roles and mailPeople they
 // were computed with. ok false: the cache needs a full read and allowFull is
 // false; the caller computes the statuses from the mail, with the roles and
-// people returned.
-func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64, allowFull bool) (statuses map[int64]replyStatus, roles map[int64]string, people mailPeople, ok bool, err error) {
+// people returned. busy: allowFull is false and another call holds the
+// cache (a view's full read can take a while); nothing is returned and the
+// caller computes everything from the mail, so the reader never waits.
+func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64, allowFull bool) (statuses map[int64]replyStatus, roles map[int64]string, people mailPeople, ok, busy bool, err error) {
 	c := &s.replies
-	c.mu.Lock()
+	if allowFull {
+		c.mu.Lock()
+	} else if !c.mu.TryLock() {
+		return nil, nil, mailPeople{}, false, true, nil
+	}
 	defer c.mu.Unlock()
 	// The generation first: a commit published after it is read again next
 	// time (ADR 0054, publish after commit).
 	gen, dirty, full := s.journal.replyChanges(c.gen)
 	folders, err := s.folderRows(ctx)
 	if err != nil {
-		return nil, nil, mailPeople{}, false, err
+		return nil, nil, mailPeople{}, false, false, err
 	}
 	roles = rolesOf(folders)
 	cutoff := now - replyStatusDays*86400
@@ -362,22 +368,22 @@ func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64
 	sent := c.sent
 	if full || len(dirty) > 0 {
 		if sent, err = s.sentMailPeople(ctx, roles); err != nil {
-			return nil, nil, mailPeople{}, false, err
+			return nil, nil, mailPeople{}, false, false, err
 		}
 	}
 	own, err := s.ownAddresses(ctx)
 	if err != nil {
-		return nil, nil, mailPeople{}, false, err
+		return nil, nil, mailPeople{}, false, false, err
 	}
 	people = sent.with(own)
 	full = full || !maps.Equal(people.own, c.own) // the facts hold what is the user's
 	if full && !allowFull {
-		return nil, roles, people, false, nil
+		return nil, roles, people, false, false, nil
 	}
 	if full {
 		facts, err := s.replyFactsOf(ctx, roles, people, "t.last_date >= ?", cutoff)
 		if err != nil {
-			return nil, nil, mailPeople{}, false, err
+			return nil, nil, mailPeople{}, false, false, err
 		}
 		carryMemo(facts, c.facts)
 		c.facts, c.built, c.cutoff, c.at = facts, true, cutoff, time.Now()
@@ -388,7 +394,7 @@ func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64
 		for chunk := range slices.Chunk(dirty, replyCacheChunk) {
 			got, err := s.replyFactsOf(ctx, roles, people, "t.id IN (SELECT value FROM json_each(?)) AND t.last_date >= ?", intList(chunk), c.cutoff)
 			if err != nil {
-				return nil, nil, mailPeople{}, false, err
+				return nil, nil, mailPeople{}, false, false, err
 			}
 			carryMemo(got, c.facts)
 			for _, tid := range chunk {
@@ -406,12 +412,12 @@ func (s *Service) cachedReplyStatuses(ctx context.Context, now int64, in []int64
 	}
 	c.gen, c.roles, c.sent, c.own = gen, roles, sent, people.own
 	if statuses, err = s.evalReplyFacts(ctx, now, people, c.facts, in); err != nil {
-		return nil, nil, mailPeople{}, false, err
+		return nil, nil, mailPeople{}, false, false, err
 	}
 	if replyCacheCheck() {
 		s.checkReplyCache(ctx, now, roles, people, in, statuses)
 	}
-	return statuses, roles, people, true, nil
+	return statuses, roles, people, true, false, nil
 }
 
 // carryMemo keeps what old knew of a conversation's newest mail in facts,
@@ -450,15 +456,18 @@ func (s *Service) checkReplyCache(ctx context.Context, now int64, roles map[int6
 
 // replyStatusesCached is replyStatuses of in (nil: all) through the cache,
 // unless GODWIT_REPLY_CACHE=off. allowFull false: a cache that needs a full
-// read is left to the next view, and these few are computed from the mail.
+// read, or that another call holds, is left alone, and these few are
+// computed from the mail.
 func (s *Service) replyStatusesCached(ctx context.Context, now int64, in []int64, allowFull bool) (map[int64]replyStatus, map[int64]string, mailPeople, error) {
 	if !replyCacheOff() {
-		statuses, roles, people, ok, err := s.cachedReplyStatuses(ctx, now, in, allowFull)
+		statuses, roles, people, ok, busy, err := s.cachedReplyStatuses(ctx, now, in, allowFull)
 		if err != nil || ok {
 			return statuses, roles, people, err
 		}
-		statuses, err = s.replyStatusesOf(ctx, now, roles, people, in)
-		return statuses, roles, people, err
+		if !busy {
+			statuses, err = s.replyStatusesOf(ctx, now, roles, people, in)
+			return statuses, roles, people, err
+		}
 	}
 	roles, err := s.folderRoles(ctx)
 	if err != nil {
