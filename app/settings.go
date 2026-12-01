@@ -521,6 +521,8 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 		pageHeading(c, pageName(sec), i18n.T("settings.security.sub"))
 	case "images":
 		pageHeading(c, pageName(sec), i18n.T("settings.remote_images.page.sub"))
+	case "simplelogin":
+		pageHeading(c, pageName(sec), i18n.T("settings.simplelogin.sub"))
 	default:
 		pageHeading(c, pageName(sec), i18n.T("settings.blocked.sub"))
 	}
@@ -534,6 +536,8 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 	case "images":
 		p.remoteImagesView(c)
 		p.trustedView(c)
+	case "simplelogin":
+		p.simpleLoginView(c)
 	default:
 		p.blockedView(c)
 	}

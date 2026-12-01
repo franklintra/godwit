@@ -222,6 +222,12 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 				return []any{cReply.ThreadID, core.Deadline{Date: tomorrow, MessageID: pick(w, cReply.ID)}}
 			},
 		},
+		// SimpleLogin is off here: these answer as for a draft or account that does not exist.
+		"ListSimpleLoginAliases": {func(w bool) []any { return []any{pick(w, b.ID)} }, func(bool) []any { return []any{0} }},
+		"SetDraftSimpleLoginAlias": {
+			func(w bool) []any { return []any{pick(w, bDraft.ID), 0, rev()} },
+			func(w bool) []any { return []any{pick(w, cDraft.ID), 1, revOf(cDraft.ID)} },
+		},
 		"SavedViews":    {func(bool) []any { return nil }},
 		"ViewContents":  {func(bool) []any { return []any{viewID, 50} }},
 		"ViewGroupPage": {func(bool) []any { return []any{viewID, core.ViewGroupOther, "", 50} }},

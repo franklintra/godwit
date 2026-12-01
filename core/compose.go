@@ -53,6 +53,12 @@ type Draft struct {
 	// From is the From header the draft is sent with, from its account and
 	// identity. SaveDraft ignores this field.
 	From string
+	// SimpleLoginAlias is the SimpleLogin alias the draft is sent from (lower
+	// case; "" for none), as SetDraftSimpleLoginAlias or a reply to mail
+	// forwarded through it set it; From then shows the alias. It leaves from
+	// the account's own address to the recipients' reverse aliases (ADR
+	// 0053). SaveDraft ignores this field.
+	SimpleLoginAlias string
 	// groupCc is the Cc address buildDraft added for an identity shown as a
 	// mailbox (ADR 0052), stored as drafts.group_cc by NewDraft.
 	groupCc string
@@ -147,6 +153,11 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 	s.sigMu.Unlock()
 	if err != nil {
 		return Draft{}, err
+	}
+	if mode == "reply" || mode == "reply_all" || mode == "forward" {
+		if err := s.adoptSimpleLoginReply(ctx, d.ID, sourceMessageID); err != nil {
+			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+		}
 	}
 	if mode == "forward" {
 		if err := s.copyAttachments(ctx, d.ID, sourceMessageID); err != nil {
@@ -548,6 +559,9 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	if d.HTML, err = s.sanitizeDraft(ctx, id, store.Str(r[8])); err != nil {
 		return Draft{}, err
 	}
+	if err := s.simpleLoginDraft(ctx, &d); err != nil {
+		return Draft{}, err
+	}
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, cid FROM draft_attachments WHERE draft_id = ? ORDER BY id", id)
 	if err != nil {
 		return Draft{}, err
@@ -883,6 +897,9 @@ func (s *Service) send(ctx context.Context, draftID, want int64, rs *ruleSend) e
 // queued already is ErrStaleDraft. A rule's send (rs) carries its marker
 // header and writes rs.stmts with the item, in one transaction.
 func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []string, rs *ruleSend) error {
+	if err := s.prepareSimpleLoginSend(ctx, draftID); err != nil { // its network before the locks
+		return err
+	}
 	release, err := s.stopDraftRuns(ctx, draftID) // Wit proposes nothing for the queued draft
 	if err != nil {
 		return err
@@ -906,6 +923,10 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 		afterDraftLoad()
 	}
 	if err := s.expandDraft(ctx, &d); err != nil {
+		return err
+	}
+	slSent, err := s.simpleLoginOutgoing(ctx, &d) // from an alias: From and recipients as SimpleLogin needs them
+	if err != nil {
 		return err
 	}
 	rcpts, err := recipients(d) // the envelope has the restored addresses
@@ -947,6 +968,7 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if rs != nil {
 		stmts = rs.stmts
 	}
+	stmts = append(slices.Clone(stmts), slSent...) // the alias was used to send, with the item
 	if rs != nil && rs.ruleID != 0 {
 		o.Header = map[string]string{mail.RuleHeader: strconv.FormatInt(rs.ruleID, 10)}
 	}

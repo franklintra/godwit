@@ -323,10 +323,13 @@ func TestWireCodesPinned(t *testing.T) {
 		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount, "inline_image": core.ErrInlineImage,
 		"signature_not_found": core.ErrSignatureNotFound, "signature_name": core.ErrSignatureName,
 		"identity_not_found": core.ErrIdentityNotFound, "identity_exists": core.ErrIdentityExists, "identity_invalid": core.ErrIdentityInvalid,
-		"secret_not_found": core.ErrSecretNotFound,
-		"invalid_rule":     core.ErrInvalidRule,
-		"invalid_view":     core.ErrInvalidView,
-		"deadline_invalid": core.ErrDeadlineInvalid, "deadline_message": core.ErrDeadlineMessage, "deadline_not_waiting": core.ErrDeadlineNotWaiting,
+		"simplelogin_off": core.ErrSimpleLoginOff, "simplelogin_auth": core.ErrSimpleLoginAuth, "simplelogin_base_url": core.ErrSimpleLoginBaseURL,
+		"simplelogin_alias_not_found": core.ErrSimpleLoginAliasNotFound, "simplelogin_mailbox": core.ErrSimpleLoginMailbox,
+		"simplelogin_recipient": core.ErrSimpleLoginRecipient,
+		"secret_not_found":      core.ErrSecretNotFound,
+		"invalid_rule":          core.ErrInvalidRule,
+		"invalid_view":          core.ErrInvalidView,
+		"deadline_invalid":      core.ErrDeadlineInvalid, "deadline_message": core.ErrDeadlineMessage, "deadline_not_waiting": core.ErrDeadlineNotWaiting,
 		"deadline_quote": core.ErrDeadlineQuote, "deadline_outranked": core.ErrDeadlineOutranked,
 		"recipient_unconfirmed": core.ErrRecipientUnconfirmed,
 		"account_icon":          core.ErrAccountIcon,
@@ -347,8 +350,9 @@ func TestWireCodesPinned(t *testing.T) {
 		"ai_error":                 &ai.Error{Code: ai.CodeCanceled},
 		"no_role_folder":           &core.ErrNoRoleFolder{Role: "junk"},
 		"model_error":              &core.ModelError{Code: "model_not_ready"},
+		"simplelogin_error":        &core.SimpleLoginError{Status: 403, Message: "Please upgrade to create a reverse-alias"},
 	}
-	assert.Len(t, pinned, len(sentinels())+7, "every registration is pinned")
+	assert.Len(t, pinned, len(sentinels())+8, "every registration is pinned")
 	for code, err := range pinned {
 		we := c.Encode(err, nil)
 		assert.Equal(t, rpc.CodeApp, we.Code, code)

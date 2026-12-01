@@ -570,6 +570,7 @@ type BodyChange struct {
 	Signatures []SignatureChoice `json:"signatures"`
 	From       int64             `json:"from"`
 	Identity   int64             `json:"identity"`
+	Alias      int64             `json:"alias,omitempty"` // the SimpleLogin alias it is sent from, as in ComposeState
 	Quote      string            `json:"quote"`
 	To         []string          `json:"to"`
 	Cc         []string          `json:"cc"`
@@ -756,7 +757,7 @@ func bodyChange(ctx context.Context, svc Service, s *session, err error) (BodyCh
 		return BodyChange{}, keyed(err)
 	}
 	body := s.adopt(d)
-	return BodyChange{Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Quote: mail.HTMLToText(s.quote), To: nz(d.To), Cc: nz(d.Cc),
+	return BodyChange{Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), Quote: mail.HTMLToText(s.quote), To: nz(d.To), Cc: nz(d.Cc),
 		Bcc: nz(d.Bcc), ReplyTo: d.ReplyTo, Subject: d.Subject, Body: body, FromProgram: d.FromProgram}, nil
 }
 

@@ -28,6 +28,11 @@ const (
 // Each returns only data inside the access scope the user gave the mcp role
 // (ADR 0045, core/scope.go), what is outside it answering as missing; they
 // behave as described otherwise.
+// ListSimpleLoginAliases reads the cached SimpleLogin aliases, asking
+// SimpleLogin nothing; SetDraftSimpleLoginAlias picks the alias a draft is
+// sent from, a draft write like SetDraftFrom: it sends nothing and asks
+// SimpleLogin nothing (the send that follows makes the reverse aliases,
+// under RequestMCPSend's rules).
 var mcpMethods = map[string]bool{
 	"ListAccounts": true, "ListFolders": true, "ListThreads": true, "GetThread": true,
 	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true,
@@ -35,6 +40,7 @@ var mcpMethods = map[string]bool{
 	"ListIdentities": true, "SetDraftFrom": true,
 	"SavedViews": true, "ViewContents": true, "ViewGroupPage": true,
 	"RequestMCPSend": true, "SetThreadDeadline": true, "AddAttachmentAt": true,
+	"ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not

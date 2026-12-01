@@ -204,6 +204,10 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 	if r.Changes == 0 {
 		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", id)
 	}
+	// A From picked here is not a SimpleLogin alias (ADR 0053).
+	if _, err := s.db.Execute(ctx, "DELETE FROM simplelogin_drafts WHERE draft_id = ?", id); err != nil {
+		return Draft{}, err
+	}
 	s.programChanged(ctx, nil)
 	return s.GetDraft(ctx, id)
 }

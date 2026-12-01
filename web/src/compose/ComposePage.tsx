@@ -28,11 +28,18 @@ import { applyTheme, type Theme } from "@/shared/theme";
 import { formRound, Panel as WitPanel, witError } from "@/wit/Panel";
 import { useResume } from "@/wit/resume";
 import { approvalsOf, WitTransport } from "@/wit/transport";
+import { AliasDialog, AliasPicker, type NewAlias } from "./AliasDialog";
 import { Attachments } from "./Attachments";
 import { ProgramBanner, WitBanner } from "./Banner";
 import { type CmdKSelection, Editor, type EditorHandle } from "./editor/Editor";
 import { IdleToolbar } from "./editor/Toolbar";
-import { Fields, type FieldsEdit, type FieldsHandle } from "./fields/Fields";
+import {
+  aliasAccount,
+  allAliases,
+  Fields,
+  type FieldsEdit,
+  type FieldsHandle,
+} from "./fields/Fields";
 import { useFileDrop } from "./fileDrop";
 import { Notices } from "./Notices";
 import { CmdK } from "./review/CmdK";
@@ -312,6 +319,9 @@ function Compose({
   const [fieldsKey, setFieldsKey] = useState(0); // remounts the fields
   const [from, setFrom] = useState(state.from);
   const [identity, setIdentity] = useState(state.identity); // ADR 0045: 0 is the account's own address
+  const [alias, setAlias] = useState(state.alias ?? 0); // ADR 0053: the SimpleLogin alias it is sent from, 0 none
+  const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
+  const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
   const [accounts, setAccounts] = useState(state.accounts);
   const [signatures, setSignatures] = useState(state.signatures);
   const [fromProgram, setFromProgram] = useState(state.fromProgram); // ADR 0043: check before sending
@@ -439,6 +449,7 @@ function Compose({
       setSignatures(l.signatures);
       setFrom(l.from);
       setIdentity(l.identity);
+      setAlias(l.alias ?? 0);
       setFromProgram(l.fromProgram);
       setSignature(sigOf(l));
       setQuote(l.quote);
@@ -629,14 +640,16 @@ function Compose({
     }
   };
   const onFrom = async (account: number, ident: number) => {
-    if (!sv || (account === from && ident === identity)) return;
-    const prev = { from, identity };
+    if (!sv || (account === from && ident === identity && alias === 0)) return;
+    const prev = { from, identity, alias };
     const back = () => {
       setFrom(prev.from);
       setIdentity(prev.identity);
+      setAlias(prev.alias);
     };
     setFrom(account);
     setIdentity(ident);
+    setAlias(0); // another From is no SimpleLogin alias
     try {
       const r = await sv.run((rev) => api.setFrom(account, ident, rev));
       if (!r || r.conflict) back();
@@ -654,6 +667,34 @@ function Compose({
       failure(e);
     }
   };
+  // A SimpleLogin alias (ADR 0053): the account it goes through first, if another, then the alias.
+  const onAlias = async (account: number, al: number) => {
+    if (!sv || (account === from && al === alias)) return;
+    const prev = { from, identity, alias };
+    const back = () => {
+      setFrom(prev.from);
+      setIdentity(prev.identity);
+      setAlias(prev.alias);
+    };
+    setFrom(account);
+    setIdentity(0);
+    setAlias(al);
+    try {
+      if (account !== prev.from || prev.identity !== 0) {
+        const r = await sv.run((rev) => api.setFrom(account, 0, rev));
+        if (!r || r.conflict) return back();
+        setSignature(sigOf(r));
+      }
+      const r = await sv.run((rev) => api.setAlias(al, rev));
+      if (!r || r.conflict) back();
+      else setSavedAt(fmt(new Date(r.updatedAt)));
+    } catch (e) {
+      back();
+      failure(e);
+    }
+  };
+  const createAlias = async (a: NewAlias) =>
+    api.newAlias(aliasFor, a.random, a.prefix, a.signedSuffix, a.note);
   const onSignature = async (id: number) => {
     if (!sv) return;
     try {
@@ -831,6 +872,7 @@ function Compose({
         setSignatures(l.signatures);
         setFrom(l.from);
         setIdentity(l.identity);
+        setAlias(l.alias ?? 0);
         setFromProgram(l.fromProgram);
         setSignature(sigOf(l));
         setQuote(l.quote);
@@ -979,6 +1021,10 @@ function Compose({
                 onFrom={onFrom}
                 signatures={signatures}
                 onSignature={onSignature}
+                alias={alias}
+                onAlias={onAlias}
+                onNewAlias={setAliasFor}
+                onPickAlias={() => setPickAlias(true)}
                 to={f.to}
                 cc={f.cc}
                 bcc={f.bcc}
@@ -986,6 +1032,33 @@ function Compose({
                 subject={f.subject}
                 onChange={(e: FieldsEdit) => edit(e)}
                 onSearch={api.searchContacts}
+                t={t}
+              />
+              <AliasPicker
+                open={pickAlias}
+                aliases={allAliases(accounts)}
+                onPick={(x) => {
+                  setPickAlias(false);
+                  onAlias(aliasAccount(accounts, x.alias.id, from), x.alias.id);
+                }}
+                onClose={() => setPickAlias(false)}
+                t={t}
+              />
+              <AliasDialog
+                open={aliasFor !== 0}
+                options={api.aliasOptions}
+                create={createAlias}
+                onCreated={(a) => {
+                  const account = aliasFor;
+                  setAliasFor(0);
+                  setAccounts((l) =>
+                    l.map((x) =>
+                      x.id === account ? { ...x, aliases: [...(x.aliases ?? []), a] } : x,
+                    ),
+                  );
+                  onAlias(account, a.id);
+                }}
+                onClose={() => setAliasFor(0)}
                 t={t}
               />
               {/* The body: locked while Wit writes or an edit waits (typing there toasts why, once). */}

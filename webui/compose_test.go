@@ -96,7 +96,7 @@ func TestComposeLoadOwnDraft(t *testing.T) {
 	st, err := f.page.Load(f.ctx(1))
 	require.NoError(t, err)
 	assert.Equal(t, d.ID, st.DraftID)
-	assert.Equal(t, []Account{{f.acc.ID, "alice@example.com", []Identity{}}}, st.Accounts)
+	assert.Equal(t, []Account{{ID: f.acc.ID, Email: "alice@example.com", Identities: []Identity{}, Aliases: []Alias{}}}, st.Accounts)
 	assert.Equal(t, f.acc.ID, st.From)
 	assert.Equal(t, d.Revision, st.Revision)
 	assert.Equal(t, d.UpdatedAt.UnixMilli(), st.UpdatedAt)
@@ -287,8 +287,8 @@ func TestComposeBoundSurface(t *testing.T) {
 		names = append(names, typ.Method(i).Name)
 	}
 	sort.Strings(names)
-	assert.Equal(t, []string{"AddAttachments", "AddImage", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "Decide", "DecideAll", "DecideWithArgs", "Finish", "Follow", "Latest", "Load",
-		"Models", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount",
+	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "Decide", "DecideAll", "DecideWithArgs", "Finish", "Follow", "Latest", "Load",
+		"Models", "NewAlias", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias",
 		"SetFrom", "SetModel", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "ToastBar", "Undo", "WitInfo"}, names)
 }
 

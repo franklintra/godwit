@@ -45,6 +45,9 @@ type MessageSummary struct {
 	// with someone else's Reply-To (ADR 0052): Gmail files it in Sent, but
 	// Sent does not show it while it is in the inbox too. GetThread sets it.
 	ListMail bool
+	// Via is set on mail SimpleLogin forwarded, as Godwit believes it (ADR
+	// 0053): the alias and the real sender; From stays the reverse alias.
+	Via *SimpleLoginVia `json:",omitempty"`
 }
 
 // MessagePage is one page of a flat message list.
@@ -163,6 +166,9 @@ func (s *Service) addressBookNames(ctx context.Context, keys []string) (map[stri
 }
 
 func (s *Service) fillFromNames(ctx context.Context, items []MessageSummary) error {
+	if err := s.decorateSimpleLogin(ctx, items); err != nil { // SimpleLogin's reverse aliases as the people (ADR 0053)
+		return err
+	}
 	var keys []string
 	for i := range items {
 		if items[i].FromName != "" {

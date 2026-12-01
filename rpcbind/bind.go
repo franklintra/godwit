@@ -113,6 +113,12 @@ var table = []Error{
 	{Code: "identity_not_found", Err: core.ErrIdentityNotFound},
 	{Code: "identity_exists", Err: core.ErrIdentityExists},
 	{Code: "identity_invalid", Err: core.ErrIdentityInvalid},
+	{Code: "simplelogin_off", Err: core.ErrSimpleLoginOff},
+	{Code: "simplelogin_auth", Err: core.ErrSimpleLoginAuth},
+	{Code: "simplelogin_base_url", Err: core.ErrSimpleLoginBaseURL},
+	{Code: "simplelogin_alias_not_found", Err: core.ErrSimpleLoginAliasNotFound},
+	{Code: "simplelogin_mailbox", Err: core.ErrSimpleLoginMailbox},
+	{Code: "simplelogin_recipient", Err: core.ErrSimpleLoginRecipient},
 	{Code: "invalid_rule", Err: core.ErrInvalidRule},
 	{Code: "invalid_view", Err: core.ErrInvalidView},
 	{Code: "deadline_invalid", Err: core.ErrDeadlineInvalid},
@@ -200,6 +206,10 @@ func NewCodec() *rpc.Codec {
 			return core.EgressApprovalRequired{Plugin: e.Plugin, Hosts: e.Hosts}
 		},
 		rpc.DecodeDetail[core.EgressApprovalRequired])
+	// SimpleLogin's own refusal (a quota, a plan), its message fit to show as it is.
+	rpc.RegisterType(c, "simplelogin_error",
+		func(e *core.SimpleLoginError) any { return *e },
+		rpc.DecodeDetail[core.SimpleLoginError])
 	rpc.RegisterType(c, "no_role_folder",
 		func(e *core.ErrNoRoleFolder) any { return *e },
 		rpc.DecodeDetail[core.ErrNoRoleFolder])

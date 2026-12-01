@@ -2202,8 +2202,12 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 						senderActions(who)
 						who.Children(func() {
 							ui.Text(c, name).FontWeight(500).SingleLine().Transition(nameMotion(m.ID))
-							if addr != "" && addr != name { // Name <address>, the address quieter
-								kit.Text(c, "<"+addr+">", t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+							shown := addr
+							if m.Via != nil && m.Via.SenderEmail != "" { // SimpleLogin's real sender; From stays its reverse alias (ADR 0053)
+								shown = m.Via.SenderEmail
+							}
+							if shown != "" && shown != name { // Name <address>, the address quieter
+								kit.Text(c, "<"+shown+">", t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
 							}
 							ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).TextColor(t.Muted)
 						})
@@ -2213,6 +2217,10 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 							badge.Children(func() {
 								kit.Badge(c, i18n.T("reader.blocked_badge"))
 							})
+						}
+						if m.Via != nil {
+							via := kit.Badge(c, i18n.Tf("reader.simplelogin.via", m.Via.Alias))
+							kit.TooltipLabelled(c, via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))
 						}
 						r.securityBadge(c, m.ID, sec)
 						r.unsubInline(c, m.ID, b)

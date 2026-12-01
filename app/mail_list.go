@@ -141,9 +141,10 @@ type mailPage struct {
 	purgeAsk  bool       // Delete in Trash awaits its confirmation
 	purgeRows []mailItem // what it deletes permanently
 
-	starredUnread      map[int64]int // unread starred count by account
-	starredUnreadTotal int           // total unread starred across all accounts
-	mailboxUnread      map[int64]int // unread of each identity shown as a mailbox, by identity (ADR 0052)
+	starredUnread      map[int64]int         // unread starred count by account
+	starredUnreadTotal int                   // total unread starred across all accounts
+	mailboxUnread      map[int64]int         // unread of each identity shown as a mailbox, by identity (ADR 0052)
+	simpleLogin        []core.SimpleLoginBox // the SimpleLogin mailbox's rows, by account then alias (ADR 0053)
 
 	emptyFolderAsk  bool
 	emptyFolderID   int64
@@ -308,6 +309,7 @@ func (p *mailPage) reload() {
 		starredByAcc = map[int64]int{}
 		starredTotal int
 		mailboxes    map[int64]int
+		slBoxes      []core.SimpleLoginBox
 		outbox       []outboxEntry
 		scheduled    []outboxEntry
 		drafts       []core.Draft
@@ -354,6 +356,9 @@ func (p *mailPage) reload() {
 			}
 		}
 		if mailboxes, err = a.svc.MailboxUnread(ctx); err != nil {
+			return err
+		}
+		if slBoxes, err = a.svc.SimpleLoginMailboxes(ctx); err != nil {
 			return err
 		}
 		st, err := a.svc.GetSettings(ctx)
@@ -413,6 +418,7 @@ func (p *mailPage) reload() {
 		p.draftCount = draftCount
 		p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
 		p.mailboxUnread = mailboxes
+		p.simpleLogin = slBoxes
 		if viewList && cached {
 			items, viewGroups, cursor = p.items, p.viewGroups, ""
 		}
@@ -869,6 +875,29 @@ func identityOf(v core.View) (int64, bool) {
 	return 0, false
 }
 
+// simpleLoginOf returns the account and alias ("" all) whose SimpleLogin
+// mailbox v lists (core.SimpleLoginView).
+func simpleLoginOf(v core.View) (int64, string, bool) {
+	rest, ok := strings.CutPrefix(v.Unified, "simplelogin:")
+	if !ok || v.FolderID != 0 || v.LabelID != 0 {
+		return 0, "", false
+	}
+	acc, alias, _ := strings.Cut(rest, ":")
+	n, err := strconv.ParseInt(acc, 10, 64)
+	return n, alias, err == nil
+}
+
+// simpleLoginBox is the sidebar row of account's SimpleLogin mailbox
+// (alias "" the whole).
+func (p *mailPage) simpleLoginBox(account int64, alias string) (core.SimpleLoginBox, bool) {
+	for _, b := range p.simpleLogin {
+		if b.AccountID == account && b.Alias == alias {
+			return b, true
+		}
+	}
+	return core.SimpleLoginBox{}, false
+}
+
 // starredOf returns the account whose starred messages v lists.
 func starredOf(v core.View) (int64, bool) {
 	if id, ok := strings.CutPrefix(v.Unified, "starred:"); ok {
@@ -903,6 +932,9 @@ func (p *mailPage) viewAccount(v core.View) int64 {
 	if id, ok := identityOf(v); ok {
 		i, _ := p.a.identity(id)
 		return i.AccountID
+	}
+	if acc, _, ok := simpleLoginOf(v); ok {
+		return acc
 	}
 	if v.AccountID != 0 {
 		return v.AccountID
@@ -959,6 +991,10 @@ func (p *mailPage) viewUnread(v core.View) (n int, ok bool) {
 	if id, ok := identityOf(v); ok {
 		_, found := p.a.identity(id)
 		return p.mailboxUnread[id], found
+	}
+	if acc, alias, ok := simpleLoginOf(v); ok {
+		b, found := p.simpleLoginBox(acc, alias)
+		return b.Unread, found
 	}
 	switch {
 	case v.Unified == "inbox":
@@ -1017,6 +1053,10 @@ func (p *mailPage) Title() (string, string) {
 			return mailboxName(i), unreadSub(p.mailboxUnread[id])
 		}
 		return "", ""
+	}
+	if acc, alias, ok := simpleLoginOf(v); ok {
+		b, _ := p.simpleLoginBox(acc, alias)
+		return simpleLoginName(b), unreadSub(b.Unread)
 	}
 	switch {
 	case v.Unified == "inbox":
@@ -2361,6 +2401,9 @@ func (p *mailPage) batchView(v core.View, act string, rows []mailItem, anywhere,
 		case strings.HasPrefix(v.Unified, "starred:"):
 			acc, ok := starredOf(v)
 			return ok && acctOf[m.FolderID] == acc && slices.Contains(m.Flags, `\Flagged`)
+		case strings.HasPrefix(v.Unified, "simplelogin:"): // its account's inbox, as for an identity's mailbox
+			acc, _, _ := simpleLoginOf(v)
+			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" && acctOf[f] == acc })
 		case strings.HasPrefix(v.Unified, "identity:"): // its account's inbox, as the conversation shows there
 			id, _ := identityOf(v)
 			i, _ := a.identity(id)
