@@ -29,6 +29,10 @@ changed since a generation.
   a cursor is left, a row that now sorts after the last loaded row is left for the next page. New mail needs no extra
   check for a newer first row: its thread is in the change. When nothing a row shows changed, the list reads nothing,
   so a click on a mail no longer re-reads the list.
+- **A thread merge names the deleted threads too.** When new mail joins threads, mailsync merges them into the
+  smallest id and deletes the others. `MessagesChanged` then names the deleted ids as well as the kept one, so
+  `ThreadRows` (which leaves out missing ids) drops their rows, and an open deleted thread is read again.
+  `MessageReceived` still names only the kept thread.
 - **The open thread is read again only when the change names it**, or when something every thread shows changed
   (settings, identities, address books, an unnamed set of threads).
 - **Everything is read again** after a Reset, a new view, an explicit reload (a user action), a refresh while another

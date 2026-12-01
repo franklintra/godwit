@@ -201,7 +201,7 @@ func TestRefreshChangesEqualFullReload(t *testing.T) {
 	sameAsFull(h, "new mail")
 
 	appendMail(h, alice, "INBOX", coretest.Msg("dave@example.com", alice.Email, "Re: news 0", "reply",
-		coretest.InReplyTo("<news0@x>"), coretest.Date(base.Add(10*time.Minute))))
+		coretest.InReplyTo("news0@x"), coretest.Date(base.Add(10*time.Minute))))
 	sameAsFull(h, "a reply")
 
 	ts := inboxThreads(t, h, alice)
@@ -222,6 +222,20 @@ func TestRefreshChangesEqualFullReload(t *testing.T) {
 
 	appendMail(h, bob, "INBOX", coretest.Msg("erin@example.com", bob.Email, "for bob", "body", coretest.Date(base.Add(20*time.Minute))))
 	sameAsFull(h, "another account's mail")
+
+	// A message that joins two listed threads merges them into one: the
+	// merged-away thread is deleted, and its row must go too.
+	appendMail(h, alice, "INBOX",
+		coretest.Msg("carol@example.com", alice.Email, "one", "body", coretest.Date(base.Add(30*time.Minute)), coretest.MessageID("one@x")),
+		coretest.Msg("dave@example.com", alice.Email, "two", "body", coretest.Date(base.Add(31*time.Minute)), coretest.MessageID("two@x")))
+	sameAsFull(h, "two threads")
+	before := len(inboxThreads(t, h, alice))
+	appendMail(h, alice, "INBOX", coretest.Msg("erin@example.com", alice.Email, "Re: both", "reply",
+		coretest.Header("In-Reply-To: <two@x>"), coretest.Header("References: <one@x> <two@x>"), coretest.Date(base.Add(32*time.Minute))))
+	if after := len(inboxThreads(t, h, alice)); after != before-1 {
+		t.Fatalf("no merge: %d threads, then %d", before, after)
+	}
+	sameAsFull(h, "a merge")
 
 	// A round that finds nothing re-reads no row.
 	rowsBefore := svc.list.calls.Load()
@@ -287,6 +301,40 @@ func TestRefreshRereadsOpenThreadOnlyWhenChanged(t *testing.T) {
 	sameAsFull(h, "a flag in the open thread")
 	if got := svc.thread.calls.Load() - reads; got < 1 {
 		t.Fatal("a change of the open thread did not read it again")
+	}
+}
+
+// An open thread that a merge deletes is read again: the merge names it as
+// changed, not only the thread it joins.
+func TestRefreshMergeRereadsOpenThread(t *testing.T) {
+	h, svc, accs := bootHarness(t, nil, "alice@example.com")
+	h.until("settled", func() bool { return settled(h) && h.app.mail.viewsKnown })
+	alice := accs[0]
+	base := time.Now().Add(-time.Hour)
+	appendMail(h, alice, "INBOX",
+		coretest.Msg("carol@example.com", alice.Email, "one", "body", coretest.Date(base), coretest.MessageID("one@x")),
+		coretest.Msg("dave@example.com", alice.Email, "two", "body", coretest.Date(base.Add(time.Minute)), coretest.MessageID("two@x")))
+	sameAsFull(h, "two threads")
+	var open int64 // the larger id: a merge keeps the smaller
+	for _, th := range inboxThreads(t, h, alice) {
+		if th.Subject == "one" || th.Subject == "two" {
+			open = max(open, th.ID)
+		}
+	}
+	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}, ThreadID: open})
+	h.waitMail("the thread", func() bool {
+		return settled(h) && h.app.mail.reader.key[0] == open && len(h.app.mail.reader.msgs) > 0
+	})
+	sameAsFull(h, "opened")
+	reads := svc.thread.calls.Load()
+	appendMail(h, alice, "INBOX", coretest.Msg("erin@example.com", alice.Email, "Re: both", "reply",
+		coretest.Header("In-Reply-To: <two@x>"), coretest.Header("References: <one@x> <two@x>"), coretest.Date(base.Add(2*time.Minute))))
+	h.waitMail("a merge: the refresh read", func() bool { return settled(h) }) // a full reload cannot read the deleted thread either
+	if _, err := h.env.Svc.GetThread(context.Background(), open); err == nil {
+		t.Fatal("the open thread was not merged away")
+	}
+	if got := svc.thread.calls.Load() - reads; got < 1 {
+		t.Fatal("a merge that deleted the open thread did not read it again")
 	}
 }
 
