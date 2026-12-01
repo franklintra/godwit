@@ -297,6 +297,17 @@ func (h *harness) click(label string) {
 	h.tt.Frame()
 }
 
+// clickWith clicks the element labelled label holding mods, as Cmd-click.
+func (h *harness) clickWith(mods ui.Modifiers, label string) {
+	h.t.Helper()
+	h.until(fmt.Sprintf("an element %q", label), func() bool { _, ok := h.tt.Find(label); return ok })
+	if err := h.tt.ClickWith(mods, label); err != nil {
+		h.t.Fatal(err)
+	}
+	h.drain()
+	h.tt.Frame()
+}
+
 func (h *harness) typeText(s string) {
 	h.tt.Type(s)
 	h.drain()
