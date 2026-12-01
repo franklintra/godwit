@@ -76,28 +76,14 @@ func convert(bs imap.BodyStructure, path string, depth int) *backend.Part {
 		if path == "" {
 			path = "1"
 		}
-		p := &backend.Part{Ref: backend.PartRef(path), ContentType: b.MediaType(), Params: lowerKeys(b.Params), ContentID: b.ID,
+		p := &backend.Part{Ref: backend.PartRef(path), ContentType: b.MediaType(), Params: b.Params, ContentID: b.ID,
 			Encoding: strings.ToLower(b.Encoding), Size: int64(b.Size)}
 		if d := b.Disposition(); d != nil {
-			p.Disposition, p.DispositionParams = strings.ToLower(d.Value), lowerKeys(d.Params)
+			p.Disposition, p.DispositionParams = strings.ToLower(d.Value), d.Params
 		}
 		return p
 	}
 	return nil
-}
-
-// lowerKeys gives params lower-case names, as they are case-insensitive
-// (RFC 2045) and readers look up "name" and "filename": DavMail sends
-// Exchange's attachments as ("NAME" "scan.pdf").
-func lowerKeys(params map[string]string) map[string]string {
-	if params == nil {
-		return nil
-	}
-	out := make(map[string]string, len(params))
-	for k, v := range params {
-		out[strings.ToLower(k)] = v
-	}
-	return out
 }
 
 // sizes maps each leaf of p to its size.

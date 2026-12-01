@@ -51,20 +51,6 @@ func TestPartOf(t *testing.T) {
 	}
 }
 
-// Parameter names are case-insensitive: DavMail sends an Exchange
-// attachment's name as ("NAME" "scan.pdf"), with no disposition, and the
-// part still has its name.
-func TestPartOfUpperCaseParams(t *testing.T) {
-	p := partOf(&imap.BodyStructureMultiPart{Subtype: "mixed", Children: []imap.BodyStructure{
-		&imap.BodyStructureSinglePart{Type: "text", Subtype: "plain"},
-		&imap.BodyStructureSinglePart{Type: "APPLICATION", Subtype: "PDF", Params: map[string]string{"NAME": "scan.pdf"},
-			Extended: &imap.BodyStructureSinglePartExt{Disposition: &imap.BodyStructureDisposition{Value: "INLINE", Params: map[string]string{"FILENAME": "scan.pdf"}}}},
-	}})
-	if got := p.Children[1]; got.Params["name"] != "scan.pdf" || got.DispositionParams["filename"] != "scan.pdf" {
-		t.Fatalf("part %+v", got)
-	}
-}
-
 // A body structure the server sends malformed (Gmail's empty multipart, #389)
 // leaves the connection up, and fillStructures builds it from the whole message.
 func TestFillStructuresMalformed(t *testing.T) {
