@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 	"unsafe"
 
@@ -108,8 +109,10 @@ func quickLook(path string) error {
 		if !shown {
 			panel.Send(qlSel("makeKeyAndOrderFront:"), objc.ID(0))
 		}
+		slog.Info("quick look", "path", path, "was_shown", shown, "visible", objc.Send[bool](panel, qlSel("isVisible")))
 	})
 	if err != nil {
+		slog.Warn("quick look unavailable, opening instead", "err", err)
 		return mygo.Shell.OpenPath(path) // no panel: the app that opens it
 	}
 	return nil
