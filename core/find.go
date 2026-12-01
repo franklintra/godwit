@@ -98,11 +98,15 @@ func (s *Service) findMail(ctx context.Context, q FindQuery) (FindGroup[MessageS
 	return FindGroup[MessageSummary]{Items: items, Total: int(store.Int(rows.Values[0][0]))}, err
 }
 
+// attachedFile is the SQL test, on attachments a, for a file: anything but
+// an image the body shows (shownInline).
+const attachedFile = `NOT (a.inline = 1 AND a.content_type LIKE 'image/%')`
+
 // findAttachments matches the filenames of attachments that are not part of
 // a body; the filters apply to their messages.
 func (s *Service) findAttachments(ctx context.Context, q FindQuery) (FindGroup[FoundAttachment], error) {
 	fcond, fargs := searchFilter(q.SearchQuery)
-	cond := `NOT (a.inline = 1 AND a.content_type LIKE 'image/%') AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
+	cond := attachedFile + ` AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
 	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
 	from := " FROM attachments a JOIN messages m ON m.id = a.message_id WHERE " + cond
 	n, err := s.db.Query(ctx, "SELECT count(*)"+from, args...)
