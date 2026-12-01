@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} carpeta} many {{arg1, number, ::group-off} carpetas} other {{arg1, number, ::group-off} carpetas}}",
   "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} etiqueta} many {{arg1, number, ::group-off} etiquetas} other {{arg1, number, ::group-off} etiquetas}}",
   "settings_account_mcp_folders": "Carpetas y etiquetas",
-  "settings_account_mcp_folders_help": "Márcalas en «Correo para herramientas de IA»."
+  "settings_account_mcp_folders_help": "Márcalas en «Correo para herramientas de IA».",
+  "settings_account_parent": "Vinculada a",
+  "settings_account_parent_none": "Ninguna",
+  "settings_account_parent_help": "Mostrar esta cuenta en la barra lateral como un buzón de otra cuenta",
+  "settings_account_parent_has_children": "Otras cuentas están vinculadas a esta, así que queda en el nivel superior",
+  "error_account_parent": "Vincula una cuenta solo a una cuenta de nivel superior, con un único nivel."
 }

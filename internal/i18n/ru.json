@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} папка} few {{arg1, number, ::group-off} папки} many {{arg1, number, ::group-off} папок} other {{arg1, number, ::group-off} папки}}",
   "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} метка} few {{arg1, number, ::group-off} метки} many {{arg1, number, ::group-off} меток} other {{arg1, number, ::group-off} метки}}",
   "settings_account_mcp_folders": "Папки и метки",
-  "settings_account_mcp_folders_help": "Отметьте их в «Почта для ИИ-инструментов»."
+  "settings_account_mcp_folders_help": "Отметьте их в «Почта для ИИ-инструментов».",
+  "settings_account_parent": "Привязан к",
+  "settings_account_parent_none": "Нет",
+  "settings_account_parent_help": "Показывать этот аккаунт на боковой панели как ящик другого аккаунта",
+  "settings_account_parent_has_children": "К этому аккаунту привязаны другие, поэтому он остаётся на верхнем уровне",
+  "error_account_parent": "Аккаунт можно привязать только к аккаунту верхнего уровня, на один уровень."
 }

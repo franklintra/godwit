@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} map} other {{arg1, number, ::group-off} mappen}}",
   "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} label} other {{arg1, number, ::group-off} labels}}",
   "settings_account_mcp_folders": "Mappen en labels",
-  "settings_account_mcp_folders_help": "Vink ze aan bij ‘E-mail voor AI-tools’."
+  "settings_account_mcp_folders_help": "Vink ze aan bij ‘E-mail voor AI-tools’.",
+  "settings_account_parent": "Gekoppeld aan",
+  "settings_account_parent_none": "Geen",
+  "settings_account_parent_help": "Dit account in de zijbalk tonen als postvak van een ander account",
+  "settings_account_parent_has_children": "Andere accounts zijn aan dit account gekoppeld, dus het blijft bovenaan",
+  "error_account_parent": "Koppel een account alleen aan een hoofdaccount, één niveau diep."
 }

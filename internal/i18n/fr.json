@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} dossier} many {{arg1, number, ::group-off} dossiers} other {{arg1, number, ::group-off} dossiers}}",
   "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} libellé} many {{arg1, number, ::group-off} libellés} other {{arg1, number, ::group-off} libellés}}",
   "settings_account_mcp_folders": "Dossiers et libellés",
-  "settings_account_mcp_folders_help": "À cocher dans « E-mails pour les outils d’IA »."
+  "settings_account_mcp_folders_help": "À cocher dans « E-mails pour les outils d’IA ».",
+  "settings_account_parent": "Rattaché à",
+  "settings_account_parent_none": "Aucun",
+  "settings_account_parent_help": "Afficher ce compte dans la barre latérale comme une boîte d’un autre compte",
+  "settings_account_parent_has_children": "D’autres comptes sont rattachés à celui-ci, il reste donc au premier niveau",
+  "error_account_parent": "Rattachez un compte uniquement à un compte de premier niveau, sur un seul niveau."
 }

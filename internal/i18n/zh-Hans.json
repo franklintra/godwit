@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, number, ::group-off} 个文件夹",
   "settings_mcp_scope_labels": "{arg1, number, ::group-off} 个标签",
   "settings_account_mcp_folders": "文件夹和标签",
-  "settings_account_mcp_folders_help": "在「AI 工具能访问的邮件」里勾选。"
+  "settings_account_mcp_folders_help": "在「AI 工具能访问的邮件」里勾选。",
+  "settings_account_parent": "附属于",
+  "settings_account_parent_none": "无",
+  "settings_account_parent_help": "在侧栏中作为另一个账户的邮箱显示",
+  "settings_account_parent_has_children": "已有其他账户附属于此账户，所以它保持在顶层",
+  "error_account_parent": "账户只能附属于顶层邮件账户，且只有一层。"
 }

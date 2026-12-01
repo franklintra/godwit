@@ -128,11 +128,10 @@ func (p *mailPage) Sidebar(c *ui.Context) {
 		})
 		ui.Box(c).Height(th.Space(2))
 		p.navItem(c, "inbox", i18n.T("mail.unified.inbox"), core.View{Unified: "inbox"}, p.inboxUnread())
-		for _, acc := range a.accounts {
-			if !isArchive(acc) {
-				if f, ok := p.inboxFolder(acc.ID); ok {
-					p.inboxAccountRow(c, acc, f)
-				}
+		for _, acc := range topAccounts(a.accounts) {
+			p.inboxRow(c, acc, 4)
+			for _, child := range childAccounts(a.accounts, acc.ID) { // attached accounts, one step in (ADR 0051)
+				p.inboxRow(c, child, 8)
 			}
 		}
 		p.navItem(c, "star", i18n.T("mail.unified.starred"), core.View{Unified: "starred"}, 0)
@@ -260,8 +259,8 @@ func (p *mailPage) accountsNav(c *ui.Context) ui.Element {
 		head = kit.SidebarItem(c, kit.SidebarItemOpts{Muted: true, Open: &p.accountsOpen,
 			Title: func() { ui.Text(c, i18n.T("mail.other_folders")).SingleLine().Shrink(1) },
 			Group: func() {
-				for _, acc := range a.accounts {
-					p.account(c, acc)
+				for _, acc := range topAccounts(a.accounts) {
+					p.account(c, acc, 0)
 				}
 			}})
 		if p.spring.frameHoverKey == springAccountsSectionKey {
@@ -281,14 +280,60 @@ func (p *mailPage) inboxFolder(accID int64) (core.Folder, bool) {
 	return core.Folder{}, false
 }
 
-// inboxAccountRow is an account's inbox listed directly under All Inboxes.
-func (p *mailPage) inboxAccountRow(c *ui.Context, acc core.Account, f core.Folder) {
+// topAccounts are the accounts attached to none (ADR 0051), or to one no
+// longer there, in the accounts' order.
+func topAccounts(accs []core.Account) []core.Account {
+	var out []core.Account
+	for _, acc := range accs {
+		if acc.ParentID == 0 || !slices.ContainsFunc(accs, func(p core.Account) bool { return p.ID == acc.ParentID && p.ParentID == 0 }) {
+			out = append(out, acc)
+		}
+	}
+	return out
+}
+
+// childAccounts are the accounts the sidebar nests under account id, in
+// the accounts' order (Account.Position): those attached to it, when it is
+// top-level itself. A deeper chain, which UpdateAccount refuses but a
+// database may hold, nests nothing, so topAccounts shows each account once.
+func childAccounts(accs []core.Account, id int64) []core.Account {
+	if !slices.ContainsFunc(accs, func(p core.Account) bool { return p.ID == id && p.ParentID == 0 }) {
+		return nil
+	}
+	return attachedTo(accs, id)
+}
+
+// attachedTo are the accounts whose ParentID is id, however deep.
+func attachedTo(accs []core.Account, id int64) []core.Account {
+	var out []core.Account
+	for _, acc := range accs {
+		if acc.ParentID == id && acc.ID != id {
+			out = append(out, acc)
+		}
+	}
+	return out
+}
+
+// inboxRow is a mail account's inbox under All Inboxes, indent steps in,
+// once its folders are loaded.
+func (p *mailPage) inboxRow(c *ui.Context, acc core.Account, indent float32) {
+	if isArchive(acc) {
+		return
+	}
+	if f, ok := p.inboxFolder(acc.ID); ok {
+		p.inboxAccountRow(c, acc, f, indent)
+	}
+}
+
+// inboxAccountRow is an account's inbox listed under All Inboxes, indent
+// steps in.
+func (p *mailPage) inboxAccountRow(c *ui.Context, acc core.Account, f core.Folder, indent float32) {
 	t := theme.Of(c)
 	name := accountName(acc)
 	v := core.View{FolderID: f.ID}
 	on := p.viewShown(v)
 	item := kit.SidebarItem(c, kit.SidebarItemOpts{
-		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 4,
+		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
 		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(name + " · " + i18n.T("mail.folder.inbox"))
 	p.folderDrop(c, item, sideFolder{Folder: f}, nil)
@@ -355,13 +400,24 @@ func (p *mailPage) viewShown(v core.View) bool {
 
 // account is an account's foldable row under Other folders, its provider's mark
 // (badged while its sync is in trouble) and name over its folders (excluding
-// inbox for mail accounts, whose inboxes sit directly under All Inboxes).
-func (p *mailPage) account(c *ui.Context, acc core.Account) {
+// inbox for mail accounts, whose inboxes sit directly under All Inboxes),
+// indent steps in. The accounts attached to it (ADR 0051) follow its
+// folders, each foldable the same way one step further in; folded, it
+// counts their unread.
+func (p *mailPage) account(c *ui.Context, acc core.Account, indent float32) {
 	t := theme.Of(c)
 	name := accountName(acc)
 	_, hasInbox := p.inboxFolder(acc.ID)
 	hideInbox := !isArchive(acc) && hasInbox
+	var children []core.Account
+	if indent == 0 {
+		children = childAccounts(p.a.accounts, acc.ID)
+	}
 	open := p.accountOpen(acc.ID)
+	count := ""
+	if n := p.childrenUnread(children); !*open && n > 0 {
+		count = strconv.Itoa(n)
+	}
 	accKey := springAccountKey(acc.ID)
 	wrap := ui.Column(c).FillWidth().Gap(c.Theme().Space(0.5))
 	if d, ok := ui.DragOver[mailDrag](wrap); ok {
@@ -373,7 +429,7 @@ func (p *mailPage) account(c *ui.Context, acc core.Account) {
 		}
 	}
 	wrap.Children(func() {
-		row := kit.SidebarItem(c, kit.SidebarItemOpts{Open: open,
+		row := kit.SidebarItem(c, kit.SidebarItemOpts{Open: open, Indent: indent, Count: count,
 			Title: func() {
 				p.a.accountMark(c, acc) // as in the settings sidebar
 				ui.Text(c, name).SingleLine().Shrink(1).TextColor(t.Foreground)
@@ -395,7 +451,11 @@ func (p *mailPage) account(c *ui.Context, acc core.Account) {
 					if f.kids && !*fOpen {
 						hide = f.key + "\x00"
 					}
+					f.depth += int(indent / 4)
 					p.folderRow(c, f, fOpen)
+				}
+				for _, child := range children {
+					p.account(c, child, indent+4)
 				}
 			}}).Label(name + " · " + i18n.T("mail.other_folders"))
 		if d, ok := ui.DragOver[mailDrag](row); ok {
@@ -413,6 +473,20 @@ func (p *mailPage) account(c *ui.Context, acc core.Account) {
 		row.ContextMenu(func(m *ui.Menu) { p.accountItems(m, acc, 0) })
 	})
 	p.saveAccountOpen(acc.ID)
+}
+
+// childrenUnread is the unread of attached accounts, as their folder rows
+// count it (junk and trash aside), inboxes included.
+func (p *mailPage) childrenUnread(children []core.Account) int {
+	n := 0
+	for _, acc := range children {
+		for _, f := range p.folders[acc.ID] {
+			if f.Role != "junk" && f.Role != "trash" {
+				n += f.Unread
+			}
+		}
+	}
+	return n
 }
 
 // accountItems are a sidebar menu's account entries: sync it now, or edit it

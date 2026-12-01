@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} folder} few {{arg1, number, ::group-off} foldery} many {{arg1, number, ::group-off} folderów} other {{arg1, number, ::group-off} foldery}}",
   "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} etykieta} few {{arg1, number, ::group-off} etykiety} many {{arg1, number, ::group-off} etykiet} other {{arg1, number, ::group-off} etykiety}}",
   "settings_account_mcp_folders": "Foldery i etykiety",
-  "settings_account_mcp_folders_help": "Zaznacz je w „Poczta dla narzędzi AI”."
+  "settings_account_mcp_folders_help": "Zaznacz je w „Poczta dla narzędzi AI”.",
+  "settings_account_parent": "Przypisane do",
+  "settings_account_parent_none": "Brak",
+  "settings_account_parent_help": "Pokaż to konto na pasku bocznym jako skrzynkę innego konta",
+  "settings_account_parent_has_children": "Inne konta są przypisane do tego, więc zostaje na najwyższym poziomie",
+  "error_account_parent": "Konto można przypisać tylko do konta najwyższego poziomu, na jeden poziom."
 }

@@ -4378,5 +4378,10 @@
     }
   },
   "settings_account_mcp_folders": "Folders and labels",
-  "settings_account_mcp_folders_help": "Tick them in Mail AI tools can access."
+  "settings_account_mcp_folders_help": "Tick them in Mail AI tools can access.",
+  "settings_account_parent": "Attached to",
+  "settings_account_parent_none": "None",
+  "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",
+  "settings_account_parent_has_children": "Other accounts are attached to this one, so it stays at the top",
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep."
 }

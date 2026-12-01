@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, number, ::group-off} klasör",
   "settings_mcp_scope_labels": "{arg1, number, ::group-off} etiket",
   "settings_account_mcp_folders": "Klasörler ve etiketler",
-  "settings_account_mcp_folders_help": "“Yapay zeka araçlarının e-postaları” bölümünde seçin."
+  "settings_account_mcp_folders_help": "“Yapay zeka araçlarının e-postaları” bölümünde seçin.",
+  "settings_account_parent": "Bağlı olduğu hesap",
+  "settings_account_parent_none": "Yok",
+  "settings_account_parent_help": "Bu hesabı kenar çubuğunda başka bir hesabın posta kutusu olarak göster",
+  "settings_account_parent_has_children": "Bu hesaba başka hesaplar bağlı, bu yüzden en üst düzeyde kalır",
+  "error_account_parent": "Bir hesap yalnızca üst düzey bir posta hesabına, tek düzey olarak bağlanabilir."
 }

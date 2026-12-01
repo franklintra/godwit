@@ -920,6 +920,11 @@ var Migrations = [][]string{{
 	`CREATE TRIGGER mcp_scope_own_folder BEFORE INSERT ON mcp_scope
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
+}, {
+	// An attached account (ADR 0051): the account it is shown under in the
+	// sidebar, one level deep. NULL: a top-level account; removing the parent
+	// makes its children top-level again.
+	`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

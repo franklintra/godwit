@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, plural, one {{arg1, number, ::group-off} Ordner} other {{arg1, number, ::group-off} Ordner}}",
   "settings_mcp_scope_labels": "{arg1, plural, one {{arg1, number, ::group-off} Label} other {{arg1, number, ::group-off} Labels}}",
   "settings_account_mcp_folders": "Ordner und Labels",
-  "settings_account_mcp_folders_help": "Auswählen unter „E-Mails für KI-Tools“."
+  "settings_account_mcp_folders_help": "Auswählen unter „E-Mails für KI-Tools“.",
+  "settings_account_parent": "Zugeordnet zu",
+  "settings_account_parent_none": "Keinem",
+  "settings_account_parent_help": "Dieses Konto in der Seitenleiste als Postfach eines anderen Kontos zeigen",
+  "settings_account_parent_has_children": "Andere Konten sind diesem zugeordnet, daher bleibt es oben",
+  "error_account_parent": "Ein Konto lässt sich nur einem Hauptkonto zuordnen, eine Ebene tief."
 }

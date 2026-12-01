@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, number, ::group-off} 個資料夾",
   "settings_mcp_scope_labels": "{arg1, number, ::group-off} 個標籤",
   "settings_account_mcp_folders": "資料夾和標籤",
-  "settings_account_mcp_folders_help": "在「AI 工具能存取的郵件」裡勾選。"
+  "settings_account_mcp_folders_help": "在「AI 工具能存取的郵件」裡勾選。",
+  "settings_account_parent": "附屬於",
+  "settings_account_parent_none": "無",
+  "settings_account_parent_help": "在側欄中作為另一個帳號的信箱顯示",
+  "settings_account_parent_has_children": "已有其他帳號附屬於此帳號，所以它保持在頂層",
+  "error_account_parent": "帳號只能附屬於頂層郵件帳號，且只有一層。"
 }

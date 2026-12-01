@@ -2522,5 +2522,10 @@
   "settings_mcp_scope_folders": "{arg1, number, ::group-off} thư mục",
   "settings_mcp_scope_labels": "{arg1, number, ::group-off} nhãn",
   "settings_account_mcp_folders": "Thư mục và nhãn",
-  "settings_account_mcp_folders_help": "Chọn trong “Thư cho công cụ AI”."
+  "settings_account_mcp_folders_help": "Chọn trong “Thư cho công cụ AI”.",
+  "settings_account_parent": "Gắn với",
+  "settings_account_parent_none": "Không",
+  "settings_account_parent_help": "Hiển thị tài khoản này ở thanh bên như một hộp thư của tài khoản khác",
+  "settings_account_parent_has_children": "Đã có tài khoản khác gắn với tài khoản này, nên nó ở cấp trên cùng",
+  "error_account_parent": "Chỉ gắn một tài khoản với tài khoản thư cấp trên cùng, một cấp."
 }
