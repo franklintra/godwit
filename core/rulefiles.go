@@ -211,7 +211,7 @@ func (s *Service) ruleFiles(ctx context.Context, runID int64, a RuleAction, msgI
 		failure = write(name+".md", []byte(points))
 	case ActionAttachments:
 		// Images the body shows inline are part of it, not attachments.
-		rows, err := s.db.Query(ctx, `SELECT id, filename FROM attachments WHERE message_id = ?
+		rows, err := s.db.Query(ctx, `SELECT id, filename, content_type FROM attachments WHERE message_id = ?
 			AND NOT `+shownInline+` ORDER BY id`, msgID)
 		if err != nil {
 			return nil, "", err
@@ -227,7 +227,7 @@ func (s *Service) ruleFiles(ctx context.Context, runID int64, a RuleAction, msgI
 			if err != nil {
 				return paths, RuleFailUnavailable, nil
 			}
-			if failure = write(FileName(store.Str(v[1]), "attachment"), data); failure != "" {
+			if failure = write(AttachmentName(store.Str(v[1]), store.Str(v[2])), data); failure != "" {
 				break
 			}
 			if rulesHook != nil && rulesHook("rules.file") != nil {
