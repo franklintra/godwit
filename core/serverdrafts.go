@@ -23,7 +23,7 @@ import (
 	"github.com/godwit-email/godwit/core/store"
 )
 
-// Server drafts (ADR 0045): an account with ServerDrafts keeps a copy of each
+// Server drafts (ADR 0050): an account with ServerDrafts keeps a copy of each
 // of its drafts in its Drafts folder, so other mail apps and tools see it. The
 // draft stays the local row it always was; the copy follows it. A sync round
 // stores a copy once the draft has been left unchanged for ServerDraftIdle,
@@ -340,14 +340,27 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 	if err != nil {
 		return nil, "", err
 	}
-	imgs, err := s.signatureImages(ctx, true)
+	cids := mail.CIDs(d.HTML)
+	imgs, err := s.signatureImages(ctx, cids, true)
 	if err != nil {
 		return nil, "", err
 	}
 	o := mail.Outgoing{From: (&netmail.Address{Name: acc.Name, Address: acc.Email}).String(), ReplyTo: d.ReplyTo,
 		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Draft: true,
 		Header: map[string]string{DraftIDHeader: token}}
-	for _, id := range mail.CIDs(d.HTML) {
+	files, err := s.draftFiles(ctx, d.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, f := range files { // as enqueue: body images inline, the rest attached
+		if f.ContentID != "" {
+			f.Filename = ""
+			imgs[f.ContentID] = f
+		} else {
+			o.Attachments = append(o.Attachments, f)
+		}
+	}
+	for _, id := range cids {
 		if a, ok := imgs[id]; ok {
 			delete(imgs, id)
 			o.Related = append(o.Related, a)
@@ -362,9 +375,6 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 	}
 	if src != "" {
 		o.Header[DraftSourceHeader] = "<" + src + ">"
-	}
-	if o.Attachments, err = s.draftFiles(ctx, d.ID); err != nil {
-		return nil, "", err
 	}
 	raw, mid, err := mail.Build(o, s.clk().Now())
 	if err != nil {
@@ -596,8 +606,9 @@ func fetchAll(ctx context.Context, recv backend.Receiver, at backend.Location) (
 // attachments. A reply whose original is here (by DraftSourceHeader,
 // In-Reply-To or the last of References) becomes a reply to it, a reply-all
 // or forward when DraftModeHeader says so; anything else is a new message.
-// Inline images other than the account's signature images are dropped, as
-// a draft cannot show them.
+// An inline image the body shows becomes the draft's body image (as
+// AddAttachment's inline), a signature image stays one, and an image of a
+// type a draft cannot show is dropped.
 func (s *Service) parseServerDraft(ctx context.Context, accountID int64, raw []byte) (Draft, []mail.Attachment, error) {
 	p, err := mail.Parse(raw)
 	if err != nil {
@@ -636,13 +647,69 @@ func (s *Service) parseServerDraft(ctx context.Context, accountID int64, raw []b
 			break
 		}
 	}
+	shown := map[string]bool{}
+	for _, id := range mail.CIDs(d.HTML) {
+		shown[id] = true
+	}
+	sigs, err := s.signatureCIDs(ctx)
+	if err != nil {
+		return Draft{}, nil, err
+	}
 	var files []mail.Attachment
+	renamed := map[string]string{}
 	for _, a := range p.Attachments {
-		if !a.Inline && len(a.Data) > 0 {
+		switch {
+		case len(a.Data) == 0:
+		case a.ContentID != "" && shown[a.ContentID]:
+			if sigs[a.ContentID] {
+				continue
+			}
+			ct, clean, cid, err := inlineImage(a.Data)
+			if err != nil {
+				continue // the compose window cannot show it
+			}
+			renamed[a.ContentID] = cid
+			files = append(files, mail.Attachment{Filename: a.Filename, ContentType: ct, ContentID: cid, Inline: true, Data: clean})
+		case !a.Inline:
 			files = append(files, a)
 		}
 	}
+	if len(renamed) > 0 {
+		d.HTML = mail.ReplaceImages(d.HTML, func(src string) string {
+			if cid, ok := renamed[strings.TrimPrefix(src, "cid:")]; ok && strings.HasPrefix(src, "cid:") {
+				return "cid:" + cid
+			}
+			return src
+		})
+	}
 	return d, files, nil
+}
+
+// addDraftFiles attaches files to draft id, body images (Inline, with a
+// ContentID) as such, and then saves body again, which a save before the
+// images existed had stripped of them.
+func (s *Service) addDraftFiles(ctx context.Context, id int64, body string, files []mail.Attachment) error {
+	inline := false
+	for _, f := range files {
+		cid := ""
+		if f.Inline && f.ContentID != "" {
+			cid, inline = f.ContentID, true
+		}
+		if _, _, err := s.addAttachment(ctx, id, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), cid, f.Data); err != nil {
+			return err
+		}
+	}
+	if !inline {
+		return nil
+	}
+	html, err := s.sanitizeDraft(ctx, id, body)
+	if err != nil {
+		return err
+	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	_, err = s.db.Execute(ctx, "UPDATE drafts SET body_html = ?, revision = revision + 1 WHERE id = ?", html, id)
+	return err
 }
 
 // createDraft saves d as a new draft with files attached, marked as a
@@ -653,10 +720,8 @@ func (s *Service) createDraft(ctx context.Context, d Draft, files []mail.Attachm
 	if err != nil {
 		return Draft{}, err
 	}
-	for _, f := range files {
-		if _, _, err := s.addAttachment(ctx, nd.ID, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), f.Data); err != nil {
-			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), nd.ID))
-		}
+	if err := s.addDraftFiles(ctx, nd.ID, d.HTML, files); err != nil {
+		return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), nd.ID))
 	}
 	if program && !nd.FromProgram {
 		if _, err := s.db.Execute(ctx, "UPDATE drafts SET from_program = 1 WHERE id = ?", nd.ID); err != nil {
@@ -681,7 +746,7 @@ func (s *Service) copyDraft(ctx context.Context, d Draft) (Draft, error) {
 // editing it then finds it changed elsewhere (ErrStaleDraft). A draft in the
 // outbox stays (ErrStaleDraft). It returns the draft's new revision.
 func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []mail.Attachment) (int64, error) {
-	html, err := s.sanitizeDraft(ctx, d.HTML)
+	html, err := s.sanitizeDraft(ctx, id, d.HTML)
 	if err != nil {
 		return 0, err
 	}
@@ -708,10 +773,8 @@ func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []m
 			os.Remove(p) // a file left behind is only an orphan (removeDraftDir)
 		}
 	}
-	for _, f := range files {
-		if _, _, err := s.addAttachment(ctx, id, -1, cmp.Or(f.Filename, "attachment"), cmp.Or(f.ContentType, "application/octet-stream"), f.Data); err != nil {
-			return 0, err
-		}
+	if err := s.addDraftFiles(ctx, id, d.HTML, files); err != nil {
+		return 0, err
 	}
 	return s.draftRevision(ctx, id)
 }

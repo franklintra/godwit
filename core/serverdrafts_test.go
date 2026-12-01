@@ -411,3 +411,60 @@ func TestServerDraftRemovedElsewhere(t *testing.T) {
 	e.idle(t)
 	assert.Len(t, e.onServer(t, "Drafts"), 1)
 }
+
+// An inline image another app's draft shows becomes the draft's body image,
+// and Godwit's copy sends it back inline.
+func TestOpenServerDraftKeepsBodyImage(t *testing.T) {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6\r\nkgAAAABJRU5ErkJggg=="
+	e := newServerDraftsEnv(t, true)
+	e.put(t, "Drafts", "Message-ID: <their@x>\r\nFrom: alice@example.com\r\nTo: bob@example.com\r\nSubject: logo\r\nDate: "+day+
+		"\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=R\r\n\r\n"+
+		"--R\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>see <img src=\"cid:logo@x\"></p>\r\n"+
+		"--R\r\nContent-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"+png+"\r\n"+
+		"--R--\r\n")
+	e.sync(t)
+	id, err := e.s.OpenServerDraft(bg, e.idOf(t, "their@x"))
+	require.NoError(t, err)
+	d, err := e.s.GetDraft(bg, id)
+	require.NoError(t, err)
+	require.Len(t, d.Attachments, 1)
+	cid := d.Attachments[0].ContentID
+	require.True(t, strings.HasSuffix(cid, "@godwit"), "stored as a body image: %q", cid)
+	assert.Contains(t, d.HTML, `cid:`+cid, "the body shows it under its new Content-ID")
+	assert.NotContains(t, d.HTML, "logo@x")
+
+	d.Subject = "logo, edited"
+	_, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	e.idle(t)
+	raws := e.rawOnServer(t, "Drafts")
+	require.Len(t, raws, 1)
+	p := parsed(t, raws[0])
+	assert.Contains(t, p.HTML, "cid:"+cid)
+	require.Len(t, p.Attachments, 1)
+	assert.Equal(t, cid, p.Attachments[0].ContentID)
+	assert.True(t, p.Attachments[0].Inline)
+}
+
+// Turning ServerDrafts on over the Local API is audited: from then on drafts
+// reach the receiving server without the user. The interface's switch and
+// turning it off are not.
+func TestServerDraftsSwitchAudited(t *testing.T) {
+	e := newServerDraftsEnv(t, false)
+	audits := func() int {
+		return e.count(t, "SELECT count(*) FROM audit_log WHERE tool = 'UpdateAccount'")
+	}
+	on, off := true, false
+	api := WithExternalSource(bg, AuditLocalAPI)
+	_, err := e.s.UpdateAccount(api, e.acc.ID, AccountPatch{ServerDrafts: &on})
+	require.NoError(t, err)
+	assert.Equal(t, 1, audits())
+	_, err = e.s.UpdateAccount(api, e.acc.ID, AccountPatch{ServerDrafts: &on})
+	require.NoError(t, err)
+	_, err = e.s.UpdateAccount(api, e.acc.ID, AccountPatch{ServerDrafts: &off})
+	require.NoError(t, err)
+	assert.Equal(t, 1, audits(), "unchanged or narrowed: no row")
+	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{ServerDrafts: &on})
+	require.NoError(t, err)
+	assert.Equal(t, 1, audits(), "not a Local API call")
+}
