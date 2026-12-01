@@ -115,3 +115,88 @@ Notes:
   `mem` run (5 runs) to settle.
 - The contention-part sync rate is one run per side and moved in opposite directions on the two
   databases (real 84.9 to 70.6, sample 89.3 to 99.0): noise until a repeat says otherwise.
+
+## Wave 3 merged (2026-12-01)
+
+perf/arch after merging perf/reply-status-cache (3B, 564e2e5), perf/targeted-refresh (3A, a5c658e)
+and perf/interactive-budget (3C, 8abdda5) on top of 98349f8, in PLAN.md's order (3B, 3A, 3C). No
+merge had a conflict. The 3B gate was open: the wave 2 real-DB run had view.saved_reply p95 185 ms.
+Checks on the VPS: gofmt, `go tool mygo i18n check`, `go generate ./uiclient` (no diff), `go build
+./...`, `go vet` (core, rpcbind, mcpserver, webui, app, cmd, scripts/perfbench), the FORK.md test
+suites, `go test ./core/mailsync ./core/events ./scripts/perfbench`, `go test ./core -run
+'Sync|Search|Draft|Outbox|Export|Thread|Flag|Reply|Deadline|View|Rule|Body|Rewrite|Journal'` and the
+packages' focused and equivalence tests (ReplyCache, ThreadRows, HotPlans, ShownOutside, the 3B
+suites again with `GODWIT_REPLY_CACHE=off`, `go test ./app/ -run
+'Refresh|Recount|Boot|MailList|Reader|Sidebar|MergeRows|MarkRead|SavedView'`), web typecheck and
+vitest (compose, mcp): all pass.
+
+3A and 3B handle a sync thread merge differently, and both stay: 3A makes `MessagesChanged` name the
+merged-away thread too (so the list drops its row), 3B's cache drops the facts of threads that no
+longer exist. The 3B merge test passes with 3A's event.
+
+One sample-DB run and one full real-DB run (`-db`, `-runs 3`), each against the wave 2 run on the same
+database:
+
+- Sample base: `arch_w2_sample-20261130-212055.json`; merged: `arch_w3_sample-20261201-050757.json`
+- Real base: `arch_w2_realdb-20261130-213440.json`; merged: `arch_w3_realdb-20261201-052218.json`
+
+Real DB, window during the 10k-message sync, ms p50/p95:
+
+| metric | wave 2 | wave 3 |
+|---|---|---|
+| message_open | 0/9 | 0/9 |
+| view_switch | 74/179 | 57/151 |
+| view.starred | 35/50 | 34/48 |
+| view.saved_reply | 174/185 | 85/262 |
+| view.unified_inbox | 102/111 | 118/131 |
+| new_message | 21/74 | 64/133 |
+| new_draft | 8/64 | 54/120 |
+| thread_deadline | 25/58 | 8/34 |
+| avatars | 47/65 | 51/59 |
+| scroll_work | 23/58 | 17/55 |
+| palette_find (no text, one run) | 1,521 | 686 |
+
+Real DB, other metrics (medians):
+
+| metric | wave 2 | wave 3 |
+|---|---|---|
+| window ListThreads calls per minute | 30 | 2 |
+| sync during the window (msg/s) | 85.1 | 84.7 |
+| sync in the contention part (msg/s, one run) | 70.6 | 85.0 |
+| interactive writes behind background in the window (count / ms) | 29 / 725 | 30 / 1,112 |
+| WAL max / end in the window (MB) | 51.7 / 33.6 | 24 / 24 |
+| hot saved views (ms) | 112 | 29 |
+| hot view "traiter" (ms) | 133 | 55 |
+| cold open, to the first list (ms) | 1,538 | 1,613 |
+| warm open, to the first list (ms) | 328 | 357 |
+| first open of the copy, to the first list (ms) | 28,462 | 28,332 |
+| RSS first_list / after_views / idle_end / peak (MB) | 62 / 103 / 119 / 128 | 64 / 101 / 117 / 125 |
+| idle CPU (ms/min) | 2,250 | 1,400 |
+| premove: move / compress / total (s) | 282 / 244 / 526 | 315 / 250 / 573 |
+
+Sample DB, the same comparison (medians, ms unless noted): window ListThreads calls 48 to 2 per
+minute; view_switch p50/p95 64/189 to 37/132; view.saved_reply 138/284 to 67/122; thread_deadline
+11/48 to 7/23; new_message 49/248 to 65/149; palette_find 602 to 433; hot saved views 31 to 7; hot
+view "traiter" 50 to 26; WAL max 27 to 17 MB; RSS idle_end 114 to 113 MB, peak 121 to 121 MB; the
+other probes inside noise.
+
+Notes:
+
+- 3A works as planned: the window's list reads went from 30 (real) and 48 (sample) ListThreads
+  per minute to 2, replaced by small `ThreadRows` reads on the U lane.
+- 3B: saved views are 3 to 4 times faster when hot, and view.saved_reply p50 halves on both
+  databases. Its p95 on the real DB went up (185 to 262 ms, n = 8); on the sample it went down (284 to
+  122). The plan's targets (p95 <= 150 ms, SavedViews <= 10 ms) are met on the sample only; on the
+  real DB SavedViews takes 29 ms hot.
+- new_message and new_draft p50 rose on both databases. The extra time is waiting for the writer
+  (W) behind the sync's body inserts (real: SQL wait p50 2 to 44 ms; exec 4 to 10 ms), not new work
+  in compose; the compare tool marks it as noise, and the same probe ranged 26 to 84 ms p50 across
+  the wave 3 package runs on the sample. No wave 3 package writes on that path. All packages stay
+  merged; the writer queue is the next thing to look at for compose.
+- Final acceptance (PLAN section 6), real DB: message_open p95 9, new_message p95 133 and
+  thread_deadline p95 34 ms meet the targets; view_switch p95 is 151 ms against < 150; WAL 24/24 MB
+  and RSS after_views 101 MB are fine on WAL but RSS is above the 94 MB target (peak 125 against
+  122); the DB file stays 4,092 MB until `Reclaim` runs (target 2,400 MB, not measured here); idle CPU
+  1,400 ms/min against 150 (that metric includes the background body move and reclaim of the first
+  minutes, so it needs a separate idle run). The 27 s `starred-indexes` step at first open is still
+  open from wave 2.
