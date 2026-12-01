@@ -862,7 +862,19 @@ func TestReaderAttachments(t *testing.T) {
 	h.plat.mu.Lock()
 	h.plat.tempDir = tmp
 	h.plat.mu.Unlock()
+	// A click only chooses the file; Space shows it in Quick Look.
 	h.click("report.pdf")
+	h.tt.Key(0, ui.KeySpace)
+	h.drain()
+	h.tt.Frame()
+	look := h.callArg("QuickLook")
+	if got, err := os.ReadFile(look); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("previewed %q: %q, %v", look, got, err)
+	}
+	if n := h.calls("OpenPath"); n != 0 {
+		t.Fatalf("a click and Space opened the file %d times", n)
+	}
+	h.openFile("report.pdf")
 	path := h.callArg("OpenPath")
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("opened %q: %q, %v", path, got, err)
@@ -887,6 +899,42 @@ func TestReaderAttachments(t *testing.T) {
 	})
 	if h.tt.HasText("全选") || h.tt.HasText("全部保存…") {
 		t.Fatal("single attachment showed batch controls")
+	}
+}
+
+// TestReaderListsInlineImages: an image the body shows is listed with the
+// files, after them, and Space previews it like any file.
+func TestReaderListsInlineImages(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	png := []byte("\x89PNG\r\n\x1a\n logo")
+	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Logo", "see below",
+		coretest.HTML(`<p>hi</p><img src="cid:logo">`),
+		coretest.Inline("logo", "image/png", png),
+		coretest.Attachment("report.pdf", "application/pdf", []byte("%PDF-1.4"))))
+	h.openThread(m.ThreadID)
+	h.see("2 个附件")
+	full, err := h.env.Svc.GetMessage(context.Background(), m.ID, false)
+	if err != nil || len(full.Attachments) != 2 {
+		t.Fatalf("attachments %+v, %v", full.Attachments, err)
+	}
+	var img core.AttachmentInfo
+	for _, att := range full.Attachments {
+		if att.Inline {
+			img = att
+		}
+	}
+	if img.ID == 0 {
+		t.Fatalf("no inline image in %+v", full.Attachments)
+	}
+	h.plat.mu.Lock()
+	h.plat.tempDir = t.TempDir()
+	h.plat.mu.Unlock()
+	h.click(core.FileName(img.Filename, "attachment"))
+	h.tt.Key(0, ui.KeySpace)
+	h.drain()
+	h.tt.Frame()
+	if got, err := os.ReadFile(h.callArg("QuickLook")); err != nil || !bytes.Equal(got, png) {
+		t.Fatalf("previewed %q, %v", got, err)
 	}
 }
 
@@ -2491,7 +2539,7 @@ func TestReaderAttachmentsStagedForDrag(t *testing.T) {
 		t.Fatalf("reopened, staged at %q, not the same %q", p, path)
 	}
 
-	h.click("notes.txt")
+	h.openFile("notes.txt")
 	h.callArg("OpenPath")
 	h.until("the opened attachment staged", func() bool { return h.app.staged[uncached.ID] != "" })
 	opened := h.app.staged[uncached.ID]
