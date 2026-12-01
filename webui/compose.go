@@ -332,9 +332,12 @@ func senders(ctx context.Context, svc Service) ([]Account, error) {
 		}
 	}
 	var out []Account
-	for _, a := range accs {
+	for _, a := range attachedAfterParent(accs) {
 		if a.Kind != core.KindLocalArchive && !a.ReceiveOnly { // no sender
-			acc := Account{ID: a.ID, Email: a.Email, Identities: []Identity{}, Aliases: []Alias{}}
+			acc := Account{ID: a.ID, Email: a.Email, ParentID: a.ParentID, Identities: []Identity{}, Aliases: []Alias{}}
+			if a.ParentID != 0 { // the From menu names an attached account only
+				acc.Name = a.Name
+			}
 			for _, i := range ids {
 				if i.AccountID == a.ID {
 					acc.Identities = append(acc.Identities, Identity{ID: i.ID, Name: i.Name, Email: i.Email})
@@ -350,6 +353,30 @@ func senders(ctx context.Context, svc Service) ([]Account, error) {
 		}
 	}
 	return out, nil
+}
+
+// attachedAfterParent is accs (in their order) with each attached account
+// moved right after its parent (ADR 0054), the attached ones of a parent in
+// their own order. An account whose parent is not among accs stays where it
+// is.
+func attachedAfterParent(accs []core.Account) []core.Account {
+	has := map[int64]bool{}
+	for _, a := range accs {
+		has[a.ID] = true
+	}
+	out := make([]core.Account, 0, len(accs))
+	for _, a := range accs {
+		if a.ParentID != 0 && has[a.ParentID] {
+			continue
+		}
+		out = append(out, a)
+		for _, c := range accs {
+			if c.ParentID == a.ID && c.ID != a.ID {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }
 
 // aliasOfCore is a as the page lists it.
