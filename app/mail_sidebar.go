@@ -1026,3 +1026,65 @@ func (a *App) sidebarHead(c *ui.Context) {
 	th := c.Theme()
 	ui.Row(c).Padding(0, sidebarInset(c), th.Space(3), 0).Children(func() { a.pageSwitch(c) })
 }
+
+// patchRead shows msgs, which a mark read made here is writing, as read at
+// once: their folders', accounts', inboxes' and starred unread counts and
+// their list row. The refresh after the write reads the real counts (the
+// change journal names the account and threads it changed).
+func (p *mailPage) patchRead(msgs []core.MessageSummary) {
+	a := p.a
+	folders := maps.Clone(p.folders)
+	touched := map[int64]bool{} // accounts whose folders were copied
+	starred := maps.Clone(p.starredUnread)
+	for _, m := range msgs {
+		if isSeen(m) {
+			continue
+		}
+		in := m.FolderIDs
+		if len(in) == 0 {
+			in = []int64{m.FolderID}
+		}
+		for acc, fs := range folders {
+			for i := range fs {
+				if fs[i].Unread == 0 || !slices.Contains(in, fs[i].ID) {
+					continue
+				}
+				if !touched[acc] {
+					fs = slices.Clone(fs)
+					folders[acc], touched[acc] = fs, true
+				}
+				fs[i].Unread--
+			}
+		}
+		if acc := p.accountOf(m.FolderID); slices.Contains(m.Flags, `\Flagged`) && starred[acc] > 0 {
+			starred[acc]--
+			p.starredUnreadTotal = max(p.starredUnreadTotal-1, 0)
+		}
+		for i := range p.items {
+			it := &p.items[i]
+			if it.Unread > 0 && (it.Thread && it.ID == m.ThreadID || !it.Thread && it.ID == m.ID) {
+				it.Unread--
+			}
+		}
+	}
+	p.folders, p.starredUnread = folders, starred
+	if len(touched) == 0 {
+		return
+	}
+	unread := maps.Clone(a.unread)
+	for acc := range touched {
+		n := 0
+		for _, f := range folders[acc] {
+			if f.Role != "junk" && f.Role != "trash" { // as load counts them
+				n += f.Unread
+			}
+		}
+		if unread == nil {
+			unread = map[int64]int{}
+		}
+		unread[acc] = n
+	}
+	a.unread = unread
+	a.inboxUnread = p.inboxUnread()
+	a.showUnread(a.inboxUnread)
+}

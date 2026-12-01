@@ -423,8 +423,15 @@ func (r *reader) markRead(msgs []core.MessageSummary) {
 		ids := byAcc[acc]
 		a.writes.Chain(fmt.Sprintf("account:%d", acc), func(ctx context.Context) error {
 			return a.svc.SetFlags(ctx, ids, []string{`\Seen`}, nil)
-		}, a.toastErr)
+		}, func(err error) {
+			if err != nil { // patchRead showed it read: read the counts and the list again
+				a.toastErr(err)
+				a.load()
+				r.p.reload()
+			}
+		})
 	}
+	r.p.patchRead(msgs) // the counts and the row show it read at once
 	for i, m := range r.msgs {
 		if !isSeen(m) && slices.ContainsFunc(msgs, func(u core.MessageSummary) bool { return u.ID == m.ID }) {
 			r.msgs[i].Flags = append(slices.Clone(m.Flags), `\Seen`)

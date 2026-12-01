@@ -79,6 +79,7 @@ func (g *gate) wait(ctx context.Context) error {
 type bootSvc struct {
 	Service
 	saved, list, accounts, folders, settings, starred gauge
+	rows, thread                                      gauge // ThreadRows (counted in list too); GetThread
 	savedGate, listGate                               gate
 	savedDone                                         atomic.Int32 // SavedViews calls that answered
 }
@@ -109,6 +110,24 @@ func (s *bootSvc) ListMessages(ctx context.Context, v core.View, cursor string, 
 		return core.MessagePage{}, err
 	}
 	return s.Service.ListMessages(ctx, v, cursor, limit)
+}
+
+// ThreadRows is a list read too: a refresh's, of the rows that changed.
+func (s *bootSvc) ThreadRows(ctx context.Context, v core.View, ids []int64) ([]core.ThreadSummary, error) {
+	s.list.enter()
+	defer s.list.leave()
+	s.rows.enter()
+	defer s.rows.leave()
+	if err := s.listGate.wait(ctx); err != nil {
+		return nil, err
+	}
+	return s.Service.ThreadRows(ctx, v, ids)
+}
+
+func (s *bootSvc) GetThread(ctx context.Context, id int64) (core.Thread, error) {
+	s.thread.enter()
+	defer s.thread.leave()
+	return s.Service.GetThread(ctx, id)
 }
 
 func (s *bootSvc) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
@@ -278,9 +297,9 @@ func TestBootSyncStartedNoLoad(t *testing.T) {
 	}
 }
 
-// A refresh reads the accounts, their folders and the settings once: the
-// mail list takes what the App's load read in the same refresh. So does
-// the boot.
+// A refresh reads the accounts, the changed account's folders and the
+// settings once: the mail list takes what the App's load read in the same
+// refresh. So does the boot, for every account.
 func TestRefreshReusesLoadReads(t *testing.T) {
 	h, svc, accs := bootHarness(t, nil, "alice@example.com", "bob@example.com")
 	h.until("the first list", h.app.MailReady)
@@ -302,8 +321,8 @@ func TestRefreshReusesLoadReads(t *testing.T) {
 	if got := svc.accounts.calls.Load() - accounts; got != 1 {
 		t.Fatalf("%d ListAccounts in one refresh", got)
 	}
-	if got := svc.folders.calls.Load() - folders; got != int32(len(accs)) {
-		t.Fatalf("%d ListFolders in one refresh, for %d accounts", got, len(accs))
+	if got := svc.folders.calls.Load() - folders; got != 1 { // the changed account's alone (ADR 0052)
+		t.Fatalf("%d ListFolders in one refresh of one account's mail", got)
 	}
 	if got := svc.settings.calls.Load() - settings; got != 1 {
 		t.Fatalf("%d GetSettings in one refresh", got)

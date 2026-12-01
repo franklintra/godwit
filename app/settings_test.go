@@ -162,9 +162,10 @@ func TestSettingsAccountEdit(t *testing.T) {
 	// The sidebar lists the account by its sidebar name (a field's value is not a text), and a search finds it by it.
 	h.see("个人")
 	p := h.app.pages[PageSettings].(*settingsPage)
-	if got := p.accountByEmail("个人"); got == nil || got.ID != acc.ID {
-		t.Fatalf("a search by the sidebar name misses the account: %+v", got)
-	}
+	h.until("a search by the sidebar name finds the account", func() bool { // once the App's load after the save lands
+		got := p.accountByEmail("个人")
+		return got != nil && got.ID == acc.ID
+	})
 
 	// Sync range and Sync now.
 	h.click("每个文件夹最近 2000 封")
