@@ -218,7 +218,7 @@ func (s *Service) ContactAvatar(ctx context.Context, addr string) (Avatar, error
 // It reads messages_from alone, by header.
 func newestFromSQL(nLeft int) string {
 	return "SELECT m.id FROM messages m WHERE m.from_addr IN (SELECT value FROM json_each(?)) AND " +
-		shownFolder + " IS NOT NULL AND NOT " + shownIn("("+placeholders(nLeft)+")") +
+		shownOutside("("+placeholders(nLeft)+")") +
 		" ORDER BY m.date DESC, m.id DESC LIMIT 1"
 }
 

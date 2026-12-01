@@ -380,19 +380,30 @@ type contactsSQL struct {
 	args, oursArgs        []any
 }
 
+// shownOutside is the condition that message alias m shows in a folder
+// and in none of folders, a parenthesized SQL list: what shownFolder IS
+// NOT NULL AND NOT shownIn(folders) says, in one read of m's locations.
+// max() of no row is NULL, so mail shown nowhere fails it too.
+// shownFolder's join to folders cannot drop a location: folder_id
+// references folders.
+func shownOutside(folders string) string {
+	return "(SELECT max(l.folder_id IN " + folders + ") FROM message_locations l WHERE l.message_id = m.id AND l.shown) = 0"
+}
+
 // contactQueries are contacts' statements for the folders left out of a
 // contact's mail (left), the Sent folders and accountID (0: all). None
 // reads a message row but the user's own mail: received walks
 // messages_from and lists messages_from_list, both by sender and date, and
 // ours starts from the Sent folders' locations. The account test is
 // +m.account_id, so no index on account_id draws the plan back to the
-// table. scope is the access scope's condition on messages m ("1": none).
+// table. They run on every Find, so each message costs one read of its
+// locations (shownOutside), not three. scope is the access scope's condition on messages m ("1": none).
 func contactQueries(left, sent []any, accountID int64, scope string) contactsSQL {
 	acc, accArgs := " AND "+scope, []any(nil)
 	if accountID != 0 {
 		acc, accArgs = acc+" AND +m.account_id = ?", []any{accountID}
 	}
-	from := " FROM messages m WHERE " + shownFolder + " IS NOT NULL AND NOT " + shownIn("("+placeholders(len(left))+")") + acc
+	from := " FROM messages m WHERE " + shownOutside("("+placeholders(len(left))+")") + acc
 	args := append(slices.Clone(left), accArgs...)
 	return contactsSQL{
 		// A bare column beside max() (m.id here and in lists) comes from the
