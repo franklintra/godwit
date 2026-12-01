@@ -51,6 +51,7 @@ func (p *benchPlatform) DataDir() (string, bool)                                
 func (p *benchPlatform) OpenCompose(int64)                                                {}
 func (p *benchPlatform) ComposeOpen(int64) bool                                           { return false }
 func (p *benchPlatform) DraftDeleted(int64)                                               {}
+func (p *benchPlatform) DraftChanged(int64)                                               {}
 func (p *benchPlatform) SettingsChanged(core.Settings)                                    {}
 func (p *benchPlatform) ReloadImages(int64, bool)                                         {}
 func (p *benchPlatform) BodyGlass(ui.NativeWebView, app.BodyGlassRect, app.BodyGlassRect) {}
