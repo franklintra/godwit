@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Takma ad yok",
   "settings_simplelogin_alias_counts": "{arg1} iletildi, {arg2} yanıtlandı",
   "settings_simplelogin_alias_switch": "{arg1} adresine gelen e-postayı ilet",
-  "settings_simplelogin_save": "Kaydet"
+  "settings_simplelogin_save": "Kaydet",
+  "compose_from_other_alias": "Başka takma ad…",
+  "compose_alias_pick_title": "Takma ad seç",
+  "compose_alias_pick_search": "Takma ad ara",
+  "compose_alias_pick_none": "Eşleşen takma ad yok"
 }

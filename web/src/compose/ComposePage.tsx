@@ -28,13 +28,19 @@ import { applyTheme, type Theme } from "@/shared/theme";
 import { formRound, Panel as WitPanel, witError } from "@/wit/Panel";
 import { useResume } from "@/wit/resume";
 import { approvalsOf, WitTransport } from "@/wit/transport";
+import { AliasDialog, AliasPicker, type NewAlias } from "./AliasDialog";
 import { Attachments } from "./Attachments";
 import { ProgramBanner, WitBanner } from "./Banner";
 import { type CmdKSelection, Editor, type EditorHandle } from "./editor/Editor";
 import { PlainEditor } from "./editor/PlainEditor";
 import { IdleToolbar } from "./editor/Toolbar";
-import { AliasDialog, type NewAlias } from "./AliasDialog";
-import { Fields, type FieldsEdit, type FieldsHandle } from "./fields/Fields";
+import {
+  aliasAccount,
+  allAliases,
+  Fields,
+  type FieldsEdit,
+  type FieldsHandle,
+} from "./fields/Fields";
 import { Headers } from "./Headers";
 import { Notices } from "./Notices";
 import { OpenPGP } from "./OpenPGP";
@@ -305,6 +311,7 @@ function Compose({
   const [identity, setIdentity] = useState(state.identity); // ADR 0048: 0 is the account's own address
   const [alias, setAlias] = useState(state.alias ?? 0); // ADR 0056: the SimpleLogin alias it is sent from, 0 none
   const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
+  const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
   const [accounts, setAccounts] = useState(state.accounts);
   const [fromProgram, setFromProgram] = useState(state.fromProgram); // ADR 0043: check before sending
   const [pgp, setPgp] = useState(state.openpgp); // ADR 0050: signed, encrypted
@@ -1045,6 +1052,7 @@ function Compose({
                 alias={alias}
                 onAlias={onAlias}
                 onNewAlias={setAliasFor}
+                onPickAlias={() => setPickAlias(true)}
                 to={f.to}
                 cc={f.cc}
                 bcc={f.bcc}
@@ -1055,6 +1063,16 @@ function Compose({
                 t={t}
               />
               <Headers items={headers} readReceipt={readReceipt} t={t} />
+              <AliasPicker
+                open={pickAlias}
+                aliases={allAliases(accounts)}
+                onPick={(x) => {
+                  setPickAlias(false);
+                  onAlias(aliasAccount(accounts, x.alias.id, from), x.alias.id);
+                }}
+                onClose={() => setPickAlias(false)}
+                t={t}
+              />
               <AliasDialog
                 open={aliasFor !== 0}
                 options={api.aliasOptions}

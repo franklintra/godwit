@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Keine Aliasse",
   "settings_simplelogin_alias_counts": "{arg1} weitergeleitet, {arg2} beantwortet",
   "settings_simplelogin_alias_switch": "E-Mails an {arg1} weiterleiten",
-  "settings_simplelogin_save": "Speichern"
+  "settings_simplelogin_save": "Speichern",
+  "compose_from_other_alias": "Anderer Alias…",
+  "compose_alias_pick_title": "Alias wählen",
+  "compose_alias_pick_search": "Aliasse durchsuchen",
+  "compose_alias_pick_none": "Kein Alias passt"
 }

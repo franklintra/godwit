@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Brak aliasów",
   "settings_simplelogin_alias_counts": "Przekazano {arg1}, odpowiedziano {arg2}",
   "settings_simplelogin_alias_switch": "Przekazuj pocztę wysłaną na {arg1}",
-  "settings_simplelogin_save": "Zapisz"
+  "settings_simplelogin_save": "Zapisz",
+  "compose_from_other_alias": "Inny alias…",
+  "compose_alias_pick_title": "Wybierz alias",
+  "compose_alias_pick_search": "Szukaj aliasów",
+  "compose_alias_pick_none": "Żaden alias nie pasuje"
 }

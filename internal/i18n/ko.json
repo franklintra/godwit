@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "별칭 없음",
   "settings_simplelogin_alias_counts": "전달 {arg1}건, 답장 {arg2}건",
   "settings_simplelogin_alias_switch": "{arg1}(으)로 온 메일 전달",
-  "settings_simplelogin_save": "저장"
+  "settings_simplelogin_save": "저장",
+  "compose_from_other_alias": "다른 별칭…",
+  "compose_alias_pick_title": "별칭 선택",
+  "compose_alias_pick_search": "별칭 검색",
+  "compose_alias_pick_none": "일치하는 별칭 없음"
 }

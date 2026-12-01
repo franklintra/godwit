@@ -4600,5 +4600,9 @@
       }
     }
   },
-  "settings_simplelogin_save": "Save"
+  "settings_simplelogin_save": "Save",
+  "compose_from_other_alias": "Other alias…",
+  "compose_alias_pick_title": "Choose an alias",
+  "compose_alias_pick_search": "Search aliases",
+  "compose_alias_pick_none": "No alias matches"
 }

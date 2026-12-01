@@ -342,7 +342,7 @@ func senders(ctx context.Context, svc Service) ([]Account, error) {
 			}
 			for _, al := range aliases {
 				if slices.Contains(al.AccountIDs, a.ID) {
-					acc.Aliases = append(acc.Aliases, Alias{ID: al.ID, Name: al.Name, Email: al.Email})
+					acc.Aliases = append(acc.Aliases, aliasOfCore(al))
 				}
 			}
 			acc.SimpleLogin = sl.Enabled && slices.ContainsFunc(sl.Mailboxes, func(m core.SimpleLoginMailbox) bool { return m.AccountID == a.ID })
@@ -350,6 +350,15 @@ func senders(ctx context.Context, svc Service) ([]Account, error) {
 		}
 	}
 	return out, nil
+}
+
+// aliasOfCore is a as the page lists it.
+func aliasOfCore(a core.SimpleLoginAlias) Alias {
+	out := Alias{ID: a.ID, Name: a.Name, Email: a.Email, Note: a.Note}
+	if !a.LastSentAt.IsZero() {
+		out.LastSent = a.LastSentAt.UnixMilli()
+	}
+	return out
 }
 
 // aliasOf is the id of the SimpleLogin alias d is sent from among accs'
@@ -523,7 +532,7 @@ func (p *ComposePage) NewAlias(ctx context.Context, account int64, random bool, 
 	if err != nil {
 		return Alias{}, err
 	}
-	return Alias{ID: a.ID, Name: a.Name, Email: a.Email}, nil
+	return aliasOfCore(a), nil
 }
 
 // SetOpenPGP sets whether the calling window's draft is signed and how it

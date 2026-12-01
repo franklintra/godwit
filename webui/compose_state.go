@@ -19,10 +19,14 @@ type Account struct {
 // Alias is a SimpleLogin alias an account can send from.
 type Alias struct {
 	// ID names it to SetAlias; Name ("" none) and Email are what the From
-	// menu shows.
+	// menu shows, Note what its search finds too.
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
+	Note  string `json:"note,omitempty"`
+	// LastSent is when it last sent, in Unix milliseconds, 0 for never: the
+	// From menu lists the few used last and finds the others by search.
+	LastSent int64 `json:"lastSent,omitempty"`
 }
 
 // Identity is another name and address an account sends as.

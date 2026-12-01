@@ -3,7 +3,7 @@ import { type ReactNode, type Ref, useId, useImperativeHandle, useRef, useState 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { type PopupMenu, popupUnder, separator } from "@/components/wit-menu";
-import type { Account, ContactHit, MenuEntry } from "@/mygo";
+import type { Account, Alias, ContactHit, MenuEntry } from "@/mygo";
 import type { T } from "@/shared/i18n";
 import { AddressInput } from "./AddressInput";
 import { commit, invalid } from "./address";
@@ -30,16 +30,51 @@ export interface FieldsHandle {
 
 const none: Record<AddressKey, string> = { to: "", cc: "", bcc: "", replyTo: "" };
 
-/** What the From menu's SimpleLogin entries say (ADR 0056): an alias's mark, and the new-alias entry. */
+/** What the From menu's SimpleLogin section says (ADR 0056): its heading, and its two last entries. */
 export interface AliasLabels {
-  via: string;
+  header: string;
+  other: string;
   create: string;
 }
 
+/** How many aliases used last the From menu lists; the others are found by "Other alias…". */
+export const RECENT_ALIASES = 4;
+
+/** Every SimpleLogin alias of the accounts once, with the accounts that can send from it. */
+export function allAliases(accounts: Account[]): { alias: Alias; accounts: number[] }[] {
+  const byID = new Map<number, { alias: Alias; accounts: number[] }>();
+  for (const a of accounts) {
+    for (const al of a.aliases ?? []) {
+      const x = byID.get(al.id);
+      if (x) x.accounts.push(a.id);
+      else byID.set(al.id, { alias: al, accounts: [a.id] });
+    }
+  }
+  return [...byID.values()];
+}
+
+/** The account a draft from alias goes through: from when it can send from it, else the first that can. */
+export function aliasAccount(accounts: Account[], alias: number, from: number): number {
+  const x = allAliases(accounts).find((y) => y.alias.id === alias);
+  if (!x) return from;
+  return x.accounts.includes(from) ? from : x.accounts[0];
+}
+
+/** The account a new alias forwards to: from when SimpleLogin knows its address, else the first it knows. */
+export function newAliasAccount(accounts: Account[], from: number): number {
+  if (accounts.find((a) => a.id === from)?.simpleLogin) return from;
+  return accounts.find((a) => a.simpleLogin)?.id ?? 0;
+}
+
+function aliasLabel(al: Alias) {
+  return al.name ? `${al.name} <${al.email}>` : al.email;
+}
+
 /**
- * The From menu's entries: each account's address, then its identities as "Name <address>", then
- * the SimpleLogin aliases it can send from ("<account>:a<alias>") and, with SimpleLogin on, a new
- * one ("<account>:new").
+ * The From menu's entries: each account's address, then its identities as "Name <address>". With
+ * labels, a SimpleLogin section follows under its heading, kept short: the draft's alias, the
+ * aliases used last (RECENT_ALIASES), "Other alias…" ("sl:other") for the rest and, when SimpleLogin
+ * knows an account's address, "New SimpleLogin alias…" ("sl:new"). An alias is "sl:<id>".
  */
 export function fromEntries(
   accounts: Account[],
@@ -51,9 +86,7 @@ export function fromEntries(
   const out: MenuEntry[] = [];
   for (const a of accounts) {
     const ids = a.identities ?? [];
-    const aliases = labels ? (a.aliases ?? []) : [];
-    const more = ids.length > 0 || aliases.length > 0 || (labels && a.simpleLogin);
-    if (more && out.length > 0) out.push(separator);
+    if (ids.length > 0 && out.length > 0) out.push(separator);
     out.push({
       id: `${a.id}:0`,
       label: a.email,
@@ -68,27 +101,39 @@ export function fromEntries(
         checked: a.id === from && i.id === identity && alias === 0,
       });
     }
-    for (const al of aliases) {
-      out.push({
-        id: `${a.id}:a${al.id}`,
-        label: al.name ? `${al.name} <${al.email}>` : al.email,
-        badge: labels?.via,
-        radio: true,
-        checked: a.id === from && al.id === alias,
-      });
-    }
-    if (labels && a.simpleLogin) out.push({ id: `${a.id}:new`, label: labels.create });
-    if (more) out.push(separator);
+    if (ids.length > 0) out.push(separator);
   }
   if (out.at(-1)?.separator) out.pop();
+  if (!labels) return out;
+  const all = allAliases(accounts);
+  const creatable = accounts.some((a) => a.simpleLogin);
+  if (all.length === 0 && !creatable) return out;
+  if (out.length > 0) out.push(separator);
+  out.push({ id: "sl:header", label: labels.header, header: true });
+  const chosen = alias ? all.find((x) => x.alias.id === alias) : undefined;
+  const shown = chosen ? [chosen] : [];
+  const recent = all
+    .filter((x) => x !== chosen && (x.alias.lastSent ?? 0) > 0)
+    .sort((x, y) => (y.alias.lastSent ?? 0) - (x.alias.lastSent ?? 0));
+  shown.push(...recent.slice(0, RECENT_ALIASES));
+  for (const x of shown) {
+    out.push({
+      id: `sl:${x.alias.id}`,
+      label: aliasLabel(x.alias),
+      radio: true,
+      checked: x.alias.id === alias,
+    });
+  }
+  if (all.length > shown.length) out.push({ id: "sl:other", label: labels.other });
+  if (creatable) out.push({ id: "sl:new", label: labels.create });
   return out;
 }
 
 /** The address the draft is sent as: its SimpleLogin alias's, else its identity's, else its account's. */
 export function fromAddress(accounts: Account[], from: number, identity: number, alias = 0) {
+  const al = alias ? allAliases(accounts).find((x) => x.alias.id === alias)?.alias : undefined;
+  if (al) return { email: al.email, title: aliasLabel(al) };
   const a = accounts.find((x) => x.id === from);
-  const al = alias ? a?.aliases?.find((x) => x.id === alias) : undefined;
-  if (al) return { email: al.email, title: al.name ? `${al.name} <${al.email}>` : al.email };
   const i = identity ? a?.identities?.find((x) => x.id === identity) : undefined;
   return {
     email: i?.email ?? a?.email,
@@ -109,6 +154,7 @@ export function Fields({
   alias = 0,
   onAlias,
   onNewAlias,
+  onPickAlias,
   menu,
   to,
   cc,
@@ -128,10 +174,12 @@ export function Fields({
   onFrom(account: number, identity: number): void;
   /** The SimpleLogin alias the draft is sent from, 0 for none (ADR 0056). */
   alias?: number;
-  /** Sends from alias, through account; set, the From menu lists the aliases. */
+  /** Sends from alias, through account; set, the From menu has its SimpleLogin section. */
   onAlias?(account: number, alias: number): void;
   /** Asks for a new alias of account to send from. */
   onNewAlias?(account: number): void;
+  /** Asks which of all the aliases to send from ("Other alias…"). */
+  onPickAlias?(): void;
   /** Shows the accounts and their identities as the system's menu (the pages' PopupMenu). */
   menu: PopupMenu;
   to: string[];
@@ -158,7 +206,11 @@ export function Fields({
   const lists: Record<AddressKey, string[]> = { to, cc, bcc, replyTo: replyTo ? [replyTo] : [] };
   const { email: fromEmail, title: fromTitle } = fromAddress(accounts, from, identity, alias);
   const aliasLabels = onAlias
-    ? { via: t("compose.from.alias"), create: t("compose.from.new_alias") }
+    ? {
+        header: t("compose.from.alias"),
+        other: t("compose.from.other_alias"),
+        create: t("compose.from.new_alias"),
+      }
     : undefined;
 
   const set = (k: AddressKey, l: string[]) =>
@@ -291,16 +343,19 @@ export function Fields({
               fromEntries(accounts, from, identity, alias, aliasLabels),
             );
             if (!chosen || frozenNow.current) return;
-            const [acc, rest] = chosen.split(":");
-            const account = Number(acc);
-            if (rest === "new") onNewAlias?.(account);
-            else if (rest.startsWith("a")) {
-              const al = Number(rest.slice(1));
-              if (account !== from || al !== alias) onAlias?.(account, al);
-            } else {
-              const ident = Number(rest);
-              if (account !== from || ident !== identity || alias !== 0) onFrom(account, ident);
+            const [head, rest] = chosen.split(":");
+            if (head === "sl") {
+              if (rest === "new") onNewAlias?.(newAliasAccount(accounts, from));
+              else if (rest === "other") onPickAlias?.();
+              else {
+                const al = Number(rest);
+                if (al !== alias) onAlias?.(aliasAccount(accounts, al, from), al);
+              }
+              return;
             }
+            const account = Number(head);
+            const ident = Number(rest);
+            if (account !== from || ident !== identity || alias !== 0) onFrom(account, ident);
           }}
         >
           <span className="min-w-0 truncate">{fromEmail}</span>

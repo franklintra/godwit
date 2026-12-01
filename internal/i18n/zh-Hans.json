@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "没有别名",
   "settings_simplelogin_alias_counts": "转发 {arg1} 封，回复 {arg2} 封",
   "settings_simplelogin_alias_switch": "转发发到 {arg1} 的邮件",
-  "settings_simplelogin_save": "保存"
+  "settings_simplelogin_save": "保存",
+  "compose_from_other_alias": "其他别名…",
+  "compose_alias_pick_title": "选择别名",
+  "compose_alias_pick_search": "搜索别名",
+  "compose_alias_pick_none": "没有匹配的别名"
 }

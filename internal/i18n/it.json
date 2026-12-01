@@ -2640,5 +2640,9 @@
   "settings_simplelogin_aliases_none": "Nessun alias",
   "settings_simplelogin_alias_counts": "{arg1} inoltrate, {arg2} risposte",
   "settings_simplelogin_alias_switch": "Inoltra le email inviate a {arg1}",
-  "settings_simplelogin_save": "Salva"
+  "settings_simplelogin_save": "Salva",
+  "compose_from_other_alias": "Altro alias…",
+  "compose_alias_pick_title": "Scegli un alias",
+  "compose_alias_pick_search": "Cerca alias",
+  "compose_alias_pick_none": "Nessun alias corrisponde"
 }
