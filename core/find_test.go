@@ -320,7 +320,7 @@ func oldRecentFind(t *testing.T, s *Service, q FindQuery) (FindGroup[MessageSumm
 	require.NoError(t, err)
 	mail := FindGroup[MessageSummary]{Items: items, Total: int(store.Int(n.Values[0][0]))}
 
-	from := ` FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
+	from := ` FROM attachments a JOIN messages m ON m.id = a.message_id WHERE ` + attachedFile + ` AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
 	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
 	n, err = s.db.Query(t.Context(), "SELECT count(*)"+from, args...)
 	require.NoError(t, err)
@@ -439,7 +439,7 @@ func TestFindRecentPlans(t *testing.T) {
 	t.Logf("newest mail of an account:\n%s", p)
 	assert.Contains(t, p, "messages_account_date")
 	assert.NotContains(t, p, "TEMP B-TREE")
-	p = plan(t, s, `SELECT a.id FROM messages m CROSS JOIN attachments a ON a.message_id = m.id WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND `+
+	p = plan(t, s, `SELECT a.id FROM messages m CROSS JOIN attachments a ON a.message_id = m.id WHERE `+attachedFile+` AND a.filename LIKE ? ESCAPE '\' AND `+
 		fcond+" AND m.account_id = ? ORDER BY m.date DESC, a.id DESC LIMIT ?", append([]any{likeArg("")}, append(fargs, 1, 3)...)...)
 	t.Logf("newest attachments of an account:\n%s", p)
 	assert.Contains(t, p, "messages_account_date")
@@ -447,7 +447,7 @@ func TestFindRecentPlans(t *testing.T) {
 	assert.NotContains(t, p, "TEMP B-TREE FOR ORDER BY", "at most a sort of one date's attachments")
 	p = plan(t, s, "SELECT count(*) FROM messages m WHERE 1 AND "+fcond, fargs...)
 	t.Logf("count of all mail:\n%s", p)
-	p = plan(t, s, `SELECT count(*) FROM attachments a WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND a.message_id IN (SELECT m.id FROM messages m WHERE `+
+	p = plan(t, s, `SELECT count(*) FROM attachments a WHERE `+attachedFile+` AND a.filename LIKE ? ESCAPE '\' AND a.message_id IN (SELECT m.id FROM messages m WHERE `+
 		fcond+")", append([]any{likeArg("")}, fargs...)...)
 	t.Logf("count of the attachments:\n%s", p)
 	assert.Regexp(t, `SCAN m USING COVERING INDEX`, p, "the mail's IDs from an index")

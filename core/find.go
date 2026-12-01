@@ -147,11 +147,15 @@ func (s *Service) newestByAccount(ctx context.Context, q FindQuery, query string
 	return intList(ids), nil
 }
 
+// attachedFile is the SQL test, on attachments a, for a file: anything but
+// an image the body shows (shownInline).
+const attachedFile = `NOT (a.inline = 1 AND a.content_type LIKE 'image/%')`
+
 // findAttachments matches the filenames of attachments that are not part of
 // a body; the filters apply to their messages.
 func (s *Service) findAttachments(ctx context.Context, q FindQuery) (FindGroup[FoundAttachment], error) {
 	fcond, fargs := searchFilter(q.SearchQuery)
-	cond := `NOT (a.inline = 1 AND a.content_type LIKE 'image/%') AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
+	cond := attachedFile + ` AND a.filename LIKE ? ESCAPE '\' AND ` + fcond
 	args := append([]any{likeArg(strings.TrimSpace(q.Text))}, fargs...)
 	from := " FROM attachments a JOIN messages m ON m.id = a.message_id WHERE "
 	count := "SELECT count(*)" + from + cond
@@ -161,7 +165,7 @@ func (s *Service) findAttachments(ctx context.Context, q FindQuery) (FindGroup[F
 		// row of every attachment (3.7 s on the real database copy); the
 		// IN reads the IDs of the mail from that index once. m.id is the
 		// key, so the count is the same.
-		count = `SELECT count(*) FROM attachments a WHERE a.inline = 0 AND a.filename LIKE ? ESCAPE '\' AND a.message_id IN (SELECT m.id FROM messages m WHERE ` + fcond + ")"
+		count = `SELECT count(*) FROM attachments a WHERE ` + attachedFile + ` AND a.filename LIKE ? ESCAPE '\' AND a.message_id IN (SELECT m.id FROM messages m WHERE ` + fcond + ")"
 	}
 	n, err := s.db.Query(ctx, count, args...)
 	if err != nil {
