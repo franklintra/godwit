@@ -1,4 +1,10 @@
-import { RiArrowRightSLine, RiAttachment2, RiFileTextLine, RiImageLine, RiRefreshLine } from "@remixicon/react";
+import {
+  RiArrowRightSLine,
+  RiAttachment2,
+  RiFileTextLine,
+  RiImageLine,
+  RiRefreshLine,
+} from "@remixicon/react";
 import { cn } from "cn";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -1121,7 +1127,9 @@ function Compose({
                         toolbarSlot={showEditor ? toolbarSlot : null}
                         attach={tools}
                         images={images}
-                        onImageFiles={locked || witLocked ? undefined : (fs) => void onImageFiles(fs)}
+                        onImageFiles={
+                          locked || witLocked ? undefined : (fs) => void onImageFiles(fs)
+                        }
                         popover={
                           cmdk &&
                           !locked &&
