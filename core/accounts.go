@@ -24,6 +24,7 @@ import (
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/core/gateway"
 	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
 	"github.com/zalando/go-keyring"
@@ -965,6 +966,12 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	}
 	stmts = append(stmts, images...)
 	stmts = append(stmts, iconStmts...)
+	if p.ServerDrafts != nil && *p.ServerDrafts && !acc.ServerDrafts {
+		// From now on drafts reach the receiving server without the user (ADR 0050).
+		if e, ok := apiAudit(ctx, "UpdateAccount", id, acc.Receiving.Host); ok && e.Source != AuditUI {
+			stmts = append(stmts, gateway.Audit(e, s.secrets.Redact))
+		}
+	}
 	if len(cols) > 0 {
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET " + strings.Join(cols, ", ") + " WHERE id = ?",
 			Args: append(args, id)})
