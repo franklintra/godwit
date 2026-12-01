@@ -138,3 +138,50 @@ func TestSendPlainDraft(t *testing.T) {
 	assert.Regexp(t, `(?m)^> Can you send it\?$`, text)
 	assert.Equal(t, "o@x", p.InReplyTo)
 }
+
+// A plain body shows no image: switching a draft to plain turns the images
+// in its body into its files, an image added to a plain draft is a file, and
+// both are sent as attachments of the text/plain message.
+func TestPlainDraftImagesBecomeFiles(t *testing.T) {
+	e := newSendEnv(t, false)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	shown, err := e.s.AddAttachment(bg, d.ID, imageFile(t, "shot.png", logo(t, 3)), true)
+	require.NoError(t, err)
+	require.NotEmpty(t, shown.ContentID)
+	d, err = e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	d.To = []string{"bob@example.com"}
+	d.HTML = `<p>See:</p><img src="cid:` + shown.ContentID + `">` + d.HTML
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	require.Equal(t, []string{shown.ContentID}, mail.CIDs(d.HTML))
+
+	d.Format = FormatPlain
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	assert.Empty(t, mail.CIDs(d.HTML))
+	require.Len(t, d.Attachments, 1)
+	assert.Empty(t, d.Attachments[0].ContentID, "now a file of the draft")
+
+	added, err := e.s.AddAttachment(bg, d.ID, imageFile(t, "logo.png", logo(t, 4)), true)
+	require.NoError(t, err)
+	assert.Empty(t, added.ContentID, "a plain draft takes an image as a file")
+
+	require.NoError(t, e.s.Send(bg, d.ID))
+	e.clock.Advance(UndoSendWindow)
+	e.sync(t)
+	got := e.smtp.Messages()
+	require.Len(t, got, 1)
+	raw := string(got[0].Data)
+	assert.NotContains(t, raw, "multipart/related")
+	assert.NotContains(t, raw, "text/html")
+	p, err := mail.Parse(got[0].Data)
+	require.NoError(t, err)
+	var names []string
+	for _, at := range p.Attachments {
+		assert.False(t, at.Inline)
+		names = append(names, at.Filename)
+	}
+	assert.ElementsMatch(t, []string{"shot.png", "logo.png"}, names)
+}

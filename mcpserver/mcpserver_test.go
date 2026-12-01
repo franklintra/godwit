@@ -803,4 +803,20 @@ func TestMCPPlainDrafts(t *testing.T) {
 
 	text, isErr := call(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Hi", "body": "b", "format": "rtf"})
 	assert.True(t, isErr, text)
+
+	// A plain draft takes an image as an attached file: its body shows none.
+	ok(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Pic", "body": "See the file", "format": "plain"})
+	ds, err = e.Svc.ListDrafts(ctx, alice.ID)
+	require.NoError(t, err)
+	d = ds[0]
+	require.Equal(t, core.FormatPlain, d.Format)
+	png := filepath.Join(t.TempDir(), "shot.png")
+	require.NoError(t, os.WriteFile(png, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00\x3a\x7e\x9b\x55\x00\x00\x00\x0aIDATx\x9cc\x60\x00\x00\x00\x02\x00\x01\x48\xaf\xa4\x71\x00\x00\x00\x00IEND\xaeB\x60\x82"), 0o600))
+	out = ok(t, cs, "add_draft_image", map[string]any{"draft_id": d.ID, "revision": d.Revision, "path": png})
+	assert.Contains(t, out, "attached as a file")
+	d, err = e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	require.Len(t, d.Attachments, 1)
+	assert.Empty(t, d.Attachments[0].ContentID)
+	assert.Empty(t, mail.CIDs(d.HTML))
 }

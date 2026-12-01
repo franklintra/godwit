@@ -473,10 +473,14 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 	if d.Revision != 0 {
 		q, args = q+" AND revision = ?", append(args, d.Revision)
 	}
-	r, err := s.db.Execute(ctx, q, args...)
+	// A plain body shows no image: the draft's images in the body become its
+	// files, sent as attachments, not dropped with the <img> that showed them.
+	rs, err := s.db.Transaction(ctx, []sqlite.Statement{{SQL: q, Args: args}, {SQL: `UPDATE draft_attachments SET cid = NULL
+		WHERE draft_id = ? AND cid IS NOT NULL AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND format = ?)`, Args: []any{d.ID, d.ID, FormatPlain}}})
 	if err != nil {
 		return Draft{}, err
 	}
+	r := rs[0]
 	if r.Changes == 0 && d.Revision != 0 {
 		rows, err := s.db.Query(ctx, "SELECT 1 FROM drafts WHERE id = ? AND "+inScope, d.ID)
 		if err != nil {
@@ -655,6 +659,15 @@ func (s *Service) addAttachment(ctx context.Context, draftID, rev int64, filenam
 	defer s.editMu.Unlock()
 	if err := s.checkRevision(ctx, draftID, rev); err != nil {
 		return DraftAttachment{}, 0, err
+	}
+	if cid != "" { // a plain body shows no image: it is attached as a file
+		rows, err := s.db.Query(ctx, "SELECT 1 FROM drafts WHERE id = ? AND format = ?", draftID, FormatPlain)
+		if err != nil {
+			return DraftAttachment{}, 0, err
+		}
+		if len(rows.Values) > 0 {
+			cid = ""
+		}
 	}
 	if cid != "" {
 		rows, err := s.db.Query(ctx, "SELECT id, filename, content_type, size FROM draft_attachments WHERE draft_id = ? AND cid = ?", draftID, cid)

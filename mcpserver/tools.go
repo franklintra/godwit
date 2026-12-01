@@ -48,7 +48,7 @@ var tools = []tool{
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body":{"type":"string"},"account_id":{"type":"integer","minimum":1},"reply_to_message_id":{"type":"integer","minimum":1},"reply_all":{"type":"boolean"},"format":` + formatArg + `},"required":["body"],"additionalProperties":false}`, createDraft},
 	{"update_draft", "Change a draft's subject, to, cc, plain-text body or format (html or plain); fields left out stay as they are, and the quote and signature are kept, as are the images in the body (after the new text). revision is the draft's from get_draft: if the draft changed since, nothing is saved; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"subject":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"body":{"type":"string"},"format":` + formatArg + `},"required":["draft_id","revision"],"additionalProperties":false}`, updateDraft},
-	{"add_draft_image", "Read an image file on this computer and put it in a draft's body, after the text and before the quote and signature, for the user to review; it is not sent. path is the file's path. Only a png, jpeg, gif or webp (by its content) is taken, stored without its metadata (location, camera, text); nothing is fetched from a URL. The image counts toward the message's size limit and is sent inline with the message. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
+	{"add_draft_image", "Read an image file on this computer and put it in a draft's body, after the text and before the quote and signature, for the user to review; it is not sent. path is the file's path. Only a png, jpeg, gif or webp (by its content) is taken, stored without its metadata (location, camera, text); nothing is fetched from a URL. The image counts toward the message's size limit and is sent inline with the message; a plain-text draft gets it as an attached file instead. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"path":{"type":"string","minLength":1}},"required":["draft_id","revision","path"],"additionalProperties":false}`, addDraftImage},
 	{"send_draft", "Ask Godwit to send a draft as it is at revision (from get_draft). The user's Send through MCP setting decides: off fails; confirm (the default) returns at once while Godwit asks the user, who may decline; direct queues it in the outbox. If the draft changed since revision, nothing is sent; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1}},"required":["draft_id","revision"],"additionalProperties":false}`, sendDraft},
@@ -572,12 +572,21 @@ func addDraftImage(ctx context.Context, c *rpc.Client, args json.RawMessage) (st
 	}
 	var at core.DraftAttachment
 	var rev int64
-	if len(raw) != 2 || json.Unmarshal(raw[0], &at) != nil || json.Unmarshal(raw[1], &rev) != nil || at.ContentID == "" {
+	if len(raw) != 2 || json.Unmarshal(raw[0], &at) != nil || json.Unmarshal(raw[1], &rev) != nil {
 		return "", errors.New("unexpected reply to AddAttachmentAt")
 	}
 	var d core.Draft
 	if err := c.Call(ctx, "GetDraft", &d, a.DraftID); err != nil {
 		return "", err
+	}
+	if at.ContentID == "" { // a plain draft's body shows no image: Godwit attached it as a file
+		if d.Format != core.FormatPlain {
+			return "", errors.New("unexpected reply to AddAttachmentAt")
+		}
+		var b strings.Builder
+		b.WriteString("the draft is plain text, so the image is attached as a file; it is not sent\n")
+		draft(&b, d, true)
+		return b.String(), nil
 	}
 	if d.Revision != rev { // changed since: the image is stored but not shown, so never sent
 		return "", core.ErrStaleDraft
