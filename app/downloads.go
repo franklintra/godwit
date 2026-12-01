@@ -113,10 +113,7 @@ func (a *App) stageCached(items []core.AttachmentInfo) {
 	var files []core.AttachmentInfo
 	var ids []int64
 	had := map[int64]string{}
-	for _, at := range items {
-		if at.Inline {
-			continue
-		}
+	for _, at := range items { // inline images too: the reader lists them
 		files, ids = append(files, at), append(ids, at.ID)
 		if p, ok := a.staged[at.ID]; ok {
 			had[at.ID] = p
