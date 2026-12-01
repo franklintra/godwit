@@ -141,8 +141,12 @@ func (a *App) setRoute(r Route) {
 // events also update the sync status at once.
 func (a *App) onEvent(ev events.Event) {
 	a.events++
-	if ev.Type == events.DraftsChanged && ev.DraftID != 0 {
-		a.plat.DraftChanged(ev.DraftID) // and the rest refreshes as for any drafts.changed
+	if ev.Type == events.DraftsChanged && ev.DraftID != 0 { // and the rest refreshes as for any drafts.changed
+		if ev.Kind == "deleted" { // a program deleted it: its window closes (ADR 0043)
+			a.plat.DraftDeleted(ev.DraftID)
+		} else {
+			a.plat.DraftChanged(ev.DraftID)
+		}
 	}
 	// What it says changed, as the journal reads it: each reader re-reads
 	// it with what the journal adds (changes).

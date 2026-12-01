@@ -91,9 +91,6 @@ type Event struct {
 	// drafts.conflict's kind of conflict; "deleted" on a drafts.changed
 	// for a draft a program deleted.
 	Kind string
-	// DraftID is set on drafts.changed when a program wrote that draft, so
-	// its open compose window reloads it (or closes, Kind "deleted").
-	DraftID int64
 	// ConversationID is set on approvals.changed and runs.changed.
 	ConversationID int64
 	// Done and Total are set on import.progress.
@@ -101,7 +98,8 @@ type Event struct {
 	// Notification is set on notification.clicked: the clicked notification's ID.
 	Notification string
 	// DraftID is set on a drafts.changed that changed one draft's content
-	// outside its compose window (Wit's edit_draft): one open on it reloads.
+	// outside its compose window (Wit's edit_draft, or a program's write):
+	// one open on it reloads, or closes when Kind is "deleted".
 	DraftID int64
 	// Open is set on an open.requested for something other than the main
 	// window: what `godwit --open` would open.

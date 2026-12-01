@@ -1124,3 +1124,23 @@ func TestSyncTroubleWithSidebarFolded(t *testing.T) {
 	h.click(title)
 	h.see("会自动重试，一般不用处理")
 }
+
+// A program's draft write reaches the platform for that draft's compose
+// window: a change reloads it, a delete closes it; the old event, with no
+// draft, only refreshes.
+func TestDraftsChangedReachesComposeWindow(t *testing.T) {
+	h := newHarness(t)
+	h.plat.calls = nil
+	h.app.onEvent(events.Event{Type: events.DraftsChanged})
+	h.app.onEvent(events.Event{Type: events.DraftsChanged, DraftID: 7})
+	h.app.onEvent(events.Event{Type: events.DraftsChanged, DraftID: 8, Kind: "deleted"})
+	var got []string
+	for _, c := range h.plat.Calls() {
+		if strings.HasPrefix(c, "Draft") {
+			got = append(got, c)
+		}
+	}
+	if !slices.Equal(got, []string{"DraftChanged 7", "DraftDeleted 8"}) {
+		t.Fatalf("platform calls %v", got)
+	}
+}

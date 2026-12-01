@@ -252,13 +252,15 @@ func (ws *Windows) Done(winID int) {
 	x.w.Destroy()
 }
 
-// DraftChanged tells the window open on draftID, if any, that the draft
-// changed elsewhere.
+// DraftChanged tells the window open on draftID, if any and not closing,
+// that the draft changed elsewhere (Wit, or a program), so its page reads
+// it again.
 func (ws *Windows) DraftChanged(draftID int64) {
 	ws.mu.Lock()
 	x := ws.byDraft[draftID]
+	live := x != nil && x.state == idle
 	ws.mu.Unlock()
-	if x != nil {
+	if live {
 		x.w.EmitDraftChanged()
 	}
 }
