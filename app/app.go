@@ -50,6 +50,10 @@ type Platform interface {
 	// ext (no dot), as a size by size pixel PNG. Blocks: call it off the UI
 	// thread.
 	TypeIcon(ext string, size int) ([]byte, error)
+	// QuickLook shows the file at path in the system's preview (Quick Look
+	// on macOS), or closes that preview when it already shows path; where
+	// there is none, it opens path as OpenPath does. UI thread only.
+	QuickLook(path string) error
 	// DataDir is the data directory; custom: it is not the default one.
 	DataDir() (dir string, custom bool)
 	// OpenCompose shows draftID in a compose window of its own.
