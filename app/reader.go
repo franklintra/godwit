@@ -2488,6 +2488,9 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 				})
 			}
 			r.translationState(c, m)
+			// Every attachment sits in one place above the body, as in MailMate
+			// or Outlook, so a long mail does not hide them.
+			r.attachments(c, b)
 			if b.view != nil { // the body takes the paper's width
 				// a line until the page reports; rounded, so a mail filled edge to edge
 				// with its own color sits as a card; Draw's box is where the web view goes this frame.
@@ -2518,19 +2521,13 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 				})
 			}
 		})
-		if !bodyReady {
-			return
+		if bodyReady && b.cut {
+			ui.Row(c).Wrap().Gap(th.Space(3)).Children(func() {
+				kit.Text(c, i18n.T("reader.truncated"), t.Text.Xs).TextColor(t.Muted)
+				kit.Button(c, i18n.T("reader.open_in_browser"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
+					OnClick(func() { r.viewInBrowser(m.ID) })
+			})
 		}
-		ui.Column(c).FillWidth().Gap(th.Space(3.5)).Children(func() {
-			if b.cut {
-				ui.Row(c).Wrap().Gap(th.Space(3)).Children(func() {
-					kit.Text(c, i18n.T("reader.truncated"), t.Text.Xs).TextColor(t.Muted)
-					kit.Button(c, i18n.T("reader.open_in_browser"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
-						OnClick(func() { r.viewInBrowser(m.ID) })
-				})
-			}
-			r.attachments(c, b)
-		})
 	})
 }
 
@@ -2600,15 +2597,20 @@ func (r *reader) column(c *ui.Context) ui.Element {
 	return ui.Column(c).FillWidth().MaxWidth(r.p.a.readerMaxWidth()).AlignSelf(ui.Center)
 }
 
-// attachments lists the files attached: a click opens one, Save as copies it;
-// when several files are attached, they can be selected and saved together.
+// attachments lists every part attached, the images the body shows
+// inline included (after the files), so each can be chosen, previewed,
+// opened or saved: a click chooses one, Space previews it, a double click
+// opens it; when several are attached, they can be selected and saved together.
 func (r *reader) attachments(c *ui.Context, b *msgBody) {
-	var files []core.AttachmentInfo
+	var files, images []core.AttachmentInfo
 	for _, att := range b.msg.Attachments {
-		if !att.Inline {
+		if att.Inline {
+			images = append(images, att)
+		} else {
 			files = append(files, att)
 		}
 	}
+	files = append(files, images...)
 	if len(files) == 0 {
 		return
 	}
