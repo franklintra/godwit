@@ -1322,7 +1322,7 @@ func (s *Service) gmailAccount(ctx context.Context, acc int64) (bool, error) {
 		return allMail(d), nil
 	}
 	if store.Int(r.Values[0][1]) != 0 { // the next sign-in records the rest
-		_, err := s.db.Execute(ctx, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(backend.Description{Identity: backend.IdentityStable}), acc)
+		_, err := s.execAccount(ctx, acc, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(backend.Description{Identity: backend.IdentityStable}), acc)
 		return true, err
 	}
 	// Gmail always lists its [Gmail] or [Google Mail] system folders; a synced

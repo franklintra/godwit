@@ -138,6 +138,7 @@ type Service struct {
 	skillsMu  sync.Mutex
 	db        *store.DB
 	bus       *events.Bus
+	journal   *journal // what each published event changed (Changes, ADR 0051)
 	dataDir   string
 	opts      Options
 	installID string // namespaces this data directory's keychain entries
@@ -314,6 +315,8 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	s := &Service{db: db, bus: events.New(), dataDir: opts.DataDir, opts: opts, installID: install, streamsEnd: make(chan struct{}),
 		clock: testClock, hookClock: testHookClock, pluginClock: testPluginClock, labelWake: make(chan struct{}, 1), summaryWake: make(chan struct{}, 1), securityWake: make(chan struct{}, 1), reclaimWake: make(chan struct{}, 1), abWake: make(chan struct{}, 1)}
+	s.journal = newServiceJournal()
+	s.bus.Tap(s.journal.record)
 	s.ledger = &runLedger{db: db, host: s}
 	if err := s.recoverOutbox(ctx); err != nil {
 		db.Close()
@@ -851,7 +854,10 @@ func (s *Service) dialAccount(ctx context.Context, accountID int64) (recv backen
 		return nil, nil, err
 	}
 	if err := s.ifCurrent(accountID, ver, func() error {
-		_, err := s.db.Execute(ctx, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(d), accountID)
+		// Each sign-in describes the same server: rewrite the row only when
+		// that changed, not once per worker round.
+		f := encodeFeatures(d)
+		_, err := s.execAccount(ctx, accountID, "UPDATE accounts SET features = ? WHERE id = ? AND features IS NOT ?", f, accountID, f)
 		return err
 	}); err != nil {
 		recv.Close()
@@ -860,7 +866,7 @@ func (s *Service) dialAccount(ctx context.Context, accountID int64) (recv backen
 	// The credentials work: clear reauth_required as it is now, not as it was read
 	// above, since another login may have failed meanwhile. A parked worker resumes.
 	// SMTP's refusal (smtp_reauth) is separate and stays until checkSMTP clears it.
-	r, err := s.db.Execute(ctx, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'reauth_required'", accountID)
+	r, err := s.execAccount(ctx, accountID, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'reauth_required'", accountID)
 	if err != nil {
 		recv.Close()
 		return nil, nil, err
@@ -1006,7 +1012,7 @@ func (s *Service) checkSMTP(ctx context.Context, accountID int64, explicit bool)
 	if err != nil {
 		return false, err
 	}
-	_, err = s.db.Execute(ctx, "UPDATE accounts SET smtp_reauth = 0 WHERE id = ?", accountID)
+	_, err = s.execAccount(ctx, accountID, "UPDATE accounts SET smtp_reauth = 0 WHERE id = ? AND smtp_reauth <> 0", accountID)
 	return err == nil, err
 }
 
@@ -1044,7 +1050,8 @@ func (s *Service) announce(ctx context.Context, accountID int64, ids []int64) {
 }
 
 func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail string) error {
-	_, err := s.db.Execute(ctx, "UPDATE accounts SET status = ?, status_detail = ? WHERE id = ?", status, detail, accountID)
+	_, err := s.execAccount(ctx, accountID, "UPDATE accounts SET status = ?, status_detail = ? WHERE id = ? AND (status IS NOT ? OR status_detail IS NOT ?)",
+		status, detail, accountID, status, detail)
 	return err
 }
 
