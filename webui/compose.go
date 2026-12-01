@@ -203,6 +203,9 @@ type PageDeps struct {
 	// message id in its reader.
 	OpenModels  func()
 	OpenMessage func(id int64)
+	// OpenAttachment opens attachment id of draft draftID with its
+	// application (app.App.OpenDraftAttachment in production).
+	OpenAttachment func(ctx context.Context, draftID, id int64) error
 	// Toast, ToastBar and TitleBar hand window winID's toasts, where its send
 	// bar is, and its title bar's text to native, which draws them.
 	Toast    func(winID int, kind, text string)
@@ -729,6 +732,22 @@ func (p *ComposePage) RemoveAttachment(ctx context.Context, id, revision int64) 
 	ch, err := changeOf(ctx, svc, d)
 	ch.Conflict = d.Revision != rev // a write from elsewhere since
 	return ch, err
+}
+
+// OpenAttachment opens attachment id of the calling window's draft with its
+// application, to look at it before sending. It changes nothing in the draft,
+// so it needs no revision and works while the draft is locked.
+func (p *ComposePage) OpenAttachment(ctx context.Context, id int64) error {
+	_, _, s, err := p.open(ctx)
+	if err != nil {
+		return err
+	}
+	draftID := s.draftID
+	s.mu.Unlock() // the copy and the launch may take a while: other calls go on
+	if p.d.OpenAttachment == nil {
+		return ErrNotReady
+	}
+	return p.d.OpenAttachment(ctx, draftID, id)
 }
 
 // Send sends exactly revision of the calling window's draft, else Conflict.

@@ -219,6 +219,12 @@ func gui(ctx context.Context, dataDir, open string) int {
 		OpenCompose: openCompose,
 		OpenModels:  func() { onApp((*app.App).OpenModels) },
 		OpenMessage: func(id int64) { onApp(func(a *app.App) { a.OpenMessage(id) }) },
+		OpenAttachment: func(ctx context.Context, draftID, id int64) error {
+			if a == nil { // read as onApp reads it
+				return webui.ErrNotReady
+			}
+			return a.OpenDraftAttachment(ctx, draftID, id) // safe off the UI thread
+		},
 	}))
 	// The Wit page, embedded in the main window: its callbacks run on the
 	// App's UI thread; its events go to its page only.
