@@ -340,8 +340,9 @@ function Compose({
   const busy = useRef(false);
   const [savedAt, setSavedAt] = useState(() => fmt(new Date(state.updatedAt)));
   const [, rerender] = useState(0);
-  const refresh = useRef(false); // a reload skipped while the saver was busy: retried once idle
-  const reloadRef = useRef(async () => {});
+  // A reload skipped while the saver was busy, retried once idle: a run's, or a program's change.
+  const refresh = useRef<false | "run" | "program">(false);
+  const reloadRef = useRef(async (_program?: boolean) => {});
 
   // Created in an effect so StrictMode's discarded mount is disposed, not left with a live timer; a
   // layout one, re-rendered at once, so no input reaches the editor before the saver (an edit then is lost).
@@ -359,8 +360,9 @@ function Compose({
       if (n.status === "saved" && last === "saving") setSavedAt(fmt(new Date()));
       last = n.status;
       if (!n.busy && refresh.current) {
+        const program = refresh.current === "program";
         refresh.current = false;
-        void reloadRef.current(); // a reload skipped while busy: read again, checked again
+        void reloadRef.current(program); // a reload skipped while busy: read again, checked again
       }
       rerender((i) => i + 1);
     });
@@ -457,10 +459,10 @@ function Compose({
     saver.current?.useLatest(l.revision, cur.current);
   };
 
-  // Reads the draft after a run or a decision; the newest read wins. Skipped in conflict, when the
-  // stored revision is not newer, or with a local edit since the run; while the saver is busy,
-  // read again once it is idle.
-  const reload = async () => {
+  // Reads the draft after a run or a decision, or a program's change (program); the newest read
+  // wins. Skipped in conflict, when the stored revision is not newer, with input not saved, or (a
+  // run's) with a local edit since the run; while the saver is busy, read again once it is idle.
+  const reload = async (program = false) => {
     const n = ++reloads.current;
     setReloading(true);
     setReloadErr("");
@@ -469,10 +471,14 @@ function Compose({
       const s = saver.current;
       if (n !== reloads.current || !s) return;
       if (s.busy) {
-        refresh.current = true;
+        refresh.current = program || refresh.current === "program" ? "program" : "run";
         return;
       }
       if (s.status === "conflict" || s.dirty || l.revision <= s.revision) return;
+      if (program) {
+        take(l); // the user's saved edits are in it: the program wrote over the stored draft
+        return;
+      }
       if (edits.current !== runEdits.current) return;
       take(l);
       setApplied(true);
@@ -482,7 +488,7 @@ function Compose({
       // A run's end reloads: its streamed text goes (adopted or not), so no later run shows it.
       if (n === reloads.current) {
         setReloading(false);
-        setStreamed("");
+        if (!program) setStreamed("");
       }
     }
   };
@@ -534,6 +540,9 @@ function Compose({
     if (!r) throw new Error(""); // not saved: the status says why; the panel shows no error
     return { run: r.run, turn: r.turn };
   });
+
+  // A program changed the draft (godwit call, godwit mcp, a plugin): show it, as a run's end does.
+  useEffect(() => events.draft.on(() => void reloadRef.current(true)), []);
 
   // The page listens, then the transport, before follow reads.
   useEffect(() => {

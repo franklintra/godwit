@@ -726,3 +726,4 @@ func (p *fakePlatform) setComposeOpen(id int64, on bool) {
 func (p *fakePlatform) OpenCompose(draftID int64)        { p.record("OpenCompose", draftID) }
 func (p *fakePlatform) SettingsChanged(st core.Settings) { p.record("SettingsChanged", st.Theme) }
 func (p *fakePlatform) DraftDeleted(id int64)            { p.record("DraftDeleted", id) }
+func (p *fakePlatform) DraftChanged(id int64)            { p.record("DraftChanged", id) }
