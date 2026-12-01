@@ -307,7 +307,7 @@ func TestComposeBoundSurface(t *testing.T) {
 	}
 	sort.Strings(names)
 	assert.Equal(t, []string{"AddAttachments", "AliasOptions", "Answer", "Ask", "CheckCited", "Closed", "Decide", "DecideAll", "DecideWithArgs", "Finish", "Follow", "Latest", "Load",
-		"Models", "NewAlias", "OpenCited", "OpenLink", "OpenModels", "OpenPGPMissing", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias", "SetFormat",
+		"Models", "NewAlias", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "OpenPGPMissing", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias", "SetFormat",
 		"SetFrom", "SetModel", "SetOpenPGP", "Skill", "Stop", "TitleBar", "Toast", "ToastBar", "Undo", "WitInfo"}, names)
 }
 
@@ -879,4 +879,27 @@ func TestComposeSetFormat(t *testing.T) {
 	assert.Equal(t, core.FormatHTML, ch.Format)
 	assert.Equal(t, mail.PlainHTML("Sure.\n\n  Two spaces"), ch.Body, "the paragraphs, now HTML")
 	assert.Contains(t, ch.SignatureHTML, "Godwit")
+}
+
+// OpenAttachment opens an attachment of the calling window's draft only.
+func TestComposeOpenAttachment(t *testing.T) {
+	f := newFixture(t)
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	type opened struct{ draft, id int64 }
+	var got []opened
+	page := NewComposePage(f.c, PageDeps{
+		WinOf: func(ctx context.Context) (int, bool) {
+			w, ok := ctx.Value(winKey{}).(int)
+			return w, ok
+		},
+		OpenAttachment: func(_ context.Context, draftID, id int64) error {
+			got = append(got, opened{draftID, id})
+			return nil
+		},
+	})
+	require.NoError(t, page.OpenAttachment(f.ctx(1), 5))
+	assert.Equal(t, []opened{{d.ID, 5}}, got)
+	assert.ErrorIs(t, page.OpenAttachment(f.ctx(2), 5), ErrNoDraft, "a window without a draft opens nothing")
+	assert.Len(t, got, 1)
 }

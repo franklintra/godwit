@@ -11,6 +11,7 @@ ContactAvatar
 CountUnrepliedToSummarize
 DevPreviewSignInCode
 DownloadRecognitionModelStream
+DraftAttachmentFiles
 ExportAccountsFile
 FetchAttachmentsStream
 FlushServerDraft

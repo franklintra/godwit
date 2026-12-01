@@ -21,6 +21,7 @@ vi.mock("@/mygo", () => ({
     setFormat: vi.fn(),
     addAttachments: vi.fn(),
     removeAttachment: vi.fn(),
+    openAttachment: vi.fn(),
     send: vi.fn(),
     popupMenu: vi.fn(),
     sendLater: vi.fn(),
@@ -869,6 +870,9 @@ test("attachments: add reports oversize, × removes", async () => {
   expect(screen.getByText("big.zip")).toBeInTheDocument();
   expect(screen.getByText("未能添加：bad.bin")).toBeInTheDocument();
   await waitFor(() => expect(api.titleBar).toHaveBeenLastCalledWith("你好", "草稿已保存 · 11:43"));
+  vi.mocked(api.openAttachment).mockResolvedValue(undefined);
+  await userEvent.click(screen.getByText("a.pdf"));
+  expect(api.openAttachment).toHaveBeenCalledWith(3);
   await userEvent.click(screen.getByRole("button", { name: "移除 a.pdf" }));
   expect(api.removeAttachment).toHaveBeenCalledWith(3, 9);
   expect(screen.queryByText("a.pdf")).not.toBeInTheDocument();
