@@ -84,7 +84,11 @@ func TestFindContactsAreSendersByAddressLatestFirst(t *testing.T) {
 
 func addAttachment(t *testing.T, s *Service, messageID int64, filename string, inline bool) int64 {
 	t.Helper()
-	r, err := s.db.Execute(t.Context(), "INSERT INTO attachments(message_id, filename, content_type, size, inline) VALUES (?, ?, 'application/pdf', 10, ?)", messageID, filename, inline)
+	ct := "application/pdf"
+	if strings.HasSuffix(filename, ".png") {
+		ct = "image/png"
+	}
+	r, err := s.db.Execute(t.Context(), "INSERT INTO attachments(message_id, filename, content_type, size, inline) VALUES (?, ?, ?, 10, ?)", messageID, filename, ct, inline)
 	require.NoError(t, err)
 	return r.LastInsertID
 }
@@ -97,6 +101,8 @@ func TestFindAttachmentsByFilenameWithTheirMessage(t *testing.T) {
 	b := addAttachment(t, s, recent, "Invoice-April.pdf", false)
 	addAttachment(t, s, recent, "invoice-logo.png", true) // inline: part of the body
 	addAttachment(t, s, recent, "notes.txt", false)
+	// Exchange marks an attached PDF inline; the body cannot show it.
+	c := addAttachment(t, s, old, "invoice-scan.pdf", true)
 
 	got, err := s.Find(t.Context(), FindQuery{SearchQuery: SearchQuery{Text: "invoice"}, Limit: 1})
 	require.NoError(t, err)
@@ -104,7 +110,13 @@ func TestFindAttachmentsByFilenameWithTheirMessage(t *testing.T) {
 		AttachmentInfo: AttachmentInfo{ID: b, Filename: "Invoice-April.pdf", ContentType: "application/pdf", Size: 10},
 		MessageID:      recent, Subject: "More", From: "Carol <carol@x>", Date: time.Unix(200, 0),
 	}}, got.Attachments.Items)
-	require.Equal(t, 2, got.Attachments.Total)
+	require.Equal(t, 3, got.Attachments.Total)
+
+	got, err = s.Find(t.Context(), FindQuery{SearchQuery: SearchQuery{Text: "scan"}})
+	require.NoError(t, err)
+	require.Len(t, got.Attachments.Items, 1)
+	require.Equal(t, c, got.Attachments.Items[0].ID)
+	require.False(t, got.Attachments.Items[0].Inline)
 
 	got, err = s.Find(t.Context(), FindQuery{SearchQuery: SearchQuery{Text: "march"}})
 	require.NoError(t, err)

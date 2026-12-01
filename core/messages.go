@@ -76,12 +76,19 @@ type Message struct {
 }
 
 // AttachmentInfo describes one attachment; its bytes are fetched lazily.
+// Inline: the body shows it, so it is not listed as a file (shownInline).
 type AttachmentInfo struct {
 	ID                    int64
 	Filename, ContentType string
 	Size                  int
 	Inline                bool
 }
+
+// shownInline is the SQL test for an attachment the body shows: an inline
+// image. Servers mark other parts inline too (Exchange gives an attached PDF
+// a Content-ID and an inline disposition); the body cannot show them, so
+// they are files like any other, listed, forwarded and found by name.
+const shownInline = `(inline = 1 AND content_type LIKE 'image/%')`
 
 const msgCols = `m.id, m.thread_id, ` + shownFolder + `, m.subject, m.from_addr, m.snippet, m.to_addrs, m.cc_addrs, m.date, m.flags, m.has_attachments, m.auth_results, m.security_status, m.security_reason, m.security_scanned_at, ` + shownFolders
 
@@ -754,7 +761,7 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 	summary := summaries[0]
 	msg := Message{MessageSummary: summary, ReplyTo: store.Str(r[msgColCount]), Text: store.BodyString(r[msgColCount+1]), Truncated: store.Int(r[msgColCount+3]) != 0, InJunk: store.Int(r[msgColCount+4]) != 0, AuthResults: summary.AuthResults, Security: summary.Security}
 	raw := store.BodyString(r[msgColCount+2])
-	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, inline, content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
+	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, "+shownInline+", content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return Message{}, err
 	}
