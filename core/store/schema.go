@@ -936,6 +936,13 @@ var Migrations = [][]string{{
 		is_default INTEGER NOT NULL DEFAULT 0,
 		UNIQUE(account_id, email, name))`,
 	`ALTER TABLE drafts ADD COLUMN identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL`,
+}, {
+	// An identity shown as a mailbox (ADR 0052): 'off', 'also' (a row of its
+	// own besides the inbox) or 'only' (its mail leaves the inbox).
+	`ALTER TABLE identities ADD COLUMN mailbox TEXT NOT NULL DEFAULT 'off'`,
+	// The Cc address a draft's From choice added for an identity shown as a
+	// mailbox ('' none), so switching From takes out only that one.
+	`ALTER TABLE drafts ADD COLUMN group_cc TEXT NOT NULL DEFAULT ''`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

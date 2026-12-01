@@ -41,6 +41,10 @@ type MessageSummary struct {
 	HasAttachments          bool
 	AuthResults             string
 	Security                gomail.SecurityReport
+	// ListMail is a list's mail sent through one of the user's addresses
+	// with someone else's Reply-To (ADR 0052): Gmail files it in Sent, but
+	// Sent does not show it while it is in the inbox too. GetThread sets it.
+	ListMail bool
 }
 
 // MessagePage is one page of a flat message list.
@@ -325,14 +329,26 @@ func viewOnlyCond(v View) (string, []any, error) {
 
 // ListMessages lists the view's messages as flat rows, newest first.
 func (s *Service) ListMessages(ctx context.Context, v View, cursor string, limit int) (MessagePage, error) {
-	cond, args, err := viewCond(v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return MessagePage{}, err
 	}
+	cond, args := q.cond, q.args
 	from, date, id := "messages m", "m.date", "m.id"
 	if v.FolderID != 0 { // a folder pages by its locations' date, through their index
 		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
 		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+notPurgedCond, []any{v.FolderID}
+		extra, eargs, err := s.folderCond(ctx, v.FolderID)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		if extra != "" {
+			cond, args = cond+" AND "+extra, append(args, eargs...)
+		}
+	}
+	if q.inbox != 0 { // an identity's mailbox pages by its inbox's locations, as the inbox does
+		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
+		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+cond, append([]any{q.inbox}, args...)
 	}
 	sc := s.accessScope(ctx)
 	cond += " AND " + sc.messages("m") + " AND " + sc.folder(v.FolderID)
@@ -1221,10 +1237,11 @@ func (s *Service) wakeForOps(ctx context.Context, accountID int64, t time.Time) 
 
 // MarkAllAsRead marks every unread message in view v as read. Returns the number of messages marked.
 func (s *Service) MarkAllAsRead(ctx context.Context, v View) (int, error) {
-	cond, args, err := viewCond(v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return 0, err
 	}
+	cond, args := q.cond, q.args
 	rows, err := s.db.Query(ctx, "SELECT m.id, m.account_id FROM messages m WHERE "+cond+" AND instr(m.flags, '\\Seen') = 0", args...)
 	if err != nil {
 		return 0, err

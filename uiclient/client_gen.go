@@ -481,6 +481,10 @@ func (cl *Client) MCPScope(ctx context.Context) (core.MCPScope, error) {
 	return call[core.MCPScope](cl, ctx, "MCPScope")
 }
 
+func (cl *Client) MailboxUnread(ctx context.Context) (map[int64]int, error) {
+	return call[map[int64]int](cl, ctx, "MailboxUnread")
+}
+
 func (cl *Client) MarkAllAsRead(ctx context.Context, v core.View) (int, error) {
 	return call[int](cl, ctx, "MarkAllAsRead", v)
 }

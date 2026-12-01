@@ -119,6 +119,7 @@ ListThreads
 ListTranslators
 LoadOlder
 MCPScope
+MailboxUnread
 MarkAllAsRead
 MarkViewRead
 MaskingLog

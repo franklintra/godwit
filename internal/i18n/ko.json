@@ -2548,5 +2548,12 @@
   "settings_identity_make_default_help": "이 계정의 새 메일은 이 주소로 보냅니다",
   "error_identity_not_found": "이 주소는 이 계정의 주소가 아닙니다.",
   "error_identity_exists": "이 계정에 같은 이름과 주소가 이미 있습니다.",
-  "error_identity_invalid": "이메일 주소 하나와 한 줄짜리 이름을 입력하세요."
+  "error_identity_invalid": "이메일 주소 하나와 한 줄짜리 이름을 입력하세요.",
+  "settings_identity_mailbox": "메일함",
+  "settings_identity_mailbox_off": "표시 안 함",
+  "settings_identity_mailbox_also": "표시, 메일은 받은편지함에도 남음",
+  "settings_identity_mailbox_only": "표시, 메일은 받은편지함에서 빠짐",
+  "settings_identity_mailbox_also_row": "별도 메일함",
+  "settings_identity_mailbox_only_row": "별도 메일함, 받은편지함 밖",
+  "mail_mailbox_label": "{arg1} 메일함"
 }

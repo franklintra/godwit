@@ -2548,5 +2548,12 @@
   "settings_identity_make_default_help": "这个账户写新邮件时从这个地址发出",
   "error_identity_not_found": "这个地址不属于该账户。",
   "error_identity_exists": "该账户已经有这个名称和地址。",
-  "error_identity_invalid": "请填写一个邮箱地址，名称不能换行。"
+  "error_identity_invalid": "请填写一个邮箱地址，名称不能换行。",
+  "settings_identity_mailbox": "邮箱",
+  "settings_identity_mailbox_off": "不显示",
+  "settings_identity_mailbox_also": "显示，邮件仍留在收件箱",
+  "settings_identity_mailbox_only": "显示，邮件移出收件箱",
+  "settings_identity_mailbox_also_row": "单独邮箱",
+  "settings_identity_mailbox_only_row": "单独邮箱，不在收件箱",
+  "mail_mailbox_label": "{arg1} 邮箱"
 }

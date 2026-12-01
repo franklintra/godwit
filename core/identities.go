@@ -35,13 +35,18 @@ type Identity struct {
 	// one of an account's identities is; with none, new mail starts from the
 	// account's own address.
 	IsDefault bool
+	// Mailbox is whether the sidebar shows the identity's mail as a mailbox
+	// of its account (ADR 0052): MailboxOff, MailboxAlso or MailboxOnly.
+	Mailbox string
 }
 
-// IdentityInput is a new identity's fields, as Identity's.
+// IdentityInput is a new identity's fields, as Identity's. Mailbox ""
+// is MailboxOff.
 type IdentityInput struct {
 	Name, Email, ReplyTo string
 	SignatureID          int64
 	IsDefault            bool
+	Mailbox              string
 }
 
 // IdentityPatch changes the identity's fields that are not nil.
@@ -49,6 +54,7 @@ type IdentityPatch struct {
 	Name, Email, ReplyTo *string
 	SignatureID          *int64
 	IsDefault            *bool
+	Mailbox              *string
 }
 
 // MaxIdentityName is the most characters an identity's display name has.
@@ -62,15 +68,16 @@ var (
 	// address in one account.
 	ErrIdentityExists = errors.New("the account already has an identity with this name and address")
 	// ErrIdentityInvalid is an identity whose address or Reply-To is not one
-	// email address, or whose name is too long or spans lines.
+	// email address, whose name is too long or spans lines, or whose Mailbox
+	// is not off, also or only.
 	ErrIdentityInvalid = errors.New("invalid identity")
 )
 
-const identityCols = "id, account_id, name, email, reply_to, COALESCE(signature_id, 0), is_default"
+const identityCols = "id, account_id, name, email, reply_to, COALESCE(signature_id, 0), is_default, mailbox"
 
 func scanIdentity(r []any) Identity {
 	return Identity{ID: store.Int(r[0]), AccountID: store.Int(r[1]), Name: store.Str(r[2]), Email: store.Str(r[3]),
-		ReplyTo: store.Str(r[4]), SignatureID: store.Int(r[5]), IsDefault: store.Int(r[6]) != 0}
+		ReplyTo: store.Str(r[4]), SignatureID: store.Int(r[5]), IsDefault: store.Int(r[6]) != 0, Mailbox: store.Str(r[7])}
 }
 
 // ListIdentities returns the account's identities, or every account's for
@@ -105,8 +112,13 @@ func (s *Service) identity(ctx context.Context, id, accountID int64) (Identity, 
 
 // cleanIdentity checks and normalizes in: a bare address (a display name
 // given with it becomes Name if Name is empty), a trimmed one-line name, a
-// valid Reply-To and an existing signature.
+// valid Reply-To, an existing signature and a known Mailbox.
 func (s *Service) cleanIdentity(ctx context.Context, in IdentityInput) (IdentityInput, error) {
+	mailbox, err := cleanMailbox(in.Mailbox)
+	if err != nil {
+		return in, err
+	}
+	in.Mailbox = mailbox
 	a, err := netmail.ParseAddress(strings.TrimSpace(in.Email))
 	if err != nil {
 		return in, fmt.Errorf("%w: address %q", ErrIdentityInvalid, in.Email)
@@ -200,8 +212,8 @@ func (s *Service) AddIdentity(ctx context.Context, accountID int64, in IdentityI
 	}
 	id := store.Int(rows.Values[0][0])
 	if err := s.identityWrite(ctx, accountID, id, in.IsDefault, []sqlite.Statement{{
-		SQL:  "INSERT INTO identities(id, account_id, name, email, reply_to, signature_id, is_default) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		Args: []any{id, accountID, in.Name, in.Email, in.ReplyTo, nullID(in.SignatureID), b2i(in.IsDefault)},
+		SQL:  "INSERT INTO identities(id, account_id, name, email, reply_to, signature_id, is_default, mailbox) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		Args: []any{id, accountID, in.Name, in.Email, in.ReplyTo, nullID(in.SignatureID), b2i(in.IsDefault), in.Mailbox},
 	}}); err != nil {
 		return Identity{}, err
 	}
@@ -222,7 +234,7 @@ func (s *Service) UpdateIdentity(ctx context.Context, id int64, p IdentityPatch)
 	if err != nil {
 		return Identity{}, err
 	}
-	in := IdentityInput{Name: cur.Name, Email: cur.Email, ReplyTo: cur.ReplyTo, SignatureID: cur.SignatureID, IsDefault: cur.IsDefault}
+	in := IdentityInput{Name: cur.Name, Email: cur.Email, ReplyTo: cur.ReplyTo, SignatureID: cur.SignatureID, IsDefault: cur.IsDefault, Mailbox: cur.Mailbox}
 	if p.Name != nil {
 		in.Name = *p.Name
 	}
@@ -238,6 +250,9 @@ func (s *Service) UpdateIdentity(ctx context.Context, id int64, p IdentityPatch)
 	if p.IsDefault != nil {
 		in.IsDefault = *p.IsDefault
 	}
+	if p.Mailbox != nil {
+		in.Mailbox = *p.Mailbox
+	}
 	if p.Name == nil && p.Email != nil { // an address typed with a name takes it; the old name otherwise
 		in.Name = ""
 		if a, err := netmail.ParseAddress(strings.TrimSpace(*p.Email)); err == nil && a.Name == "" {
@@ -251,8 +266,8 @@ func (s *Service) UpdateIdentity(ctx context.Context, id int64, p IdentityPatch)
 		return Identity{}, err
 	}
 	if err := s.identityWrite(ctx, cur.AccountID, id, in.IsDefault, []sqlite.Statement{{
-		SQL:  "UPDATE identities SET name = ?, email = ?, reply_to = ?, signature_id = ?, is_default = ? WHERE id = ?",
-		Args: []any{in.Name, in.Email, in.ReplyTo, nullID(in.SignatureID), b2i(in.IsDefault), id},
+		SQL:  "UPDATE identities SET name = ?, email = ?, reply_to = ?, signature_id = ?, is_default = ?, mailbox = ? WHERE id = ?",
+		Args: []any{in.Name, in.Email, in.ReplyTo, nullID(in.SignatureID), b2i(in.IsDefault), in.Mailbox, id},
 	}}); err != nil {
 		return Identity{}, err
 	}
@@ -293,20 +308,27 @@ func (s *Service) defaultIdentity(ctx context.Context, accountID int64) (*Identi
 }
 
 // replyIdentity is the identity a reply to orig from acc is sent as, as
-// MailMate and Thunderbird pick it: the user's own mail (From one of the
-// account's addresses) keeps the identity it was sent from; other mail is
-// answered from the address it was sent to, To before Cc. On a match the
-// default identity wins, then the account's own address, then the identity
-// added first. Mail sent to none of them is answered from the default
-// identity, nil being the account's own address.
+// MailMate and Thunderbird pick it: the user's own mail (mail.FromSelf on
+// the account's addresses) keeps the identity it was sent from; other mail
+// is answered from the address it was sent to, To before Cc, then from the
+// identity whose group it came through (List-ID, ADR 0052). A list's mail
+// sent through the user's address (From theirs, Reply-To someone else's) is
+// other mail. On a match the default identity wins, then the account's own
+// address, then the identity added first. Mail sent to none of them is
+// answered from the default identity, nil being the account's own address.
 func replyIdentity(acc Account, ids []Identity, orig *mail.Parsed) *Identity {
 	var def *Identity
+	selves := []string{acc.Email}
 	for i := range ids {
 		if ids[i].IsDefault {
 			def = &ids[i]
 		}
+		selves = append(selves, ids[i].Email)
 	}
-	candidates := append([]string{orig.From}, append(slices.Clone(orig.To), orig.Cc...)...)
+	candidates := append(slices.Clone(orig.To), orig.Cc...)
+	if mail.FromSelf(orig.From, orig.ReplyTo, selves...) {
+		candidates = append([]string{orig.From}, candidates...)
+	}
 	own := mail.AddrKey(acc.Email)
 	for _, addr := range candidates {
 		k := mail.AddrKey(addr)
@@ -325,6 +347,20 @@ func replyIdentity(acc Account, ids []Identity, orig *mail.Parsed) *Identity {
 			return nil
 		}
 		return match[0]
+	}
+	if l := listIDOf(orig.ListID); l != "" {
+		var match []*Identity
+		for j := range ids {
+			if listKey(ids[j].Email) == l {
+				match = append(match, &ids[j])
+			}
+		}
+		if def != nil && slices.Contains(match, def) {
+			return def
+		}
+		if len(match) > 0 {
+			return match[0]
+		}
 	}
 	return def
 }

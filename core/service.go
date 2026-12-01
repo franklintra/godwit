@@ -1120,6 +1120,12 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 		out = append(out, Folder{ID: id, AccountID: store.Int(r[1]), Name: store.Str(r[2]),
 			Role: cmp.Or(roles[id], det), Delim: store.Str(r[5]), Unread: cnt.unread, Total: cnt.total})
 	}
+	if err := s.hideMailboxUnread(ctx, accountID, out); err != nil { // an only identity's mail counts on its row
+		return nil, err
+	}
+	if err := s.hideListMailFromSent(ctx, accountID, out); err != nil { // as Sent lists it (ADR 0052)
+		return nil, err
+	}
 	return out, nil
 }
 

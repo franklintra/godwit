@@ -462,7 +462,7 @@ func (p *ComposePage) SetFrom(ctx context.Context, account, identity, revision i
 	}
 	s.adopt(d)
 	ch, err := changeOf(ctx, svc, d)
-	return FromChange{Change: ch, ReplyTo: d.ReplyTo}, err
+	return FromChange{Change: ch, ReplyTo: d.ReplyTo, Cc: d.Cc}, err
 }
 
 // AddAttachments asks for files in a dialog on the calling window and adds

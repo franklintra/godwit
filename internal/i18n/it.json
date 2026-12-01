@@ -2548,5 +2548,12 @@
   "settings_identity_make_default_help": "La nuova posta di questo account parte da questo indirizzo",
   "error_identity_not_found": "Questo indirizzo non è dell’account.",
   "error_identity_exists": "L’account ha già questo nome e indirizzo.",
-  "error_identity_invalid": "Inserisci un solo indirizzo email e un nome su una riga."
+  "error_identity_invalid": "Inserisci un solo indirizzo email e un nome su una riga.",
+  "settings_identity_mailbox": "Casella",
+  "settings_identity_mailbox_off": "Non mostrata",
+  "settings_identity_mailbox_also": "Mostrata, la posta resta anche nella posta in arrivo",
+  "settings_identity_mailbox_only": "Mostrata, la posta esce dalla posta in arrivo",
+  "settings_identity_mailbox_also_row": "Casella a parte",
+  "settings_identity_mailbox_only_row": "Casella a parte, fuori dalla posta in arrivo",
+  "mail_mailbox_label": "Casella {arg1}"
 }

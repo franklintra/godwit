@@ -2548,5 +2548,12 @@
   "settings_identity_make_default_help": "這個帳號寫新郵件時從這個地址寄出",
   "error_identity_not_found": "這個地址不屬於該帳號。",
   "error_identity_exists": "該帳號已經有這個名稱和地址。",
-  "error_identity_invalid": "請填寫一個電子郵件地址，名稱不能換行。"
+  "error_identity_invalid": "請填寫一個電子郵件地址，名稱不能換行。",
+  "settings_identity_mailbox": "信箱",
+  "settings_identity_mailbox_off": "不顯示",
+  "settings_identity_mailbox_also": "顯示，郵件仍留在收件匣",
+  "settings_identity_mailbox_only": "顯示，郵件移出收件匣",
+  "settings_identity_mailbox_also_row": "單獨信箱",
+  "settings_identity_mailbox_only_row": "單獨信箱，不在收件匣",
+  "mail_mailbox_label": "{arg1} 信箱"
 }

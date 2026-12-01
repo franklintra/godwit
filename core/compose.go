@@ -53,6 +53,9 @@ type Draft struct {
 	// From is the From header the draft is sent with, from its account and
 	// identity. SaveDraft ignores this field.
 	From string
+	// groupCc is the Cc address buildDraft added for an identity shown as a
+	// mailbox (ADR 0052), stored as drafts.group_cc by NewDraft.
+	groupCc string
 }
 
 // DraftAttachment is a file copied into the draft's directory.
@@ -136,7 +139,10 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 	s.sigMu.Lock()
 	d, err := s.buildDraft(ctx, accountID, mode, sourceMessageID)
 	if err == nil {
-		d, err = s.saveDraft(ctx, d)
+		auto := d.groupCc
+		if d, err = s.saveDraft(ctx, d); err == nil && auto != "" { // what a From switch may take out again (ADR 0052)
+			_, err = s.db.Execute(ctx, "UPDATE drafts SET group_cc = ? WHERE id = ?", auto, d.ID)
+		}
 	}
 	s.sigMu.Unlock()
 	if err != nil {
@@ -205,6 +211,7 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 				return Draft{}, err
 			}
 			d.To, d.Cc = mail.ReplyRecipients(orig, selves[0], mode == "reply_all", selves[1:]...)
+			d.Cc, d.groupCc = groupCc(d.To, d.Cc, from) // an identity shown as a mailbox keeps its group in the loop
 			d.Subject = mail.ReplySubject(orig.Subject)
 		}
 		d.Subject = defuseRefs(d.Subject) // a reference planted in the mail would block sending the reply
@@ -289,9 +296,18 @@ func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail
 		return nil, fmt.Errorf("message %d not found in account %d", id, accountID)
 	}
 	r := rows.Values[0]
-	return &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
+	p := &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
 		To: jsonList(store.Str(r[4])), Cc: jsonList(store.Str(r[5])), Date: time.Unix(store.Int(r[6]), 0),
-		Text: store.Str(r[7]), HTML: store.Str(r[8])}, nil
+		Text: store.Str(r[7]), HTML: store.Str(r[8])}
+	// The group it came through, for replyIdentity (ADR 0052).
+	l, err := s.db.Query(ctx, "SELECT COALESCE(list_id, '') FROM messages WHERE id = ?", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(l.Values) > 0 {
+		p.ListID = store.Str(l.Values[0][0])
+	}
+	return p, nil
 }
 
 func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64) error {

@@ -132,6 +132,9 @@ func (p *mailPage) Sidebar(c *ui.Context) {
 			if !isArchive(acc) {
 				if f, ok := p.inboxFolder(acc.ID); ok {
 					p.inboxAccountRow(c, acc, f)
+					for _, i := range a.mailboxIdentities(acc.ID) { // its identities' mailboxes, one step in (ADR 0052)
+						p.mailboxRow(c, acc, i, 8)
+					}
 				}
 			}
 		}
@@ -279,6 +282,34 @@ func (p *mailPage) inboxFolder(accID int64) (core.Folder, bool) {
 		}
 	}
 	return core.Folder{}, false
+}
+
+// mailboxRow is an identity's mailbox (core.IdentityView) under its
+// account's inbox, with its unread count.
+func (p *mailPage) mailboxRow(c *ui.Context, acc core.Account, i core.Identity, indent float32) {
+	t := theme.Of(c)
+	v := core.IdentityView(i.ID)
+	on := p.viewShown(v)
+	name := mailboxName(i)
+	unread := p.mailboxUnread[i.ID]
+	item := kit.SidebarItem(c, kit.SidebarItemOpts{
+		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
+		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
+	}).Label(i18n.Tf("mail.mailbox.label", i.Email))
+	item.Children(func() {
+		kit.SidebarIcon(c, item, "at", on)
+		ui.Text(c, name).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
+		if unread > 0 {
+			kit.Text(c, strconv.Itoa(unread), t.Text.Xs).TextColor(t.Muted)
+		}
+	})
+	item.ContextMenu(func(m *ui.Menu) {
+		if m.Item(i18n.T("mail.mark_all_read")).Disabled(unread == 0).Chosen() {
+			p.markViewAsRead(v)
+		}
+		m.Separator()
+		p.accountItems(m, acc, 0)
+	})
 }
 
 // inboxAccountRow is an account's inbox listed directly under All Inboxes.

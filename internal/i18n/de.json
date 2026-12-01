@@ -2548,5 +2548,12 @@
   "settings_identity_make_default_help": "Neue Mails dieses Kontos werden von dieser Adresse gesendet",
   "error_identity_not_found": "Diese Adresse gehört nicht zum Konto.",
   "error_identity_exists": "Das Konto hat diesen Namen und diese Adresse bereits.",
-  "error_identity_invalid": "Gib eine E-Mail-Adresse und einen einzeiligen Namen ein."
+  "error_identity_invalid": "Gib eine E-Mail-Adresse und einen einzeiligen Namen ein.",
+  "settings_identity_mailbox": "Postfach",
+  "settings_identity_mailbox_off": "Nicht gezeigt",
+  "settings_identity_mailbox_also": "Gezeigt, E-Mails bleiben auch im Posteingang",
+  "settings_identity_mailbox_only": "Gezeigt, E-Mails verlassen den Posteingang",
+  "settings_identity_mailbox_also_row": "Eigenes Postfach",
+  "settings_identity_mailbox_only_row": "Eigenes Postfach, nicht im Posteingang",
+  "mail_mailbox_label": "Postfach {arg1}"
 }

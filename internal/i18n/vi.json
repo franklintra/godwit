@@ -2548,5 +2548,12 @@
   "settings_identity_make_default_help": "Thư mới từ tài khoản này được gửi từ địa chỉ này",
   "error_identity_not_found": "Địa chỉ này không thuộc tài khoản.",
   "error_identity_exists": "Tài khoản đã có tên và địa chỉ này.",
-  "error_identity_invalid": "Hãy nhập một địa chỉ email và một tên trên một dòng."
+  "error_identity_invalid": "Hãy nhập một địa chỉ email và một tên trên một dòng.",
+  "settings_identity_mailbox": "Hộp thư",
+  "settings_identity_mailbox_off": "Không hiển thị",
+  "settings_identity_mailbox_also": "Hiển thị, thư vẫn ở trong hộp thư đến",
+  "settings_identity_mailbox_only": "Hiển thị, thư rời khỏi hộp thư đến",
+  "settings_identity_mailbox_also_row": "Hộp thư riêng",
+  "settings_identity_mailbox_only_row": "Hộp thư riêng, ngoài hộp thư đến",
+  "mail_mailbox_label": "Hộp thư {arg1}"
 }
