@@ -38,3 +38,13 @@
 - 新建（`new`）草稿不属于任何会话，只在草稿文件夹里显示标记。
 - 稍后发送（[0042](0042-send-later.md)）在撰写窗口里，程序写的草稿也能用。
 - 账户打开「草稿也存到服务器」后，草稿另有一份在服务器的草稿文件夹里（[0050](0050-server-drafts.md)）；标记仍只在本地，不写进那份副本。
+
+## Addendum (fork, 2026-12-01): the open compose window follows a program
+
+`drafts.changed` now names the draft (`DraftID`) when a program writes it, and a program's `DeleteDraft`
+publishes one with `Kind: "deleted"`. The interface passes it to that draft's compose window, if one is
+open. On a change, the page reads the draft again, as it does after a Wit run, unless the user has input
+there not saved yet (or a conflict shows); that input then meets the change as the existing conflict
+(“草稿在别处被修改”), so nothing the user typed is overwritten. On a delete, the window closes, as it does
+when the draft is deleted in Godwit's own interface. The interface's own writes publish nothing, so a
+window never reloads its own save. No egress: this only refreshes what the window shows.
