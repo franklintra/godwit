@@ -211,6 +211,7 @@ type msgBody struct {
 	unsub     core.Unsubscribe // how it unsubscribes, by its headers; none until asked
 	unsubbing bool             // its unsubscribe is under way
 	attSel    map[int64]bool   // selected attachment IDs for batch save
+	attFocus  int64            // the attachment chosen by a click: Space previews it, Enter opens it
 
 	senderAvatar
 }
@@ -1044,20 +1045,48 @@ func fileURL(path string) string {
 func (a *App) openAttachment(att core.AttachmentInfo) {
 	plat := a.plat
 	a.download(downloadOpen, nil, []core.AttachmentInfo{att}, func(ctx context.Context) error {
-		var dst string
-		err := a.svc.FetchAttachments(ctx, []int64{att.ID}, func(src string, _ core.AttachmentInfo) error {
-			dir, err := a.tempDir(plat.TempDir())
-			if err != nil {
-				return err
-			}
-			dst = filepath.Join(dir, core.FileName(att.Filename, "attachment"))
-			return copyFile(src, dst)
-		})
+		dst, err := a.tempCopy(ctx, att)
 		if err != nil {
 			return err
 		}
 		return plat.OpenPath(dst)
 	}, a.toastErr)
+}
+
+// quickLookAttachment shows the attachment in the system's preview, as
+// Space does in Finder, without opening an app; Space again closes it. A
+// copy already staged for dragging shows at once. UI thread.
+func (a *App) quickLookAttachment(att core.AttachmentInfo) {
+	if path, ok := a.staged[att.ID]; ok {
+		if _, err := os.Stat(path); err == nil {
+			a.toastErr(a.plat.QuickLook(path))
+			return
+		}
+	}
+	var dst string
+	a.download(downloadOpen, "quicklook", []core.AttachmentInfo{att}, func(ctx context.Context) (err error) {
+		dst, err = a.tempCopy(ctx, att)
+		return err
+	}, func(err error) {
+		if err == nil {
+			err = a.plat.QuickLook(dst)
+		}
+		a.toastErr(err)
+	})
+}
+
+// tempCopy downloads att if needed and copies it under its own name into a
+// new temporary directory, which Close removes. Off the UI thread.
+func (a *App) tempCopy(ctx context.Context, att core.AttachmentInfo) (dst string, err error) {
+	err = a.svc.FetchAttachments(ctx, []int64{att.ID}, func(src string, _ core.AttachmentInfo) error {
+		dir, err := a.tempDir(a.plat.TempDir())
+		if err != nil {
+			return err
+		}
+		dst = filepath.Join(dir, core.FileName(att.Filename, "attachment"))
+		return copyFile(src, dst)
+	})
+	return dst, err
 }
 
 // saveAttachment copies the attachment where the user chooses.
@@ -2657,7 +2686,19 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 							}
 						}
 					}
-					kit.Pressable(c, kit.PressableOpts{OnClick: func() { r.p.a.openAttachment(att) }}).Grow(1).Shrink(1).Gap(th.Space(2.5)).Children(func() {
+					// As in Finder: a click chooses the file, Space previews it,
+					// a double click or Enter opens it in its app.
+					file := kit.Pressable(c, kit.PressableOpts{Selected: b.attFocus == att.ID}).Grow(1).Shrink(1).Gap(th.Space(2.5))
+					switch {
+					case file.DoubleClicked() || file.Shortcut(0, ui.KeyEnter):
+						r.p.a.openAttachment(att)
+					case file.Shortcut(0, ui.KeySpace):
+						r.p.a.quickLookAttachment(att)
+					case file.Clicked():
+						b.attFocus = att.ID
+						file.Focus()
+					}
+					file.Children(func() {
 						if img := r.p.a.typeIcon(iconExt(att.Filename)); img != nil {
 							ui.Image(c, img).Size(th.Space(8.5), th.Space(8.5)).Fit(ui.Contain).Shrink(0)
 						} else {

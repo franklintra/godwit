@@ -624,6 +624,8 @@ func (p *platform) SettingsChanged(st core.Settings) {
 	}
 }
 
+func (*platform) QuickLook(path string) error { return quickLook(path) }
+
 func (*platform) TypeIcon(ext string, size int) ([]byte, error) {
 	return mygo.Shell.TypeIcon(ext, size)
 }
