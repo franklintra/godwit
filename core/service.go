@@ -1064,19 +1064,42 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	}
 	type counts struct{ unread, total int }
 	byFolder := make(map[int64]counts, len(rows.Values))
-	crows, err := s.db.Query(ctx, `SELECT l.folder_id,
-		SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
-		COUNT(*)
-		FROM folders f
-		JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
-		JOIN messages m ON m.id = l.message_id
-		WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
-		GROUP BY l.folder_id`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range crows.Values {
-		byFolder[store.Int(r[0])] = counts{unread: int(store.Int(r[1])), total: int(store.Int(r[2]))}
+	if sc == nil {
+		// No scope: the counts read no message row they can do without.
+		// The totals come from the locations alone and the unread counts
+		// read the account's unread mail through messages_unseen, so both
+		// scale with what they count, not with the account's mail.
+		totals, err := s.db.Query(ctx, folderTotals, accountID)
+		if err != nil {
+			return nil, err
+		}
+		unread, err := s.db.Query(ctx, folderUnread, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range totals.Values {
+			byFolder[store.Int(r[0])] = counts{total: int(store.Int(r[1]))}
+		}
+		for _, r := range unread.Values {
+			c := byFolder[store.Int(r[0])]
+			c.unread = int(store.Int(r[1]))
+			byFolder[store.Int(r[0])] = c
+		}
+	} else {
+		crows, err := s.db.Query(ctx, `SELECT l.folder_id,
+			SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
+			COUNT(*)
+			FROM folders f
+			JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+			JOIN messages m ON m.id = l.message_id
+			WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
+			GROUP BY l.folder_id`, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range crows.Values {
+			byFolder[store.Int(r[0])] = counts{unread: int(store.Int(r[1])), total: int(store.Int(r[2]))}
+		}
 	}
 	// Resolve each overridable role with the same precedence as mailsync.RoleFolder:
 	// role_override == role, else role_override == '' and role == role, else AltRole(role), lowest id first.
@@ -1122,10 +1145,34 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	return out, nil
 }
 
+// locPurgeWaits is mailsync.PurgeWaits on location alias l: a permanent
+// delete of its message waits to be pushed. It needs no message row.
+const locPurgeWaits = "EXISTS (SELECT 1 FROM ops o WHERE o.message_id = l.message_id AND o.kind = 'purge' AND o.state = 'pending')"
+
+// folderTotals counts, per folder of account ?, the shown locations whose
+// message notPurgedCond keeps. It reads no message row.
+const folderTotals = `SELECT l.folder_id, count(*)
+	FROM folders f JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+	WHERE f.account_id = ? AND NOT ` + locPurgeWaits + ` GROUP BY l.folder_id`
+
+// folderUnread counts, per folder, the shown locations of account ?'s
+// unread messages that notPurgedCond keeps. A location's message is in its
+// folder's account, so the account's unread mail is the folder's. The term
+// instr(m.flags, '\Seen') = 0 is messages_unseen's condition as written, so
+// the query reads unread mail only.
+const folderUnread = `SELECT l.folder_id, count(*) FROM messages m JOIN message_locations l ON l.message_id = m.id AND l.shown = 1
+	WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND ` + notPurgedCond + ` GROUP BY l.folder_id`
+
+// starredCountsSQL is StarredCounts' query. Its WHERE holds the term of the
+// partial index messages_flagged as written, and the index holds every
+// column the query reads, so it counts from the index alone;
+// TestStarredPlans checks the plan.
+const starredCountsSQL = `SELECT m.account_id, count(*) FROM messages m
+	WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND ` + notPurgedCond + ` GROUP BY m.account_id`
+
 // StarredCounts returns the unread count of starred messages by account ID, and total unread across all accounts.
 func (s *Service) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
-	rows, err := s.db.Query(ctx, `SELECT account_id, count(*) FROM messages m
-		WHERE instr(flags, '\Flagged') > 0 AND instr(flags, '\Seen') = 0 AND `+notPurgedCond+` GROUP BY account_id`)
+	rows, err := s.db.Query(ctx, starredCountsSQL)
 	if err != nil {
 		return nil, 0, err
 	}
