@@ -115,6 +115,7 @@ type mailPage struct {
 	accOpenSeen              map[int64]bool          // what accOpen last was when it was saved, by account
 	accLabelsOpen            map[int64]*bool         // account labels unfolded in the sidebar, by account
 	folderOpen               map[folderKey]*bool     // user folders unfolded in the sidebar
+	side                     sideKeys                // the sidebar arrow keys (sidebar_keys.go)
 	labelsOpen, accountsOpen bool                    // the sidebar's groups unfolded
 
 	searchOpen, searched bool
@@ -1269,6 +1270,7 @@ func (p *mailPage) listView(c *ui.Context) {
 			act, target = k.act, p.chosen(rows)
 		}
 	}
+	p.listKeys(c, ls.list)
 	if act != "" {
 		p.batch(act, target)
 		if removes(act) && !p.purgeAsk {
