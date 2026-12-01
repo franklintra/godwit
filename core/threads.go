@@ -131,8 +131,14 @@ func threadsQuery(q listQuery, v View, sc *accessScope, cursor string, n int) (s
 		where += " AND (" + last + " < ? OR (" + last + " = ? AND t.id < ?))"
 		args = append(args, d, d, id)
 	}
-	return "SELECT t.id, " + sc.subject("t") + ", " + last + ", t.account_id FROM threads t WHERE " + where +
-		" ORDER BY " + last + " DESC, t.id DESC LIMIT ?", append(args, n), nil
+	return threadsSelect(sc) + where + " ORDER BY " + last + " DESC, t.id DESC LIMIT ?", append(args, n), nil
+}
+
+// threadsSelect is the head of threadsQuery: each conversation's ID,
+// subject, newest date and account, as the scope sc shows them. ThreadRows
+// narrows the same query to some IDs right after it.
+func threadsSelect(sc *accessScope) string {
+	return "SELECT t.id, " + sc.subject("t") + ", " + sc.lastDate("t") + ", t.account_id FROM threads t WHERE "
 }
 
 // starredView reports whether v is the unified starred view or one

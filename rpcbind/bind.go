@@ -333,6 +333,9 @@ var uiOnly = map[string]bool{
 	// The change journal (ADR 0051) is for the interface to refresh only what changed. It names
 	// changed ids only; programs read what they need and Subscribe for wake-ups.
 	"Changes": true,
+	// The rows of a list that a change touched, re-read after Changes; programs page with
+	// ListThreads.
+	"ThreadRows": true,
 }
 
 // Expose picks the *core.Service methods callable by the full role: every
