@@ -61,13 +61,11 @@ type Thread struct {
 
 // ListThreads lists threads with at least one message in the view, newest first.
 func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit int) (ThreadPage, error) {
-	cond, args, err := viewCond(v)
+	l, err := s.threadList(ctx, v)
 	if err != nil {
 		return ThreadPage{}, err
 	}
-	sc := s.accessScope(ctx)
-	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID)
-	last := sc.lastDate("t") // the mail in the scope's: so a page is ordered, and a cursor reads
+	where, args, last := l.where, l.args, l.last
 	if cursor != "" {
 		d, id, err := decodeCursor(cursor)
 		if err != nil {
@@ -77,7 +75,7 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 		args = append(args, d, d, id)
 	}
 	limit = clampLimit(limit)
-	rows, err := s.db.Query(ctx, "SELECT t.id, "+sc.subject("t")+", "+last+", t.account_id FROM threads t WHERE "+where+
+	rows, err := s.db.Query(ctx, "SELECT t.id, "+l.subject+", "+last+", t.account_id FROM threads t WHERE "+where+
 		" ORDER BY "+last+" DESC, t.id DESC LIMIT ?", append(args, limit+1)...)
 	if err != nil {
 		return ThreadPage{}, err
@@ -91,10 +89,36 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 		}
 		page.Items = append(page.Items, ThreadSummary{ID: store.Int(r[0]), AccountID: store.Int(r[3]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
 	}
-	if err := s.fillThreads(ctx, page.Items, sc.messages("m")); err != nil { // counts, snippet and people of the mail in the scope
+	if err := s.fillThreads(ctx, page.Items, l.only); err != nil { // counts, snippet and people of the mail in the scope
 		return ThreadPage{}, err
 	}
 	return page, nil
+}
+
+// threadList is what ListThreads and ThreadRows read of a view: which
+// threads it lists (where, with args), their date and subject columns, and
+// the condition on the messages a summary reads, all in the caller's access
+// scope.
+type threadList struct {
+	where         string
+	args          []any
+	last, subject string
+	only          string
+}
+
+func (s *Service) threadList(ctx context.Context, v View) (threadList, error) {
+	cond, args, err := viewCond(v)
+	if err != nil {
+		return threadList{}, err
+	}
+	sc := s.accessScope(ctx)
+	return threadList{
+		where:   "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID),
+		args:    args,
+		last:    sc.lastDate("t"), // the mail in the scope's: so a page is ordered, and a cursor reads
+		subject: sc.subject("t"),
+		only:    sc.messages("m"),
+	}, nil
 }
 
 // fillThreads completes summaries holding their ID from the threads' messages

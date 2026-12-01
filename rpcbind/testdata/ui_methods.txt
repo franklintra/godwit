@@ -42,6 +42,7 @@ SummarizeUnreplied
 SummaryArrivalState
 SystemTranslatorLanguages
 ThreadDeadline
+ThreadRows
 TrayShown
 UndoRemoveAppAndWitDeadlines
 UndoSetThreadDeadline
