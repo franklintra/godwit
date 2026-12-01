@@ -117,6 +117,8 @@ func (p *mailPage) Sidebar(c *ui.Context) {
 	a := p.a
 	th := c.Theme()
 	a.sidebarHead(c)
+	p.sideBegin()
+	defer p.sideEnd()
 	sidebarScroll(c, func() {
 		compose := kit.SidebarItem(c, kit.SidebarItemOpts{OnClick: p.compose}).Gap(th.Space(2.5))
 		compose.Children(func() {
@@ -357,6 +359,7 @@ func (p *mailPage) simpleLoginRow(c *ui.Context, acc core.Account, b core.Simple
 		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
 		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(label)
+	p.sideStop(item, v)
 	item.Children(func() {
 		kit.SidebarIcon(c, item, icon, on)
 		ui.Text(c, simpleLoginName(b)).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
@@ -393,6 +396,7 @@ func (p *mailPage) mailboxRow(c *ui.Context, acc core.Account, i core.Identity, 
 		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
 		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(i18n.Tf("mail.mailbox.label", i.Email))
+	p.sideStop(item, v)
 	item.Children(func() {
 		kit.SidebarIcon(c, item, "at", on)
 		ui.Text(c, name).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
@@ -420,6 +424,7 @@ func (p *mailPage) inboxAccountRow(c *ui.Context, acc core.Account, f core.Folde
 		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
 		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(name + " · " + i18n.T("mail.folder.inbox"))
+	p.sideStop(item, v)
 	item.Children(func() {
 		p.a.accountMark(c, acc)
 		ui.Text(c, name).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
@@ -452,6 +457,7 @@ func (p *mailPage) navItem(c *ui.Context, icon, label string, v core.View, count
 	t := theme.Of(c)
 	on := p.viewShown(v)
 	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }})
+	p.sideStop(item, v)
 	item.Children(func() {
 		kit.SidebarIcon(c, item, icon, on)
 		ui.Text(c, label).SingleLine().Grow(1).Shrink(1)
@@ -587,6 +593,9 @@ func (p *mailPage) folderRow(c *ui.Context, f sideFolder, open *bool) {
 		click = toggle
 	}
 	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 4 * float32(f.depth), OnClick: click})
+	if real {
+		p.sideStop(item, v)
+	}
 	item.Children(func() {
 		kit.SidebarIcon(c, item, cmp.Or(folderIcons[f.Role], "folder"), on)
 		ui.Text(c, f.name).SingleLine().Grow(1).Shrink(1)
@@ -722,6 +731,7 @@ func (p *mailPage) accountLabelsNav(c *ui.Context, accID int64) {
 				v := core.View{AccountID: accID, LabelID: l.ID}
 				on := p.viewShown(v)
 				item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 8, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }})
+				p.sideStop(item, v)
 				item.Children(func() {
 					ui.Icon(c, icons.Get("label-"+l.Icon)).Size(theme.Icon, theme.Icon).TextColor(t.Label(l.Color).Text)
 					ui.Text(c, l.Name).SingleLine().Grow(1).Shrink(1)
