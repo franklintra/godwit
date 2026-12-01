@@ -207,7 +207,7 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 	if err != nil {
 		return Draft{}, err
 	}
-	if mode == "reply" || mode == "reply_all" {
+	if mode == "reply" || mode == "reply_all" || mode == "forward" {
 		if err := s.adoptSimpleLoginReply(ctx, d.ID, sourceMessageID); err != nil {
 			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
 		}
@@ -1008,7 +1008,8 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if err := s.expandDraft(ctx, &d); err != nil {
 		return err
 	}
-	if err := s.simpleLoginOutgoing(ctx, &d); err != nil { // from an alias: From and recipients as SimpleLogin needs them
+	slSent, err := s.simpleLoginOutgoing(ctx, &d) // from an alias: From and recipients as SimpleLogin needs them
+	if err != nil {
 		return err
 	}
 	rcpts, err := recipients(d) // the envelope has the restored addresses
@@ -1051,6 +1052,7 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if rs != nil {
 		stmts = rs.stmts
 	}
+	stmts = append(slices.Clone(stmts), slSent...) // the alias was used to send, with the item
 	if rs != nil && rs.ruleID != 0 {
 		o.Header = map[string]string{mail.RuleHeader: strconv.FormatInt(rs.ruleID, 10)}
 	} else if o.OpenPGP, err = s.outgoingOpenPGP(ctx, d); err != nil {

@@ -102,11 +102,12 @@ func (s *Service) SetDraftSimpleLoginAlias(ctx context.Context, draftID, aliasID
 	return s.GetDraft(ctx, draftID)
 }
 
-// adoptSimpleLoginReply sends a reply new from the alias the mail it answers
-// came through: SimpleLogin forwarded it (and Godwit believes so), or its
-// recipients are reverse aliases of one alias (a follow-up to mail sent
-// from one). The alias itself leaves the recipients: it is the user. With
-// the integration off, or no such alias, the draft stays as it is.
+// adoptSimpleLoginReply sends a new reply or forward from the alias the
+// mail it answers came through: SimpleLogin forwarded it (and Godwit
+// believes so), or, for a reply, its recipients are reverse aliases of one
+// alias (a follow-up to mail sent from one). The alias itself leaves the
+// recipients: it is the user. With the integration off, or no such alias,
+// the draft stays as it is.
 func (s *Service) adoptSimpleLoginReply(ctx context.Context, draftID, sourceID int64) error {
 	r, err := s.simpleLoginRow(ctx)
 	if err != nil || !r.Enabled {
@@ -123,6 +124,8 @@ func (s *Service) adoptSimpleLoginReply(ctx context.Context, draftID, sourceID i
 	alias := ""
 	if f.Trusted {
 		alias = f.Alias
+	} else if d.Mode == "forward" {
+		return nil // a forward goes to new people: only the forward's own alias carries over
 	} else if alias, err = s.simpleLoginAliasOfReverse(ctx, append(append([]string{}, d.To...), d.Cc...)); err != nil {
 		return err
 	}
@@ -315,17 +318,19 @@ func (s *Service) prepareSimpleLoginSend(ctx context.Context, draftID int64) err
 // alias, the alias itself dropped. Reply-To and the read receipt go, as
 // SimpleLogin strips them from relayed mail. A recipient with no known
 // reverse alias is ErrSimpleLoginRecipient: nothing is sent. A draft from
-// no alias is left as it is.
-func (s *Service) simpleLoginOutgoing(ctx context.Context, d *Draft) error {
+// no alias is left as it is. The statement it returns records, with the
+// outbox item, that the alias was used to send (the From menu lists the
+// aliases used last).
+func (s *Service) simpleLoginOutgoing(ctx context.Context, d *Draft) ([]sqlite.Statement, error) {
 	if d.SimpleLoginAlias == "" {
-		return nil
+		return nil, nil
 	}
 	p, err := s.planSimpleLogin(ctx, *d)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(p.missing) > 0 {
-		return fmt.Errorf("%w: %s", ErrSimpleLoginRecipient, p.missing[0].Address)
+		return nil, fmt.Errorf("%w: %s", ErrSimpleLoginRecipient, p.missing[0].Address)
 	}
 	conv := func(l []string) []string {
 		var out []string
@@ -339,7 +344,8 @@ func (s *Service) simpleLoginOutgoing(ctx context.Context, d *Draft) error {
 	d.To, d.Cc, d.Bcc = conv(d.To), conv(d.Cc), conv(d.Bcc)
 	d.From = fromHeader(p.acc.Name, p.acc.Email, "", "")
 	d.ReplyTo, d.ReadReceipt = "", false
-	return nil
+	return []sqlite.Statement{{SQL: `INSERT INTO simplelogin_sent(alias, at) VALUES (?, ?)
+		ON CONFLICT(alias) DO UPDATE SET at = excluded.at`, Args: []any{p.alias.Email, s.clk().Now().Unix()}}}, nil
 }
 
 func containsAddr(l []string, a string) bool {

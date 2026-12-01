@@ -235,6 +235,11 @@ func TestSimpleLoginNewMail(t *testing.T) {
 
 	require.NoError(t, e.s.Send(bg, d.ID))
 	assert.Equal(t, 2, countRequests(sl, "POST /api/aliases/"), "one contact per recipient, none for the alias itself")
+	used, err := e.s.ListSimpleLoginAliases(bg, e.acc.ID)
+	require.NoError(t, err)
+	for _, a := range used {
+		assert.Equal(t, a.ID == shop, !a.LastSentAt.IsZero(), "%s: only the alias sent from counts as used", a.Email)
+	}
 	e.clock.Advance(UndoSendWindow)
 	e.sync(t)
 	got := e.smtp.Messages()
