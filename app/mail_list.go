@@ -1270,7 +1270,12 @@ func (p *mailPage) listView(c *ui.Context) {
 			act, target = k.act, p.chosen(rows)
 		}
 	}
-	p.listKeys(c, ls.list)
+	if p.listKeys(c, ls.list) && ls.cur < 0 { // back from the sidebar: no mail chosen yet, so ↓ would do nothing
+		if i := firstMail(es); i >= 0 {
+			ls.list.Choose(i)
+			p.open(rows, rowOf(es, i))
+		}
+	}
 	if act != "" {
 		p.batch(act, target)
 		if removes(act) && !p.purgeAsk {
