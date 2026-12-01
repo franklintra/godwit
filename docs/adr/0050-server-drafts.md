@@ -2,38 +2,40 @@
 status: proposed
 ---
 
-# Drafts on the server, per account
+# 服务器草稿：按账户可选，草稿另存一份到服务器的草稿文件夹，本地草稿仍是正本
 
-Godwit keeps drafts on this computer only: the `drafts` table and `<datadir>/drafts/` (ADR [0043](0043-program-drafts-approve-and-send.md) says so in passing). Users who also read mail on a phone, in webmail or in other tools want a draft started in one place to continue in another, and tools that prepare replies for the user (an archive that writes reply drafts by IMAP APPEND, a phone's mail app) put their drafts in the account's Drafts folder. Today Godwit shows those as read-only messages, and its own drafts are invisible everywhere else.
+今天 Godwit 的草稿只存在这台电脑上：`drafts` 表和 `<datadir>/drafts/`（[0043](0043-program-drafts-approve-and-send.md) 顺带写明「Godwit 的草稿本来也只存在本地」，[0045](0045-mcp-access-scope.md) 也据此说「草稿写入不出本机」）。在手机、网页邮箱或别的工具里也读写邮件的用户，希望在一处开始的草稿能在另一处接着写；替用户准备回复的工具（用 IMAP APPEND 写回复草稿的归档工具、手机上的邮件应用）会把草稿放进账户的草稿文件夹。Godwit 现在把这些显示成只读邮件，自己的草稿在别处又都看不到。
 
-We add **server drafts** (GLOSSARY: 服务器草稿), a per-account setting, off by default. This extends ADR 0043: the local draft row stays what the compose window, Wit, the outbox and `ApproveDraft` work on, and the program marker stays local; with the setting on, the account's Drafts folder also holds a copy of each draft.
+所以加**服务器草稿**（GLOSSARY：服务器草稿），一个按账户的设置，默认关闭。这和 0043、0045 的上述说法相反，只对打开设置的账户成立：用户主动要草稿出现在别的设备上，这正是那句话排除的情形。0043 的其余部分不变：撰写窗口、Wit、发件箱和 `ApproveDraft` 仍然只操作本地的草稿行，程序标记仍只在本地；设置打开后，账户的草稿文件夹里另有每封草稿的一份副本。
 
-## Decision
+## 决定
 
-- **The local draft is the source; the server copy follows it.** A sync round, after its fetch, stores a draft whose newest revision has no copy yet once it has been left unchanged for `ServerDraftIdle` (30 s), or at once when its compose window closes (`FlushServerDraft`, `ui` role only). A draft in the outbox waits: it is read-only until taken back.
-- **A copy is the message the draft would send**, built by the same code as the outbox, with `Bcc` kept in the header (other apps read it back), flags `\Draft \Seen`, a new Message-ID per copy, and three fields of our own: `X-Godwit-Draft-ID` (the same on every copy of one draft), `X-Godwit-Draft-Mode` and `X-Godwit-Draft-Source` (the replied or forwarded message's Message-ID). Exchange (also through DavMail) drops `In-Reply-To` from saved drafts; the last two keep the reply's link.
-- **Replace = APPEND the new copy, then remove the old one.** A failure in between leaves two copies, never none. The copy's row is written as `appending` before the APPEND, so a crash during it is settled by looking the Message-ID up (`Find`) at the next round, not by appending again. Without UIDPLUS's APPENDUID the new copy is found the same way.
-- **Removing a copy is a permanent delete**: UID EXPUNGE with UIDPLUS, the backend's own delete on JMAP, Graph, EWS and the Gmail API. An IMAP server without UIDPLUS gets the copy flagged `\Deleted` and no EXPUNGE: a plain EXPUNGE would also remove every message other apps flagged in that folder. Mail apps hide it, and the next EXPUNGE by any app removes it.
-- **A copy goes when its draft goes**: sent (the outbox deletes the draft as it does today), deleted, moved to another account, or replaced by a newer copy. `server_drafts.draft_id` is `ON DELETE SET NULL`, so every path that deletes a draft queues the removal without knowing about server drafts.
-- **Godwit's copies never show as mail.** Lists, threads, searches and counts already leave out messages waiting for a purge; they now also leave out a message whose Message-ID, or local row, is a draft's copy. The draft shows instead (the drafts folder, the reply bar of ADR 0043).
-- **Another app's draft becomes a Godwit draft on demand**: 编辑草稿 on a message in a Drafts folder, or `OpenServerDraft(messageID) → draftID` in the Local API's `full` role. Its To, Cc, Bcc, Reply-To, subject, body (HTML, else the text as paragraphs) and attachments are copied; a reply whose original is here (by `X-Godwit-Draft-Source`, `In-Reply-To` or the last `References` entry) becomes a reply to it, a reply-all or forward when `X-Godwit-Draft-Mode` says so. The message then is the draft's copy: hidden, replaced when the draft is stored, removed when the draft is sent or deleted. Opening it twice gives the same draft. A program that takes a draft over through the Local API marks it as a program's (ADR 0043); the user's click does not.
-- **Changed elsewhere: the last writer wins, and no text is lost.** A copy the sync once stored here that is gone from the Drafts folder was changed or removed by another app. Godwit reads `X-Godwit-Draft-ID` of the other drafts in that folder (the newest 200). If one carries the draft's ID, the version saved last wins, compared by that message's `Date` and the draft's `updated_at`; the other version is kept as a new draft of its own, and the interface shows a notice (`drafts.conflict`). An open compose window then finds its draft changed elsewhere, as it does today for a program's edit. If none does, the draft was sent or deleted there: the local draft stays, with a notice, and is stored again only once it changes.
-- **Off** stores nothing new. Copies Godwit already holds stay until their draft is sent or deleted, and go then.
+- **本地草稿是正本，服务器副本跟着它。** 每轮同步在拉取之后，把最新 revision 还没有副本的草稿存上去：草稿 `ServerDraftIdle`（30 秒）没改动，或者它的撰写窗口关闭（`FlushServerDraft`，只有 `ui` 角色能调）时立即存。在发件箱里的草稿等着：取回之前它是只读的。
+- **副本就是这封草稿会发出的那封邮件**，由发件箱的同一段代码构造，另外：`Bcc` 留在邮件头里（别的应用要读回来），标志 `\Draft \Seen`，每份副本一个新的 Message-ID，再加三个自己的字段：`X-Godwit-Draft-ID`（同一封草稿的每份副本都相同）、`X-Godwit-Draft-Mode` 和 `X-Godwit-Draft-Source`（被回复或转发的邮件的 Message-ID）。有的 Exchange 服务器和网关保存草稿时会丢掉 `In-Reply-To`，后两个字段保住回复关系。
+- **替换 = 先 APPEND 新副本，再删除旧副本。** 中途失败最多留下两份，不会一份都没有。APPEND 之前先把副本行写成 `appending`，APPEND 中途崩溃的话，下一轮按 Message-ID 查找（`Find`）来确定结果，而不是再 APPEND 一次。服务器不支持 UIDPLUS 的 APPENDUID 时，新副本也这样查找。
+- **删除副本是永久删除**：有 UIDPLUS 时用 UID EXPUNGE，JMAP、Graph、EWS 和 Gmail API 用各自后端的删除。没有 UIDPLUS 的 IMAP 服务器只给副本打 `\Deleted`，不 EXPUNGE：普通的 EXPUNGE 会把别的应用在这个文件夹里打了 `\Deleted` 的邮件一起删掉。邮件应用会隐藏它，任何应用下一次 EXPUNGE 时它才消失。
+- **草稿没了，副本跟着走**：发出（发件箱照旧删除草稿）、删除、换到另一个账户，或被更新的副本替换。`server_drafts.draft_id` 是 `ON DELETE SET NULL`，所以每条删除草稿的路径都会排上删除副本，不需要知道服务器草稿的存在。
+- **Godwit 自己的副本不作为邮件显示。** 列表、会话、搜索和计数本来就不含等待永久删除的邮件；现在也不含 Message-ID 或本地行属于某封草稿副本的邮件。用户看到的是草稿本身（草稿文件夹、星标下的草稿、0043 的回复栏）。
+- **别的应用的草稿按需变成 Godwit 的草稿**：在草稿文件夹里的邮件上点「编辑草稿」，或调用本机 API `full` 角色的 `OpenServerDraft(messageID) → draftID`。复制收件人、抄送、密送、回复地址、主题、正文（HTML，没有就把纯文本分段）和附件；正文显示的内嵌图片变成草稿的正文图片（和 `AddAttachment` 的 inline 一样），签名图片仍是签名图片。被回复的邮件在本地时（按 `X-Godwit-Draft-Source`、`In-Reply-To` 或 `References` 的最后一项），它变成对那封邮件的回复；`X-Godwit-Draft-Mode` 说是全部回复或转发时照它。之后这封邮件就是草稿的副本：隐藏，草稿存上去时被替换，草稿发出或删除时被删除。同一封打开两次得到同一封草稿。程序通过本机 API 接管的草稿打上程序标记（0043），用户点按钮接管的不打。
+- **别处也改了：后写的赢，文字不丢。** 同步曾在这里存过、现在草稿文件夹里没有了的副本，说明别的应用改了或删了它。Godwit 读取那个文件夹里其他草稿（最新的 200 封）的 `X-Godwit-Draft-ID`。有一封带着这封草稿的 ID，就比较那封邮件的 `Date` 和草稿的 `updated_at`，后保存的版本赢；另一个版本另存为一封新草稿，界面提示（`drafts.conflict`）。打开着的撰写窗口会发现草稿在别处被修改，和今天程序改草稿时一样。一封都没有，说明草稿在别处发出或删除了：本地草稿保留，给出提示，直到它再被修改才重新存上去。
+- **关闭设置**后不再存新的副本。已经在服务器上的副本留到草稿发出或删除时再删。
+- **本机 API 打开设置要审计。** `UpdateAccount` 在 `full` 里（和其他账户设置一样），不在 `mcpMethods` 里。`full` 把 `ServerDrafts` 从关打开时，在同一个事务里写一行审计，目的地是账户的收信服务器：从此草稿会在无人操作时上传到那里。界面里的开关不审计，和其他设置一样。
 
 ## Considered Options
 
-- **The Drafts folder as the only store** (as Thunderbird does): every autosave a server round trip, no drafts offline, and the revision checks, Wit, the outbox and `ApproveDraft` rebuilt on server messages. The copy keeps all of that unchanged.
-- **Taking over every draft in the Drafts folder at each sync**: the first sync would turn years of old drafts into Godwit drafts, and Godwit would rewrite them on the server at the first edit. On demand keeps the user in charge of which drafts Godwit owns.
-- **Moving the old copy to Trash** where the server lacks UIDPLUS: every 30 s of typing would leave a revision in Trash.
-- **A plain EXPUNGE without UIDPLUS**: removes what other apps flagged `\Deleted` in the folder.
-- **An IMAP keyword to recognize Godwit's copies**: any app can set or strip it, and some servers do not keep custom keywords. The Message-ID is ours, and the draft ID header travels with a message another app saves again, when that app keeps unknown header fields.
-- **Merging both versions on a conflict**: drafts are rich text with attachments; a merge would guess. Keeping the losing version as its own draft shows both to the user.
+- **只把草稿文件夹当存储**（Thunderbird 的做法）：每次自动保存都要访问一次服务器，离线没有草稿，revision 检查、Wit、发件箱和 `ApproveDraft` 都要在服务器邮件上重做。副本的做法让这些都不变。
+- **每轮同步接管草稿文件夹里的所有草稿**：第一次同步就会把多年的旧草稿变成 Godwit 草稿，第一次编辑时又在服务器上改写它们。按需接管让用户决定 Godwit 管哪些草稿。
+- **服务器没有 UIDPLUS 时把旧副本移到废纸篓**：每打 30 秒字就在废纸篓留下一个版本。
+- **没有 UIDPLUS 时直接 EXPUNGE**：会删掉别的应用在这个文件夹里打了 `\Deleted` 的邮件。
+- **用 IMAP keyword 认出 Godwit 的副本**：任何应用都能加上或去掉它，有的服务器不保存自定义 keyword。Message-ID 是我们生成的，草稿 ID 字段也会跟着别的应用重新保存的邮件走，只要那个应用保留不认识的邮件头字段。
+- **冲突时合并两个版本**：草稿是带附件的富文本，合并只能靠猜。把输的版本另存为一封草稿，两个版本用户都能看到。
 
 ## Consequences
 
-- Turning the setting on is not egress to a new host: the copies go to the account's own receiving server, over the connection that already syncs the mail and files sent copies. It does put draft text on that server unattended from then on, including what Wit, plugins and the Local API write into drafts; the setting's help says so.
-- A server that drops unknown header fields when another app saves a draft breaks the link: Godwit sees its copy removed (the notice) and the other app's version as another app's draft, which 编辑草稿 opens. Nothing is lost, but the user sees two drafts.
-- Inline images in another app's draft, other than the account's signature images, are dropped: the compose window cannot show them.
-- Changes Wit and plugins make reach the server at the account's next sync round, not after `ServerDraftIdle`: only the compose window's saves, attachments and account changes set the timer.
-- Each stored copy reaches local storage like any message in the Drafts folder (as a sent copy does in Sent): plugins' `message.received` hooks see it, rules and auto-labels skip it as they skip Drafts. A copy is stored at most once per `ServerDraftIdle` of a draft's quiet.
-- Gmail keeps drafts under a label; removing a copy expunges it from `[Gmail]/Drafts`. Not yet checked against Gmail's own handling of draft expunges.
+- 打开设置不会把数据发到新的主机：副本发到账户自己的收信服务器，走已经在同步邮件、存放已发送副本的那条连接。但从此草稿内容会在无人操作时放到那台服务器上，包括 Wit、插件、本机 API 和 `godwit mcp` 写进草稿的内容；设置的说明写明草稿会存到服务器的草稿文件夹。`mcp` 角色的访问范围（0045）不改变这一点：范围限制的是 `mcp` 能读写什么，不是草稿存到哪里。
+- 别的应用重新保存草稿时丢掉不认识的邮件头字段的话，关联就断了：Godwit 认为自己的副本被删除（给出提示），把那个应用的版本当作别的应用的草稿，可以用「编辑草稿」打开。什么都不丢，但用户会看到两封草稿。
+- 格式是草稿显示不了的内嵌图片会被丢掉。
+- Wit 和插件的修改在账户下一轮同步时上传，不等 `ServerDraftIdle`：只有撰写窗口的保存、附件和换账户会设定这个计时。
+- 每份副本像草稿文件夹里的其他邮件一样进入本地存储（和已发送副本进入已发送一样）：插件的 `message.received` 钩子会看到它，规则和自动标签像对草稿文件夹一样跳过它。一封草稿每安静 `ServerDraftIdle` 最多存一份副本。
+- Gmail 用标签保存草稿；删除副本会把它从 `[Gmail]/Drafts` 里 expunge。还没有对照 Gmail 自己处理草稿 expunge 的方式验证过。
+- `server_drafts` 表和 `accounts.server_drafts` 列在一次迁移里加上。

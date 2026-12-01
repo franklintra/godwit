@@ -921,7 +921,7 @@ var Migrations = [][]string{{
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
 }, {
-	// Server drafts (ADR 0045): 1 keeps the account's drafts in its Drafts
+	// Server drafts (ADR 0050): 1 keeps the account's drafts in its Drafts
 	// folder as well as here.
 	`ALTER TABLE accounts ADD COLUMN server_drafts INTEGER NOT NULL DEFAULT 0`,
 	// One row per copy of a draft in a Drafts folder that Godwit stored or
