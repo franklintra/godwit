@@ -862,7 +862,19 @@ func TestReaderAttachments(t *testing.T) {
 	h.plat.mu.Lock()
 	h.plat.tempDir = tmp
 	h.plat.mu.Unlock()
+	// A click only chooses the file; Space shows it in Quick Look.
 	h.click("report.pdf")
+	h.tt.Key(0, ui.KeySpace)
+	h.drain()
+	h.tt.Frame()
+	look := h.callArg("QuickLook")
+	if got, err := os.ReadFile(look); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("previewed %q: %q, %v", look, got, err)
+	}
+	if n := h.calls("OpenPath"); n != 0 {
+		t.Fatalf("a click and Space opened the file %d times", n)
+	}
+	h.openFile("report.pdf")
 	path := h.callArg("OpenPath")
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("opened %q: %q, %v", path, got, err)
@@ -2539,7 +2551,7 @@ func TestReaderAttachmentsStagedForDrag(t *testing.T) {
 		t.Fatalf("reopened, staged at %q, not the same %q", p, path)
 	}
 
-	h.click("notes.txt")
+	h.openFile("notes.txt")
 	h.callArg("OpenPath")
 	h.until("the opened attachment staged", func() bool { return h.app.staged[uncached.ID] != "" })
 	opened := h.app.staged[uncached.ID]

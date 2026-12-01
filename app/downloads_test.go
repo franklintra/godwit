@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -78,6 +79,16 @@ func recv[T any](t *testing.T, ch <-chan T, desc string) T {
 	}
 }
 
+// openFile opens an attachment as a user does: a click chooses its chip,
+// Enter opens it.
+func (h *harness) openFile(label string) {
+	h.t.Helper()
+	h.click(label)
+	h.tt.Key(0, ui.KeyEnter)
+	h.drain()
+	h.tt.Frame()
+}
+
 func (h *harness) calls(prefix string) int {
 	return len(slices.DeleteFunc(h.plat.Calls(), func(c string) bool { return !strings.HasPrefix(c, prefix) }))
 }
@@ -86,9 +97,9 @@ func (h *harness) calls(prefix string) int {
 func TestDownloadOpenTwiceOpensOnce(t *testing.T) {
 	h, _ := openWithAttachments(t, "report.pdf")
 	held := holdFetches(h, nil)
-	h.click("report.pdf")
+	h.openFile("report.pdf")
 	recv(t, held.started, "the fetch")
-	h.click("report.pdf")
+	h.openFile("report.pdf")
 	close(held.release)
 	h.callArg("OpenPath")
 	h.until("the queue empties", func() bool { return !h.app.Busy() })
@@ -106,9 +117,9 @@ func TestDownloadOpenTwiceOpensOnce(t *testing.T) {
 func TestDownloadStateAndCancel(t *testing.T) {
 	h, atts := openWithAttachments(t, "a.pdf", "b.pdf")
 	held := holdFetches(h, nil)
-	h.click("a.pdf")
+	h.openFile("a.pdf")
 	recv(t, held.started, "a.pdf's fetch")
-	h.click("b.pdf")
+	h.openFile("b.pdf")
 	if got := [2]downloadState{h.app.downloadState(atts[0].ID), h.app.downloadState(atts[1].ID)}; got != [2]downloadState{downloadRunning, downloadQueued} {
 		t.Fatalf("states %v, want running, queued", got)
 	}
@@ -131,7 +142,7 @@ func TestDownloadErrorToasts(t *testing.T) {
 	h, atts := openWithAttachments(t, "report.pdf")
 	held := holdFetches(h, errors.New("server said no"))
 	close(held.release)
-	h.click("report.pdf")
+	h.openFile("report.pdf")
 	h.see("server said no")
 	if h.calls("OpenPath") != 0 || h.app.downloadState(atts[0].ID) != downloadNone {
 		t.Fatalf("calls %q, state %v", h.plat.Calls(), h.app.downloadState(atts[0].ID))
@@ -143,7 +154,7 @@ func TestDownloadErrorToasts(t *testing.T) {
 func TestDownloadKeepsInterfaceAndCloseCancels(t *testing.T) {
 	h, _ := openWithAttachments(t, "report.pdf")
 	held := holdFetches(h, nil)
-	h.click("report.pdf")
+	h.openFile("report.pdf")
 	recv(t, held.started, "the fetch")
 	if !h.app.Busy() {
 		t.Fatal("not Busy while a download runs")
@@ -159,7 +170,7 @@ func TestDownloadKeepsInterfaceAndCloseCancels(t *testing.T) {
 func TestDownloadChipBusyAndCancel(t *testing.T) {
 	h, _ := openWithAttachments(t, "report.pdf")
 	held := holdFetches(h, nil)
-	h.click("report.pdf")
+	h.openFile("report.pdf")
 	recv(t, held.started, "the fetch")
 	h.tt.Move(1, 410) // off the chip: its spinner shows
 	busy := i18n.Tf("reader.attachments.downloading", "report.pdf")
