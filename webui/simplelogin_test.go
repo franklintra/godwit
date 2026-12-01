@@ -54,3 +54,27 @@ func TestComposeSimpleLoginReplyDefaultsToAlias(t *testing.T) {
 		assert.Zero(t, a.LastSent, a.Email)
 	}
 }
+
+// The From menu lists an attached account (ADR 0054) right after its
+// parent, with its name, before the next top-level account.
+func TestComposeAttachedAccountsFollowParent(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	other := f.e.AddAccount(t, "bob@example.com")
+	shared := f.e.AddAccount(t, "shared@example.com")
+	parent := f.acc.ID
+	_, err := f.e.Svc.UpdateAccount(ctx, shared.ID, core.AccountPatch{ParentID: &parent, Name: ptr("Shared")})
+	require.NoError(t, err)
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	st, err := f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	var order []int64
+	for _, a := range st.Accounts {
+		order = append(order, a.ID)
+	}
+	assert.Equal(t, []int64{f.acc.ID, shared.ID, other.ID}, order)
+	assert.Equal(t, "Shared", st.Accounts[1].Name)
+	assert.Equal(t, parent, st.Accounts[1].ParentID)
+	assert.Zero(t, st.Accounts[0].ParentID)
+}

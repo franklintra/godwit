@@ -71,6 +71,14 @@ function aliasLabel(al: Alias) {
 }
 
 /**
+ * How the From menu names an account: an attached one (ADR 0054, a shared mailbox of its parent)
+ * as "Name <address>", as an identity is; a top-level one by its address.
+ */
+export function accountLabel(a: Account) {
+  return a.parentId && a.name ? `${a.name} <${a.email}>` : a.email;
+}
+
+/**
  * The From menu's entries: each account's address, then its identities as "Name <address>". With
  * labels, a SimpleLogin section follows under its heading, kept short: the draft's alias, the
  * aliases used last (RECENT_ALIASES), "Other alias…" ("sl:other") for the rest and, when SimpleLogin
@@ -89,7 +97,7 @@ export function fromEntries(
     if (ids.length > 0 && out.length > 0) out.push(separator);
     out.push({
       id: `${a.id}:0`,
-      label: a.email,
+      label: accountLabel(a),
       radio: true,
       checked: a.id === from && identity === 0 && alias === 0,
     });
@@ -137,7 +145,7 @@ export function fromAddress(accounts: Account[], from: number, identity: number,
   const i = identity ? a?.identities?.find((x) => x.id === identity) : undefined;
   return {
     email: i?.email ?? a?.email,
-    title: i?.name ? `${i.name} <${i.email}>` : (i?.email ?? a?.email),
+    title: i?.name ? `${i.name} <${i.email}>` : (i?.email ?? (a && accountLabel(a))),
   };
 }
 

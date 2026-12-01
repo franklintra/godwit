@@ -5,6 +5,12 @@ type Account struct {
 	// ID and Email identify the account.
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
+	// Name is its sender name ("" none). ParentID is the account it is
+	// attached to (ADR 0058), 0 for a top-level one: the From menu lists an
+	// attached account right after its parent, as "Name <address>" like an
+	// identity, since it is a mailbox of the parent rather than a person.
+	Name     string `json:"name,omitempty"`
+	ParentID int64  `json:"parentId,omitempty"`
 	// Identities are the account's 发件身份 (ADR 0047): other names and
 	// addresses it sends as, each also a sender to pick.
 	Identities []Identity `json:"identities"`
