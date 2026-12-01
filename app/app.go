@@ -289,6 +289,14 @@ type App struct {
 	refreshStop       func()         // the pending throttled refresh; nil when none
 	events, refreshes int            // counted for tests: refreshes stay far fewer than events
 
+	// scoped: a refresh for events dispatches now (refresh): a load or a
+	// list read it asks for reads only what changed (changes). Outside it,
+	// a load or a reload reads everything.
+	scoped     bool
+	loadWant   changes                 // what the next load reads again (load)
+	loadSince  uint64                  // the journal generation the last load read after; 0 before one
+	loadFolder map[int64][]core.Folder // each account's folders as the last load read them, by account
+
 	// The counts (accounts, folders' and views' unread, starred, outbox)
 	// are read at most once per countsEvery while mail events keep coming
 	// (countsLater); the list is read at every refresh.
@@ -448,12 +456,36 @@ func (a *App) readLatest() {
 // time: one asked for meanwhile runs once it lands, so a burst of events
 // costs at most two. The first load picks the start route. A mail list
 // refresh waiting for the load (mailPage.waitLoad) reads with what it read.
+// Inside a refresh for events (a.scoped) it reads only what changed since
+// the last load (loadChanged); elsewhere, everything.
 func (a *App) load() {
+	if !a.scoped {
+		a.loadWant.all = true
+	}
+	a.loadChanged()
+}
+
+// loadChanged is load for what changed since the last load, as the change
+// journal (Changes) and the events taken meanwhile say: the accounts,
+// settings and access scope always (they are cheap), the folders of the
+// accounts whose mail changed, the labels after a mail, label or settings change, and
+// the signatures, address books, sender lists and tasks after a change of
+// their kind. What it does not read stays as the last load read it.
+func (a *App) loadChanged() {
 	if a.loads.loading {
 		a.loadAgain = true
 		return
 	}
 	a.loadAgain = false
+	want := a.loadWant
+	a.loadWant = changes{}
+	if !a.loaded {
+		want.all = true
+	}
+	since := a.loadSince
+	var gen uint64
+	known := maps.Clone(a.loadFolder)
+	readTasks := false
 	var accs []core.Account
 	var st core.Settings
 	var unread map[int64]int
@@ -477,34 +509,62 @@ func (a *App) load() {
 	scopeRead, scopeVer := false, a.scopeVer
 	scopeSettled := scopeVer == a.scopeSavedVer
 	a.loads.Run(a, func(ctx context.Context) error {
-		var err error
+		// The generation first: what is read after it holds every change
+		// up to it (ADR 0051).
+		d, err := a.svc.Changes(ctx, since)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			want.all = true // no journal: read everything
+		} else {
+			gen = d.Generation
+			want.addDelta(d)
+		}
 		if st, accs, err = fetch(ctx); err != nil {
 			return err
 		}
 		if sc, err := a.svc.MCPScope(ctx); err == nil { // the settings pages' only: a failure keeps the last one
 			scope, scopeRead = sc, true
 		}
-		labels, _ = a.svc.ListLabels(ctx) // chips only: a failure keeps the last ones
-		accLabels, _ = a.svc.AllAccountLabels(ctx)
-		sigs, _ = a.svc.ListSignatures(ctx) // likewise
-		if ids, err := a.svc.ListIdentities(ctx, 0); err == nil {
-			idents, identsRead = ids, true
+		if want.all || want.labels || want.settings || want.anyMail() { // their counts follow the mail; settings changes are rare
+			labels, _ = a.svc.ListLabels(ctx) // chips only: a failure keeps the last ones
+			accLabels, _ = a.svc.AllAccountLabels(ctx)
 		}
-		slState, slAliases, slRead = loadSimpleLogin(ctx, a.svc)
-		if ab, abErr := a.svc.ListAddressBooks(ctx); abErr == nil {
-			addressBooks, booksRead = ab, true
+		// identities.changed names its account (all of them when 0), as the
+		// journal reads it; simplelogin.changed comes as all mail.
+		if want.all || want.allAccounts || len(want.accounts) > 0 {
+			if ids, err := a.svc.ListIdentities(ctx, 0); err == nil {
+				idents, identsRead = ids, true
+			}
 		}
-		// The sender lists too: listsRead says whether to take them.
-		trusted, err = a.svc.TrustedImageSenders(ctx)
-		if err == nil {
-			blocked, err = a.svc.BlockedSenders(ctx)
+		if want.all || want.allMail || want.allAccounts { // an alias names the accounts of its mailboxes
+			slState, slAliases, slRead = loadSimpleLogin(ctx, a.svc)
 		}
-		listsRead = err == nil
+		if want.all || want.signatures {
+			sigs, _ = a.svc.ListSignatures(ctx) // likewise
+		}
+		if want.all || want.books {
+			if ab, abErr := a.svc.ListAddressBooks(ctx); abErr == nil {
+				addressBooks, booksRead = ab, true
+			}
+		}
+		if want.all || want.settings {
+			// The sender lists too: listsRead says whether to take them.
+			trusted, err = a.svc.TrustedImageSenders(ctx)
+			if err == nil {
+				blocked, err = a.svc.BlockedSenders(ctx)
+			}
+			listsRead = err == nil
+		}
+		readTasks = want.all || want.settings || want.tasks
 		unread, folders = map[int64]int{}, map[int64][]core.Folder{}
 		for _, acc := range accs {
-			fs, err := a.svc.ListFolders(ctx, acc.ID)
-			if err != nil {
-				return err
+			fs, ok := known[acc.ID]
+			if !ok || want.folders(acc.ID) {
+				if fs, err = a.svc.ListFolders(ctx, acc.ID); err != nil {
+					return err
+				}
 			}
 			folders[acc.ID] = fs
 			unread[acc.ID] = 0 // every account has a key, folders or not
@@ -529,6 +589,12 @@ func (a *App) load() {
 				}
 			}
 			a.fresh = &loadSnap{accounts: accs, settings: st, folders: folders}
+			a.loadSince, a.loadFolder = gen, folders
+			if !sameAddresses(a.accounts, accs) && a.mail != nil {
+				a.mail.listWant.all = true // who is "me" in a row changed: every row may differ
+			}
+		} else {
+			a.loadWant.merge(want) // the next load reads it again
 		}
 		defer a.loadLanded()
 		a.loadErr = err
@@ -607,7 +673,9 @@ func (a *App) load() {
 			a.contacts().avatars = nil
 		}
 		a.mail.reader.avatarsChanged(avatars) // with the settings above: loadAvatar holds them while a local policy change is unsaved
-		a.refreshTasks()                      // skills or services may have changed too
+		if readTasks {
+			a.refreshTasks() // skills or services may have changed too
+		}
 		a.inboxUnread = inbox
 		a.showUnread(inbox)
 		if first {
@@ -645,8 +713,14 @@ func (a *App) loadLanded() {
 	}
 	a.fresh = nil
 	if again {
-		a.load()
+		a.loadChanged() // what it was asked for waits in loadWant
 	}
+}
+
+// sameAddresses reports whether a and b hold the same accounts with the
+// same addresses: a list row's sender reads as the user's by them.
+func sameAddresses(a, b []core.Account) bool {
+	return slices.EqualFunc(a, b, func(x, y core.Account) bool { return x.ID == y.ID && x.Email == y.Email })
 }
 
 // Busy reports whether work the user started runs in this process and ends

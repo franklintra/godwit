@@ -204,6 +204,17 @@ type mailPage struct {
 	rowsDue     bool // a refresh whose counts wait: a view's rows are read without the views
 	missed      bool // a refresh came while another page showed: the next switch here reads everything
 
+	// What changed since the list and the reader last read it (changes,
+	// ADR 0051). A refresh for events re-reads only the rows of the
+	// changed threads (ThreadRows) and the open thread only when it
+	// changed; a reload, a view switch or a Reset reads everything.
+	listWant      changes
+	listSince     uint64  // the journal generation the last list read began after
+	countsWant    changes // what changed since the counts (folders, outbox, starred) were last read: list reads without them pass it on
+	readerWant    changes
+	readerSince   uint64 // likewise, for the reader's thread
+	readerChanges latest // the reader's Changes; only the newest answer counts
+
 	exec       func(ctx context.Context, op string, ids []int64, from, folder int64) (core.ArchiveUndo, error) // write; tests wrap it
 	fetched    func()                                                                                          // tests: runs off the UI thread once a reload has read the list
 	avatars    map[string]*listAvatar                                                                          // cached sender avatars for list rows, by normalized address
@@ -303,6 +314,9 @@ func (p *mailPage) write(ctx context.Context, op string, ids []int64, from, fold
 }
 
 func (p *mailPage) refresh(dirty []events.Event) {
+	if !p.a.scoped { // not for events: read everything
+		p.listWant.all, p.readerWant.all = true, true
+	}
 	cached := viewUnchanged(dirty)
 	p.countsDue = true
 	if a := p.a; (a.loads.loading || a.loadAgain) && p.shownView() == p.view {
@@ -312,9 +326,9 @@ func (p *mailPage) refresh(dirty []events.Event) {
 		p.waitLoad = true
 	} else {
 		p.viewsCached = cached
-		p.reload()
+		p.reloadChanged()
 	}
-	p.reader.sync(true)
+	p.syncReader()
 }
 
 // shownView is the view the list is to show: the route's, or the one shown
@@ -332,6 +346,13 @@ func (p *mailPage) shownView() core.View {
 // read again after the list, unless the last refresh changed nothing they
 // show.
 func (p *mailPage) reload() {
+	p.listWant.all = true
+	p.reloadChanged()
+}
+
+// reloadChanged is reload for what changed since the list's last read
+// (listWant and the journal): see reloadList.
+func (p *mailPage) reloadChanged() {
 	hint := p.viewsCached
 	p.viewsCached = false
 	p.countsDue = true
@@ -339,14 +360,46 @@ func (p *mailPage) reload() {
 }
 
 // refreshList is refresh for mail events whose counts wait (App.countsLater):
-// the list is read again as at every refresh, a view's rows without the
-// views; the views, folders, outbox and starred counts stay as they were.
+// the list is read again as at every refresh (the rows that changed), a
+// view's rows without the views; the views, folders, outbox and starred
+// counts stay as they were.
 func (p *mailPage) refreshList() {
 	p.rowsDue = true // also for the reload that waits: a view's rows changed
 	if !p.waitLoad { // else a reload waits for the load in flight, and reads the list
 		p.reloadList(true)
 	}
-	p.reader.sync(true)
+	p.syncReader()
+}
+
+// syncReader is the reader's part of a refresh: the thread shown is read
+// again only if a change since the reader's last look touched it, or
+// changed what every thread shows; another route's thread is read as on a
+// switch.
+func (p *mailPage) syncReader() {
+	a, r := p.a, p.reader
+	k := [2]int64{a.route.ThreadID, a.route.MessageID}
+	if a.route.Page != PageMail || k[0] == 0 || k != r.key || p.readerWant.all {
+		p.readerWant = changes{}
+		p.readerChanges.Stop()
+		r.sync(true)
+		return
+	}
+	since := p.readerSince
+	var d core.Delta
+	p.readerChanges.Run(a, func(ctx context.Context) (err error) {
+		d, err = a.svc.Changes(ctx, since)
+		return err
+	}, a.here(func(err error) {
+		want := p.readerWant // the events taken until now, with the journal's answer
+		p.readerWant = changes{}
+		if err != nil {
+			want.all = true // no journal: read it again, as before
+		} else {
+			p.readerSince = d.Generation
+			want.addDelta(d)
+		}
+		r.sync(want.thread(k[0]))
+	}))
 }
 
 // switchView follows a route change. A saved view's switch reads the views
@@ -388,6 +441,14 @@ func (p *mailPage) viewsPending() bool {
 // reloadList is reload; cached says the changes since the last read leave
 // the views' counts as they were. In the same view it reads one list at a
 // time: a reload while one is read runs once that lands.
+//
+// What it reads follows listWant and the change journal (Changes, ADR
+// 0051): a new view, a reload or a Reset reads the folders, outbox,
+// starred counts and the list's range afresh. A refresh for events in the
+// same view reads the folders of the accounts whose mail changed, the
+// outbox and starred counts only after a change of theirs, and, in a
+// thread list, only the rows of the changed threads (ThreadRows), merged
+// into the range loaded (mergeRows); nothing when nothing changed.
 func (p *mailPage) reloadList(cached bool) {
 	a := p.a
 	v := p.shownView()
@@ -418,6 +479,20 @@ func (p *mailPage) reloadList(cached bool) {
 	counts := p.countsDue || !p.countsKnown || snap != nil
 	rows := viewList && p.rowsDue
 	p.countsDue, p.rowsDue = false, false
+	// What changed since the last read; a new view reads everything.
+	changed := p.listWant
+	p.listWant = changes{}
+	if reset || !p.listLanded {
+		changed.all = true
+	}
+	taken, since, shownThreads := changed, p.listSince, p.threads
+	var countsTaken changes // what the counts owe from list reads that left them
+	if counts {
+		countsTaken, p.countsWant = p.countsWant, changes{}
+	}
+	// A thread list of mail (not a saved view, the drafts or the outbox)
+	// can take the changed rows alone.
+	plain := shownThreads && !viewList && v.Unified != "outbox" && v.Unified != "scheduled" && v != (core.View{})
 	// What a run without the counts reads with.
 	cachedFolders, st := maps.Clone(p.folders), a.settings
 	var sendable []int64 // the accounts whose drafts count: archives send nothing
@@ -469,10 +544,26 @@ func (p *mailPage) reloadList(cached bool) {
 		threads      bool
 		saved        []core.SavedView
 		viewGroups   []viewGroupState
+		gen          uint64
+		// What the run read of the counts, and how it read the rows: only
+		// those ids (byID), or none (keep).
+		outboxRead, starredRead, byID, keep bool
+		ids                                 []int64
 	)
 	p.list.Run(a, func(ctx context.Context) error {
+		// The generation first: what is read after it holds every change
+		// up to it.
+		d, err := a.svc.Changes(ctx, since)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			changed.all = true // no journal: read everything
+		} else {
+			gen = d.Generation
+			changed.addDelta(d)
+		}
 		var accs []core.Account
-		var err error
 		switch {
 		case !counts:
 			folders = cachedFolders
@@ -483,11 +574,23 @@ func (p *mailPage) reloadList(cached bool) {
 				return err
 			}
 		}
+		cc := changes{} // what the counts read for: this read's changes and the ones owed
+		cc.merge(changed)
+		cc.merge(countsTaken)
+		outboxRead = counts && (cc.all || cc.outbox || cc.allAccounts) // an account's status writes leave it
 		for _, acc := range accs {
-			if snap != nil {
-				folders[acc.ID] = snap.folders[acc.ID]
-			} else if folders[acc.ID], err = a.svc.ListFolders(ctx, acc.ID); err != nil {
-				return err
+			fs, ok := cachedFolders[acc.ID]
+			switch {
+			case snap != nil:
+				fs = snap.folders[acc.ID]
+			case !ok || cc.folders(acc.ID):
+				if fs, err = a.svc.ListFolders(ctx, acc.ID); err != nil {
+					return err
+				}
+			}
+			folders[acc.ID] = fs
+			if !outboxRead {
+				continue
 			}
 			ob, err := a.svc.ListOutbox(ctx, acc.ID)
 			if err != nil {
@@ -502,8 +605,11 @@ func (p *mailPage) reloadList(cached bool) {
 			}
 		}
 		if counts {
-			if starredByAcc, starredTotal, err = a.svc.StarredCounts(ctx); err != nil {
-				return err
+			if cc.anyMail() {
+				if starredByAcc, starredTotal, err = a.svc.StarredCounts(ctx); err != nil {
+					return err
+				}
+				starredRead = true
 			}
 			byAcc, err := a.svc.DraftCounts(ctx)
 			if err != nil {
@@ -561,6 +667,22 @@ func (p *mailPage) reloadList(cached bool) {
 					drafts[i].HTML, err = a.svc.InlineSignatureImages(ctx, drafts[i].HTML)
 				}
 			}
+		case !changed.all && !changed.anyMail() && !changed.rows() && threads == shownThreads:
+			keep = true // no row can have changed
+		case plain && want > 0 && threads == shownThreads && !changed.rows(): // an empty list reads its first page
+			byID = true
+			for id := range changed.threads {
+				ids = append(ids, id)
+			}
+			if len(ids) > 0 {
+				var rs []core.ThreadSummary
+				if rs, err = a.svc.ThreadRows(ctx, v, ids); err == nil {
+					for _, t := range rs {
+						items = append(items, threadItem(t))
+					}
+					err = withLabels(ctx, a.svc, items)
+				}
+			}
 		default:
 			items, cursor, err = fetchItems(ctx, a.svc, v, threads, "", want, toEnd)
 		}
@@ -576,9 +698,15 @@ func (p *mailPage) reloadList(cached bool) {
 			}
 			p.countsDue = p.countsDue || counts
 			p.rowsDue = p.rowsDue || rows
+			p.listWant.merge(taken) // the journal's part comes again from listSince
+			p.countsWant.merge(countsTaken)
 			a.toastErr(err)
 			p.listDone()
 			return
+		}
+		p.listSince = gen
+		if !counts { // the counts owe what this read saw
+			p.countsWant.merge(changed)
 		}
 		if threads != p.threads {
 			p.main.reset() // thread IDs and message IDs do not mix
@@ -586,15 +714,24 @@ func (p *mailPage) reloadList(cached bool) {
 		}
 		p.folders, p.drafts, p.threads = folders, drafts, threads
 		if counts {
-			p.outbox, p.scheduled = outbox, scheduled
+			if outboxRead {
+				p.outbox, p.scheduled = outbox, scheduled
+			}
 			p.draftCount = draftCount
-			p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
+			if starredRead || !p.countsKnown {
+				p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
+			}
 			p.mailboxUnread = mailboxes
 			p.simpleLogin = slBoxes
 			p.countsKnown = true
 		}
-		if viewList && !readViews && !rows {
+		switch {
+		case viewList && !readViews && !rows:
 			items, viewGroups, cursor = p.items, p.viewGroups, ""
+		case keep:
+			items, viewGroups, cursor = p.items, p.viewGroups, p.cursor
+		case byID:
+			items, viewGroups, cursor = mergeRows(p.items, items, ids, p.cursor != ""), p.viewGroups, p.cursor
 		}
 		p.items, p.cursor, p.stalled = items, cursor, false
 		if !p.searched && !(viewList && !readViews && !rows) {
@@ -611,6 +748,52 @@ func (p *mailPage) reloadList(cached bool) {
 		p.keepViewFresh()
 		p.listDone()
 	})
+}
+
+// mergeRows is the list old after a re-read of the threads ids, which
+// read rows (ThreadRows: the ones the view still lists): the rows of ids
+// leave, and each read row goes in at its place, newest first as
+// ListThreads orders them. bounded: old is a range of a longer list (a
+// cursor is left), so a row that now sorts after old's last row is left
+// for the next page, as a full re-read of the range leaves it.
+func mergeRows(old, rows []mailItem, ids []int64, bounded bool) []mailItem {
+	gone := map[int64]bool{}
+	for _, id := range ids {
+		gone[id] = true
+	}
+	order := func(a, b mailItem) int {
+		if c := b.Date.Unix() - a.Date.Unix(); c != 0 {
+			if c > 0 {
+				return 1
+			}
+			return -1
+		}
+		switch {
+		case a.ID > b.ID:
+			return -1
+		case a.ID < b.ID:
+			return 1
+		}
+		return 0
+	}
+	var last mailItem
+	if bounded && len(old) > 0 {
+		last = old[len(old)-1]
+	}
+	out := make([]mailItem, 0, len(old)+len(rows))
+	for _, it := range old {
+		if !gone[it.ID] {
+			out = append(out, it)
+		}
+	}
+	for _, it := range rows {
+		if bounded && len(old) > 0 && order(it, last) > 0 {
+			continue // past the range loaded
+		}
+		out = append(out, it)
+	}
+	slices.SortStableFunc(out, order)
+	return out
 }
 
 // listDone follows every list read that lands (a reload, a page): a reload

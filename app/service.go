@@ -41,6 +41,9 @@ type Service interface {
 	CancelOAuth(flowID string)
 	CancelOutbox(ctx context.Context, id int64) error
 	CancelPluginLogin(ctx context.Context, name, flow string) error
+	// Changes is what changed after generation since (the change journal,
+	// ADR 0051); a refresh re-reads only that.
+	Changes(ctx context.Context, since uint64) (core.Delta, error)
 	CheckAccount(ctx context.Context, in core.AccountInput) (core.CheckReport, error)
 	CheckModelService(ctx context.Context, id int64, in core.ModelServiceInput) (core.ServiceCheck, error)
 	ClearAttachmentCache(ctx context.Context, accountID int64) error
@@ -222,6 +225,7 @@ type Service interface {
 	TestPluginModel(ctx context.Context, ref string) (core.CapStatus, error)
 	ThreadLabels(ctx context.Context, threadIDs []int64) (map[int64][]core.AppliedLabel, error)
 	OpenThread(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error)
+	ThreadRows(ctx context.Context, v core.View, ids []int64) ([]core.ThreadSummary, error)
 	TrustImageSender(ctx context.Context, from string) error
 	TrustedImageSenders(ctx context.Context) ([]string, error)
 	UnblockSender(ctx context.Context, addr string) error
