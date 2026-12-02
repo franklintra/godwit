@@ -526,6 +526,7 @@ func (v *rulesView) undo(runID int64) {
 	a := v.a
 	var kept int
 	a.do(func(ctx context.Context) (err error) { kept, err = a.svc.UndoRuleRun(ctx, runID); return err }, func(err error) {
+		a.mailWritten() // the undone actions' mail comes back to the counts
 		a.toastErr(err)
 		if err == nil && kept > 0 {
 			a.toast(i18n.Tf("settings.rules.hits.kept", kept))
@@ -537,6 +538,7 @@ func (v *rulesView) undo(runID int64) {
 func (v *rulesView) retry(runID int64) {
 	a := v.a
 	a.do(func(ctx context.Context) error { return a.svc.RetryRuleRun(ctx, runID) }, func(err error) {
+		a.mailWritten() // the retried actions move or mark mail
 		a.toastErr(err)
 		v.loadHits()
 	})

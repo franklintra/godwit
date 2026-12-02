@@ -40,20 +40,25 @@ func TestBackendOnlyAtLogin(t *testing.T) {
 func TestWindowOptionsPerOS(t *testing.T) {
 	for _, tc := range []struct {
 		goos     string
+		build    uint32
 		vibrancy mygo.Vibrancy
 		style    mygo.TitleBarStyle
 		barH     int
 	}{
-		{"darwin", mygo.VibrancySidebar, mygo.TitleBarHidden, 0},
-		{"windows", mygo.VibrancyMica, mygo.TitleBarHiddenInset, 40},
-		{"linux", mygo.VibrancyNone, mygo.TitleBarHiddenInset, 0},
+		{"darwin", 0, mygo.VibrancySidebar, mygo.TitleBarHidden, 0},
+		{"windows", 22621, mygo.VibrancyMica, mygo.TitleBarHiddenInset, 40},
+		{"windows", 26100, mygo.VibrancyMica, mygo.TitleBarHiddenInset, 40},
+		// Windows 10 and 11 21H2 draw no Mica: a transparent dark fill showed white (#979).
+		{"windows", 19045, mygo.VibrancyNone, mygo.TitleBarHiddenInset, 40},
+		{"windows", 22000, mygo.VibrancyNone, mygo.TitleBarHiddenInset, 40},
+		{"linux", 0, mygo.VibrancyNone, mygo.TitleBarHiddenInset, 0},
 	} {
-		o := windowOptions(tc.goos)
+		o := windowOptions(tc.goos, tc.build)
 		if o.Width != 1280 || o.Height != 820 || o.MinWidth != 960 || o.MinHeight != 600 || o.StateKey != "main" || o.Title != "Godwit" {
 			t.Errorf("%s: size %+v", tc.goos, o)
 		}
 		if o.TitleBarStyle != tc.style || o.Vibrancy != tc.vibrancy || o.TitleBarHeight != tc.barH {
-			t.Errorf("%s: title bar %v %v %d", tc.goos, o.TitleBarStyle, o.Vibrancy, o.TitleBarHeight)
+			t.Errorf("%s %d: title bar %v %q %d", tc.goos, tc.build, o.TitleBarStyle, o.Vibrancy, o.TitleBarHeight)
 		}
 		if p := o.TrafficLightPosition; (tc.goos == "darwin") != (p != nil) || p != nil && 2*p.Y+trafficLightSize != theme.TopBarHeight {
 			t.Errorf("%s: traffic lights %+v", tc.goos, p)

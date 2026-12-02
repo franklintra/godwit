@@ -6,8 +6,10 @@ CachedAttachments
 CachedImage
 CachedImageDims
 CancelTrayQuit
+Changes
 ConfirmSummaryService
 ContactAvatar
+ContactAvatars
 CountUnrepliedToSummarize
 DevPreviewSignInCode
 DownloadRecognitionModelStream
@@ -22,6 +24,7 @@ InboxOnly
 InlineImagesStream
 InstallPluginFromRegistryStream
 ModelServiceAvatar
+OpenThread
 PluginReadme
 PrepareModelStream
 PreviewAccountImportFile

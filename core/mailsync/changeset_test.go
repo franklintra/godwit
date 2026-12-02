@@ -209,11 +209,21 @@ func TestSnapshotDropsGoneAndTakesFlags(t *testing.T) {
 	e.fake.Deliver(t, "INBOX", raw("a@x"))
 	e.fake.Deliver(t, "INBOX", raw("b@x"))
 	e.sync()
+	tb := e.rows("SELECT thread_id FROM messages WHERE id = ?", e.id("b@x"))[0][0]
+	e.events()
 	e.fake.Remove("INBOX", "1/1")
 	e.fake.SetFlags("INBOX", "1/2", backend.Flags{Seen: true, Keywords: []string{"$Work"}})
 	e.sync()
 	assert.Equal(t, []string{"b@x INBOX 1/2 shown"}, e.where())
 	assert.Equal(t, `$Work \Seen`, e.flags("b@x"))
+	// The flags change names its thread beside the gone message's (ADR 0051).
+	var tids []int64
+	for _, ev := range e.events() {
+		if ev.Type == events.MessagesChanged {
+			tids = append(tids, ev.ThreadIDs...)
+		}
+	}
+	assert.Contains(t, tids, store.Int(tb))
 }
 
 // A flags change still queued wins over the server's flags until it is

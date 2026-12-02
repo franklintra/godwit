@@ -133,7 +133,7 @@ func TestComposeWindowNavigation(t *testing.T) {
 
 func TestComposeWindowOptions(t *testing.T) {
 	for _, goos := range []string{"darwin", "windows", "linux"} {
-		o := composeWindowOptions(goos)
+		o := composeWindowOptions(goos, micaBuild)
 		url := "/compose.html"
 		switch goos {
 		case "darwin":
@@ -160,6 +160,10 @@ func TestComposeWindowOptions(t *testing.T) {
 		if o.TitleBarStyle != want {
 			t.Errorf("%s: title bar %q, want %q", goos, o.TitleBarStyle, want)
 		}
+	}
+	// Without Mica (Windows 10) the page covers the window with its own color (#979).
+	if o := composeWindowOptions("windows", 19045); o.URL != "/compose.html" || o.Vibrancy != mygo.VibrancyNone || o.TitleBarHeight != 40 {
+		t.Errorf("windows 10: url %q vibrancy %q barH %d, want a bare page", o.URL, o.Vibrancy, o.TitleBarHeight)
 	}
 }
 

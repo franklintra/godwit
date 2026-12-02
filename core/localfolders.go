@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/store"
 )
 
@@ -45,6 +46,7 @@ func (s *Service) CreateLocalFolder(ctx context.Context, accountID int64, name s
 	if err != nil {
 		return Folder{}, err
 	}
+	s.bus.Publish(events.Event{Type: events.FoldersChanged, AccountID: accountID, FolderID: res.LastInsertID})
 	return Folder{ID: res.LastInsertID, AccountID: accountID, Name: name}, nil
 }
 
@@ -63,8 +65,11 @@ func (s *Service) RenameLocalFolder(ctx context.Context, folderID int64, name st
 	if err := s.freeFolderName(ctx, acc, name); err != nil {
 		return err
 	}
-	_, err = s.db.Execute(ctx, "UPDATE folders SET name = ? WHERE id = ?", name, folderID)
-	return err
+	if _, err = s.db.Execute(ctx, "UPDATE folders SET name = ? WHERE id = ?", name, folderID); err != nil {
+		return err
+	}
+	s.bus.Publish(events.Event{Type: events.FoldersChanged, AccountID: acc, FolderID: folderID})
+	return nil
 }
 
 // DeleteLocalFolder deletes an empty folder of a local archive other than its
@@ -73,7 +78,8 @@ func (s *Service) RenameLocalFolder(ctx context.Context, folderID int64, name st
 func (s *Service) DeleteLocalFolder(ctx context.Context, folderID int64) error {
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
-	if _, err := s.localFolder(ctx, folderID); err != nil {
+	acc, err := s.localFolder(ctx, folderID)
+	if err != nil {
 		return err
 	}
 	// Any location counts, shown or not: deleting the folder would cascade it.
@@ -85,6 +91,7 @@ func (s *Service) DeleteLocalFolder(ctx context.Context, folderID int64) error {
 	if r.Changes == 0 {
 		return ErrFolderNotEmpty
 	}
+	s.bus.Publish(events.Event{Type: events.FoldersChanged, AccountID: acc, FolderID: folderID})
 	return nil
 }
 
