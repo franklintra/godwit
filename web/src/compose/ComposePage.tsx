@@ -57,7 +57,7 @@ function loadWitPanel(): Promise<WitPanelType> {
       return m.Panel;
     },
     (e) => {
-      witPanelLoading = undefined; // the next window or retry imports again
+      witPanelLoading = undefined; // a later call imports again
       throw e;
     },
   );
@@ -614,7 +614,8 @@ function Compose({
 
   const sv = saver.current;
   const locked = frozen || done || resolving || !!sv?.frozen;
-  const running = panelRunning || cmdkRun !== 0;
+  // the panel reports its run once its code is there; until then a run the history has locks the page
+  const running = (WitPanel ? panelRunning : !!wit?.history.running) || cmdkRun !== 0;
   const witLocked = running || !!current || reloading || sending;
   const anyLocked = witLocked || resolving || !!sv?.frozen;
   useEffect(() => {

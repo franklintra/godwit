@@ -4,7 +4,7 @@
 // other language goes to a chunk of its own, and loadMessages(locale) imports the ones a locale
 // shows (shared/i18n.ts, before a page renders and when the app's language changes). The module's
 // exports stay as mygo writes them, so the dev server and the tests use the file unchanged.
-import type { Plugin } from "vite";
+import { normalizePath, type Plugin } from "vite";
 
 /** The catalog data src/i18n.ts passes to createCatalog. */
 export interface Data {
@@ -64,13 +64,14 @@ export function loadMessages(locale) {
 
 /** The Vite plugin, for builds: file is src/i18n.ts's absolute path. */
 export function i18nSplit(file: string): Plugin {
+  const target = normalizePath(file); // Vite's ids have forward slashes, Windows paths do not
   let data: Data | undefined;
   return {
     name: "godwit-i18n-split",
     apply: "build",
     enforce: "pre",
     transform(code, id) {
-      if (id !== file) return;
+      if (id.split("?")[0] !== target) return;
       data = catalogData(code);
       return { code: splitModule(data), map: null };
     },
@@ -82,6 +83,10 @@ export function i18nSplit(file: string): Plugin {
       const lang = id.slice(RESOLVED.length);
       if (!data?.messages[lang]) throw new Error(`i18n-split: no messages for ${lang}`);
       return `export default ${parse(data.messages[lang])};`;
+    },
+    buildEnd(err) {
+      // a build that never saw the catalog ships every language in it: fail rather than grow
+      if (!err && !data) throw new Error(`i18n-split: ${target} was never transformed`);
     },
   };
 }
