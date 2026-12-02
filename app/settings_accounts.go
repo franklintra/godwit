@@ -261,6 +261,7 @@ func (p *settingsPage) write(id int64, patch core.AccountPatch, done func(saved 
 
 // mergeAccount shows acc in place of the account's older copy.
 func (a *App) mergeAccount(acc core.Account) {
+	a.accountsVer++
 	for i := range a.accounts {
 		if a.accounts[i].ID == acc.ID {
 			a.accounts[i] = acc
