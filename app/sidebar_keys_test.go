@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/theme"
 )
 
 func TestSideStep(t *testing.T) {
@@ -61,6 +62,10 @@ func TestSidebarArrowKeys(t *testing.T) {
 	h.until("the view after", func() bool { return h.app.route.View == stops[i+2] })
 	h.tt.Key(0, ui.KeyUp)
 	h.until("back one view", func() bool { return h.app.route.View == stops[i+1] })
+	h.tt.Key(0, ui.KeyDown) // the focus stayed on the row ↑ opened, not the first stop
+	h.until("down after up", func() bool { return h.app.route.View == stops[i+2] })
+	h.tt.Key(0, ui.KeyUp)
+	h.until("up again", func() bool { return h.app.route.View == stops[i+1] })
 
 	h.tt.Key(0, ui.KeyRight)
 	h.drain()
@@ -71,5 +76,37 @@ func TestSidebarArrowKeys(t *testing.T) {
 	h.drain()
 	if h.app.route.View != stops[i+1] {
 		t.Fatalf("↓ after → changed the view to %v", h.app.route.View)
+	}
+}
+
+// ← with the sidebar hidden leaves no focus request to take the keys from
+// the list when the sidebar shows again.
+func TestSidebarArrowKeysHidden(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com", "carol@example.com")
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Invoice March", "pay"))
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Lunch", "eat"))
+	h.syncNow(accs[0])
+	h.waitMail("two threads", func() bool { return len(h.items()) == 2 })
+	h.app.sidebarHidden = true
+	h.tt.Frame()
+	h.tt.Advance(2 * theme.MotionBase) // past the slide-out, when the sidebar is no longer built
+	h.tt.Frame()
+	h.click("Lunch") // the list takes the keys
+	h.drain()
+
+	h.tt.Key(0, ui.KeyLeft)
+	h.tt.Frame()
+	if h.app.mail.side.focusSide {
+		t.Fatal("← with the sidebar hidden left a focus request")
+	}
+	start := h.app.route.View
+	h.app.sidebarHidden = false
+	h.tt.Frame()
+	h.tt.Advance(2 * theme.MotionBase)
+	h.tt.Frame()
+	h.tt.Key(0, ui.KeyDown)
+	h.drain()
+	if h.app.route.View != start {
+		t.Fatalf("↓ after showing the sidebar changed the view to %v", h.app.route.View)
 	}
 }

@@ -15,38 +15,33 @@ import (
 
 // sideKeys is the mail page's state of the sidebar arrow keys.
 type sideKeys struct {
-	stops, next []core.View // the last full build's stops; this build's so far
-	first       ui.Element  // this build's first stop, if hasFirst
-	hasFirst    bool
-	focusSide   bool // give the focus to the row of the view shown
-	focusList   bool // give the focus back to the mail list
+	stops, next []core.View  // the last full build's stops; this build's so far
+	rows        []ui.Element // this build's rows, by next
+	focusSide   bool         // give the focus to the row of the view shown
+	focusList   bool         // give the focus back to the mail list, this frame
 }
 
 // sideBegin starts a sidebar build: the stops collected by the last one
-// are the order the arrows step through.
+// are the order the arrows step through. A → that no list took last frame
+// (Drafts, the view editor) is dropped, not left to take the focus later.
 func (p *mailPage) sideBegin() {
-	p.side.stops, p.side.next, p.side.hasFirst = p.side.next, p.side.stops[:0], false
+	p.side.stops, p.side.next, p.side.rows = p.side.next, p.side.stops[:0], p.side.rows[:0]
+	p.side.focusList = false
 }
 
-// sideEnd ends a sidebar build: a focus request whose view has no row (in
-// a folded group, or a search) lands on the first stop.
+// sideEnd ends a sidebar build: a focus request lands on the row of the view
+// shown, picked once all rows are built so ↑ finds the row above; a view with
+// no row (in a folded group, or a search) lands on the first stop.
 func (p *mailPage) sideEnd() {
-	if p.side.focusSide && p.side.hasFirst {
-		p.side.first.Focus()
+	if p.side.focusSide && len(p.side.rows) > 0 {
+		p.side.rows[max(0, slices.IndexFunc(p.side.next, p.viewShown))].Focus()
 	}
 	p.side.focusSide = false
 }
 
 // sideStop makes item, which opens v, a stop of the sidebar arrow keys.
 func (p *mailPage) sideStop(item ui.Element, v core.View) {
-	p.side.next = append(p.side.next, v)
-	if !p.side.hasFirst {
-		p.side.first, p.side.hasFirst = item, true
-	}
-	if p.side.focusSide && p.viewShown(v) {
-		item.Focus()
-		p.side.focusSide = false
-	}
+	p.side.next, p.side.rows = append(p.side.next, v), append(p.side.rows, item)
 	down, up, right := item.Shortcut(0, ui.KeyDown), item.Shortcut(0, ui.KeyUp), item.Shortcut(0, ui.KeyRight)
 	switch {
 	case down || up:
@@ -76,7 +71,9 @@ func sideStep(stops []core.View, v core.View, step int) (core.View, bool) {
 // the focus to the sidebar, and a → from there brings it back. Call it after
 // building the list.
 func (p *mailPage) listKeys(c *ui.Context, list *ui.ListState) {
-	if list.Shortcut(c, 0, ui.KeyLeft) {
+	// no sidebar built to take the focus: leave ← alone, or the request
+	// would wait and take the focus whenever the sidebar shows again
+	if !p.a.sidebarHidden && list.Shortcut(c, 0, ui.KeyLeft) {
 		p.side.focusSide = true
 	}
 	if p.side.focusList && list.Focus(c) {
