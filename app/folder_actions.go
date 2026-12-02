@@ -85,6 +85,7 @@ func (p *mailPage) markViewAsRead(v core.View) {
 		n, err = a.svc.MarkAllAsRead(ctx, v)
 		return err
 	}, func(err error) {
+		a.mailWritten()
 		if err != nil {
 			a.toastErr(err)
 			return
