@@ -776,9 +776,12 @@ func TestSettingsSavedFieldSurvivesStaleLoad(t *testing.T) {
 		t.Fatalf("the saved account was not merged: %+v", h.app.accounts[0])
 	}
 	// Loads are single-flight: the save's reload waits for the stale load,
-	// which lands after the save with the old accounts.
+	// which lands after the save with the old accounts: the merged copy stays.
 	close(release)
-	h.until("the stale load applies", func() bool { return h.app.accountsGen == staleGen && h.app.accounts[0].Name == "alice" })
+	h.until("the stale load applies", func() bool { return h.app.accountsGen == staleGen })
+	if h.app.accounts[0].Name != "Alice Liddell" {
+		t.Fatalf("a stale load took the save back: %+v", h.app.accounts[0])
+	}
 	h.tt.Frame()
 	if f := p.forms[acc.ID]; f.name != "Alice Liddell" {
 		t.Fatalf("a stale load reverted the field to %q", f.name)
@@ -2244,5 +2247,39 @@ func TestCopyDiagnostics(t *testing.T) {
 	})
 	if got := h.tt.Clipboard(); !strings.Contains(got, "Godwit "+Version) || strings.Contains(got, "acme") {
 		t.Fatalf("copied %q", got)
+	}
+}
+
+// A load that read the accounts before a field's save lands after it: the
+// saved copy stays, as a search by the new sidebar name finds it.
+func TestSettingsAccountEditOutlivesOlderLoad(t *testing.T) {
+	h, acc := withAccount(t)
+	p := h.openSettings(accountRoute(acc.ID))
+	h.until("no load in flight", func() bool { return !h.app.loads.loading })
+	read, release, later := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(later) })
+	fetch := h.app.fetch
+	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
+		st, accs, err := fetch(ctx) // before the save below
+		close(read)
+		<-release
+		return st, accs, err
+	}
+	h.app.load()
+	<-read
+	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) { // the load the save asks for: held
+		select {
+		case <-later:
+		case <-ctx.Done():
+		}
+		return core.Settings{}, nil, context.Canceled
+	}
+	saved := false
+	p.write(acc.ID, fieldPatch(fieldAlias, "个人"), func(core.Account, error) { saved = true })
+	h.until("saved", func() bool { return saved && h.app.loadAgain })
+	close(release)
+	h.until("the older load landed", func() bool { return !h.app.loadAgain })
+	if got := p.accountByEmail("个人"); got == nil || got.ID != acc.ID {
+		t.Fatalf("the older load took the save back: %+v", h.app.accounts)
 	}
 }
