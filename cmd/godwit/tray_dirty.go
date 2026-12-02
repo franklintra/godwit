@@ -48,8 +48,8 @@ func (d trayDirty) reads() bool { return d.settings || d.codes || d.all || len(d
 // account in its messages.changed. A messages.changed that names no
 // account comes from writes the count does not read: the security scan
 // and the user's classification (security status), reply deadlines and a
-// saved view's marks (thread ids only). It reads nothing. The bus may
-// drop an event: trayFullEvery bounds how long a count can stay stale.
+// saved view's marks (thread ids only). It reads nothing. Where the bus
+// dropped events it sends events.Dropped, which reads everything again.
 //
 // The sign-in codes are recent inbox mail, found in it or by its Codes
 // label (RecentSignInCodes): new mail reads them; a label change or a
@@ -79,6 +79,8 @@ func trayEventDirty(ev events.Event) trayDirty {
 		return trayDirty{codes: true}
 	case events.LabelsChanged: // the classifier put new mail under Codes
 		return trayDirty{codesMaybe: true}
+	case events.Dropped: // stands for any event lost before it: read everything, as for new mail
+		return trayDirty{settings: true, all: true, codes: true, received: true}
 	}
 	return trayDirty{}
 }
