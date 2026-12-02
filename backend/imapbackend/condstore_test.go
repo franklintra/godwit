@@ -265,9 +265,9 @@ func TestSyncFlagsByModSeq(t *testing.T) {
 				t.Fatalf("quiet round reported %+v", quiet)
 			}
 			for _, c := range s.took() {
-				// A UID SEARCH above the cursor is the new mail check; one
-				// from UID 1 would be the expunge check.
-				if strings.HasPrefix(c, "FETCH") || strings.HasPrefix(c, "SEARCH") && strings.Contains(c, "UID 1:") {
+				// UIDNEXT says nothing is new, the mod-sequence that no flag
+				// changed, and the count that nothing is gone.
+				if strings.HasPrefix(c, "FETCH") || strings.HasPrefix(c, "SEARCH") {
 					t.Fatalf("quiet round sent %q", c)
 				}
 			}
