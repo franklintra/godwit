@@ -462,6 +462,7 @@ func (s *Service) ImportAccounts(ctx context.Context, data []byte) (AccountImpor
 	if err != nil {
 		return AccountImportResult{}, err
 	}
+	s.accountsChanged(0) // rows were added; one may have taken the default flag
 	if wroteSigs {
 		s.bus.Publish(events.Event{Type: events.SignaturesChanged})
 	}
