@@ -447,7 +447,7 @@ func finishDB(ctx context.Context, path string, meta *fixtureMeta) error {
 	if r, err := q("SELECT thread_id, count(*) FROM messages GROUP BY thread_id ORDER BY 2 DESC LIMIT 1"); err == nil && len(r) > 0 {
 		meta.BigThread, meta.BigThreadN = store.Int(r[0][0]), int(store.Int(r[0][1]))
 	}
-	html := "m.body_html"
+	html := store.BodyHTMLSQL("m")
 	meta.BigMessage = one("SELECT m.id FROM messages m ORDER BY length(" + html + ") DESC LIMIT 1")
 	meta.TypMessage = one("SELECT m.id FROM messages m WHERE " + html + " IS NOT NULL ORDER BY abs(length(" + html + ") - 6000), m.id LIMIT 1")
 	meta.TopLabel = one("SELECT label_id FROM message_labels WHERE active = 1 GROUP BY label_id ORDER BY count(*) DESC LIMIT 1")
@@ -460,7 +460,7 @@ func finishDB(ctx context.Context, path string, meta *fixtureMeta) error {
 		}
 	} else {
 		meta.Notes = append(meta.Notes, "dbstat: "+err.Error())
-		if r, err := q("SELECT sum(length(" + html + ")), sum(length(m.body_text)), sum(length(snippet)) FROM messages m"); err == nil && len(r) > 0 {
+		if r, err := q("SELECT sum(length(" + html + ")), sum(length(" + store.BodyTextSQL("m") + ")), sum(length(snippet)) FROM messages m"); err == nil && len(r) > 0 {
 			meta.TableMB["bodies.html (bytes)"] = float64(store.Int(r[0][0])) / 1e6
 			meta.TableMB["bodies.text (bytes)"] = float64(store.Int(r[0][1])) / 1e6
 		}
