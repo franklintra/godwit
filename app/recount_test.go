@@ -431,3 +431,54 @@ func inboxIDs(t *testing.T, h *harness, acc core.Account) []int64 {
 	}
 	return ids
 }
+
+// A sync's event whose counts wait, while a refresh waits for the App's
+// load, still rereads an open view's rows once the load lands.
+func TestSavedViewRowsWhileLoadWaits(t *testing.T) {
+	h, _, acc := countsHarness(t)
+	id, err := h.env.Svc.SaveView(context.Background(), core.SavedView{Name: "Bob", Icon: "team", Doc: core.SavedViewDoc{Match: core.MatchAll,
+		Conditions: []core.RuleCondition{{Field: core.FieldFrom, Op: core.OpContains, Value: "bob"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitMail("the view", func() bool {
+		return idle(h) && slices.ContainsFunc(h.app.mail.views, func(b core.SavedView) bool { return b.ID == id })
+	})
+	h.app.navigate(Route{Page: PageMail, View: savedRoute(id)})
+	h.until("the view's rows", func() bool { return idle(h) && len(h.app.mail.items) == 1 })
+	mailEvent(h, acc.ID) // the counts were read at the switch: the next ones wait
+
+	held := make(chan struct{})
+	fetch := h.app.fetch
+	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
+		<-held
+		return fetch(ctx)
+	}
+	h.app.onEvent(events.Event{Type: events.SettingsChanged}) // a load, and the list waits for it
+	h.advance(refreshEvery)
+	h.until("the list waits", func() bool { return h.app.mail.waitLoad })
+
+	n := h.app.events
+	if err := h.env.Svc.SetFlags(context.Background(), inboxIDs(t, h, acc), []string{`\Seen`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.until("the event", func() bool { return h.app.events > n })
+	h.advance(refreshEvery)
+	if !h.app.countsOwed {
+		t.Fatal("the counts did not wait")
+	}
+	close(held)
+	h.until("the view's rows", func() bool { return idle(h) && h.app.mail.items[0].Unread == 0 })
+}
+
+// Mail written here while a refresh for SkillsChanged alone is pending
+// still reads the counts in that refresh.
+func TestCountsAfterWriteDuringSkillsRefresh(t *testing.T) {
+	h, svc, _ := countsHarness(t)
+	h.advance(writeCountsEvery) // the next write reads the counts at once
+	before := svc.reads()
+	h.app.onEvent(events.Event{Type: events.SkillsChanged})
+	h.app.mailWritten()
+	h.advance(refreshEvery)
+	h.until("the counts", func() bool { return idle(h) && svc.reads().since(before).accounts == 1 })
+}

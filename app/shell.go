@@ -235,7 +235,8 @@ func (a *App) refreshSoon() {
 // the list alone is read, and the counts once countsEvery has passed.
 func (a *App) refresh(dirty []events.Event) {
 	a.refreshes++
-	if len(dirty) > 0 && !slices.ContainsFunc(dirty, func(ev events.Event) bool { return ev.Type != events.SkillsChanged }) {
+	// Skills alone skip the rest, unless mail written here waits for this refresh (countsNow).
+	if len(dirty) > 0 && !a.countsNow && !slices.ContainsFunc(dirty, func(ev events.Event) bool { return ev.Type != events.SkillsChanged }) {
 		if a.route.Page == PageSettings && a.pages[PageSettings].(*settingsPage).showsSkills() {
 			a.page().refresh(dirty)
 		}
@@ -311,7 +312,8 @@ func (a *App) trailCounts(every time.Duration) {
 		a.countsTimer = nil
 		if a.countsOwed {
 			a.countsNow = true
-			a.refresh([]events.Event{{Type: events.MessagesChanged}})
+			// SyncFinished: a page that rereads on it (the rules' folders) sees a sync that waited here.
+			a.refresh([]events.Event{{Type: events.MessagesChanged}, {Type: events.SyncFinished}})
 		}
 	})
 }

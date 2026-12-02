@@ -327,8 +327,8 @@ func (p *mailPage) reload() {
 // the list is read again as at every refresh, a view's rows without the
 // views; the views, folders, outbox and starred counts stay as they were.
 func (p *mailPage) refreshList() {
+	p.rowsDue = true // also for the reload that waits: a view's rows changed
 	if !p.waitLoad { // else a reload waits for the load in flight, and reads the list
-		p.rowsDue = true
 		p.reloadList(true)
 	}
 	p.reader.sync(true)
@@ -378,6 +378,7 @@ func (p *mailPage) reloadList(cached bool) {
 	reset := v != p.view
 	if !reset && p.list.loading {
 		p.listAgain = true
+		p.countsDue = p.countsDue || a.fresh != nil // a load just landed: the reload after reads what it read
 		p.reloadLater(cached)
 		return
 	}
@@ -605,7 +606,7 @@ func (p *mailPage) listDone() {
 // after it, when they may have changed: one read at a time, and one more
 // if a change came while it read.
 func (p *mailPage) readViews() {
-	if !p.viewsStale || p.viewCounts.loading || p.listViews || !p.listLanded {
+	if !p.viewsStale || p.viewCounts.loading || p.listViews || !p.listLanded || p.waitLoad { // waitLoad: the waiting reload reads them with a view's rows
 		return
 	}
 	a := p.a
