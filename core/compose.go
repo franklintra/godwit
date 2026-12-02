@@ -643,11 +643,12 @@ func bumpRevision(ctx context.Context, draftID int64) sqlite.Statement {
 		Args: []any{time.Now().Unix(), fromProgram(ctx), draftID}}
 }
 
-// DraftFile is a draft attachment's stored file and the name it is sent under.
+// DraftFile is a draft attachment's stored file and the name and type it is sent under.
 type DraftFile struct {
-	ID       int64
-	Filename string
-	Path     string
+	ID          int64
+	Filename    string
+	ContentType string
+	Path        string
 }
 
 // DraftAttachmentFiles returns the stored files of the requested attachments
@@ -658,14 +659,14 @@ func (s *Service) DraftAttachmentFiles(ctx context.Context, draftID int64, attac
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT id, filename, path FROM draft_attachments
+	rows, err := s.db.Query(ctx, `SELECT id, filename, content_type, path FROM draft_attachments
 		WHERE draft_id = ? AND path IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id`, draftID, string(ids))
 	if err != nil {
 		return nil, err
 	}
 	out := make([]DraftFile, 0, len(rows.Values))
 	for _, r := range rows.Values {
-		out = append(out, DraftFile{ID: store.Int(r[0]), Filename: store.Str(r[1]), Path: store.Str(r[2])})
+		out = append(out, DraftFile{ID: store.Int(r[0]), Filename: store.Str(r[1]), ContentType: store.Str(r[2]), Path: store.Str(r[3])})
 	}
 	return out, nil
 }

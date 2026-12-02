@@ -285,8 +285,9 @@ func (a *App) OpenDraftAttachment(ctx context.Context, draftID, id int64) error 
 	if err != nil {
 		return err
 	}
-	dst := filepath.Join(dir, core.FileName(files[0].Filename, "attachment"))
-	if err := cloneFile(files[0].Path, dst); err != nil {
+	f := files[0]
+	dst := filepath.Join(dir, core.AttachmentInfo{Filename: f.Filename, ContentType: f.ContentType}.Name()) // as the reader names it: a forwarded message gets .eml (#942)
+	if err := cloneFile(f.Path, dst); err != nil {
 		return err
 	}
 	return a.plat.OpenPath(dst)

@@ -992,6 +992,7 @@ func TestDraftAttachmentFiles(t *testing.T) {
 	require.Len(t, files, 1, "another draft's attachment is left out")
 	assert.Equal(t, a.ID, files[0].ID)
 	assert.Equal(t, "Facture mars.pdf", files[0].Filename)
+	assert.Equal(t, "application/pdf", files[0].ContentType)
 	got, err := os.ReadFile(files[0].Path)
 	require.NoError(t, err)
 	assert.Equal(t, "%PDF-1.7", string(got))
