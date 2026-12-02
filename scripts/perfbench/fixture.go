@@ -447,9 +447,28 @@ func finishDB(ctx context.Context, path string, meta *fixtureMeta) error {
 	if r, err := q("SELECT thread_id, count(*) FROM messages GROUP BY thread_id ORDER BY 2 DESC LIMIT 1"); err == nil && len(r) > 0 {
 		meta.BigThread, meta.BigThreadN = store.Int(r[0][0]), int(store.Int(r[0][1]))
 	}
-	html := store.BodyHTMLSQL("m")
-	meta.BigMessage = one("SELECT m.id FROM messages m ORDER BY length(" + html + ") DESC LIMIT 1")
-	meta.TypMessage = one("SELECT m.id FROM messages m WHERE " + html + " IS NOT NULL ORDER BY abs(length(" + html + ") - 6000), m.id LIMIT 1")
+	// SQL cannot measure an HTML body that may be a zstd frame (ADR 0056):
+	// read them through store.BodyString, a page of ids at a time.
+	var htmlBytes, bigLen, typDiff int64 = 0, -1, -1
+	for last := int64(0); ; {
+		r, err := q("SELECT m.id, "+store.BodyHTMLSQL("m")+" FROM messages m WHERE m.id > ? ORDER BY m.id LIMIT 500", last)
+		if err != nil {
+			return err
+		}
+		if len(r) == 0 {
+			break
+		}
+		for _, row := range r {
+			id, n := store.Int(row[0]), int64(len(store.BodyString(row[1])))
+			last, htmlBytes = id, htmlBytes+n
+			if n > bigLen {
+				meta.BigMessage, bigLen = id, n
+			}
+			if d := max(n-6000, 6000-n); row[1] != nil && (typDiff < 0 || d < typDiff) {
+				meta.TypMessage, typDiff = id, d
+			}
+		}
+	}
 	meta.TopLabel = one("SELECT label_id FROM message_labels WHERE active = 1 GROUP BY label_id ORDER BY count(*) DESC LIMIT 1")
 	// a common word, a made-up one, a surname, a subject phrase, an address part
 	meta.SearchTerms = []string{"projet", words[len(words)-7], "Martin", "Flight to Lisbon", "github"}
@@ -460,9 +479,9 @@ func finishDB(ctx context.Context, path string, meta *fixtureMeta) error {
 		}
 	} else {
 		meta.Notes = append(meta.Notes, "dbstat: "+err.Error())
-		if r, err := q("SELECT sum(length(" + html + ")), sum(length(" + store.BodyTextSQL("m") + ")), sum(length(snippet)) FROM messages m"); err == nil && len(r) > 0 {
-			meta.TableMB["bodies.html (bytes)"] = float64(store.Int(r[0][0])) / 1e6
-			meta.TableMB["bodies.text (bytes)"] = float64(store.Int(r[0][1])) / 1e6
+		meta.TableMB["bodies.html (bytes)"] = float64(htmlBytes) / 1e6
+		if r, err := q("SELECT sum(length(" + store.BodyTextSQL("m") + ")) FROM messages m"); err == nil && len(r) > 0 {
+			meta.TableMB["bodies.text (bytes)"] = float64(store.Int(r[0][0])) / 1e6
 		}
 	}
 	if _, err := db.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {

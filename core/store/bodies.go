@@ -30,9 +30,13 @@ func BodyHTMLSQL(a string) string {
 }
 
 // BodyString is a body value as SQL returned it (BodyTextSQL, BodyHTMLSQL):
-// "" for NULL, else the text. Every Go read of a body goes through it, so
-// a change of the stored form changes no reader.
+// "" for NULL, the plain text of a compressed body (a zstd BLOB, see
+// bodies_zstd.go), else the value as it is. Every Go read of a body goes
+// through it, so the stored form changes no reader.
 func BodyString(v any) string {
+	if b, ok := blobBytes(v); ok {
+		return decodeBody(b)
+	}
 	return Str(v)
 }
 

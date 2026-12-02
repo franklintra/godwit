@@ -342,7 +342,8 @@ func (p *mailPage) refreshList() {
 func (p *mailPage) switchView() {
 	v := p.shownView()
 	_, viewList := savedViewOf(v)
-	fresh := p.countsKnown && p.viewsKnown && !p.missed && !p.a.countsOwed && !viewList && v.Unified != "outbox" && v.Unified != "scheduled"
+	_, known := p.folder(v.FolderID) // a folder the list has not read (one a sync made since): its role and counts come with the folders
+	fresh := p.countsKnown && p.viewsKnown && !p.missed && !p.a.countsOwed && !viewList && v.Unified != "outbox" && v.Unified != "scheduled" && (v.FolderID == 0 || known)
 	p.missed = false
 	if !fresh {
 		p.refresh(nil)

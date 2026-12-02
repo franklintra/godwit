@@ -1017,6 +1017,32 @@ var Migrations = [][]string{{
 	// would hold the first start for minutes on a large mailbox. A
 	// database with no mail has nothing to move.
 	`INSERT INTO meta(key, value) SELECT 'bodies_move', CASE WHEN EXISTS (SELECT 1 FROM messages) THEN 'pending' ELSE 'done' END`,
+}, {
+	// HTML bodies stored as zstd frames (ADR 0056). Every plain HTML body
+	// written to message_bodies, by any writer, is queued here; the
+	// bodies_zstd backfill and then Reclaim compress the queue. seq counts
+	// the writes, so a body written while a batch compresses it stays
+	// queued.
+	`CREATE TABLE message_bodies_plain (
+		message_id INTEGER PRIMARY KEY,
+		seq INTEGER NOT NULL DEFAULT 0)`,
+	// 128: store.zstdMin. The compression's own writes store BLOBs and do
+	// not fire them; an upsert's DO UPDATE fires the update trigger.
+	`CREATE TRIGGER message_bodies_zstd_ai AFTER INSERT ON message_bodies
+		WHEN typeof(new.body_html) = 'text' AND octet_length(new.body_html) >= 128 BEGIN
+		INSERT INTO message_bodies_plain(message_id) VALUES (new.message_id)
+			ON CONFLICT(message_id) DO UPDATE SET seq = seq + 1;
+	END`,
+	`CREATE TRIGGER message_bodies_zstd_au AFTER UPDATE OF body_html ON message_bodies
+		WHEN typeof(new.body_html) = 'text' AND octet_length(new.body_html) >= 128 BEGIN
+		INSERT INTO message_bodies_plain(message_id) VALUES (new.message_id)
+			ON CONFLICT(message_id) DO UPDATE SET seq = seq + 1;
+	END`,
+	// The plain bodies already in message_bodies are fed to the queue in
+	// the background, up to the last one the triggers did not see. A
+	// database with no mail has nothing to compress.
+	`INSERT INTO meta(key, value) SELECT 'bodies_zstd', CASE WHEN EXISTS (SELECT 1 FROM message_bodies) OR EXISTS (SELECT 1 FROM messages) THEN 'pending' ELSE 'done' END`,
+	`INSERT INTO meta(key, value) SELECT 'bodies_zstd_end', COALESCE(max(message_id), 0) FROM message_bodies`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

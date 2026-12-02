@@ -1491,6 +1491,9 @@ func TestJunkActionNotInJunk(t *testing.T) {
 	f := h.folderOf(acc, "junk")
 	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.until("the junk folder", func() bool { return h.app.mail.view.FolderID == f.ID && !h.app.mail.list.loading })
+	if role := h.app.mail.currentFolderRole(); role != "junk" { // the folder came after the list's last read: the switch reads it
+		t.Fatalf("the switch to a folder the list had not read shows role %q", role)
+	}
 	h.openThread(m.ThreadID)
 	h.see("回复")
 	if h.tt.HasText("移到垃圾邮件") {
