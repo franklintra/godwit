@@ -596,8 +596,14 @@ func walBesideReader(t *testing.T, readCtx context.Context) {
 				return
 			default:
 			}
-			// About 50 ms, one snapshot of big for all of it.
-			if _, err := db.Query(readCtx, "SELECT (SELECT count(*) FROM big) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) SELECT x FROM c))"); err != nil {
+			// One snapshot of big for all of it, back to back. Kept well under
+			// softRestartWait: an Interactive reader is never held, so only
+			// the soft RESTART keeps the WAL down beside it, and it skips a
+			// reader past softRestartWait (ADR 0054). At 400000 the no-cgo
+			// CI runner's reads took about 115 ms and the WAL reached 67 MB:
+			// the runner's speed, not the cap. Long reads have their own
+			// tests (TestSoftRestartBesideLongRead).
+			if _, err := db.Query(readCtx, "SELECT (SELECT count(*) FROM big) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100000) SELECT x FROM c))"); err != nil {
 				t.Error(err)
 				return
 			}

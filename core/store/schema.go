@@ -953,6 +953,70 @@ var Migrations = [][]string{{
 	// Content-ID first: a lookup by Content-ID and GROUP BY cid read the
 	// index, not every image.
 	`CREATE INDEX signature_images_cid ON signature_images(cid, content_type)`,
+}, {
+	// Mail bodies in their own table (ADR 0055): scans of messages no
+	// longer walk the bodies' pages. messages.body_text and body_html stay
+	// and are NULL once a body moved; readers take store.BodyTextSQL and
+	// BodyHTMLSQL. No foreign key: the sync writers store the body before
+	// its message (store.InsertBodyFirst); messages_bodies_ad deletes it.
+	`CREATE TABLE message_bodies (
+		message_id INTEGER PRIMARY KEY,
+		body_text TEXT,
+		body_html TEXT)`,
+	// The full-text body comes from the body row that store.InsertBodyFirst
+	// stored before the message, else the inline text.
+	`DROP TRIGGER messages_ai`,
+	`CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+		INSERT INTO messages_fts(rowid, subject, from_addr, body)
+		VALUES (new.id, new.subject, new.from_addr, COALESCE((SELECT body_text FROM message_bodies WHERE message_id = new.id), new.body_text));
+	END`,
+	// It no longer fires on body_text: the move NULLs the inline body and
+	// must not empty the index. A body change re-indexes through
+	// message_bodies_au.
+	`DROP TRIGGER messages_au`,
+	`CREATE TRIGGER messages_au AFTER UPDATE OF subject, from_addr ON messages BEGIN
+		UPDATE messages_fts SET subject = new.subject, from_addr = new.from_addr,
+			body = COALESCE((SELECT body_text FROM message_bodies WHERE message_id = new.id), new.body_text)
+		WHERE rowid = old.id;
+	END`,
+	`CREATE TRIGGER messages_bodies_ad AFTER DELETE ON messages BEGIN
+		DELETE FROM message_bodies WHERE message_id = old.id;
+	END`,
+	// A body stored for a message that exists without an inline text, so
+	// messages_ai indexed none. Skipped: a body stored before its message
+	// (messages_ai indexes it), and the rows the move and the triggers below
+	// insert while the inline body is still set, which the index has.
+	`CREATE TRIGGER message_bodies_ai AFTER INSERT ON message_bodies
+		WHEN new.body_text <> '' AND (SELECT body_text IS NULL FROM messages WHERE id = new.message_id) BEGIN
+		UPDATE messages_fts SET body = new.body_text WHERE rowid = new.message_id;
+	END`,
+	`CREATE TRIGGER message_bodies_au AFTER UPDATE OF body_text ON message_bodies
+		WHEN old.body_text IS NOT new.body_text BEGIN
+		UPDATE messages_fts SET body = new.body_text WHERE rowid = new.message_id;
+	END`,
+	// A body written inline (an older code path, a test) ends in
+	// message_bodies at once; a column left NULL keeps the stored value. So
+	// no row the move has passed holds a body inline again. It costs a
+	// second write of the body, so the sync writers never take this path.
+	`CREATE TRIGGER messages_body_move AFTER INSERT ON messages
+		WHEN new.body_text IS NOT NULL OR new.body_html IS NOT NULL BEGIN
+		INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (new.id, new.body_text, new.body_html)
+			ON CONFLICT(message_id) DO UPDATE SET body_text = COALESCE(excluded.body_text, body_text), body_html = COALESCE(excluded.body_html, body_html);
+		UPDATE messages SET body_text = NULL, body_html = NULL WHERE id = new.id;
+	END`,
+	`CREATE TRIGGER messages_body_move_au AFTER UPDATE OF body_text, body_html ON messages
+		WHEN new.body_text IS NOT NULL OR new.body_html IS NOT NULL BEGIN
+		INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (new.id, new.body_text, new.body_html)
+			ON CONFLICT(message_id) DO UPDATE SET body_text = COALESCE(excluded.body_text, body_text), body_html = COALESCE(excluded.body_html, body_html);
+		UPDATE messages SET body_text = NULL, body_html = NULL WHERE id = new.id;
+		UPDATE messages_fts SET body = (SELECT body_text FROM message_bodies WHERE message_id = new.id)
+			WHERE rowid = new.id AND old.body_text IS NOT new.body_text;
+	END`,
+	// The bodies already stored inline move in the background, in short
+	// batches (store.Backfills, core/backfill.go): rewriting them here
+	// would hold the first start for minutes on a large mailbox. A
+	// database with no mail has nothing to move.
+	`INSERT INTO meta(key, value) SELECT 'bodies_move', CASE WHEN EXISTS (SELECT 1 FROM messages) THEN 'pending' ELSE 'done' END`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's
