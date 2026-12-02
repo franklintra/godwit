@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/store"
 	"github.com/stretchr/testify/assert"
@@ -360,4 +361,27 @@ func TestReplyCacheThreadAloneNeverRebuilds(t *testing.T) {
 	_, err = s.replyStatuses(bg, now)
 	require.NoError(t, err)
 	assert.Equal(t, 1, s.replies.fulls)
+}
+
+// An inbox-only account's sent copy, kept in its local Sent folder, reaches a
+// built cache: the new conversation is waiting at once, not after a rebuild.
+func TestReplyCacheSeesKeptSentCopy(t *testing.T) {
+	t.Setenv("GODWIT_REPLY_CACHE", "")
+	mb := newReplyMailbox(t, 7)
+	s := mb.s
+	now := s.userNow(bg).Unix()
+	_, err := s.db.Execute(bg, "UPDATE accounts SET features = json_object('Identity', ?) WHERE id = 1", string(backend.IdentityInboxOnly))
+	require.NoError(t, err)
+	_, err = s.replyStatuses(bg, now)
+	require.NoError(t, err)
+	keep, err := s.localSent(bg, 1)
+	require.NoError(t, err)
+	require.NotNil(t, keep)
+	require.NoError(t, keep(bg, []byte(eml("kept@x", "me@one.example", "bob@else.example", "new", time.Unix(now-3600, 0).Format(time.RFC1123Z), "hi"))))
+	got, err := s.replyStatuses(bg, now)
+	require.NoError(t, err)
+	want, err := refReplyStatuses(bg, s, now)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Equal(t, 1, s.replies.fulls, "no rebuild needed")
 }

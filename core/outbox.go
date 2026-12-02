@@ -701,7 +701,12 @@ func (s *Service) localSent(ctx context.Context, accountID int64) (func(context.
 		return nil, err
 	}
 	return func(ctx context.Context, raw []byte) error {
-		_, _, err := s.insertOriginal(ctx, accountID, folder, raw, s.clk().Now()) // a copy already kept is a duplicate
+		l, dup, err := s.insertOriginal(ctx, accountID, folder, raw, s.clk().Now()) // a copy already kept is a duplicate
+		// Announced as a local import is: the reply cache reads its thread again.
+		if err == nil && !dup {
+			s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: accountID,
+				MessageIDs: append([]int64{l.ID}, l.Moved...), ThreadIDs: append([]int64{l.ThreadID}, l.Merged...)})
+		}
 		return err
 	}, nil
 }
