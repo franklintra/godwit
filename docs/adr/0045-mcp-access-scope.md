@@ -46,7 +46,7 @@ status: proposed
 | `GetDraft` | `get_draft`、`show_draft` | 草稿不在范围内时和不存在一样（`errDraftNotFound`） |
 | `NewDraft(accountID, mode, src)` | `create_draft` | 新草稿的账户要在范围内，否则 `ErrAccountNotFound`；回复的源邮件要在范围内，否则和不存在一样 |
 | `SaveDraft` | `update_draft` | 草稿要在范围内；把发件账户换成范围外的账户返回 `ErrAccountNotFound` |
-| `AddAttachmentAt` | `add_draft_image` | 草稿要在范围内 |
+| `AddAttachmentAt` | `add_draft_image`、`add_draft_attachment` | 草稿要在范围内 |
 | `RequestMCPSend` | `send_draft` | 草稿要在范围内，否则和不存在一样；之后照 [0023](0023-mcp-send-setting.md) |
 | `SetThreadDeadline` | `set_reply_deadline` | 会话和它引用的邮件都要在范围内；「是否在等你回复」只按范围内的邮件判断 |
 | `SavedViews` | `list_views` | 视图的名字、图标和条件照常列出（它们是用户自己的设置，不是邮件）；未读数只数范围内的会话 |

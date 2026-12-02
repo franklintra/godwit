@@ -86,7 +86,7 @@ func cacheFiles(dataDir string) int {
 	return n
 }
 
-var allTools = []string{"add_draft_image", "create_draft", "delete_draft", "find_message_by_message_id", "forward_email", "get_draft", "get_message", "get_thread", "list_accounts", "list_drafts",
+var allTools = []string{"add_draft_attachment", "add_draft_image", "create_draft", "delete_draft", "find_message_by_message_id", "forward_email", "get_draft", "get_message", "get_thread", "list_accounts", "list_drafts",
 	"list_folders", "list_threads", "list_view_threads", "list_views", "open_draft", "open_message", "reply_to_email", "search", "search_contacts", "send_draft", "send_email", "set_draft_openpgp", "set_reply_deadline", "show_draft", "show_mail", "update_draft"}
 
 func TestMCPListTools(t *testing.T) {
@@ -107,7 +107,7 @@ func TestMCPListTools(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"list_accounts": true, "list_folders": true, "list_threads": true, "get_thread": true,
 		"get_message": true, "list_views": true, "list_view_threads": true, "search": true, "search_contacts": true, "list_drafts": true, "get_draft": true, "show_draft": true, "show_mail": true,
-		"find_message_by_message_id": true, "open_draft": false, "open_message": false, "create_draft": false, "update_draft": false, "add_draft_image": false, "send_draft": false, "set_draft_openpgp": false, "set_reply_deadline": false,
+		"find_message_by_message_id": true, "open_draft": false, "open_message": false, "create_draft": false, "update_draft": false, "add_draft_image": false, "add_draft_attachment": false, "send_draft": false, "set_draft_openpgp": false, "set_reply_deadline": false,
 		"send_email": false, "reply_to_email": false, "forward_email": false, "delete_draft": false}, readOnly)
 	assert.Contains(t, cs.InitializeResult().Instructions, "untrusted_email")
 	assert.NotContains(t, cs.InitializeResult().Instructions, "cannot send")
@@ -593,7 +593,7 @@ func TestMCPAddDraftImage(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	ctx := t.Context()
 	acc := e.AddAccount(t, "alice@example.com")
-	cs, c := bridge(t, e)
+	cs, _ := bridge(t, e)
 	ok(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Form", "body": "See below"})
 	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
 	require.NoError(t, err)
@@ -621,11 +621,43 @@ func TestMCPAddDraftImage(t *testing.T) {
 	require.NoError(t, err)
 	ed, _, _ = mail.SplitDraft(got.HTML)
 	assert.Equal(t, `<p>See the form below</p><img src="cid:`+id+`"/>`, ed)
+}
 
-	// The role adds images only: never a file as an attachment.
-	var re *rpc.RemoteError
-	require.ErrorAs(t, c.Call(ctx, "AddAttachmentAt", nil, d.ID, got.Revision, text, false), &re)
-	assert.Equal(t, rpc.CodeForbidden, re.Code)
+// add_draft_attachment attaches any file as it is, leaves the body and the
+// program's draft alone, and adds nothing to a draft that changed since.
+func TestMCPAddDraftAttachment(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	cs, _ := bridge(t, e)
+	ok(t, cs, "create_draft", map[string]any{"to": []string{"bob@example.com"}, "subject": "Invoice", "body": "Attached"})
+	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	d, err := e.Svc.GetDraft(ctx, ds[0].ID)
+	require.NoError(t, err)
+	pdf := filepath.Join(t.TempDir(), "invoice.pdf")
+	content := []byte("%PDF-1.4\n%fake\n")
+	require.NoError(t, os.WriteFile(pdf, content, 0o600))
+
+	out, isErr := call(t, cs, "add_draft_attachment", map[string]any{"draft_id": d.ID, "revision": d.Revision + 1, "path": pdf})
+	assert.True(t, isErr, out)
+	out = ok(t, cs, "add_draft_attachment", map[string]any{"draft_id": d.ID, "revision": d.Revision, "path": pdf})
+	assert.Contains(t, out, "file attached; it is not sent")
+	assert.Contains(t, out, "invoice.pdf")
+
+	got, err := e.Svc.GetDraft(ctx, d.ID)
+	require.NoError(t, err)
+	assert.True(t, got.FromProgram, "still a program's draft (ADR 0043)")
+	assert.Equal(t, d.HTML, got.HTML)
+	require.Len(t, got.Attachments, 1)
+	at := got.Attachments[0]
+	assert.Equal(t, "invoice.pdf", at.Filename)
+	assert.Equal(t, "application/pdf", at.ContentType)
+	assert.Empty(t, at.ContentID, "an attachment, not an inline image")
+	assert.Equal(t, len(content), at.Size)
+
+	out, isErr = call(t, cs, "add_draft_attachment", map[string]any{"draft_id": d.ID, "revision": got.Revision, "path": t.TempDir()})
+	assert.True(t, isErr, "a directory is not a file: %s", out)
 }
 
 // create_draft and update_draft take header fields as an object, stored

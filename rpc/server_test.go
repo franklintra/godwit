@@ -189,21 +189,24 @@ func TestMCPAllowedDraftModes(t *testing.T) {
 	}
 }
 
-// The mcp role adds an image for a draft's body, never a file attachment.
-func TestMCPAllowedInlineAttachmentOnly(t *testing.T) {
+// The mcp role adds an image for a draft's body or a file attachment, and
+// says which with a real boolean; the revision-free AddAttachment stays off.
+func TestMCPAllowedAttachmentAt(t *testing.T) {
 	p := func(inline string) []json.RawMessage {
-		return []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`2`), json.RawMessage(`"/tmp/a.png"`), json.RawMessage(inline)}
+		return []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`2`), json.RawMessage(`"/tmp/a.pdf"`), json.RawMessage(inline)}
 	}
-	if !rpc.MCPAllowed("AddAttachmentAt", p(`true`)) {
-		t.Error("an inline image refused")
+	for _, inline := range []string{`true`, `false`} {
+		if !rpc.MCPAllowed("AddAttachmentAt", p(inline)) {
+			t.Errorf("AddAttachmentAt with inline %s refused", inline)
+		}
 	}
-	for _, inline := range []string{`false`, `"true"`, `1`, `null`} {
+	for _, inline := range []string{`"true"`, `1`, `"x"`} {
 		if rpc.MCPAllowed("AddAttachmentAt", p(inline)) {
 			t.Errorf("AddAttachmentAt with inline %s allowed", inline)
 		}
 	}
-	if rpc.MCPAllowed("AddAttachmentAt", p(`true`)[:3]) || rpc.MCPAllowed("AddAttachment", p(`true`)) {
-		t.Error("an attachment without inline allowed")
+	if rpc.MCPAllowed("AddAttachmentAt", p(`true`)[:3]) || rpc.MCPAllowed("AddAttachment", p(`false`)) {
+		t.Error("an attachment without inline, or without a revision, allowed")
 	}
 }
 

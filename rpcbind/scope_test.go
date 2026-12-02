@@ -229,6 +229,7 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 		"AddAttachmentAt": {
 			func(w bool) []any { return []any{pick(w, bDraft.ID), rev(), img, true} },
 			func(w bool) []any { return []any{pick(w, cDraft.ID), revOf(cDraft.ID), img, true} },
+			func(w bool) []any { return []any{pick(w, bDraft.ID), rev(), img, false} },
 		},
 		"RequestMCPSend": {
 			func(w bool) []any { return []any{pick(w, bDraft.ID), rev()} },

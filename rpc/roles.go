@@ -23,10 +23,12 @@ const (
 // the user's 通过 MCP 发送 setting. Nothing else
 // sends, and nothing here but AgentMailDeleteDraft deletes, changes accounts, address books, settings,
 // extensions or model services, decides approvals or downloads attachments.
-// AddAttachmentAt only with inline: it reads the file at a path the program
-// names into a draft as an image for its body, and only a png, jpeg, gif or
-// webp (sniffed, stored without its metadata); never any other file, and
-// nothing is fetched from a URL.
+// AddAttachmentAt reads the file at a path the program names into a draft:
+// with inline, as an image for its body, and only a png, jpeg, gif or webp
+// (sniffed, stored without its metadata); without inline, any regular file
+// the user can read, as it is, as an attachment (ADR 0064). Nothing is
+// fetched from a URL, and the file leaves the machine only if the draft is
+// sent, which RequestMCPSend decides as for any draft.
 // SetThreadDeadline sets or clears one conversation's 期限 on this device
 // only, as the program source: it sends nothing, changes no mail, and cannot
 // replace or clear one the user set (core checks the message it cites).
@@ -87,7 +89,7 @@ func MCPAllowed(method string, params []json.RawMessage) bool {
 	}
 	if method == "AddAttachmentAt" { // draftID, revision, srcPath, inline
 		var inline bool
-		return len(params) == 4 && json.Unmarshal(params[3], &inline) == nil && inline
+		return len(params) == 4 && json.Unmarshal(params[3], &inline) == nil
 	}
 	return true
 }

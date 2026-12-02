@@ -57,6 +57,8 @@ var tools = []tool{
 		draftArgs, openDraft},
 	{"open_message", "Open a message in Godwit's main window on the user's screen (its conversation, in the folder it shows in) and bring Godwit to the front. It returns nothing of the message (use get_message). Call it only when the user wants to see the message in Godwit.", false,
 		`{"type":"object","properties":{"message_id":{"type":"integer","minimum":1}},"required":["message_id"],"additionalProperties":false}`, openMessage},
+	{"add_draft_attachment", "Attach a file on this computer to a draft as a separate attachment, for the user to review; it is not sent, and the body is unchanged. path is the file's path. Any regular file the user can read is taken as it is: its name, its content and a type from its extension, up to the message's size limit; so attach only a file the user asked for. Nothing is fetched from a URL. To put an image in the body, use add_draft_image. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
+		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"path":{"type":"string","minLength":1}},"required":["draft_id","revision","path"],"additionalProperties":false}`, addDraftAttachment},
 	{"send_draft", "Ask Godwit to send a draft as it is at revision (from get_draft). The user's Send through MCP setting decides: off fails; confirm (the default) returns at once while Godwit asks the user, who may decline; direct queues it in the outbox. If the draft changed since revision, nothing is sent; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1}},"required":["draft_id","revision"],"additionalProperties":false}`, sendDraft},
 	{"set_draft_openpgp", "Choose how a draft is protected with OpenPGP when it is sent, through the user's own GnuPG: sign (with its account's key) and encrypt (off; auto: only when every recipient has a valid key in the user's keyring; on: sending fails until every recipient has one). Fields left out stay as they are. You can only turn protection on or up: turning signing or encryption off or down is refused, and only the user does it in Godwit. revision is the draft's from get_draft. It sends nothing and looks no key up.", false,
@@ -904,6 +906,34 @@ func openpgpLine(o core.DraftOpenPGP) string {
 		sign = "signed"
 	}
 	return "openpgp: " + sign + ", encrypt " + cmp.Or(o.Encrypt, core.OpenPGPEncryptOff)
+}
+
+// addDraftAttachment adds the file to the draft at revision as an attachment
+// (AddAttachmentAt, not inline); the body stays as it is.
+func addDraftAttachment(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
+	var a struct {
+		DraftID  int64  `json:"draft_id"`
+		Revision int64  `json:"revision"`
+		Path     string `json:"path"`
+	}
+	if err := decode(args, &a); err != nil {
+		return "", err
+	}
+	path, err := filepath.Abs(a.Path) // relative to where godwit mcp runs, not Godwit
+	if err != nil {
+		return "", err
+	}
+	if err := c.Call(ctx, "AddAttachmentAt", nil, a.DraftID, a.Revision, path, false); err != nil {
+		return "", err
+	}
+	var d core.Draft
+	if err := c.Call(ctx, "GetDraft", &d, a.DraftID); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("file attached; it is not sent\n")
+	draft(&b, d, true)
+	return b.String(), nil
 }
 
 // sendDraft relays the request; Godwit's core decides by the setting.
