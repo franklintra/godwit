@@ -366,8 +366,7 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 	// writer that the user's own writes wait for. Each message's statements
 	// stay in one transaction. A batch that fails leaves the earlier ones
 	// committed: their events go out, and their messages whose location
-	// went wait as below (with a stable identity) or for the stray check at
-	// the next complete round's end (dropOrphans).
+	// went are still orphan-checked below, even when ctx ended.
 	var vanished []int64
 	var werr error
 	for batch := range slices.Chunk(changes, deleteBatch) {
@@ -390,9 +389,9 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 		r.expunged = append(r.expunged, vanished...)
 	}
 	if werr != nil {
-		if stable { // only queued for the round's end: no write
-			_ = r.orphan(ctx, db, stable, accountID, vanished)
-		}
+		// The next round cannot find these (their location row is gone) and
+		// the stray check skips a message with a location of no server_ref.
+		_ = r.orphan(context.WithoutCancel(ctx), db, stable, accountID, vanished)
 		return werr
 	}
 	return r.orphan(ctx, db, stable, accountID, vanished)

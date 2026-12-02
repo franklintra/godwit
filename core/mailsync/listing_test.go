@@ -435,6 +435,28 @@ func TestApplyFlagsChunkedWithConcurrentWrites(t *testing.T) {
 	assert.Equal(t, int64(0), store.Int(stale.Values[0][0]), "every other message has the server's flags")
 }
 
+// A write batch that fails still leaves the committed batches' vanished
+// messages orphan-checked: the next round cannot find them again.
+func TestApplyFlagsFailedBatchDropsCommittedOrphans(t *testing.T) {
+	ctx := t.Context()
+	db := chunkDB(t, 7, 900)
+	rows, err := db.Query(ctx, "SELECT message_id FROM message_locations WHERE folder_id = 10 AND server_ref IS NOT NULL ORDER BY server_ref")
+	require.NoError(t, err)
+	require.Greater(t, len(rows.Values), 2*deleteBatch)
+	var first []any // the first write batch's messages
+	for _, v := range rows.Values[:deleteBatch] {
+		first = append(first, v[0])
+	}
+	_, err = db.Execute(ctx, fmt.Sprintf(`CREATE TRIGGER fail_batch BEFORE DELETE ON message_locations
+		WHEN old.message_id = %d AND old.folder_id = 10 BEGIN SELECT RAISE(ABORT, 'boom'); END`, store.Int(rows.Values[deleteBatch+5][0])))
+	require.NoError(t, err)
+	r := &result{}
+	require.Error(t, applyFlags(ctx, db, false, 1, chunkInbox, map[backend.MessageRef]backend.Flags{}, nil, r))
+	left, err := db.Query(ctx, "SELECT count(*) FROM messages WHERE id IN ("+marks(len(first))+") AND "+orphaned, first...)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), store.Int(left.Values[0][0]), "the first batch's orphans are dropped")
+}
+
 // sortRows orders rows of (id, flags) as the ids given.
 func sortRows(rows [][]any, ids ...int64) [][]any {
 	out := make([][]any, 0, len(rows))

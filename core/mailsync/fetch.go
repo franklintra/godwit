@@ -757,7 +757,8 @@ func dropBatch(ctx context.Context, db *store.DB, accountID int64, ids, tidOf []
 	if int(res[0].Changes) != len(ids) {
 		rows, err := db.Query(ctx, "SELECT id FROM messages WHERE id IN ("+marks(len(ids))+")", anys(ids)...)
 		if err != nil {
-			return err // the deleted ones' files stay, unreferenced
+			r.gone(ids, tids) // committed: the list drops them; their files stay, unreferenced
+			return err
 		}
 		for _, v := range rows.Values {
 			kept[store.Int(v[0])] = true
