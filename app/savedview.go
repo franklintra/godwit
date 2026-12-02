@@ -151,6 +151,7 @@ func (p *mailPage) viewMore(group string) {
 		}
 		return withLabels(ctx, a.svc, got)
 	}, func(err error) {
+		defer p.listDone()
 		if err != nil {
 			p.stalled = true
 			a.toastErr(err)
@@ -603,12 +604,13 @@ func (r *reader) loadWhy() {
 	a, k := r.p.a, r.key
 	if k[0] != 0 {
 		var d core.ReaderDeadline
+		get := r.deadlineFn
 		a.query(func(ctx context.Context) (err error) {
-			d, err = a.svc.ThreadDeadline(ctx, k[0])
+			d, err = get(ctx, k[0])
 			return err
 		}, func(err error) {
 			if err == nil && r.key == k {
-				r.deadline, r.unreplied, r.awaited, r.waitDays = d.Deadline, d.Unreplied, d.Waiting, d.WaitingDays
+				r.setDeadline(d)
 			}
 		})
 	}
@@ -626,6 +628,11 @@ func (r *reader) loadWhy() {
 			r.why = why
 		}
 	})
+}
+
+// setDeadline shows d, the thread's reply status and date, in its band.
+func (r *reader) setDeadline(d core.ReaderDeadline) {
+	r.deadline, r.unreplied, r.awaited, r.waitDays = d.Deadline, d.Unreplied, d.Waiting, d.WaitingDays
 }
 
 // unrepliedText says the conversation waits on the user's reply, and how long.

@@ -72,6 +72,30 @@ var toPreBackendSchema = []string{
 	`DROP TABLE summary_checks`,
 	`ALTER TABLE draft_attachments DROP COLUMN cid`,
 	`DROP TABLE mcp_scope`,
+	`DROP TABLE message_bodies_plain`,
+	// Bodies back inline, the first migration's full-text triggers back.
+	`DROP TRIGGER messages_body_move`,
+	`DROP TRIGGER messages_body_move_au`,
+	`UPDATE messages SET body_text = b.body_text, body_html = b.body_html FROM message_bodies b WHERE b.message_id = messages.id`,
+	`DROP TRIGGER messages_bodies_ad`,
+	`DROP TABLE message_bodies`,
+	`DROP TRIGGER messages_ai`,
+	`CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+		INSERT INTO messages_fts(rowid, subject, from_addr, body)
+		VALUES (new.id, new.subject, new.from_addr, new.body_text);
+	END`,
+	`DROP TRIGGER messages_au`,
+	`CREATE TRIGGER messages_au AFTER UPDATE OF subject, from_addr, body_text ON messages BEGIN
+		UPDATE messages_fts SET subject = new.subject, from_addr = new.from_addr, body = new.body_text
+		WHERE rowid = old.id;
+	END`,
+	`DELETE FROM meta WHERE key LIKE 'bodies%'`,
+	`DROP INDEX messages_unseen`,
+	`DROP INDEX messages_flagged`,
+	`DROP INDEX threads_last_date`,
+	`DROP INDEX messages_from`,
+	`DROP INDEX messages_from_list`,
+	`DROP INDEX signature_images_cid`,
 	fmt.Sprintf("PRAGMA user_version = %d", slices.IndexFunc(store.Migrations, func(m []string) bool {
 		return strings.Contains(strings.Join(m, "\n"), "ADD COLUMN server_ref")
 	})),

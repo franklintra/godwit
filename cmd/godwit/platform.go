@@ -774,7 +774,7 @@ func trayIcon(box trayBox) ([]byte, error) {
 // matches the main window's custom title bar chrome on every platform so
 // Windows and Linux do not stack a native title bar and menu strip above
 // ComposeView's own header bar; Title still names it in the Window menu.
-func composeWindowOptions(goos string) mygo.WindowOptions {
+func composeWindowOptions(goos string, build uint32) mygo.WindowOptions {
 	o := mygo.WindowOptions{URL: "/compose.html", Width: 860, Height: 720, MinWidth: 640, MinHeight: 480,
 		StateKey: "compose", Title: i18n.T("compose.new"), TitleBarStyle: mygo.TitleBarHiddenInset}
 	switch goos {
@@ -785,7 +785,10 @@ func composeWindowOptions(goos string) mygo.WindowOptions {
 		o.TitleBarStyle = mygo.TitleBarHidden
 		o.TrafficLightPosition = &mygo.Point{X: trafficLightInset, Y: (theme.TopBarHeight - trafficLightSize) / 2}
 	case "windows":
-		o.URL, o.Vibrancy, o.TitleBarHeight = "/compose.html?material", mygo.VibrancyMica, 40
+		o.TitleBarHeight = 40
+		if build >= micaBuild { // as the main window's (windowOptions)
+			o.URL, o.Vibrancy = "/compose.html?material", mygo.VibrancyMica
+		}
 	}
 	return o
 }
@@ -905,7 +908,7 @@ func (fs *composeFrames) set(win int, f *app.ComposeFrame) {
 // frames keeps the frame while the window is open. Files dropped on it are
 // told to pages, the only paths its page may attach.
 func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, view func(*app.ComposeFrame) func(*ui.Context)) webui.Window {
-	opts := composeWindowOptions(runtime.GOOS)
+	opts := composeWindowOptions(runtime.GOOS, windowsBuild())
 	entry := opts.URL
 	// Set after NewWindow, which called off the main thread returns while the
 	// main thread draws the window already: an atomic, not a plain variable.

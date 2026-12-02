@@ -181,8 +181,8 @@ func (cl *Client) ConfirmSummaryService(ctx context.Context) error {
 	return callErr(cl, ctx, "ConfirmSummaryService")
 }
 
-func (cl *Client) ContactAvatar(ctx context.Context, addr string) (core.Avatar, error) {
-	return call[core.Avatar](cl, ctx, "ContactAvatar", addr)
+func (cl *Client) ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error) {
+	return call[[]core.Avatar](cl, ctx, "ContactAvatars", addrs)
 }
 
 func (cl *Client) ContactDetail(ctx context.Context, addr string) (core.ContactDetail, error) {
@@ -523,6 +523,10 @@ func (cl *Client) NewDraft(ctx context.Context, accountID int64, mode string, so
 
 func (cl *Client) NewMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "NewMailtoDraft", accountID, link)
+}
+
+func (cl *Client) OpenThread(ctx context.Context, threadID int64, messageID int64) (core.OpenedThread, error) {
+	return call[core.OpenedThread](cl, ctx, "OpenThread", threadID, messageID)
 }
 
 func (cl *Client) PendingLabels(ctx context.Context) (int, error) {
