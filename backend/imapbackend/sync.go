@@ -269,7 +269,7 @@ func (s *syncer) folder(ctx context.Context, f *folder) error {
 			}
 		}
 	}
-	if err := s.fetchNew(ctx, f, sel.NumMessages); err != nil {
+	if err := s.fetchNew(ctx, f, sel.NumMessages, uint32(sel.UIDNext)); err != nil {
 		return err
 	}
 	if err := s.backfill(ctx, f, sel.NumMessages); err != nil {
@@ -292,8 +292,10 @@ func (s *syncer) put(f *folder, changes []backend.Change, state bool) error {
 // message count), and that of a months or all window only notes the top UID,
 // leaving the mail to the backfill. What it reports in a folder whose first
 // sync completed is new mail, whatever its date (a folder synced empty
-// included); completing one marks it synced.
-func (s *syncer) fetchNew(ctx context.Context, f *folder, n uint32) error {
+// included); completing one marks it synced. next is the UIDNEXT SELECT
+// reported, 0 when none: at or below the last UID plus one, nothing is new,
+// and the UID SEARCH is skipped.
+func (s *syncer) fetchNew(ctx context.Context, f *folder, n, next uint32) error {
 	limit := s.req.Window.Newest
 	if n == 0 {
 		return s.advance(f, f.last, nil)
@@ -319,6 +321,9 @@ func (s *syncer) fetchNew(ctx context.Context, f *folder, n uint32) error {
 		var set imap.SeqSet
 		set.AddRange(start, 0)
 		return s.importAbove(ctx, f, set, backfill, true)
+	}
+	if next != 0 && next <= f.last+1 && f.synced {
+		return nil // no UID above the last one: advance would change nothing
 	}
 	// A page at a time: a folder that gains 50,000 messages at once (a bulk
 	// move in webmail) never sits in memory whole, and a dropped connection
