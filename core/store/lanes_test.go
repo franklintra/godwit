@@ -796,7 +796,8 @@ func TestWritePause(t *testing.T) {
 	assert.Less(t, pause(), 10*time.Millisecond, "a small WAL")
 	grow(walSoftRestartAt>>20 + 4)
 	assert.GreaterOrEqual(t, pause(), walPauseShort-5*time.Millisecond)
-	assert.Less(t, pause(), walPauseShort+40*time.Millisecond)
+	// The short pause, not the long one: one 50 ms timer ran 136 ms on a loaded Windows runner.
+	assert.Less(t, pause(), walPauseMax/2, "below walPauseLongAt: the short pause")
 	db.lanes.walStuck.Store(0)
 	assert.Less(t, pause(), 10*time.Millisecond, "unstuck")
 
