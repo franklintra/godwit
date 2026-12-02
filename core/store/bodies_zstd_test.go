@@ -347,9 +347,9 @@ func TestBodiesZstdQueuesEveryWrite(t *testing.T) {
 	ftsIntact(t, db)
 }
 
-// The compression only compresses: the pages it frees stay free while it
-// runs, and Reclaim leaves them. Once it is done, Reclaim gives them back
-// in paced steps, down to what it keeps for reuse.
+// The compression only compresses: Reclaim leaves the queue to it while
+// it runs, and gives the pages it frees back in paced steps, down to what
+// it keeps for reuse.
 func TestBodiesZstdReclaims(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "godwit.db")
 	db := beforeBodies(t, path)
@@ -382,7 +382,8 @@ func TestBodiesZstdReclaims(t *testing.T) {
 	require.Positive(t, pages("freelist_count"))
 	mid := pages("page_count")
 	require.NoError(t, db.Reclaim(ctx))
-	assert.Equal(t, mid, pages("page_count"), "Reclaim waits for the compression")
+	assert.LessOrEqual(t, pages("page_count"), mid, "Reclaim may give pages back meanwhile")
+	assert.Equal(t, store.BackfillPending, zstdState(t, db), "Reclaim leaves the compression to the backfill")
 	runSteps(t, db, step, store.Batch{Rows: 40, Bytes: 8 << 20}, nil)
 	assert.Equal(t, store.BackfillDone, zstdState(t, db))
 	compressed := pages("page_count")

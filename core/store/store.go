@@ -235,13 +235,11 @@ const (
 
 // Reclaim gives free pages back to the file system, in paced steps, when
 // enough of the file is free; it stops at ctx's end. It first compresses
-// the mail bodies queued since the last pass (bodies_zstd.go). While the
-// bodies_zstd backfill runs, it does neither: the backfill compresses, and
-// the pages it frees wait for the next pass.
+// the mail bodies queued since the last pass (bodies_zstd.go), once the
+// bodies_zstd backfill is done; while it runs, the backfill compresses.
+// It gives pages back either way: a backfill paused on a nearly full disk
+// must not keep the file's free pages from the file system.
 func (db *DB) Reclaim(ctx context.Context) error {
-	if state, err := db.BackfillState(ctx, bodiesZstd); err != nil || state == BackfillPending {
-		return err
-	}
 	if err := db.compressNew(ctx); err != nil {
 		return err
 	}
