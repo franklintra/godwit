@@ -71,7 +71,7 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 		jsonList(p.To), jsonList(p.Cc), nullable(p.ReplyTo), p.Date.Unix(), flagString(m.Flags), size,
 		mail.Snippet(p.Text), p.Truncated, len(p.Attachments) > 0, nullable(labelFP(p, size)),
 		p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID, p.AutoSubmitted, p.Precedence, p.AuthenticationResults, secStatus, secReason, secScanned, verifyDKIM, p.RuleSent, nullable(m.ServerID), a.id, hash, hash)
-	// The body goes to its own table (ADR 0053), first: the message takes
+	// The body goes to its own table (ADR 0055), first: the message takes
 	// its id, and messages_ai indexes it with the message. It runs before
 	// plan.pre, whose thread insert plan.expr may read as last_insert_rowid().
 	stmts := append([]sqlite.Statement{{SQL: store.InsertBodyFirst, Args: []any{p.Text, nullable(p.HTML)}}}, plan.pre...)
