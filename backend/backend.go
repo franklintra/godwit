@@ -281,6 +281,12 @@ type SyncRequest struct {
 	// TextParts picks the parts of a structure whose text a sync stores.
 	TextParts func(*Part) []PartRef
 	Local     Local
+	// Changed, when not nil, reports the folders the server says changed
+	// since the round began (a Watch wake), each once. A backend that syncs
+	// folder by folder asks it between two folders and syncs a reported
+	// folder it already did again at once, so new mail does not wait for
+	// the rest of a long round.
+	Changed func() []FolderRef
 }
 
 // Page is one page of a change set. Local storage writes its changes and its

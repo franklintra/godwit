@@ -161,7 +161,7 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 	more, err = recv.Sync(ctx, backend.SyncRequest{
 		Account: backend.Cursor(a.cursor), Folders: states, Only: only, Older: older,
 		Window: backend.Window{Newest: a.limit, Since: a.since(time.Now())}, Pages: BackfillPages, PageSize: BackfillPage,
-		HeaderFields: headerFields, TextBytes: PartFetchBytes, TextParts: textRefs, Local: s,
+		HeaderFields: headerFields, TextBytes: PartFetchBytes, TextParts: textRefs, Local: s, Changed: changedFrom(ctx),
 	}, s.commit)
 	// A folder the server refused was skipped; the others completed.
 	var refused *backend.FolderError
@@ -626,6 +626,25 @@ func (s *syncRun) Held(ctx context.Context, ref backend.FolderRef) (map[backend.
 		out[it.m.Ref] = it.m.ServerID
 	}
 	return out, nil
+}
+
+// HeldCount is how many locations Held would list in ref, counted without
+// listing them: an IMAP flags pass compares it with the mailbox's message
+// count to find expunges (ADR 0061).
+func (s *syncRun) HeldCount(ctx context.Context, ref backend.FolderRef) (int, error) {
+	f := s.folders[ref]
+	if f == nil {
+		return 0, nil
+	}
+	rows, err := s.db.Query(ctx, `SELECT count(*) FROM message_locations WHERE folder_id = ? AND server_ref IS NOT NULL`, f.id)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	if len(rows.Values) > 0 {
+		n = int(store.Int(rows.Values[0][0]))
+	}
+	return n + len(s.stash[f.id]), nil
 }
 
 // Lost is backend.Local's: the server_ids of the orphans the round's end

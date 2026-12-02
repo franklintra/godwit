@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strconv"
@@ -55,49 +56,110 @@ type syncer struct {
 	page    int
 	budget  int // range backfill pages left this round
 	more    bool
+	// condstore: the server has CONDSTORE, so a flags pass may go by
+	// increments (ADR 0061); mod is the account cursor it reads and advances.
+	condstore  bool
+	mod        modState
+	modChanged bool
+	clock      func() time.Time // nil: time.Now; tests set it
+	stats      roundStats
+}
+
+// slowRound is how long a round may take before Sync logs where its time
+// went.
+var slowRound = 20 * time.Second
+
+// roundStats is where a round's time went, for the slow round log.
+type roundStats struct {
+	start                      time.Time
+	list, identify, commit     time.Duration
+	folders, again             int
+	snapshots, increments      int
+	searches                   int
+	slowest                    string
+	slowestTook, slowestCommit time.Duration
 }
 
 // Sync runs one sync round: the folder list, then each folder's new mail,
-// backfill and flags snapshot, in LIST order. A folder the server refuses is
-// skipped, so it cannot hold back the others' arrivals round after round; its
-// refusal comes back as a backend.FolderError, and a broken connection still
-// stops the round.
+// backfill and flags, the inbox first and the others in LIST order. A folder
+// the server refuses is skipped, so it cannot hold back the others' arrivals
+// round after round; its refusal comes back as a backend.FolderError, and a
+// broken connection still stops the round. A folder that
+// SyncRequest.Changed reports between two folders is synced again at once,
+// so new mail does not wait for the rest of a long round.
 func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit func(backend.Page) error) (_ bool, err error) {
 	defer r.trace(&err)
 	c, err := r.client(ctx)
 	if err != nil {
 		return false, err
 	}
-	s := &syncer{c: c, req: req, commit: commit, gmail: c.Caps().Has(GmailFeature), page: cmp.Or(req.PageSize, pageSize), budget: math.MaxInt,
-		section: &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: req.HeaderFields, Peek: true}}
+	s := &syncer{c: c, req: req, gmail: c.Caps().Has(GmailFeature), page: cmp.Or(req.PageSize, pageSize), budget: math.MaxInt,
+		section:   &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: req.HeaderFields, Peek: true},
+		condstore: c.Caps().Has(imap.CapCondStore), mod: decodeModState(req.Account)}
+	s.commit = func(p backend.Page) error {
+		t := time.Now()
+		err := commit(p)
+		s.stats.commit += time.Since(t)
+		return err
+	}
 	if req.Pages > 0 {
 		s.budget = req.Pages
 	}
 	if req.Older > 0 {
 		return s.older(ctx)
 	}
+	s.stats.start = time.Now()
+	defer func() { s.logSlow(r.cfg.Host, err) }()
 	folders, err := s.folders(ctx)
 	if err != nil {
 		return false, err
 	}
+	s.stats.list = time.Since(s.stats.start)
 	if s.gmail {
+		t := time.Now()
 		if err := s.identify(ctx, folders); err != nil {
 			return false, err
 		}
+		s.stats.identify = time.Since(t)
 	}
+	slices.SortStableFunc(folders, func(x, y *folder) int { return cmp.Compare(rank(x), rank(y)) })
 	var refused error
+	done := map[backend.FolderRef]bool{}
+	sync := func(f *folder) error {
+		if err := s.timed(ctx, f); err != nil {
+			err = fmt.Errorf("sync %q: %w", f.name, err)
+			var no *imap.Error
+			if !errors.As(err, &no) || ctx.Err() != nil {
+				return err
+			}
+			refused = errors.Join(refused, &backend.FolderError{Folder: f.fref(), Err: err})
+		}
+		return nil
+	}
 	for _, f := range folders {
 		if req.Only != nil && !slices.Contains(req.Only, f.fref()) {
 			continue
 		}
-		if err := s.folder(ctx, f); err != nil {
-			err = fmt.Errorf("sync %q: %w", f.name, err)
-			var no *imap.Error
-			if !errors.As(err, &no) || ctx.Err() != nil {
-				return s.more, err
-			}
-			refused = errors.Join(refused, &backend.FolderError{Folder: f.fref(), Err: err})
+		if err := sync(f); err != nil {
+			return s.more, s.saveMod(err)
 		}
+		done[f.fref()] = true
+		if req.Changed == nil {
+			continue
+		}
+		for _, ref := range req.Changed() {
+			i := slices.IndexFunc(folders, func(f *folder) bool { return f.fref() == ref })
+			if i < 0 || !done[ref] {
+				continue // not listed, or still to come this round
+			}
+			s.stats.again++
+			if err := sync(folders[i]); err != nil {
+				return s.more, s.saveMod(err)
+			}
+		}
+	}
+	if err := s.saveMod(nil); err != nil {
+		return s.more, err
 	}
 	if refused != nil { // a skipped folder may yet hold a message reported lost
 		return s.more, refused
@@ -106,6 +168,55 @@ func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit fun
 		return s.more, s.keepInAllMail(ctx, folders)
 	}
 	return s.more, nil
+}
+
+// rank orders a round's folders: the inbox, where new mail lands, first.
+func rank(f *folder) int {
+	if f.role == backend.RoleInbox {
+		return 0
+	}
+	return 1
+}
+
+// saveMod commits the account cursor when a flags pass advanced it. On a
+// failed round it still saves what the folders done so far advanced: their
+// changes are committed, and a mod-sequence never runs ahead of them.
+func (s *syncer) saveMod(roundErr error) error {
+	if !s.modChanged {
+		return roundErr
+	}
+	s.modChanged = false
+	if err := s.commit(backend.Page{Account: s.mod.encode()}); err != nil {
+		return errors.Join(roundErr, err)
+	}
+	return roundErr
+}
+
+// timed syncs f and keeps the slowest folder for the slow round log.
+func (s *syncer) timed(ctx context.Context, f *folder) error {
+	t, c := time.Now(), s.stats.commit
+	err := s.folder(ctx, f)
+	s.stats.folders++
+	if took := time.Since(t); took > s.stats.slowestTook {
+		s.stats.slowest, s.stats.slowestTook, s.stats.slowestCommit = f.name, took, s.stats.commit-c
+	}
+	return err
+}
+
+// logSlow logs where a round's time went when it took longer than slowRound:
+// listing, Gmail's identify pass, local storage's commits, and the slowest
+// folder; the rest is the server's.
+func (s *syncer) logSlow(host string, err error) {
+	took := time.Since(s.stats.start)
+	if took < slowRound {
+		return
+	}
+	st := s.stats
+	slog.Default().Info("slow sync round", "host", host, "ms", took.Milliseconds(), "only", len(s.req.Only),
+		"folders", st.folders, "again", st.again, "list_ms", st.list.Milliseconds(), "identify_ms", st.identify.Milliseconds(),
+		"commit_ms", st.commit.Milliseconds(), "snapshots", st.snapshots, "increments", st.increments, "searches", st.searches,
+		"slowest", st.slowest, "slowest_ms", st.slowestTook.Milliseconds(), "slowest_commit_ms", st.slowestCommit.Milliseconds(),
+		"failed", err != nil)
 }
 
 // folders reports the server's selectable folders and those gone, in one
@@ -144,7 +255,7 @@ func (s *syncer) folders(ctx context.Context) ([]*folder, error) {
 }
 
 func (s *syncer) folder(ctx context.Context, f *folder) error {
-	sel, err := s.c.Select(f.name, &imap.SelectOptions{ReadOnly: true}).Wait()
+	sel, err := s.c.Select(f.name, &imap.SelectOptions{ReadOnly: true, CondStore: s.condstore}).Wait()
 	if err != nil {
 		return err
 	}
@@ -164,7 +275,7 @@ func (s *syncer) folder(ctx context.Context, f *folder) error {
 	if err := s.backfill(ctx, f, sel.NumMessages); err != nil {
 		return err
 	}
-	return s.snapshot(f)
+	return s.flags(ctx, f, sel)
 }
 
 // put commits changes and, when not nil, the folder's state.
@@ -505,10 +616,9 @@ func (s *syncer) backfillRange(ctx context.Context, f *folder) error {
 
 // snapshot reports the flags of 1:last UID, which local storage diffs for
 // changed flags and expunged locations. Nothing unless the FETCH completed:
-// a missing UID might only mean a dropped connection.
-// shortcut: refetches every FLAGS each round, a cost that grows with the
-// folder; switch to CONDSTORE/QRESYNC (FlagsChanged, MessageGone) when large
-// folders make rounds slow or the traffic shows up in error reports.
+// a missing UID might only mean a dropped connection. Its cost grows with
+// the folder, so with CONDSTORE flags goes by increments instead and takes a
+// snapshot only now and then (ADR 0061).
 func (s *syncer) snapshot(f *folder) error {
 	if f.last == 0 {
 		return nil

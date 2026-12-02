@@ -13,6 +13,7 @@ import (
 	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
 )
 
@@ -346,6 +347,31 @@ func (s *Service) syncRound(ctx context.Context, id int64, wake chan struct{}, o
 		anywhere, seen = false, nil
 		return out
 	}
+	// midRound hands the round the folders changed since it began (the
+	// backend syncs them again between two folders); a change anywhere waits
+	// for the next round, which syncs every folder.
+	var taken []backend.FolderRef // what the round took mid-round
+	midRound := func() []backend.FolderRef {
+		mu.Lock()
+		defer mu.Unlock()
+		if anywhere {
+			return nil
+		}
+		out := seen
+		seen = nil
+		for _, f := range out {
+			if !slices.Contains(taken, f) {
+				taken = append(taken, f)
+			}
+		}
+		return out
+	}
+	// pending reports changes the round has not taken.
+	pending := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return anywhere || len(seen) > 0
+	}
 	defer func() { stop(); release(); <-watched }() // closing unblocks a Watch mid-command
 	// Watch wakes once as it starts watching; one that cannot push, or fails
 	// before it starts, returns, and the account is polled as often as its
@@ -373,7 +399,7 @@ func (s *Service) syncRound(ctx context.Context, id int64, wake chan struct{}, o
 	case <-ctx.Done():
 		return false, nil, ctx.Err()
 	}
-	if err := s.syncNow(ctx, id, false, only); err != nil {
+	if err := s.syncNow(mailsync.WithChanged(ctx, midRound), id, false, only); err != nil {
 		return false, nil, err // syncNow announced it
 	}
 	if afterWorkerSync != nil {
@@ -385,6 +411,15 @@ func (s *Service) syncRound(ctx context.Context, id int64, wake chan struct{}, o
 		defer t.Stop()
 		select {
 		case <-updates:
+			if !pending() {
+				// The round took these mid-round: the next round is of
+				// them only (or whole, should one be asked for), not of
+				// every folder as a change of unknown place would be.
+				mu.Lock()
+				out := slices.Clone(taken)
+				mu.Unlock()
+				return false, out, nil
+			}
 			return time.Since(start) < chatterWithin, touched(), nil
 		case err := <-watched:
 			watched <- err
