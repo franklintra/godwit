@@ -347,3 +347,22 @@ func TestReaderLeaveStopsPrefetch(t *testing.T) {
 		t.Fatalf("prefetch read after leaving the reader: %v", rec.seen())
 	}
 }
+
+// Opening the row whose prefetch still reads stops that read: the open
+// reads the thread itself, so it is not read twice.
+func TestTakePrefetchedStopsItsRead(t *testing.T) {
+	h, _ := mailHarness(t, nil, "alice@example.com")
+	r := h.app.mail.reader
+	k := [2]int64{7, 0}
+	stopped := false
+	h.post(func() {
+		r.pre.opens = map[[2]int64]*prefetched{k: {read: latest{loading: true, cancel: func() { stopped = true }}}}
+		if got := r.takePrefetched(k); got != nil {
+			t.Errorf("an unfinished prefetch taken: %v", got)
+		}
+	})
+	h.drain()
+	if !stopped || len(r.pre.opens) != 0 {
+		t.Fatalf("stopped %v, opens %v", stopped, r.pre.opens)
+	}
+}

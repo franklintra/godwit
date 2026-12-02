@@ -180,6 +180,8 @@ func (r *reader) takePrefetched(k [2]int64) *core.OpenedThread {
 	var got *core.OpenedThread
 	if pf := ps.opens[k]; pf != nil && pf.ot != nil && r.p.a.clock.Now().Sub(pf.at) < prefetchKeep {
 		got = pf.ot
+	} else if pf != nil {
+		pf.read.Stop() // still reading: the open reads it itself
 	}
 	delete(ps.opens, k)
 	for k, pf := range ps.opens {

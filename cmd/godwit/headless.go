@@ -616,6 +616,7 @@ func (t *backendTray) Start() {
 	if err != nil {
 		t.logf("tray: reading initial state: %v", err)
 		snap.st.ShowTrayIcon = true
+		t.owe(trayDirty{settings: true, all: true, codes: true}) // read again with the first request
 	}
 	t.settings = snap.st
 	t.dirtyMu.Lock()
