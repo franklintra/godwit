@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/godwit-email/godwit/internal/perftrace"
 )
 
 // File names under the data directory.
@@ -398,6 +400,7 @@ func (s *Server) hello(ctx context.Context, c *conn, done chan struct{}, params 
 			ctx = w
 		}
 	}
+	ctx = perftrace.WithClient(ctx, client)
 	if cc := s.opts.CallContext; cc != nil {
 		c.callHook = func(ctx context.Context, method, hint string) context.Context {
 			if w := cc(ctx, role, method, hint); w != nil {

@@ -61,24 +61,13 @@ type Thread struct {
 
 // ListThreads lists threads with at least one message in the view, newest first.
 func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit int) (ThreadPage, error) {
-	cond, args, err := viewCond(v)
+	sc := s.accessScope(ctx)
+	limit = clampLimit(limit)
+	q, args, err := listThreadsQuery(v, sc, cursor, limit+1)
 	if err != nil {
 		return ThreadPage{}, err
 	}
-	sc := s.accessScope(ctx)
-	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID)
-	last := sc.lastDate("t") // the mail in the scope's: so a page is ordered, and a cursor reads
-	if cursor != "" {
-		d, id, err := decodeCursor(cursor)
-		if err != nil {
-			return ThreadPage{}, err
-		}
-		where += " AND (" + last + " < ? OR (" + last + " = ? AND t.id < ?))"
-		args = append(args, d, d, id)
-	}
-	limit = clampLimit(limit)
-	rows, err := s.db.Query(ctx, "SELECT t.id, "+sc.subject("t")+", "+last+", t.account_id FROM threads t WHERE "+where+
-		" ORDER BY "+last+" DESC, t.id DESC LIMIT ?", append(args, limit+1)...)
+	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		return ThreadPage{}, err
 	}
@@ -95,6 +84,40 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 		return ThreadPage{}, err
 	}
 	return page, nil
+}
+
+// listThreadsQuery is ListThreads's query: the view's threads in scope sc
+// after the cursor, newest first, at most n.
+func listThreadsQuery(v View, sc *accessScope, cursor string, n int) (string, []any, error) {
+	cond, args, err := viewCond(v)
+	if err != nil {
+		return "", nil, err
+	}
+	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID)
+	if starredView(v) {
+		// Starred mail is a small part of all mail: read its threads from
+		// messages_flagged (cond holds its term as written) instead of
+		// walking every thread and reading its message rows to test the
+		// flag. The same threads, so the same order and pages.
+		where = "t.id IN (SELECT m.thread_id FROM messages m WHERE " + cond + " AND " + sc.messages("m") + ")"
+	}
+	last := sc.lastDate("t") // the mail in the scope's: so a page is ordered, and a cursor reads
+	if cursor != "" {
+		d, id, err := decodeCursor(cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		where += " AND (" + last + " < ? OR (" + last + " = ? AND t.id < ?))"
+		args = append(args, d, d, id)
+	}
+	return "SELECT t.id, " + sc.subject("t") + ", " + last + ", t.account_id FROM threads t WHERE " + where +
+		" ORDER BY " + last + " DESC, t.id DESC LIMIT ?", append(args, n), nil
+}
+
+// starredView reports whether v is the unified starred view or one
+// account's ("starred:<id>").
+func starredView(v View) bool {
+	return v.FolderID == 0 && v.LabelID == 0 && (v.Unified == "starred" || strings.HasPrefix(v.Unified, "starred:"))
 }
 
 // fillThreads completes summaries holding their ID from the threads' messages

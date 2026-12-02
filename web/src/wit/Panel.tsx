@@ -113,8 +113,10 @@ import type {
 import { currentLocale, type T } from "@/shared/i18n";
 import { Citations, type Nums } from "./Citations";
 import { type Command, CommandPicker } from "./Commands";
+import { witError } from "./errors";
 import { MailCard, senderName } from "./MailCard";
 import { type PickerKeys, QuoteChips, QuotedMail, QuotePicker } from "./Quote";
+import { type Question, questionArgs } from "./questions";
 import { Cite, citedNumbers, plainCites, Response } from "./Response";
 import { PROPOSE_RULE_TOOL, RuleCard, ruleSettled } from "./RuleCard";
 import { type SkillChoice, SkillIcon, skillLabel } from "./Skills";
@@ -125,6 +127,9 @@ import {
   type WitTransport,
   type WitUIMessage,
 } from "./transport";
+
+export { witError } from "./errors";
+export { formRound } from "./questions";
 
 /** The emails a question quotes at most (core maxQuoted). */
 const MAX_QUOTED = 10;
@@ -231,12 +236,6 @@ function MessageTime({ ms, className }: { ms: number; className?: string }) {
 
 const ARGS = 160; // a call's arguments shown, in characters (app/wit.go argsRunes)
 const BODY = 240; // a call's body on its approval card (app/wit.go bodyRunes)
-
-/** An error key (or a bridge error's text) in the page's copy. */
-export function witError(m: string, t: T): string {
-  if (m === "error.unknown") return t(m, "");
-  return t(m) !== m ? t(m) : t("error.unknown", m);
-}
 
 /** Each message the parts of ms cite, once; suspect if any citation of it is. */
 function citesOf(...ms: WitUIMessage[]): Citation[] {
@@ -695,52 +694,14 @@ function ToolCard({
 
 const ASK_QUESTION_TOOL = "ask_user_question";
 
-type Question = {
-  question: string;
-  header: string;
-  /** Shown under the question, when the model gives one. */
-  description?: string;
-  multiSelect: boolean;
-  options: { label: string; description: string }[];
-  /**
-   * An MCP form's field: choice (options only), text, number, integer or boolean (yes or no);
-   * none for Wit's questions (options and the user's own words).
-   */
-  kind?: string;
-  required?: boolean;
-};
-
-type Questions = {
-  questions: Question[];
-  answers?: string[][];
-  /** For an MCP server's form: the server that asks, the round (from 1), and what it says. */
-  server?: string;
-  round?: number;
-  message?: string;
-};
-
 /**
  * What a decision here settles: the approval, and for an MCP form its round, since the server may
  * ask again on the same approval once answered (or once its call is allowed).
  */
-/** The round of a's form the user answers (0: ask_user_question's, which has no rounds). */
-export const formRound = (a: Approval) => questionArgs(a).round ?? 0;
-
 const decisionKey = (a: Approval) => (a.form ? `${a.id}:${questionArgs(a).round}` : String(a.id));
 
 /** Whether a is a question: Wit's (ask_user_question) or an MCP server's form. */
 const isQuestion = (a: Approval) => a.tool === ASK_QUESTION_TOOL || !!a.form;
-
-/** A question's arguments (an MCP form's, else the call's), with its answers once answered; no questions when they do not parse. */
-function questionArgs(a: Approval): Questions {
-  try {
-    const v = JSON.parse(a.form || a.args || "{}");
-    if (Array.isArray(v?.questions)) return v;
-  } catch {
-    // not JSON: no questions to show
-  }
-  return { questions: [] };
-}
 
 /** A question's choices as values and labels: yes and no for a boolean field. */
 function choicesOf(q: Question, t: T): { value: string; label: string; description?: string }[] {

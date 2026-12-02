@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.42.2](https://github.com/godwit-email/godwit/compare/v1.42.1...v1.42.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **report:** give bug reports the cause, a report button and a log on disk ([#952](https://github.com/godwit-email/godwit/issues/952)) ([b6efee5](https://github.com/godwit-email/godwit/commit/b6efee51c2105eeb18840192e6c32d55cb797ba3))
+* **windows:** draw the window's own color where Windows has no Mica ([#980](https://github.com/godwit-email/godwit/issues/980)) ([ed069d8](https://github.com/godwit-email/godwit/commit/ed069d8ad225b15976a8413e13e26bcec42d5e86)), closes [#979](https://github.com/godwit-email/godwit/issues/979)
+
 ## [1.42.1](https://github.com/godwit-email/godwit/compare/v1.42.0...v1.42.1) (2026-12-01)
 
 
