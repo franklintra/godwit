@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -59,8 +58,8 @@ const (
 // its own menu-bar tray (withTray), and between short pauses a user connection does what the window
 // asks on a click: ListThreads of the unified inbox, the largest INBOX and
 // starred, ViewContents of the reply-based view; NewDraft then the compose
-// page's Load (webui, as the compose window calls it); ContactAvatar for a
-// dozen list senders at once, as the list asks after it paints; then it
+// page's Load (webui, as the compose window calls it); ContactAvatars for a
+// dozen list senders in one call, as the list asks after it paints; then it
 // opens scrollN consecutive mails of the unified inbox (openMail: the
 // reader's calls, in its order). The
 // first round also runs the palette's Find with nothing typed (it was
@@ -287,23 +286,12 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 		comp.Release(win) // the window closes: an empty draft goes
 		pause()
 
-		// avatars: the list asks for its rows' senders at once after it paints
-		if err := timed("avatars", "avatars", fmt.Sprintf("during sync: ContactAvatar for %d list senders at once, until the last answers", len(senders)), func() error {
-			var wg sync.WaitGroup
-			errs := make([]error, len(senders))
-			durs := make([]float64, len(senders)) // one slot each: rep.add is not safe for concurrent use
-			for i, s := range senders {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					t := time.Now()
-					_, errs[i] = user.ContactAvatar(ctx, s)
-					durs[i] = ms(time.Since(t))
-				}()
-			}
-			wg.Wait()
-			rep.add(prefix+".avatar_call_ms", "ms", "lower", "during sync: one ContactAvatar call", durs...)
-			return errors.Join(errs...)
+		// avatars: the list asks for its rows' senders in one ContactAvatars call after it paints
+		if err := timed("avatars", "avatars", fmt.Sprintf("during sync: ContactAvatars for %d list senders, until it answers", len(senders)), func() error {
+			t := time.Now()
+			_, err := user.ContactAvatars(ctx, senders)
+			rep.add(prefix+".avatar_call_ms", "ms", "lower", "during sync: the list's ContactAvatars call", ms(time.Since(t)))
+			return err
 		}); err != nil {
 			end()
 			return err

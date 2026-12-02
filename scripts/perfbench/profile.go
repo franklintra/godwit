@@ -145,7 +145,7 @@ func profileNotes(prefix string, calls []sqlCall, from, to time.Time, top int) [
 		methods []string
 	}{
 		{"message open (GetThread, ThreadLabels, GetMessageLazyImages, ImagesAllowed)", []string{"GetThread", "ThreadLabels", "GetMessageLazyImages", "ImagesAllowed"}},
-		{"the rest of a mail's calls (ThreadDeadline, cards, avatar, unsubscribe...)", []string{"ThreadDeadline", "PluginCards", "PluginTags", "SetFlags", "SenderAvatar", "ContactAvatar", "UnsubscribeMethod"}},
+		{"the rest of a mail's calls (ThreadDeadline, cards, avatar, unsubscribe...)", []string{"ThreadDeadline", "PluginCards", "PluginTags", "SetFlags", "SenderAvatar", "ContactAvatar", "ContactAvatars", "UnsubscribeMethod"}},
 		{"view switch (ListThreads, ViewContents)", []string{"ListThreads", "ViewContents"}},
 		{"new message (NewDraft, compose Load)", []string{"NewDraft", "GetDraft", "ListAccounts", "GetSettings", "GetSignature"}},
 	} {

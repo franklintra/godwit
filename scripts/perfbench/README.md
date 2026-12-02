@@ -89,7 +89,7 @@ The report's `breakdown` cuts the opening at the backend's trace marks (`main`, 
 
 - view switch: ListThreads of the unified inbox, the largest INBOX and starred, ViewContents of the reply-based view (`view.*_ms`, together `view_switch_ms`);
 - new message: NewDraft then the compose page's Load, as `webui.ComposePage` calls it (`new_message_ms`, split in `new_draft_ms` and `compose_load_ms`);
-- avatars: ContactAvatar for 12 list senders at once (`avatars_ms`, `avatar_call_ms`);
+- avatars: one ContactAvatars call for 12 list senders, as the list asks (`avatars_ms`, `avatar_call_ms`);
 - message open: the next 10 mails of the unified inbox, one after the other, each shown 300 ms, with a model of the reader's calls in its order and concurrency (`openMail` in `reader.go`: GetThread and ThreadLabels, then the newest body, with the other calls beside it): `open.thread_ms`, `message_open_ms` (until the newest body is read, when the reader switches), `open.all_ms` (until the mail's last call answered: ThreadDeadline, cards, tags, SetFlags, skills, avatar, unsubscribe), `open.thread_deadline_ms`, `scroll_ms` for the 10, and `scroll_work_ms` (`scroll_ms` less the 10 dwells: 3,000 ms is `scroll_ms`'s floor);
 - first round only: the palette's Find with nothing typed (`palette_find_ms`; its contacts scan is the one a recipient completion runs).
 
