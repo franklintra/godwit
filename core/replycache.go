@@ -275,7 +275,7 @@ func (s *Service) readMassMail(ctx context.Context, strangers map[int64]*replyFa
 		args = append(args, w)
 	}
 	// MATERIALIZED: each body is read and lowered once, not once per word.
-	rows, err := s.db.Query(ctx, "WITH b AS MATERIALIZED (SELECT id, lower(COALESCE(body_text, '')) AS t FROM messages WHERE id IN (SELECT value FROM json_each(?))) SELECT id, t != '', "+
+	rows, err := s.db.Query(ctx, "WITH b AS MATERIALIZED (SELECT id, lower(COALESCE("+bodyText("messages")+", '')) AS t FROM messages WHERE id IN (SELECT value FROM json_each(?))) SELECT id, t != '', "+
 		strings.Join(has, " OR ")+" FROM b", args...)
 	if err != nil {
 		return err
