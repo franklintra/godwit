@@ -15,6 +15,11 @@ import { addrKey, display, invalid } from "./address";
  * With `onSearch`, what is typed lists matching contacts under the input (a combobox, as the quote
  * picker): ArrowUp / ArrowDown move, Enter or a click commits the contact, Escape closes. The first is
  * active, unless the text is an address already: then Enter commits the text as typed.
+ *
+ * As in Apple Mail, Backspace (or ArrowLeft) with the caret at the start of the input selects the
+ * last chip, and Backspace or Delete then takes the selected chip out. ArrowLeft / ArrowRight move
+ * the selection, a click on a chip selects it, and typing, Escape or leaving the input clear it. The
+ * focus stays in the input throughout, so the half-typed text is never committed by the selection.
  */
 export function AddressInput({
   id,
@@ -50,6 +55,11 @@ export function AddressInput({
   const setHits = (h: ContactHit[]) => setFound({ q: "", hits: h });
   const [active, setActive] = useState(-1);
   const listId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  // the chip Backspace or a click selected, by its entry: gone from the list = none selected
+  const [chosen, setChosen] = useState<string>();
+  const selected = chosen !== undefined && !frozen ? list.indexOf(chosen) : -1;
+  const atStart = (el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === 0;
   // a comma outside quotes ends an address
   const ends = (v: string) => v.replace(/"(?:[^"\\]|\\.)*("|$)/g, "").includes(",");
   const have = list.map(addrKey).join("\n"); // a string: the list is a new array on every render
@@ -87,7 +97,7 @@ export function AddressInput({
   const option = (i: number) => `${listId}-${i}`;
   return (
     <div className="relative flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-      {list.map((addr) => {
+      {list.map((addr, i) => {
         const bad = invalid([addr]).length > 0;
         return (
           <Badge
@@ -95,7 +105,16 @@ export function AddressInput({
             data-testid="chip"
             role="group"
             aria-label={addr}
+            data-selected={i === selected || undefined}
             tone={bad ? "danger" : "neutral"}
+            className="data-selected:bg-primary data-selected:text-primary-foreground"
+            // a click selects the chip and keeps the focus in the input (the × still removes)
+            onMouseDown={(e) => {
+              if (frozen || (e.target as Element).closest("button")) return;
+              e.preventDefault();
+              setChosen(addr);
+              input.current?.focus();
+            }}
           >
             <Tooltip>
               {/* invalid: the entry as typed, so what is wrong shows */}
@@ -118,6 +137,7 @@ export function AddressInput({
         );
       })}
       <input
+        ref={input}
         id={id}
         role="combobox"
         aria-autocomplete="list"
@@ -131,6 +151,7 @@ export function AddressInput({
         onChange={(e) => {
           if (frozen) return;
           const v = e.target.value;
+          setChosen(undefined);
           if (!composing.current && ends(v)) onCommit(v);
           else onPending(v);
         }}
@@ -144,6 +165,42 @@ export function AddressInput({
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
           const n = hits.length;
+          const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+          if (selected >= 0) {
+            if (e.key === "Backspace" || e.key === "Delete") {
+              e.preventDefault();
+              setChosen(undefined);
+              onRemove(list[selected]);
+              return;
+            }
+            if (plain && e.key === "ArrowLeft") {
+              e.preventDefault();
+              setChosen(list[Math.max(0, selected - 1)]);
+              return;
+            }
+            if (plain && e.key === "ArrowRight") {
+              e.preventDefault();
+              setChosen(selected + 1 < list.length ? list[selected + 1] : undefined);
+              return;
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation(); // clears the selection, nothing around it
+              setChosen(undefined);
+              return;
+            }
+            // any other key but a lone modifier types into the input as usual
+            if (!["Shift", "Meta", "Alt", "Control"].includes(e.key)) setChosen(undefined);
+          } else if (
+            !frozen &&
+            list.length &&
+            (e.key === "Backspace" || (plain && e.key === "ArrowLeft")) &&
+            atStart(e.currentTarget)
+          ) {
+            e.preventDefault();
+            setChosen(list[list.length - 1]);
+            return;
+          }
           if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault();
             setActive((a) => (e.key === "ArrowDown" ? (a + 1) % n : a <= 0 ? n - 1 : a - 1));
@@ -161,6 +218,7 @@ export function AddressInput({
         }}
         onBlur={() => {
           setHits([]);
+          setChosen(undefined);
           if (pending && !frozen && !composing.current) onCommit(pending);
         }}
       />

@@ -123,6 +123,73 @@ test("× removes", async () => {
   expect(chips()).toEqual(["移除 c@d.e"]);
 });
 
+const selected = () =>
+  screen
+    .getAllByTestId("chip")
+    .filter((c) => c.hasAttribute("data-selected"))
+    .map((c) => c.ariaLabel);
+
+test("Backspace in an empty field selects the last chip, a second one removes it", async () => {
+  const { onChange } = setup({ to: ["a@b.c", "c@d.e"] });
+  await userEvent.click(screen.getByRole("combobox", { name: "收件人" }));
+  await userEvent.keyboard("{Backspace}");
+  expect(selected()).toEqual(["c@d.e"]);
+  expect(chips()).toEqual(["移除 a@b.c", "移除 c@d.e"]);
+  await userEvent.keyboard("{Backspace}");
+  expect(onChange).toHaveBeenLastCalledWith({ to: ["a@b.c"] });
+  expect(chips()).toEqual(["移除 a@b.c"]);
+  expect(selected()).toEqual([]);
+  await userEvent.keyboard("{Backspace}{Backspace}");
+  expect(chips()).toEqual([]);
+});
+
+test("Backspace deletes typed text first; at the caret's start it selects the chip", async () => {
+  const { onChange } = setup({ to: ["a@b.c"] });
+  const to = screen.getByRole("combobox", { name: "收件人" });
+  await userEvent.type(to, "xy{Backspace}");
+  expect(to).toHaveValue("x");
+  expect(selected()).toEqual([]);
+  await userEvent.keyboard("{Backspace}{Backspace}");
+  expect(to).toHaveValue("");
+  expect(selected()).toEqual(["a@b.c"]);
+  expect(onChange).not.toHaveBeenCalledWith({ to: [] });
+});
+
+test("arrows move the chip selection; typing, Escape and a click elsewhere clear it", async () => {
+  setup({ to: ["a@b.c", "c@d.e"] });
+  const to = screen.getByRole("combobox", { name: "收件人" });
+  await userEvent.click(to);
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  expect(selected()).toEqual(["a@b.c"]);
+  await userEvent.keyboard("{ArrowRight}");
+  expect(selected()).toEqual(["c@d.e"]);
+  await userEvent.keyboard("{ArrowRight}");
+  expect(selected()).toEqual([]);
+  await userEvent.keyboard("{Backspace}{Escape}");
+  expect(selected()).toEqual([]);
+  await userEvent.keyboard("{Backspace}z");
+  expect(selected()).toEqual([]);
+  expect(to).toHaveValue("z");
+  expect(chips()).toEqual(["移除 a@b.c", "移除 c@d.e"]);
+});
+
+test("a click selects a chip and Delete removes it", async () => {
+  const { onChange } = setup({ to: ["a@b.c", "c@d.e"] });
+  await userEvent.click(screen.getByText("a@b.c"));
+  expect(selected()).toEqual(["a@b.c"]);
+  expect(screen.getByRole("combobox", { name: "收件人" })).toHaveFocus();
+  await userEvent.keyboard("{Delete}");
+  expect(onChange).toHaveBeenLastCalledWith({ to: ["c@d.e"] });
+});
+
+test("a frozen field selects no chip", async () => {
+  const { onChange } = setup({ to: ["a@b.c"] }, true);
+  await userEvent.click(screen.getByRole("combobox", { name: "收件人" }));
+  await userEvent.keyboard("{Backspace}{Backspace}");
+  expect(selected()).toEqual([]);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test("a chip shows the display name; the address is in its tooltip", async () => {
   setup({ to: ["Lena Fischer <lena@partner.example>", '"Doe, J." <j@x.io>', "a@b.c"] });
   const names = screen.getAllByTestId("chip").map((c) => c.firstChild?.textContent);
