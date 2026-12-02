@@ -26,6 +26,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	gomail "github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/perftrace"
 	"github.com/godwit-email/godwit/internal/syslang"
 	"github.com/godwit-email/godwit/ownerlock"
 	"github.com/godwit-email/godwit/rpc"
@@ -171,6 +172,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 		release, err = ownerlock.Acquire(dataDir)
 	}
 	lang := detect()
+	perftrace.Mark("lock_and_language")
 	if errors.Is(err, ownerlock.ErrAnotherOwner) {
 		i18n.SetLanguage(lang)
 		fmt.Fprintln(stderr, i18n.T("app.another_owner"))
@@ -211,7 +213,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 	}
 	waitCtx, stopWait := context.WithCancel(ctx)
 	defer stopWait()
-	shutdown, code := startHeadlessServer(ctx, dataDir, stderr, lang, reg, nil, stopWait, uiStarted)
+	shutdown, code := startHeadlessServer(ctx, dataDir, stderr, lang, reg, perfTrayDesktop(), stopWait, uiStarted)
 	if shutdown == nil {
 		return code
 	}
@@ -263,7 +265,9 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 	if logFileErr == nil {
 		opts.RecentLog = func() string { return core.ReadLogTail(dataDir, core.RecentLogMax) }
 	}
+	perftrace.Mark("headless.prep")
 	svc, err := core.New(ctx, opts)
+	perftrace.Mark("core.New")
 	if err != nil {
 		if logFile != nil {
 			_ = logFile.Close()
@@ -303,6 +307,7 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 		external = stErr == nil && st.LocalAPI
 	}
 	srv, err := rpcbind.ListenWith(dataDir, svc, rpcbind.ListenOptions{Version: app.Version, External: external, UIStarted: uiStarted})
+	perftrace.Mark("listen")
 	if err != nil {
 		slog.Error("listen", "err", err)
 		closeSvc()
