@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -384,4 +385,48 @@ func TestReplyCacheSeesKeptSentCopy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	assert.Equal(t, 1, s.replies.fulls, "no rebuild needed")
+}
+
+// The cache reads bodies where ADR 0055 and 0056 keep them: moved out of
+// messages, the HTML compressed. Its mass-mail check reads the text body,
+// and answers the same once the HTML is compressed.
+func TestReplyCacheReadsMovedCompressedBodies(t *testing.T) {
+	t.Setenv("GODWIT_REPLY_CACHE", "")
+	mb := newReplyMailbox(t, 8)
+	s := mb.s
+	waitBodiesMoved(t, s)
+	inline, err := s.db.Query(bg, "SELECT count(*) FROM messages WHERE body_text IS NOT NULL")
+	require.NoError(t, err)
+	require.Zero(t, store.Int(inline.Values[0][0]), "every body moved")
+	now := s.userNow(bg).Unix()
+	_, err = s.replyStatuses(bg, now)
+	require.NoError(t, err)
+	// mass is readMassMail's answer for every conversation, as if each were a stranger's.
+	mass := func() map[int64]uint8 {
+		strangers := map[int64]*replyFact{}
+		for tid, f := range s.replies.facts {
+			c := *f
+			c.mass = memoUnread
+			strangers[tid] = &c
+		}
+		require.NoError(t, s.readMassMail(bg, strangers))
+		out := map[int64]uint8{}
+		for tid, f := range strangers {
+			out[tid] = f.mass
+		}
+		return out
+	}
+	before := mass()
+	require.Contains(t, slices.Collect(maps.Values(before)), memoYes, "the mailbox has mass mail")
+
+	_, err = s.db.Execute(bg, "UPDATE message_bodies SET body_html = '<p>' || body_text || '</p>' || printf('%.*c', 4000, 'x')")
+	require.NoError(t, err)
+	require.NoError(t, s.db.Reclaim(bg))
+	require.Positive(t, compressedBodies(t, s))
+	assert.Equal(t, before, mass(), "compressed HTML changes no mass-mail answer")
+	want, err := refReplyStatuses(bg, s, now)
+	require.NoError(t, err)
+	got, err := s.replyStatuses(bg, now)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
