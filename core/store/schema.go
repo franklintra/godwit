@@ -920,6 +920,39 @@ var Migrations = [][]string{{
 	`CREATE TRIGGER mcp_scope_own_folder BEFORE INSERT ON mcp_scope
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
+}, {
+	// Indexes for the counts, lists and scans that read every message row.
+	// A partial index serves a query only when its WHERE holds the index's
+	// term as written, so the queries spell these terms the same way.
+	//
+	// Unread mail only: the folder counts read their rows through it, so
+	// they scale with unread mail, not all mail.
+	`CREATE INDEX messages_unseen ON messages(account_id, thread_id) WHERE instr(flags, '\Seen') = 0`,
+	// Starred mail only: the starred thread lists read the threads of their
+	// mail from it, and StarredCounts counts its unread part from it. It
+	// holds what notPurgedCond reads (id is the rowid) and flags, so neither
+	// reads a message row. account_id leads, so one account's starred list
+	// reads that account's entries only.
+	`CREATE INDEX messages_flagged ON messages(account_id, thread_id, message_id, flags) WHERE instr(flags, '\Flagged') > 0`,
+	// Newest threads first across accounts: a unified list walks it and
+	// stops at its page instead of sorting every thread.
+	`CREATE INDEX threads_last_date ON threads(last_date DESC, id DESC)`,
+	// Every message by sender: the contacts gathering, a sender's From
+	// headers (a LIKE on from_addr, which no index range serves: it scans
+	// this instead of the table) and a contact's newest mail read it alone,
+	// not the message rows that inline bodies spread over the file. id after
+	// date keeps a sender's mail of one date in id order, as a scan of the
+	// table gave it, so a bare column beside max(m.date) keeps the same row.
+	`CREATE INDEX messages_from ON messages(from_addr, date, id, account_id, flags)`,
+	// The same for mail with a List-Unsubscribe header: a contact's newest
+	// list mail. octet_length is answered from the row's header without
+	// reading the value, which sits after the bodies, so building this
+	// reads no more than messages_from. The last column lets a query answer
+	// the term from the index.
+	`CREATE INDEX messages_from_list ON messages(from_addr, date, id, account_id, octet_length(list_unsubscribe)) WHERE octet_length(list_unsubscribe) > 0`,
+	// Content-ID first: a lookup by Content-ID and GROUP BY cid read the
+	// index, not every image.
+	`CREATE INDEX signature_images_cid ON signature_images(cid, content_type)`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

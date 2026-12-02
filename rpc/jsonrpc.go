@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/godwit-email/godwit/internal/perftrace"
 )
 
 // WireError is a JSON-RPC error object.
@@ -320,7 +322,7 @@ func (c *conn) handle(line []byte) bool {
 		c.replyError(m.ID, &WireError{Code: CodeTooMany, Message: "too many requests", Data: &WireErrorData{Code: "too_many_requests"}})
 		return true
 	}
-	ctx, cancel := context.WithCancel(c.callCtx)
+	ctx, cancel := context.WithCancel(perftrace.WithRPC(c.callCtx, m.Method))
 	if c.callHook != nil {
 		// On the call's own ctx, so what it attaches ends with the call.
 		ctx = c.callHook(ctx, m.Method, m.Lane)

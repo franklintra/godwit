@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/internal/perftrace"
 )
 
 // ErrNewerDatabase is returned when the database was written by a newer Godwit.
@@ -42,6 +43,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	}
 	// No busy wait in SQLite: retryBusy waits in Go, cancelable and counted.
 	raw, err := sqlite.Open(ctx, path, sqlite.OpenOptions{BusyTimeout: -1})
+	perftrace.Mark("store.sqlite_open")
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +110,12 @@ func (db *DB) Close() error {
 // runs on a reader of ctx's lane (WithLane): Interactive on I0, I1 or an
 // idle U or B, UIBackground on U or an idle B, Background on B. Anything
 // else runs on the writer.
+//
+// With perftrace's SQL trace on, the call is timed, its lane's wait included.
 func (db *DB) Query(ctx context.Context, sql string, args ...any) (sqlite.Rows, error) {
+	if perftrace.SQLOn() {
+		defer perftrace.SQL(ctx, "q", sql, time.Now())
+	}
 	l := db.lanes
 	ro := readOnlySQL(sql)
 	if ro {
@@ -130,8 +137,12 @@ func (db *DB) Query(ctx context.Context, sql string, args ...any) (sqlite.Rows, 
 	return rows, err
 }
 
-// Execute runs one statement on the writer, after its admission (lanes.go).
+// Execute runs one statement on the writer, after its admission (lanes.go),
+// timed as Query is.
 func (db *DB) Execute(ctx context.Context, sql string, args ...any) (sqlite.Result, error) {
+	if perftrace.SQLOn() {
+		defer perftrace.SQL(ctx, "x", sql, time.Now())
+	}
 	var r sqlite.Result
 	err := db.lanes.onW(ctx, sql, true, func() error {
 		var e error
@@ -142,11 +153,14 @@ func (db *DB) Execute(ctx context.Context, sql string, args ...any) (sqlite.Resu
 }
 
 // Transaction runs stmts under BEGIN IMMEDIATE on the writer, after its
-// admission (lanes.go).
+// admission (lanes.go), timed as Query is (by its first statement).
 func (db *DB) Transaction(ctx context.Context, stmts []sqlite.Statement) ([]sqlite.Result, error) {
 	first := ""
 	if len(stmts) > 0 {
 		first = stmts[0].SQL
+	}
+	if perftrace.SQLOn() {
+		defer perftrace.SQL(ctx, fmt.Sprintf("t%d", len(stmts)), first, time.Now())
 	}
 	var r []sqlite.Result
 	err := db.lanes.onW(ctx, first, true, func() error {
@@ -230,6 +244,7 @@ func (db *DB) init(ctx context.Context, path string) error {
 			return err
 		}
 	}
+	perftrace.Mark("store.pragmas")
 	if cur > 0 && cur < PiMessagesVersion {
 		backup(ctx, db, path, cur)
 	}
@@ -243,8 +258,11 @@ func (db *DB) init(ctx context.Context, path string) error {
 			return fmt.Errorf("store: migration %d: %w", v, err)
 		}
 	}
+	perftrace.Mark("store.migrations")
 	dropBackups(path, cur)
-	return db.convertAutoVacuum(ctx)
+	err = db.convertAutoVacuum(ctx)
+	perftrace.Mark("store.auto_vacuum")
+	return err
 }
 
 // backup copies the database at path, at schema version cur, to
