@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -446,5 +448,20 @@ func TestPublishSitesCarryIDs(t *testing.T) {
 		assert.True(t, d.AllAccounts)
 		assert.Equal(t, []int64{arch.ID}, d.Mail)
 		assert.True(t, d.AllThreads, "its threads went")
+	})
+
+	t.Run("import with no signature", func(t *testing.T) {
+		raw, err := json.Marshal(AccountExport{Version: AccountExportVersion, Accounts: []ExportedAccount{{
+			Email: "imp@example.com", Username: "imp", Provider: "other",
+			Receiving: ExportedServer{Protocol: auth.IMAP, Host: "127.0.0.1", Port: 993, Security: SecurityNone, Auth: AuthPassword},
+			Sending:   ExportedServer{Protocol: auth.SMTP, Host: "127.0.0.1", Port: 587, Security: SecurityNone, Auth: AuthPassword},
+			Sync:      ExportedSyncRange{Limit: 2000},
+		}}})
+		require.NoError(t, err)
+		d := published(t, func() {
+			_, err := s.ImportAccounts(ctx, raw)
+			require.NoError(t, err)
+		})
+		assert.True(t, d.AllAccounts, "the imported rows are announced")
 	})
 }
