@@ -667,17 +667,17 @@ func TestSettingsRulesActionDragReorder(t *testing.T) {
 // without expanding its 7-day hit history first.
 func TestSettingsRulesHoverEdit(t *testing.T) {
 	h, _ := withAccount(t)
-	doc := core.RuleDoc{Version: core.RuleVersion, Name: "账单归档", Trigger: core.TriggerReceive, Match: core.MatchAll,
+	doc := core.RuleDoc{Version: core.RuleVersion, Name: "供应商账单", Trigger: core.TriggerReceive, Match: core.MatchAll,
 		Actions: []core.RuleAction{{Kind: core.ActionStar}}}
 	if _, err := h.env.Svc.SaveRule(context.Background(), core.Rule{Doc: doc, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	h.openSettings("rules")
-	h.see("账单归档")
+	h.see("供应商账单")
 	if _, shown := h.tt.AccessByRole(ui.RoleButton, i18n.T("settings.rules.edit")); shown {
 		t.Fatal("hover edit shown before hovering")
 	}
-	r, ok := h.tt.Find("账单归档")
+	r, ok := h.tt.Find("供应商账单") // not a template's name: Find would hover that card
 	if !ok {
 		t.Fatal("rule row not found")
 	}
