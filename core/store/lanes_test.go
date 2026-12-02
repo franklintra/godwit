@@ -688,6 +688,29 @@ func TestSoftRestartBesideLongRead(t *testing.T) {
 	assert.True(t, ck.softAfter.IsZero())
 }
 
+// holdReaders holds U and B at most holdWait while its PASSIVE waits for
+// a busy W, then lets go and returns the caller's result.
+func TestHoldReadersBounded(t *testing.T) {
+	db := openLanesDB(t)
+	rs := readersOf(t, db)
+	db.lanes.stopCheckpointer()
+	w, err := db.lanes.wq.acquire(t.Context(), Interactive, anyConn) // a long write on W
+	require.NoError(t, err)
+	defer db.lanes.wq.release(w)
+	ck := &checkpointer{holdAt: 0, softRestartAt: 1 << 40, restartAt: 1 << 40, pageSize: 4096}
+	last := ckResult{log: 7, copied: 3}
+	start := time.Now()
+	r, err := db.lanes.holdReaders(t.Context(), ck, last)
+	require.NoError(t, err)
+	assert.Equal(t, last, r, "nothing done: the caller's result")
+	assert.Less(t, time.Since(start), holdWait+time.Second)
+	for _, c := range []*conn{rs.u, rs.b} {
+		got := rs.tryAcquire(func(x *conn) bool { return x == c })
+		require.NotNil(t, got, "%s released", c.name)
+		rs.release(got)
+	}
+}
+
 // A click's write does not wait out the soft RESTART: the coordinator lets
 // go of W as soon as an interactive statement waits for it.
 func TestSoftRestartYieldsToClick(t *testing.T) {

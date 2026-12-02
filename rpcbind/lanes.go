@@ -24,7 +24,7 @@ var interactiveMethods = map[string]bool{
 	// Switching a view, searching.
 	"ListThreads": true, "ListMessages": true, "ViewContents": true, "ViewGroupPage": true, "Search": true,
 	// What the window and compose read for their frame.
-	"ListAccounts": true, "ListSignatures": true, "ListLabels": true,
+	"ListAccounts": true, "ListFolders": true, "ListSignatures": true, "ListLabels": true,
 	"AllAccountLabels": true, "GetSettings": true, "LabelModelReady": true, "TaskModel": true,
 	"ModelName": true, "AccountIcon": true, "ListAddressBooks": true, "SetUIForeground": true,
 	// Compose.

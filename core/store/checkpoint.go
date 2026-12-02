@@ -192,7 +192,7 @@ func (l *lanes) checkpointAfterCommits(ck *checkpointer) {
 		return
 	}
 	if r.log*ck.pageSize <= ck.softRestartAt {
-		if r, err = l.holdReaders(ctx, ck); err != nil || r.complete() {
+		if r, err = l.holdReaders(ctx, ck, r); err != nil || r.complete() {
 			return
 		}
 	}
@@ -265,11 +265,13 @@ func (l *lanes) walFileSize() int64 {
 // first in their queues and waits, at most holdWait, for the statements
 // running there), and tries PASSIVE a few times while the interactive
 // readers' statements end. Writes go on; once the WAL passes
-// ck.softRestartAt it stops, for the caller's RESTART.
-func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer) (ckResult, error) {
+// ck.softRestartAt it stops, for the caller's RESTART. The whole hold
+// lasts at most holdWait twice over; when it gets nothing done it returns
+// last, the caller's PASSIVE result.
+func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer, last ckResult) (ckResult, error) {
 	rs := l.readers.Load()
 	if rs == nil {
-		return ckResult{busy: 1}, nil
+		return last, nil
 	}
 	hctx, cancel := context.WithTimeout(ctx, holdWait)
 	uc := make(chan *conn, 1)
@@ -287,22 +289,32 @@ func (l *lanes) holdReaders(ctx context.Context, ck *checkpointer) (ckResult, er
 		}
 	}
 	if len(held) == 0 {
-		return ckResult{busy: 1}, nil
+		return last, nil
 	}
 	defer func() {
 		for _, c := range held {
 			rs.release(c)
 		}
 	}()
-	var r ckResult
-	var err error
+	// Bounded: each try waits for W at Background, behind the sync's
+	// transactions, while U and B stay held.
+	tctx, tcancel := context.WithTimeout(ctx, holdWait)
+	defer tcancel()
+	r := last
 	for i := 0; i < holdTries; i++ {
-		if r, err = l.checkpoint(ctx, "PASSIVE", false); err != nil || r.complete() || r.log*ck.pageSize > ck.softRestartAt {
+		got, err := l.checkpoint(tctx, "PASSIVE", false)
+		if err != nil {
+			if tctx.Err() != nil && ctx.Err() == nil {
+				return r, nil // out of time: the WAL is as the last try left it
+			}
+			return got, err
+		}
+		if r = got; r.complete() || r.log*ck.pageSize > ck.softRestartAt {
 			break
 		}
 		time.Sleep(holdPause)
 	}
-	return r, err
+	return r, nil
 }
 
 // restart holds W, so no write appends meanwhile, and tries RESTART for up

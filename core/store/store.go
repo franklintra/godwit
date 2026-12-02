@@ -198,7 +198,8 @@ func (db *DB) fullSync(ctx context.Context) (func(), error) {
 		db.syncMu.Lock()
 		defer db.syncMu.Unlock()
 		if db.syncing == 1 {
-			if _, err := db.Query(context.Background(), "PRAGMA synchronous = NORMAL"); err != nil {
+			// The caller's lane: as Background, a click's durable write would yield to itself.
+			if _, err := db.Query(context.WithoutCancel(ctx), "PRAGMA synchronous = NORMAL"); err != nil {
 				return
 			}
 		}

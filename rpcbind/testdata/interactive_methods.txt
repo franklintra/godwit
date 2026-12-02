@@ -27,6 +27,7 @@ ListAccounts
 ListAddressBooks
 ListApprovals
 ListConversations
+ListFolders
 ListLabels
 ListMessages
 ListOutbox
