@@ -230,6 +230,9 @@ func run(ctx context.Context, c runConfig) error {
 					return err
 				}
 				o.group = g
+				if g != nil {
+					dropCache(o.data, o.bin) // the unpressured first open cached pages charged outside the group
+				}
 				if err := runContention(ctx, o, mail, c.contMsgs, c.contBoots, prefix, rep); err != nil {
 					return fmt.Errorf("%s: %w", prefix, err)
 				}
@@ -240,6 +243,9 @@ func run(ctx context.Context, c runConfig) error {
 				return err
 			}
 			o.group = g
+			if g != nil {
+				dropCache(o.data, o.bin)
+			}
 			wo := windowOpts{rounds: c.winRounds, views: c.winViews, statusAccounts: c.statusAccounts, statusEvery: c.statusEvery, seed: c.seed}
 			if err := runWindow(ctx, o, mail, meta, wo, prefix+".window", rep); err != nil {
 				return fmt.Errorf("%s.window: %w", prefix, err)

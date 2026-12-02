@@ -101,8 +101,10 @@ func openSQL() {
 }
 
 // SQL records a database call that began at start and has just ended.
+// A cancelled call is left out: it may never have held the connection, and
+// its end would cut into the holder's run in perfbench's wait split.
 func SQL(ctx context.Context, kind, stmt string, start time.Time) {
-	if sqlPath == "" {
+	if sqlPath == "" || ctx.Err() != nil {
 		return
 	}
 	end := time.Now()

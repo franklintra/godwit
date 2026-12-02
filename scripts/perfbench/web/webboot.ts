@@ -209,6 +209,11 @@ const stub = (bodyJSON: string, locale: string) => `(() => {
 
 const profile = mkdtempSync(join(tmpdir(), "perfbench-chrome-"));
 const proc = Bun.spawn([chrome, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking", "about:blank"], { stderr: "pipe", stdout: "ignore" });
+// on every exit, a thrown error too: no headless shell or profile left behind
+process.on("exit", () => {
+  proc.kill();
+  rmSync(profile, { recursive: true, force: true });
+});
 let wsURL = "";
 {
   const reader = proc.stderr.getReader();
@@ -310,7 +315,9 @@ async function loadPage(page: string, readyExpr: string, name = page, locale = "
   add(`web.${name}.dom_content_loaded_ms`, "ms", "lower", `${label}: navigation start to DOMContentLoaded`, v.dcl);
   add(`web.${name}.load_ms`, "ms", "lower", `${label}: navigation start to load`, v.load);
   add(`web.${name}.fcp_ms`, "ms", "lower", `${label}: first contentful paint`, v.fcp);
-  add(`web.${name}.ready_ms`, "ms", "lower", `${label}: the page's content is up (${readyDesc[page]})`, ready);
+  // a page that never got ready records nothing rather than a 0 that reads as best
+  if (ready) add(`web.${name}.ready_ms`, "ms", "lower", `${label}: the page's content is up (${readyDesc[page]})`, ready);
+  else notes.push(`${name}: never ready within 15 s (${readyDesc[page]})`);
   add(`web.${name}.script_ms`, "ms", "lower", `${label}: V8 compile + run time to then (Performance ScriptDuration)`, get("ScriptDuration") * 1000);
   add(`web.${name}.task_ms`, "ms", "lower", `${label}: main-thread task time to then (TaskDuration)`, get("TaskDuration") * 1000);
   add(`web.${name}.layout_style_ms`, "ms", "lower", `${label}: layout + style recalculation`, (get("LayoutDuration") + get("RecalcStyleDuration")) * 1000);
@@ -318,8 +325,8 @@ async function loadPage(page: string, readyExpr: string, name = page, locale = "
   add(`web.${name}.dom_nodes`, "count", "lower", `${label}: DOM nodes after boot`, get("Nodes"));
   add(`web.${name}.decoded_kb`, "KB", "lower", `${label}: bytes of resources it loaded (decoded)`, v.bytes / 1024);
   if (page === "compose") {
-    add(`web.${name}.editor_ms`, "ms", "lower", `${label}: the editor holds the draft's body`, v.editor);
-    add(`web.${name}.wit_ms`, "ms", "lower", `${label}: the Wit panel's tray shows`, v.wit);
+    if (v.editor) add(`web.${name}.editor_ms`, "ms", "lower", `${label}: the editor holds the draft's body`, v.editor);
+    if (v.wit) add(`web.${name}.wit_ms`, "ms", "lower", `${label}: the Wit panel's tray shows`, v.wit);
   }
   const raw = String(v.text).match(rawKey);
   if (raw) notes.push(`${name}: shows an i18n key as text: ${raw[0]}`);
@@ -335,7 +342,5 @@ for (let i = 0; i < runs; i++) {
   await loadPage("compose", "window.__pb && window.__pb.ready", "compose_fr", "fr");
 }
 ws.close();
-proc.kill();
 server.stop(true);
-rmSync(profile, { recursive: true, force: true });
 await Bun.write(out, JSON.stringify({ metrics, notes: [...new Set(notes)] }, null, 2));

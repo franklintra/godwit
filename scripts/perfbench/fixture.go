@@ -98,6 +98,9 @@ func ensureFixture(ctx context.Context, root string, scale float64, seed uint64,
 		if m.Schema > len(store.Migrations) {
 			return dir, m, fmt.Errorf("%s has schema %d, newer than this build's %d: make it again with this build (perfbench fixture -force) or measure a newer build", dir, m.Schema, len(store.Migrations))
 		}
+		if m.Seed != seed {
+			return dir, m, fmt.Errorf("%s was made with seed %d, not %d: use -seed %d or make it again (perfbench fixture -force -seed %d)", dir, m.Seed, seed, m.Seed, seed)
+		}
 		return dir, m, nil
 	}
 	log.Printf("fixture: %s is missing, generating it (scale %g)", dir, scale)

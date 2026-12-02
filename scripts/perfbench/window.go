@@ -291,16 +291,18 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 		if err := timed("avatars", "avatars", fmt.Sprintf("during sync: ContactAvatar for %d list senders at once, until the last answers", len(senders)), func() error {
 			var wg sync.WaitGroup
 			errs := make([]error, len(senders))
+			durs := make([]float64, len(senders)) // one slot each: rep.add is not safe for concurrent use
 			for i, s := range senders {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
 					t := time.Now()
 					_, errs[i] = user.ContactAvatar(ctx, s)
-					rep.add(prefix+".avatar_call_ms", "ms", "lower", "during sync: one ContactAvatar call", ms(time.Since(t)))
+					durs[i] = ms(time.Since(t))
 				}()
 			}
 			wg.Wait()
+			rep.add(prefix+".avatar_call_ms", "ms", "lower", "during sync: one ContactAvatar call", durs...)
 			return errors.Join(errs...)
 		}); err != nil {
 			end()
