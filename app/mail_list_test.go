@@ -26,7 +26,15 @@ func mailHarness(t *testing.T, opts []coretest.Option, emails ...string) (*harne
 	var accs []core.Account
 	h := newHarnessWith(t, opts, func(e *coretest.Env) {
 		for _, em := range emails {
-			accs = append(accs, e.AddAccount(t, em))
+			acc := e.AddAccount(t, em)
+			// The background sync's first round makes the folders: finish it before the App
+			// starts, whose list would not read them again while the test holds its clock.
+			if e.AutoSync() {
+				if err := e.Svc.SyncNow(context.Background(), acc.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			accs = append(accs, acc)
 		}
 	})
 	h.until("the mail page", func() bool { return h.app.loaded && h.app.route.Page == PageMail && !h.app.mail.list.loading })
