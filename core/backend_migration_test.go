@@ -90,6 +90,12 @@ var toPreBackendSchema = []string{
 		WHERE rowid = old.id;
 	END`,
 	`DELETE FROM meta WHERE key LIKE 'bodies%'`,
+	`DROP INDEX messages_unseen`,
+	`DROP INDEX messages_flagged`,
+	`DROP INDEX threads_last_date`,
+	`DROP INDEX messages_from`,
+	`DROP INDEX messages_from_list`,
+	`DROP INDEX signature_images_cid`,
 	fmt.Sprintf("PRAGMA user_version = %d", slices.IndexFunc(store.Migrations, func(m []string) bool {
 		return strings.Contains(strings.Join(m, "\n"), "ADD COLUMN server_ref")
 	})),

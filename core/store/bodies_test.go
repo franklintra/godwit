@@ -494,3 +494,51 @@ func TestMigrationsNameBodyColumns(t *testing.T) {
 	}
 	assert.Equal(t, known, got, "a migration names messages' body columns: read bodies through message_bodies")
 }
+
+// A database from before both the count and scan indexes and
+// message_bodies, its bodies inline, takes both migrations in one open, in
+// that order (the indexes shipped first, so a database may hold them
+// already), and a second open runs neither again. The move then finds the
+// indexes in place and the bodies as they were.
+func TestBodiesMigrationAfterIndexes(t *testing.T) {
+	all := store.Migrations
+	indexes := slices.IndexFunc(all, func(m []string) bool { return strings.Contains(strings.Join(m, "\n"), "CREATE INDEX messages_unseen") })
+	require.Positive(t, indexes)
+	require.Equal(t, indexes+1, bodiesMigration(t), "the bodies migration comes right after the indexes")
+
+	path := filepath.Join(t.TempDir(), "godwit.db")
+	store.Migrations = all[:indexes]
+	db, err := store.Open(ctx, path)
+	store.Migrations = all
+	require.NoError(t, err)
+	exec(t, db, "INSERT INTO accounts(id, email) VALUES (1, 'a@b.c')")
+	exec(t, db, `INSERT INTO messages(id, account_id, subject, from_addr, flags, body_text, body_html) VALUES
+		(1, 1, 's', 'a@x', '', 'alpha text', '<p>alpha</p>'), (2, 1, 's', 'b@x', '\Flagged', NULL, '<p>bravo</p>')`)
+	require.NoError(t, db.Close())
+
+	version := func(db *store.DB) int64 { return countOf(t, db, "PRAGMA user_version") }
+	want := map[int64]body{1: {"alpha text", "<p>alpha</p>"}, 2: {nil, "<p>bravo</p>"}}
+	db = openPath(t, path)
+	assert.Equal(t, int64(len(all)), version(db))
+	assert.Equal(t, int64(6), countOf(t, db, `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN
+		('messages_unseen', 'messages_flagged', 'threads_last_date', 'messages_from', 'messages_from_list', 'signature_images_cid')`))
+	assert.Equal(t, store.BackfillPending, moveState(t, db))
+	assert.Equal(t, int64(2), countOf(t, db, inlineCount), "the migration moves no body")
+	assert.Equal(t, want, readBodies(t, db))
+	require.NoError(t, db.Close())
+
+	db = openPath(t, path)
+	assert.Equal(t, int64(len(all)), version(db), "a second open runs nothing")
+	for {
+		res, err := moveStep(t)(ctx, db, store.Batch{Rows: 1, Bytes: 1 << 20})
+		require.NoError(t, err)
+		if !res.More {
+			break
+		}
+	}
+	assert.Equal(t, store.BackfillDone, moveState(t, db))
+	assert.Zero(t, countOf(t, db, inlineCount))
+	onePlace(t, db, want)
+	assert.Equal(t, int64(1), countOf(t, db, `SELECT count(*) FROM messages INDEXED BY messages_flagged WHERE instr(flags, '\Flagged') > 0`))
+	ftsIntact(t, db)
+}
