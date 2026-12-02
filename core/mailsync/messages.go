@@ -359,7 +359,8 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 				id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:
 			// Checked again in the UPDATE: a local edit may commit between this read and the write.
-			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}}, id: id})
+			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}},
+				id: id, tids: []int64{store.Int(v[3])}}) // a change names its thread (ADR 0051)
 		}
 	}
 	if BeforeFlagsWrite != nil {

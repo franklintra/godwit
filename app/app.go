@@ -249,6 +249,7 @@ type App struct {
 	setLanguage          func(string)
 	sysLang              string // Deps.SystemLanguage
 	accountsGen          uint64 // the loads.Gen that read a.accounts
+	accountsVer          uint64 // bumped per mergeAccount: a load that read before it keeps the merged copies
 
 	externalAlways bool // Deps.ExternalAlways
 
@@ -456,7 +457,7 @@ func (a *App) load() {
 	var trusted, blocked []string
 	listsRead := false
 	inbox := 0
-	fetch, ver, blockedVer := a.fetch, a.settingsVer, a.blockedVer
+	fetch, ver, blockedVer, accountsVer := a.fetch, a.settingsVer, a.blockedVer, a.accountsVer
 	settled := ver == a.settingsSavedVer // no local change waits for its save
 	var scope core.MCPScope
 	scopeRead, scopeVer := false, a.scopeVer
@@ -502,6 +503,13 @@ func (a *App) load() {
 		return nil
 	}, func(err error) {
 		if err == nil {
+			if accountsVer != a.accountsVer { // a save landed after this read: its copy stays until the load it asked for
+				for i, acc := range accs {
+					if j := slices.IndexFunc(a.accounts, func(m core.Account) bool { return m.ID == acc.ID }); j >= 0 {
+						accs[i] = a.accounts[j]
+					}
+				}
+			}
 			a.fresh = &loadSnap{accounts: accs, settings: st, folders: folders}
 		}
 		defer a.loadLanded()

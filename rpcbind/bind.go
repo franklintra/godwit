@@ -293,6 +293,9 @@ var uiOnly = map[string]bool{
 	// last 30 days' unreplied mail send mail to a model unattended, so only the user's click
 	// gives them; the two reads only feed those controls.
 	"SummaryArrivalState": true, "ConfirmSummaryService": true, "CountUnrepliedToSummarize": true, "SummarizeUnreplied": true,
+	// The change journal (ADR 0051) is for the interface to refresh only what changed. It names
+	// changed ids only; programs read what they need and Subscribe for wake-ups.
+	"Changes": true,
 }
 
 // Expose picks the *core.Service methods callable by the full role: every

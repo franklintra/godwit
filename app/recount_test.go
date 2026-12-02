@@ -157,14 +157,16 @@ func TestCountsAtOnceAfterMailWrite(t *testing.T) {
 }
 
 // writeMail runs a mark read of ids through the App's write queue, as the
-// reader does when it opens a mail, and waits until it has landed.
+// reader does when it opens a mail, and waits until it has landed and its
+// event has reached the App: an event after the caller's advance would
+// leave its refresh waiting on the held clock.
 func writeMail(h *harness, acc core.Account, ids []int64) {
 	h.t.Helper()
-	landed := false
+	landed, n := false, h.app.events
 	h.app.writes.Chain(fmt.Sprintf("account:%d", acc.ID), func(ctx context.Context) error {
 		return h.app.svc.SetFlags(ctx, ids, []string{`\Seen`}, nil)
 	}, func(error) { landed = true })
-	h.until("the write", func() bool { return landed })
+	h.until("the write and its event", func() bool { return landed && h.app.events > n })
 }
 
 // Opening mail after mail writes each one's \Seen: the counts (and the

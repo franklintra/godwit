@@ -280,6 +280,7 @@ func oldApplyFlags(ctx context.Context, db *store.DB, stable bool, accountID int
 			tids, vanished = append(tids, store.Int(v[3])), append(vanished, id)
 		case fl != flags && store.Int(v[4]) == 0:
 			stmts = append(stmts, sqlite.Statement{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}})
+			tids = append(tids, store.Int(v[3])) // as applyFlags: a change names its thread (ADR 0051)
 		default:
 			continue
 		}
