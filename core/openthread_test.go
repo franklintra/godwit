@@ -53,6 +53,9 @@ func TestOpenThreadEqualsItsReads(t *testing.T) {
 			require.NoError(t, err)
 			want.ImagesAllowed, err = e.s.ImagesAllowed(bg, want.MessageID)
 			require.NoError(t, err)
+			d, err := e.s.ThreadDeadline(bg, tid)
+			require.NoError(t, err)
+			want.Deadline = &d
 			require.Equal(t, want, got, "thread %d at message %d", tid, mid)
 			opened++
 		}

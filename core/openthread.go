@@ -22,6 +22,10 @@ type OpenedThread struct {
 	// reads it: remote and inline images are left for its page to ask.
 	Message       Message
 	ImagesAllowed bool // ImagesAllowed(MessageID)
+	// Deadline is ThreadDeadline(thread): the reply status and date the
+	// reader's band shows above the thread, so the band is laid out with
+	// it rather than pushing it down later. Nil when it could not be read.
+	Deadline *ReaderDeadline
 }
 
 // OpenThread reads thread threadID as the reader opens it, messageID being
@@ -67,5 +71,10 @@ func (s *Service) OpenThread(ctx context.Context, threadID, messageID int64) (Op
 		return OpenedThread{}, err
 	}
 	out.Labels = labels[threadID]
+	if d, err := s.ThreadDeadline(ctx, threadID); err == nil {
+		out.Deadline = &d // a failure leaves it to the reader's later read, as before
+	} else if ctx.Err() != nil {
+		return OpenedThread{}, ctx.Err()
+	}
 	return out, nil
 }

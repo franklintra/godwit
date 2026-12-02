@@ -73,6 +73,7 @@ type readerPane struct {
 	actionsFn  func(ctx context.Context, kind string) ([]core.ActionInfo, error)     // tests wrap it
 
 	openThread func(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error) // tests wrap it
+	deadlineFn func(ctx context.Context, threadID int64) (core.ReaderDeadline, error)          // tests wrap it
 	// seed is the body an open read with its thread (OpenThread), for
 	// loadBody to take instead of reading it again; set only while the
 	// open's result is applied.
@@ -215,7 +216,7 @@ type msgBody struct {
 
 func newReader(p *mailPage) *reader {
 	r := &reader{readerPane: &readerPane{p: p, ai: map[int64]*msgAI{},
-		getThread: p.a.svc.GetThread, openThread: p.a.svc.OpenThread, getMessage: p.a.svc.GetMessageLazyImages, getAvatar: p.a.svc.SenderAvatar, runSkill: p.a.svc.RunSkill,
+		getThread: p.a.svc.GetThread, openThread: p.a.svc.OpenThread, deadlineFn: p.a.svc.ThreadDeadline, getMessage: p.a.svc.GetMessageLazyImages, getAvatar: p.a.svc.SenderAvatar, runSkill: p.a.svc.RunSkill,
 		cardsFn: p.a.svc.PluginCards, tagsFn: p.a.svc.PluginTags, quickFn: p.a.svc.QuickReplies, gistFn: p.a.svc.MessageGist, skillsFn: p.a.svc.ListSkills, actionsFn: p.a.svc.ListActions}}
 	r.session = r.newSession([2]int64{})
 	return r
@@ -404,6 +405,9 @@ func (r *reader) load(k [2]int64) {
 			return
 		}
 		r.loadErr = nil
+		if opened != nil && opened.Deadline != nil {
+			r.setDeadline(*opened.Deadline) // the band in the thread's first layout, not after its paint
+		}
 		r.threadIDs, r.labels, r.thread, r.programReply = nil, labels[k[0]], th, newProgramReply(th.Drafts)
 		for _, m := range th.Messages {
 			r.threadIDs = append(r.threadIDs, m.ID)

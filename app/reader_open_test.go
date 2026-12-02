@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/i18n"
 )
 
 // openRecorder is the App's Service with the calls an open of a mail can
@@ -149,6 +152,7 @@ func recordOpens(h *harness) *openRecorder {
 	h.app.svc = rec
 	r := h.app.mail.reader
 	r.getThread, r.openThread, r.getMessage, r.getAvatar, r.runSkill = rec.GetThread, rec.OpenThread, rec.GetMessageLazyImages, rec.SenderAvatar, rec.RunSkill
+	r.deadlineFn = rec.ThreadDeadline
 	r.cardsFn, r.tagsFn, r.quickFn, r.gistFn, r.skillsFn, r.actionsFn = rec.PluginCards, rec.PluginTags, rec.QuickReplies, rec.MessageGist, rec.ListSkills, rec.ListActions
 	return rec
 }
@@ -364,5 +368,41 @@ func TestTakePrefetchedStopsItsRead(t *testing.T) {
 	h.drain()
 	if !stopped || len(r.pre.opens) != 0 {
 		t.Fatalf("stopped %v, opens %v", stopped, r.pre.opens)
+	}
+}
+
+// The band above a thread (its reply status) comes with the open, so it is
+// in the thread's first layout: a slow read of it after the paint does not
+// push the header down once the body shows (a slow runner did by 64.5 px).
+func TestReaderBandInFirstLayout(t *testing.T) {
+	h, acc := avatarHarness(t, "ask", func(w http.ResponseWriter, req *http.Request) { w.Write(readerAvatarSVG) })
+	// The reader's own read of the band, after the body paints, comes late.
+	release, done := make(chan struct{}), &atomic.Int64{}
+	r := h.app.mail.reader
+	get := r.deadlineFn
+	r.deadlineFn = func(ctx context.Context, threadID int64) (core.ReaderDeadline, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return core.ReaderDeadline{}, ctx.Err()
+		}
+		defer done.Add(1)
+		return get(ctx, threadID)
+	}
+	m := h.deliverOne(acc, coretest.Msg("Bob <bob@example.com>", acc.Email, "Band", "plain"))
+	h.openThread(m.ThreadID)
+	h.seeBody(m.ID)
+	h.see("B")
+	band := i18n.T("view.band.unreplied")
+	if !h.tt.HasText(band) {
+		t.Fatalf("no band %q in the first layout: %q", band, h.tt.Texts())
+	}
+	before, _ := h.tt.Find("Bob")
+	close(release)
+	h.until("the reader's own read of the band", func() bool { return done.Load() > 0 })
+	h.drain()
+	h.tt.Frame()
+	if after, _ := h.tt.Find("Bob"); after != before {
+		t.Fatalf("header moved %v -> %v", before, after)
 	}
 }
