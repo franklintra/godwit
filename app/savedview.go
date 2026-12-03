@@ -488,6 +488,9 @@ func (p *mailPage) viewFromMail(it mailItem) {
 	for _, acc := range a.accounts {
 		own[gomail.AddrKey(acc.Email)] = true
 	}
+	for _, i := range a.identities {
+		own[gomail.AddrKey(i.Email)] = true
+	}
 	var addr string
 	a.do(func(ctx context.Context) error {
 		th, err := a.svc.GetThread(ctx, threadOf(it))

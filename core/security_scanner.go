@@ -116,8 +116,10 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 
-	// Load own account addresses to normalize and avoid running AI scan on own mail
-	accountRows, err := s.db.Query(ctx, ownEmails) // accounts' and 发件身份' addresses
+	// Load own account addresses to normalize and avoid running AI scan on own mail.
+	// Not the 发件身份' addresses: this reads inbound mail only, and a shared
+	// or role address (billing@, support@) is what a phisher forges.
+	accountRows, err := s.db.Query(ctx, "SELECT email FROM accounts")
 	if err != nil {
 		return 0, err
 	}

@@ -17,6 +17,8 @@ import (
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/internal/testllm"
 	"github.com/godwit-email/godwit/core/internal/testmail"
+	"github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/core/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1284,4 +1286,74 @@ func TestAskFromInterfaceOutlivesCaller(t *testing.T) {
 	e.waitRunOf(t, start.RunID, "running")
 	require.NoError(t, e.s.CancelRun(t.Context(), start.RunID))
 	e.waitRunOf(t, start.RunID, "cancelled")
+}
+
+// Wit's draft keeps the 发件身份 its signature came from: From and Reply-To
+// are the identity's, not the account's. One removed before the approval
+// falls back to the account's address.
+func TestAskCreateDraftKeepsIdentity(t *testing.T) {
+	e := newSkillEnv(t)
+	sig, err := e.s.CreateSignature(t.Context(), "Acme")
+	require.NoError(t, err)
+	text := "Acme Inc"
+	_, err = e.s.UpdateSignature(t.Context(), sig.ID, SignaturePatch{HTML: &text})
+	require.NoError(t, err)
+	id, err := e.s.AddIdentity(t.Context(), 1, IdentityInput{Name: "Acme", Email: "contact@acme.example", ReplyTo: "team@acme.example", SignatureID: sig.ID, IsDefault: true})
+	require.NoError(t, err)
+	propose := func() int64 { // the model's identity_id is ignored
+		conv := e.askConv(t)
+		e.srv.Script(testllm.Turn{Calls: []testllm.Call{{Name: "create_draft", Args: `{"to":["carol@y"],"subject":"Hi","html":"<p>Hello</p>","identity_id":999}`}}},
+			testllm.Turn{Text: []string{"Drafted."}})
+		evs := e.ask(t, conv.ID, "Draft a hello to Carol")
+		return evs[len(evs)-1].Approvals[0].ID
+	}
+	require.NoError(t, e.s.ResolveApproval(t.Context(), propose(), true))
+	ds, err := e.s.ListDrafts(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	d, err := e.s.GetDraft(t.Context(), ds[0].ID)
+	require.NoError(t, err)
+	assert.Contains(t, d.HTML, "Acme Inc")
+	assert.Equal(t, id.ID, d.IdentityID, "sent as the identity whose signature it has")
+	assertFrom(t, d.From, "Acme", "contact@acme.example")
+	assert.Equal(t, "team@acme.example", mail.AddrKey(d.ReplyTo))
+
+	b := propose()
+	require.NoError(t, e.s.RemoveIdentity(t.Context(), id.ID))
+	require.NoError(t, e.s.ResolveApproval(t.Context(), b, true))
+	r, err := e.s.db.Query(t.Context(), "SELECT identity_id, reply_to FROM drafts WHERE ai_approval_id = ?", b)
+	require.NoError(t, err)
+	require.Len(t, r.Values, 1)
+	assert.Nil(t, r.Values[0][0], "the identity is gone: the account's address")
+	assert.Equal(t, "", r.Values[0][1])
+}
+
+// A reply Wit drafts keeps the identity it was answered from.
+func TestWitReplyKeepsIdentity(t *testing.T) {
+	e := newSkillEnv(t)
+	ctx := t.Context()
+	id, err := e.s.AddIdentity(ctx, 1, IdentityInput{Name: "Acme", Email: "contact@acme.example", ReplyTo: "team@acme.example"})
+	require.NoError(t, err)
+	other, err := e.s.db.Execute(ctx, "INSERT INTO accounts(id, email) VALUES (2, 'two@x')")
+	require.NoError(t, err)
+	require.NotZero(t, other.LastInsertID)
+	msgID := addMessage(t, e.s, "Project Update", "alice@example.com", "Here is the update.", "", 1_700_000_100)
+	for _, c := range []struct {
+		acc, ident int64
+		want       any
+	}{{1, id.ID, id.ID}, {2, id.ID, nil}} { // another account's identity is not taken
+		b, err := json.Marshal(replyForwardArgs{AccountID: c.acc, Mode: "reply", SourceMessageID: msgID,
+			To: []string{"alice@example.com"}, Subject: "Re: Project Update", HTML: "<p>Thanks</p>", IdentityID: c.ident})
+		require.NoError(t, err)
+		_, res, _, err := e.s.applyReplyOrForwardDraft(ctx, Approval{ID: 10 + c.acc, Tool: "reply_to_mail", Args: b})
+		require.NoError(t, err)
+		r, err := e.s.db.Query(ctx, "SELECT identity_id, reply_to FROM drafts WHERE id = ?", res.(map[string]any)["draft_id"])
+		require.NoError(t, err)
+		assert.Equal(t, c.want, r.Values[0][0])
+		if c.want != nil {
+			assert.Equal(t, "team@acme.example", mail.AddrKey(store.Str(r.Values[0][1])))
+		} else {
+			assert.Equal(t, "", r.Values[0][1])
+		}
+	}
 }

@@ -1218,6 +1218,36 @@ func TestMessageMenuDoesNotBlockOwnAddress(t *testing.T) {
 	}
 }
 
+// Mail From one of the user's 发件身份 is the user's too: no Block sender.
+func TestMessageMenuDoesNotBlockIdentity(t *testing.T) {
+	var acc core.Account
+	h := newHarnessWith(t, nil, func(e *coretest.Env) { // the identity before the App loads
+		acc = e.AddAccount(t, "alice@example.com")
+		if err := e.Svc.SyncNow(context.Background(), acc.ID); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.Svc.GetSettings(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.ThreadView = false
+		if _, err := e.Svc.SetSettings(context.Background(), st); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Svc.AddIdentity(context.Background(), acc.ID, core.IdentityInput{Name: "Team", Email: "team@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.deliverOne(acc, coretest.Msg("Team <team@example.com>", acc.Email, "From the team", "note"))
+	h.waitMail("one message", func() bool { return len(h.items()) == 1 && !h.app.mail.threads })
+	if err := h.tt.RightClick("From the team"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.tt.Menu(), i18n.T("reader.block_sender")) {
+		t.Fatal("offered to block the user's identity")
+	}
+}
+
 func TestSearchDropsStaleResults(t *testing.T) {
 	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
 	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Invoice March", "pay"))
