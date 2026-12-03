@@ -333,6 +333,7 @@ func (p *mailPage) simpleLoginRow(c *ui.Context, acc core.Account, b core.Simple
 		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
 		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(label)
+	p.sideStop(item, v)
 	item.Children(func() {
 		kit.SidebarIcon(c, item, icon, on)
 		ui.Text(c, simpleLoginName(b)).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)

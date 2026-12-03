@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/simplelogin/simplelogintest"
@@ -39,4 +41,15 @@ func TestSidebarSimpleLogin(t *testing.T) {
 	v := core.SimpleLoginView(accs[0].ID, "")
 	h.until("its view", func() bool { return h.app.route.View == v })
 	h.waitMail("its mail and alias row", func() bool { return len(h.items()) == 1 && h.tt.HasText("shop.cat@") })
+	// Arrow-key stops (#957): ↓ from the SimpleLogin row opens its alias's.
+	alias := core.SimpleLoginView(accs[0].ID, "shop.cat@sl.example")
+	stops := h.app.mail.side.stops
+	k := slices.Index(stops, v)
+	require.GreaterOrEqual(t, k, 0, "the SimpleLogin row is a stop: %v", stops)
+	require.Less(t, k+1, len(stops))
+	assert.Equal(t, alias, stops[k+1], "its alias row follows")
+	h.tt.Key(0, ui.KeyLeft)
+	h.drain()
+	h.tt.Key(0, ui.KeyDown)
+	h.until("the alias view", func() bool { return h.app.route.View == alias })
 }

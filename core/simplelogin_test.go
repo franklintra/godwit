@@ -173,7 +173,7 @@ func TestSimpleLoginReply(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, f.Trusted)
 	assert.Equal(t, "Bob Smith", f.SenderName)
-	assert.Equal(t, "bob@example.org", f.SenderEmail)
+	assert.Empty(t, f.SenderEmail, "no Original-From: the display name's address is the sender's claim")
 	assert.Equal(t, "bob_at_example_org_x1@"+simplelogintest.ReverseDomain, f.ReverseAlias)
 	f, err = e.s.GetSimpleLoginForward(bg, forged)
 	require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestSimpleLoginBackfill(t *testing.T) {
 	e.enableSimpleLogin(t, sl)
 	rows := e.rows(t, "SELECT message_id, alias, sender_name, sender_email FROM simplelogin_mail")
 	require.Len(t, rows, 1)
-	assert.Equal(t, []any{e.idOf(t, "old@x"), "shop.cat@sl.example", "Eve", "eve@example.net"},
+	assert.Equal(t, []any{e.idOf(t, "old@x"), "shop.cat@sl.example", "Eve", ""},
 		[]any{store.Int(rows[0][0]), store.Str(rows[0][1]), store.Str(rows[0][2]), store.Str(rows[0][3])})
 	f, err := e.s.GetSimpleLoginForward(bg, e.idOf(t, "old@x"))
 	require.NoError(t, err)
@@ -390,7 +390,7 @@ func TestSimpleLoginShown(t *testing.T) {
 	}
 	m := byID[e.idOf(t, "fw@x")]
 	require.NotNil(t, m.Via)
-	assert.Equal(t, SimpleLoginVia{Alias: "shop.cat@sl.example", SenderName: "Bob Smith", SenderEmail: "bob@example.org"}, *m.Via)
+	assert.Equal(t, SimpleLoginVia{Alias: "shop.cat@sl.example", SenderName: "Bob Smith"}, *m.Via)
 	assert.Equal(t, "Bob Smith", m.FromName)
 	assert.Equal(t, "bob_at_example_org_x1@"+simplelogintest.ReverseDomain, mail.AddrKey(m.From), "From stays the reverse alias")
 

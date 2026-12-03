@@ -36,13 +36,12 @@ func (p *Parsed) simpleLoginForward(typ, envelopeTo, originalFrom string) {
 
 // SimpleLoginSender is the real sender of a mail SimpleLogin forwarded,
 // whose From is the sender's reverse alias: the X-SimpleLogin-Original-From
-// header when the mail has one, else what SimpleLogin wrote in the reverse
-// alias's display name by the user's sender format: "Name - local at
-// domain", "Name - local(a)domain", "local at domain", "local(a)domain" or
-// just "Name". addr is "" when the display name names no address (the
-// format with the name alone, or none); name is "" when it names none. The
-// result is only what SimpleLogin claims: a reader shows it only for mail
-// whose From is a reverse alias of the user's SimpleLogin.
+// header when the mail has one (SimpleLogin drops any the sender wrote and
+// writes its own). Else only a name, from the reverse alias's display name
+// by the user's sender format: "Name - local at domain" gives Name, any
+// other the whole display name. With the "name only" format SimpleLogin
+// copies the sender's own display name there, so an address in it is the
+// sender's claim: addr stays "", and the reverse alias the address shown.
 func SimpleLoginSender(from, originalFrom string) (name, addr string) {
 	if originalFrom != "" {
 		if a, err := mail.ParseAddress(originalFrom); err == nil {
@@ -57,13 +56,8 @@ func SimpleLoginSender(from, originalFrom string) (name, addr string) {
 	if display == "" {
 		return "", ""
 	}
-	if a := atAddress(display); a != "" {
-		return "", a
-	}
-	if i := strings.LastIndex(display, " - "); i >= 0 {
-		if a := atAddress(strings.TrimSpace(display[i+3:])); a != "" {
-			return strings.TrimSpace(display[:i]), a
-		}
+	if i := strings.LastIndex(display, " - "); i > 0 && atAddress(strings.TrimSpace(display[i+3:])) != "" {
+		return strings.TrimSpace(display[:i]), ""
 	}
 	return display, ""
 }

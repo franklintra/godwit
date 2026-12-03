@@ -118,7 +118,7 @@ func (p *settingsPage) simpleLoginView(c *ui.Context) {
 					if rowButton(c, i18n.T("settings.simplelogin.refresh"), kit.Outline, sl.busy || !sl.state.Enabled).Clicked() {
 						a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.RefreshSimpleLogin(ctx); return err })
 					}
-					if rowButton(c, i18n.T("settings.simplelogin.save"), kit.Default, sl.busy || sl.key == "" && sl.baseURL == sl.state.BaseURL).Clicked() {
+					if rowButton(c, i18n.T("settings.simplelogin.save"), kit.Default, sl.busy || sl.key == "" && (sl.baseURL == sl.state.BaseURL || sl.state.KeySet)).Clicked() { // a new address needs its key: the stored one stays with its host
 						in := core.SimpleLoginSetup{Enabled: sl.state.Enabled || sl.key != "", BaseURL: sl.baseURL, APIKey: sl.key}
 						a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.SetSimpleLogin(ctx, in); return err })
 					}

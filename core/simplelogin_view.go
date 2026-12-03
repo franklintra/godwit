@@ -91,8 +91,17 @@ func (s *Service) simpleLoginBox(ctx context.Context) (string, []string, error) 
 	return r.mailbox(), domains, nil
 }
 
+// slAuthFailed is the condition that the message of simplelogin_mail alias
+// f failed the receiver's authentication (its security verdict): a From at
+// SimpleLogin's domain that SimpleLogin did not send, so its headers are
+// the sender's own.
+func slAuthFailed(f string) string {
+	return "EXISTS (SELECT 1 FROM messages w WHERE w.id = " + f + ".message_id AND w.security_status = 'warning' AND w.security_reason = 'auth_failed')"
+}
+
 // slTrusted is the condition that simplelogin_mail alias f is believed:
-// its alias is cached and its reverse alias at one of domains.
+// its alias is cached, its reverse alias at one of domains, and its
+// authentication did not fail (slAuthFailed).
 func slTrusted(f string, domains []string) (string, []any) {
 	if len(domains) == 0 {
 		return "0", nil
@@ -102,7 +111,7 @@ func slTrusted(f string, domains []string) (string, []any) {
 		args[i] = d
 	}
 	return f + ".alias IN (SELECT email FROM simplelogin_aliases) AND lower(substr(" + f + ".reverse_alias, instr(" + f +
-		".reverse_alias, '@') + 1)) IN (" + placeholders(len(domains)) + ")", args
+		".reverse_alias, '@') + 1)) IN (" + placeholders(len(domains)) + ") AND NOT " + slAuthFailed(f), args
 }
 
 // slMatch is the condition that messages alias a is a believed forward

@@ -326,7 +326,8 @@ type replyCache struct {
 
 // replyChanges is what the journal's entries after since say about the mail
 // 回复状态 reads: the conversations to read again, or full when it cannot
-// name them. Label and view events (labels.changed) change nothing it reads.
+// name them. Label and view events (labels.changed) and SimpleLogin's
+// (simplelogin.changed) change nothing it reads.
 // Account and sync-round entries name no mail: the user's
 // addresses and the folders are read on each call.
 func (j *journal) replyChanges(since uint64) (gen uint64, threads []int64, full bool) {
@@ -344,7 +345,7 @@ func (j *journal) replyChanges(since uint64) (gen uint64, threads []int64, full 
 		switch {
 		case e.topics&tReset != 0:
 			return j.gen, nil, true
-		case e.topics&tLabels != 0:
+		case e.topics&(tLabels|tSimpleLogin) != 0:
 			continue
 		case e.topics&tAllThreads != 0:
 			return j.gen, nil, true

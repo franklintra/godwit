@@ -1,0 +1,108 @@
+package core
+
+import (
+	"testing"
+
+	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/core/simplelogin/simplelogintest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Another signature keeps the draft's SimpleLogin alias: only a From picked
+// elsewhere unbinds it (ADR 0053).
+func TestSimpleLoginSignatureKeepsAlias(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	sig, err := e.s.CreateSignature(bg, "Other")
+	require.NoError(t, err)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, shop, d.Revision)
+	require.NoError(t, err)
+	d, err = e.s.SetDraftSignature(bg, d.ID, sig.ID, d.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, "shop.cat@sl.example", d.SimpleLoginAlias)
+	_, err = e.s.SetDraftSignature(bg, d.ID, sig.ID, d.Revision-1)
+	assert.ErrorIs(t, err, ErrStaleDraft)
+	d, err = e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "shop.cat@sl.example", d.SimpleLoginAlias, "a stale change binds nothing")
+}
+
+// The hourly refresh announces a change only when the cache changed, and
+// an announced one leaves the reply cache's facts as they are: they read
+// no SimpleLogin table.
+func TestSimpleLoginRefreshQuietWhenUnchanged(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	ch, unsub := e.s.Subscribe()
+	defer unsub()
+	require.NoError(t, e.s.refreshSimpleLogin(bg))
+	assert.Empty(t, ofType(collect(ch), events.SimpleLoginChanged), "nothing changed")
+	sl.AddAlias("new@sl.example", "", "alice@example.com")
+	require.NoError(t, e.s.refreshSimpleLogin(bg))
+	assert.Len(t, ofType(collect(ch), events.SimpleLoginChanged), 1, "a new alias")
+
+	j := newJournal(1)
+	since := j.gen
+	j.record(events.Event{Type: events.SimpleLoginChanged})
+	_, threads, full := j.replyChanges(since)
+	assert.False(t, full, "no full read of the reply cache")
+	assert.Empty(t, threads)
+}
+
+// The stored API key never goes to another host: a new address without a
+// key is refused while on, and drops the stored key while off.
+func TestSimpleLoginKeyStaysWithItsHost(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	other := simplelogintest.Start(t, "other-key-0123456789", "alice@example.com")
+	_, err := e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: other.URL})
+	assert.ErrorIs(t, err, ErrSimpleLoginOff)
+	assert.Empty(t, other.Requests(), "the key was not sent to the new host")
+	st, err := e.s.SimpleLogin(bg)
+	require.NoError(t, err)
+	assert.True(t, st.Enabled && st.KeySet, "nothing changed")
+	assert.Equal(t, sl.URL, st.BaseURL)
+
+	st, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{BaseURL: other.URL})
+	require.NoError(t, err)
+	assert.False(t, st.KeySet, "off on a new address: the old key goes")
+	_, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: other.URL})
+	assert.ErrorIs(t, err, ErrSimpleLoginOff)
+	assert.Empty(t, other.Requests())
+	st, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{Enabled: true, BaseURL: other.URL, APIKey: other.Key})
+	require.NoError(t, err)
+	assert.True(t, st.Enabled)
+}
+
+// A forward whose From at SimpleLogin's domain failed the receiver's
+// authentication is not SimpleLogin's: its headers, Original-From included,
+// are the sender's own, so it is not believed.
+func TestSimpleLoginForgedForwardNotTrusted(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	from := `"x" <x_at_y_q@` + simplelogintest.ReverseDomain + `>`
+	e.put(t, "INBOX", eml("forged@x", from, "alice@example.com", "Wire", day, "pay now",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example", "X-SimpleLogin-Original-From: CEO <ceo@company.example>"))
+	e.put(t, "INBOX", eml("real@x", from, "shop.cat@sl.example", "Order", day, "shipped",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example", "X-SimpleLogin-Original-From: Bob <bob@example.org>"))
+	e.sync(t)
+	// The receiver's DMARC fail for SimpleLogin's domain, as the import or the scanner records it.
+	_, err := e.s.db.Execute(bg, "UPDATE messages SET security_status = 'warning', security_reason = 'auth_failed' WHERE message_id = 'forged@x'")
+	require.NoError(t, err)
+	e.enableSimpleLogin(t, sl)
+	f, err := e.s.GetSimpleLoginForward(bg, e.idOf(t, "forged@x"))
+	require.NoError(t, err)
+	assert.False(t, f.Trusted, "authentication failed")
+	f, err = e.s.GetSimpleLoginForward(bg, e.idOf(t, "real@x"))
+	require.NoError(t, err)
+	assert.True(t, f.Trusted, "no verdict against it")
+	msgs, err := e.s.ListMessages(bg, View{FolderID: e.folderID(t, "INBOX")}, "", 50)
+	require.NoError(t, err)
+	for _, m := range msgs.Items {
+		if m.ID == e.idOf(t, "forged@x") {
+			assert.Nil(t, m.Via, "not shown as through an alias")
+		}
+	}
+}

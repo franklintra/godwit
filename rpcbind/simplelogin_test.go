@@ -16,8 +16,9 @@ import (
 
 // Every call of full that reaches SimpleLogin writes an audit row with its
 // host before the request, and none goes out when the row cannot be
-// written. mcp reads the cached aliases and picks a draft's alias, and
-// reaches SimpleLogin through none of its methods.
+// written. mcp reads the cached aliases and picks a draft's alias; of its
+// methods only a direct RequestMCPSend reaches SimpleLogin
+// (TestAuditSimpleLoginSend).
 func TestAuditSimpleLogin(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	ctx := t.Context()

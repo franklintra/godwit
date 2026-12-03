@@ -34,6 +34,7 @@ ListLabels
 ListMessages
 ListOutbox
 ListSignatures
+ListSimpleLoginAliases
 ListThreads
 ListTranslators
 MessageLabels
@@ -53,10 +54,12 @@ SaveDraft
 Search
 SetDraftAccount
 SetDraftFrom
+SetDraftSimpleLoginAlias
 SetFlags
 SetLabel
 SetUIForeground
 SignatureShown
+SimpleLogin
 SummaryArrivalState
 TaskModel
 ThreadDeadline

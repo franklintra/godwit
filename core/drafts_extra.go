@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/store"
 )
@@ -197,16 +198,17 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 		revision = revision + 1, from_program = MAX(from_program, ?) WHERE id = ? AND revision = ?`
 		args = append([]any{from.accountID, nullID(identityID), replyTo, encodeList(cc), auto}, args...)
 	}
-	r, err := s.db.Execute(ctx, q, args...)
+	stmts := []sqlite.Statement{{SQL: q, Args: args}}
+	if from != nil { // a From picked here is not a SimpleLogin alias (ADR 0053); a signature change keeps it
+		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM simplelogin_drafts WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND revision = ?)",
+			Args: []any{id, id, revision + 1}})
+	}
+	res, err := s.db.Transaction(ctx, stmts)
 	if err != nil {
 		return Draft{}, err
 	}
-	if r.Changes == 0 {
+	if res[0].Changes == 0 {
 		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", id)
-	}
-	// A From picked here is not a SimpleLogin alias (ADR 0053).
-	if _, err := s.db.Execute(ctx, "DELETE FROM simplelogin_drafts WHERE draft_id = ?", id); err != nil {
-		return Draft{}, err
 	}
 	s.programChanged(ctx, nil)
 	return s.GetDraft(ctx, id)

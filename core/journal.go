@@ -79,6 +79,7 @@ const (
 	tApprovals
 	tRuns
 	tMCPSends
+	tSimpleLogin // with AllMail and AllThreads; replyChanges skips it
 )
 
 // Journal bounds: at most journalEntries entries and journalIDs ids in all,
@@ -265,6 +266,10 @@ func classify(e events.Event) (ent journalEntry, ok bool) {
 		if e.AccountID == 0 {
 			ent.topics |= tAllAccounts
 		}
+	case events.SimpleLoginChanged:
+		// Its settings and cached aliases (ADR 0053) move which mail shows
+		// in the inbox and its counts, and the names a conversation shows.
+		ent.topics |= tSimpleLogin | tAllMail | tAllThreads
 	case events.SettingsChanged: // the sender lists announce settings.changed too
 		ent.topics |= tSettings | tSenderLists
 	case events.SignaturesChanged: // an account's default signature is in its row

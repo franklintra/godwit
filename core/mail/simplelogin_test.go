@@ -22,7 +22,7 @@ func TestParseSimpleLoginForward(t *testing.T) {
 	assert.Empty(t, p.SimpleLoginOriginalFrom)
 	name, addr := SimpleLoginSender(p.From, p.SimpleLoginOriginalFrom)
 	assert.Equal(t, "Shop Service", name)
-	assert.Equal(t, "do-not-reply@shop.example", addr)
+	assert.Empty(t, addr, "an address in the display name is the sender's claim")
 
 	// A reply SimpleLogin relayed is not forwarded mail.
 	p, err = Parse([]byte("From: a@b.example\r\nX-SimpleLogin-Type: Reply\r\nX-SimpleLogin-Envelope-To: x@sl.example\r\n\r\nhi\r\n"))
@@ -32,12 +32,13 @@ func TestParseSimpleLoginForward(t *testing.T) {
 
 func TestSimpleLoginSender(t *testing.T) {
 	for _, c := range []struct{ from, orig, name, addr string }{
-		{`"John Wick - john at wick.example" <ra1@sl.example>`, "", "John Wick", "john@wick.example"},
-		{`"John Wick - john(a)wick.example" <ra1@sl.example>`, "", "John Wick", "john@wick.example"},
-		{`"john at wick.example" <ra1@sl.example>`, "", "", "john@wick.example"},
+		{`"John Wick - john at wick.example" <ra1@sl.example>`, "", "John Wick", ""},
+		{`"John Wick - john(a)wick.example" <ra1@sl.example>`, "", "John Wick", ""},
+		{`"PayPal - service at paypal.com" <ra1@sl.example>`, "", "PayPal", ""}, // "name only": the sender's own text, no address taken
+		{`"john at wick.example" <ra1@sl.example>`, "", "john at wick.example", ""},
 		{`"John Wick" <ra1@sl.example>`, "", "John Wick", ""},
 		{`ra1@sl.example`, "", "", ""},
-		{`"A - B - c at d.example" <ra1@sl.example>`, "", "A - B", "c@d.example"},
+		{`"A - B - c at d.example" <ra1@sl.example>`, "", "A - B", ""},
 		{`"Meet at noon - x" <ra1@sl.example>`, "", "Meet at noon - x", ""},
 		{`"John Wick - john at wick.example" <ra1@sl.example>`, "Jonathan <jw@wick.example>", "Jonathan", "jw@wick.example"},
 	} {

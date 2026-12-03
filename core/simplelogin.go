@@ -369,6 +369,14 @@ func (s *Service) SetSimpleLogin(ctx context.Context, in SimpleLoginSetup) (Simp
 	if err != nil {
 		return SimpleLoginState{}, err
 	}
+	if key == "" && r.KeySet && base != r.BaseURL {
+		// The stored key is the old instance's: it never goes to another
+		// host. A new address comes with its key, or the stored one goes.
+		if in.Enabled {
+			return SimpleLoginState{}, fmt.Errorf("%w: a new SimpleLogin address needs its API key", ErrSimpleLoginOff)
+		}
+		in.ForgetKey = true
+	}
 	if in.ForgetKey && key == "" {
 		in.Enabled = false
 	}
@@ -481,12 +489,35 @@ func (s *Service) refreshSimpleLogin(ctx context.Context) error {
 		}
 		return err
 	}
+	before, err := s.simpleLoginCached(ctx)
+	if err != nil {
+		return err
+	}
+	failed := r.LastError != ""
 	r.RefreshedAt, r.LastError = s.clk().Now().Unix(), ""
 	if _, err := s.db.Transaction(ctx, append([]sqlite.Statement{simpleLoginRowStmt(r)}, simpleLoginCacheStmts(mbs, aliases)...)); err != nil {
 		return err
 	}
-	s.bus.Publish(events.Event{Type: events.SimpleLoginChanged})
+	after, err := s.simpleLoginCached(ctx)
+	if err != nil {
+		return err
+	}
+	if failed || after != before { // the hourly refresh of an unchanged cache announces nothing
+		s.bus.Publish(events.Event{Type: events.SimpleLoginChanged})
+	}
 	return s.simpleLoginBackfill(ctx)
+}
+
+// simpleLoginCached is the cached mailboxes and aliases as one value, to
+// tell whether a refresh changed them.
+func (s *Service) simpleLoginCached(ctx context.Context) (string, error) {
+	rows, err := s.db.Query(ctx, `SELECT (SELECT json_group_array(json_array(id, email, is_default, verified)) FROM (SELECT * FROM simplelogin_mailboxes ORDER BY id)),
+		(SELECT json_group_array(json_array(id, email, name, note, enabled, pinned, mailboxes, created_at, forwards, replies, blocks, reverse_domain, last_reply_at))
+			FROM (SELECT * FROM simplelogin_aliases ORDER BY id))`)
+	if err != nil {
+		return "", err
+	}
+	return store.Str(rows.Values[0][0]) + store.Str(rows.Values[0][1]), nil
 }
 
 // simpleLoginCacheStmts replace the cached mailboxes and aliases, and drop
@@ -919,7 +950,7 @@ func (s *Service) GetSimpleLoginForward(ctx context.Context, messageID int64) (S
 }
 
 func (s *Service) simpleLoginForward(ctx context.Context, messageID int64) (SimpleLoginForward, error) {
-	rows, err := s.db.Query(ctx, `SELECT f.alias, f.sender_name, f.sender_email, f.reverse_alias, COALESCE(a.id, 0)
+	rows, err := s.db.Query(ctx, `SELECT f.alias, f.sender_name, f.sender_email, f.reverse_alias, COALESCE(a.id, 0), `+slAuthFailed("f")+`
 		FROM simplelogin_mail f LEFT JOIN simplelogin_aliases a ON a.email = f.alias WHERE f.message_id = ?`, messageID)
 	if err != nil || len(rows.Values) == 0 {
 		return SimpleLoginForward{}, err
@@ -927,7 +958,7 @@ func (s *Service) simpleLoginForward(ctx context.Context, messageID int64) (Simp
 	r := rows.Values[0]
 	f := SimpleLoginForward{MessageID: messageID, Alias: store.Str(r[0]), SenderName: store.Str(r[1]), SenderEmail: store.Str(r[2]),
 		ReverseAlias: store.Str(r[3]), AliasID: store.Int(r[4])}
-	if f.AliasID != 0 {
+	if f.AliasID != 0 && store.Int(r[5]) == 0 {
 		domains, err := s.simpleLoginDomains(ctx)
 		if err != nil {
 			return SimpleLoginForward{}, err

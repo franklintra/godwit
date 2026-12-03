@@ -167,7 +167,7 @@ func (s *Service) simpleLoginAliasOfReverse(ctx context.Context, addrs []string)
 	in := strings.Repeat("?, ", len(keys)-1) + "?"
 	rows, err := s.db.Query(ctx, `SELECT a.email FROM simplelogin_contacts c JOIN simplelogin_aliases a ON a.id = c.alias_id
 		WHERE c.reverse_alias_address IN (`+in+`)
-		UNION SELECT f.alias FROM simplelogin_mail f JOIN simplelogin_aliases a ON a.email = f.alias WHERE f.reverse_alias IN (`+in+`)`,
+		UNION SELECT f.alias FROM simplelogin_mail f JOIN simplelogin_aliases a ON a.email = f.alias WHERE f.reverse_alias IN (`+in+`) AND NOT `+slAuthFailed("f"),
 		append(append([]any{}, keys...), keys...)...)
 	if err != nil || len(rows.Values) != 1 {
 		return "", err
@@ -266,7 +266,7 @@ func (s *Service) simpleLoginReverseSeen(ctx context.Context, alias string) (map
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, `SELECT m.from_addr, m.reply_to, m.to_addrs, m.cc_addrs FROM simplelogin_mail f
-		JOIN messages m ON m.id = f.message_id WHERE f.alias = ?`, alias)
+		JOIN messages m ON m.id = f.message_id WHERE f.alias = ? AND NOT `+slAuthFailed("f"), alias)
 	if err != nil {
 		return nil, err
 	}
@@ -300,6 +300,18 @@ func (s *Service) prepareSimpleLoginSend(ctx context.Context, draftID int64) err
 	p, err := s.planSimpleLogin(ctx, d)
 	if err != nil {
 		return err
+	}
+	if len(p.missing) > 0 {
+		// Its recipients' names and addresses go to SimpleLogin: audited
+		// first, like every Local API call that reaches it (Send, or an mcp
+		// client's RequestMCPSend), and not sent if the row cannot be written.
+		r, err := s.simpleLoginRow(ctx)
+		if err != nil {
+			return err
+		}
+		if err := s.auditAPI(ctx, "SimpleLoginContacts", draftID, simpleLoginHost(r.BaseURL)); err != nil {
+			return err
+		}
 	}
 	for _, a := range p.missing {
 		if _, err := s.createSimpleLoginContact(ctx, p.alias, a); err != nil {
