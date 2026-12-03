@@ -1456,6 +1456,19 @@ func (s *countingTraySvc) RecentSignInCodes(ctx context.Context, now time.Time) 
 	return s.Service.RecentSignInCodes(ctx, now)
 }
 
+// trayIdle reports whether tray has no read running, posted, held back
+// to its interval's end or owed: every read so far is counted. A step that
+// waits only for the unread count can end between a burst's first read
+// and the one at the interval's end.
+func trayIdle(tray *backendTray, post func(func())) bool {
+	idle := false
+	post(func() { idle = !tray.loading && !tray.again && tray.loadWait == nil })
+	tray.dirtyMu.Lock()
+	owed := !tray.dirty.empty()
+	tray.dirtyMu.Unlock()
+	return idle && !owed && !tray.loadPosted.Load()
+}
+
 func (s *countingTraySvc) counts() (map[int64]int, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1544,7 +1557,7 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 	waitCond(t, "unread=1 after the burst", func() bool {
 		load.Advance(trayLoadEvery)
 		n, ok := sink.LastUnread()
-		return ok && n == 1
+		return ok && n == 1 && trayIdle(tray, post)
 	})
 	// At most a read at once and one at the interval's end.
 	f, c := svc.counts()
@@ -1565,7 +1578,7 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 	waitCond(t, "unread=2 after new mail", func() bool {
 		load.Advance(trayLoadEvery)
 		n, ok := sink.LastUnread()
-		return ok && n == 2
+		return ok && n == 2 && trayIdle(tray, post)
 	})
 	f, c = svc.counts()
 	if f[a.ID] != before[a.ID] || f[b.ID] == before[b.ID] || f[b.ID] > before[b.ID]+2 || c == codes || c > codes+2 {
@@ -1608,7 +1621,7 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 	waitCond(t, "unread=1 after a full read", func() bool {
 		load.Advance(trayLoadEvery)
 		n, ok := sink.LastUnread()
-		return ok && n == 1
+		return ok && n == 1 && trayIdle(tray, post)
 	})
 	if f, _ := svc.counts(); f[b.ID] == before[b.ID] {
 		t.Fatalf("the full read skipped account %d: folders %v", b.ID, f)
@@ -1625,7 +1638,7 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 	waitCond(t, "unread=0 without the removed account", func() bool {
 		load.Advance(trayLoadEvery)
 		n, ok := sink.LastUnread()
-		return ok && n == 0
+		return ok && n == 0 && trayIdle(tray, post)
 	})
 	if n := oldTrayUnread(t, env.Svc); n != 0 {
 		t.Fatalf("old sum %d after the removal", n)
@@ -1646,7 +1659,7 @@ func TestBackendTrayCoalescesReads(t *testing.T) {
 	waitCond(t, "badge off", func() bool {
 		load.Advance(trayLoadEvery)
 		n, ok := sink.LastUnread()
-		return ok && n == 0
+		return ok && n == 0 && trayIdle(tray, post)
 	})
 }
 
