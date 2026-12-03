@@ -43,11 +43,12 @@ func TestSidebarSimpleLogin(t *testing.T) {
 	h.waitMail("its mail and alias row", func() bool { return len(h.items()) == 1 && h.tt.HasText("shop.cat@") })
 	// Arrow-key stops (#957): ↓ from the SimpleLogin row opens its alias's.
 	alias := core.SimpleLoginView(accs[0].ID, "shop.cat@sl.example")
-	stops := h.app.mail.side.stops
-	k := slices.Index(stops, v)
-	require.GreaterOrEqual(t, k, 0, "the SimpleLogin row is a stop: %v", stops)
-	require.Less(t, k+1, len(stops))
-	assert.Equal(t, alias, stops[k+1], "its alias row follows")
+	// The stops are the last full sidebar build's: wait for one with the alias row.
+	h.until("the alias row a stop after the SimpleLogin row", func() bool {
+		stops := h.app.mail.side.stops
+		k := slices.Index(stops, v)
+		return k >= 0 && k+1 < len(stops) && stops[k+1] == alias
+	})
 	h.tt.Key(0, ui.KeyLeft)
 	h.drain()
 	h.tt.Key(0, ui.KeyDown)

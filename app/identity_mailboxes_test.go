@@ -67,9 +67,14 @@ func TestSidebarMailboxRows(t *testing.T) {
 	h.until("the mailbox view", func() bool { return h.app.route.View == core.IdentityView(1) })
 	h.waitMail("its mail", func() bool { return len(h.items()) == 1 })
 	// An arrow-key stop right after its account's inbox: ↑ opens that inbox.
-	stops := h.app.mail.side.stops
-	k := slices.Index(stops, core.IdentityView(1))
-	require.Greater(t, k, 0, "the mailbox row is a stop: %v", stops)
+	// The stops are the last full sidebar build's: wait for one with the mailbox row.
+	var stops []core.View
+	k := -1
+	h.until("the mailbox row a stop", func() bool {
+		stops = slices.Clone(h.app.mail.side.stops)
+		k = slices.Index(stops, core.IdentityView(1))
+		return k > 0
+	})
 	h.tt.Key(0, ui.KeyLeft)
 	h.drain()
 	h.tt.Key(0, ui.KeyUp)
