@@ -7,6 +7,7 @@ package core
 // people they stand for.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -92,12 +93,10 @@ func (s *Service) simpleLoginBox(ctx context.Context) (string, []string, error) 
 }
 
 // slAuthFailed is the condition that the message of simplelogin_mail alias
-// f failed the receiver's authentication (its security verdict): a From at
-// SimpleLogin's domain that SimpleLogin did not send, so its headers are
-// the sender's own.
-func slAuthFailed(f string) string {
-	return "EXISTS (SELECT 1 FROM messages w WHERE w.id = " + f + ".message_id AND w.security_status = 'warning' AND w.security_reason = 'auth_failed')"
-}
+// f failed the receiver's authentication (simplelogin_mail.auth_failed): a
+// From at SimpleLogin's domain that SimpleLogin did not send, so its
+// headers are the sender's own.
+func slAuthFailed(f string) string { return "(" + f + ".auth_failed != 0)" }
 
 // slTrusted is the condition that simplelogin_mail alias f is believed:
 // its alias is cached, its reverse alias at one of domains, and its
@@ -324,10 +323,11 @@ func (s *Service) simpleLoginPeople(ctx context.Context, addrs []string) (map[st
 			if p.name == "" && p.email == "" {
 				continue
 			}
+			// Field by field: a contact gives the address SimpleLogin keeps,
+			// a forward often only a name.
 			k := store.Str(r[0])
-			if have, ok := out[k]; !ok || have.email == "" && p.email != "" || have.name == "" && p.name != "" {
-				out[k] = p
-			}
+			have := out[k]
+			out[k] = slPerson{name: cmp.Or(have.name, p.name), email: cmp.Or(have.email, p.email)}
 		}
 	}
 	return out, nil

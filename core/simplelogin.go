@@ -1003,7 +1003,7 @@ func (s *Service) simpleLoginBackfill(ctx context.Context) error {
 	var stmts []sqlite.Statement
 	for d := range domains {
 		q := `"@` + strings.ReplaceAll(d, `"`, `""`) + `"`
-		found, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.to_addrs, m.cc_addrs FROM messages m
+		found, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.to_addrs, m.cc_addrs, COALESCE(m.auth_results, '') FROM messages m
 			WHERE m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)
 			AND NOT EXISTS (SELECT 1 FROM simplelogin_mail f WHERE f.message_id = m.id)`, "from_addr : "+q)
 		if err != nil {
@@ -1025,8 +1025,8 @@ func (s *Service) simpleLoginBackfill(ctx context.Context) error {
 				continue
 			}
 			name, addr := mail.SimpleLoginSender(from, "")
-			stmts = append(stmts, sqlite.Statement{SQL: `INSERT OR IGNORE INTO simplelogin_mail(message_id, alias, sender_name, sender_email, reverse_alias)
-				VALUES (?, ?, ?, ?, ?)`, Args: []any{store.Int(m[0]), alias, name, addr, mail.AddrKey(from)}})
+			stmts = append(stmts, sqlite.Statement{SQL: `INSERT OR IGNORE INTO simplelogin_mail(message_id, alias, sender_name, sender_email, reverse_alias, auth_failed)
+				VALUES (?, ?, ?, ?, ?, ?)`, Args: []any{store.Int(m[0]), alias, name, addr, mail.AddrKey(from), mail.AuthFailed(from, store.Str(m[4]))}})
 		}
 	}
 	for len(stmts) > 0 {

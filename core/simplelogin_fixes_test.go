@@ -83,18 +83,21 @@ func TestSimpleLoginKeyStaysWithItsHost(t *testing.T) {
 func TestSimpleLoginForgedForwardNotTrusted(t *testing.T) {
 	e, sl, _ := simpleLoginEnv(t)
 	from := `"x" <x_at_y_q@` + simplelogintest.ReverseDomain + `>`
-	e.put(t, "INBOX", eml("forged@x", from, "alice@example.com", "Wire", day, "pay now",
+	auth := "Authentication-Results: mx.receiver.test; dmarc=fail (p=quarantine) header.from=" + simplelogintest.ReverseDomain + "\r\n" +
+		"Received: from attacker.invalid by mx.receiver.test; Thu, 29 Oct 2026 00:00:00 +0000\r\n"
+	e.put(t, "INBOX", auth+eml("forged@x", from, "alice@example.com", "Wire", day, "pay now",
 		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example", "X-SimpleLogin-Original-From: CEO <ceo@company.example>"))
 	e.put(t, "INBOX", eml("real@x", from, "shop.cat@sl.example", "Order", day, "shipped",
 		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example", "X-SimpleLogin-Original-From: Bob <bob@example.org>"))
 	e.sync(t)
-	// The receiver's DMARC fail for SimpleLogin's domain, as the import or the scanner records it.
-	_, err := e.s.db.Execute(bg, "UPDATE messages SET security_status = 'warning', security_reason = 'auth_failed' WHERE message_id = 'forged@x'")
-	require.NoError(t, err)
 	e.enableSimpleLogin(t, sl)
 	f, err := e.s.GetSimpleLoginForward(bg, e.idOf(t, "forged@x"))
 	require.NoError(t, err)
 	assert.False(t, f.Trusted, "authentication failed")
+	require.NoError(t, e.s.SetMessageSecurity(bg, []int64{e.idOf(t, "forged@x")}, "manual_safe"))
+	f, err = e.s.GetSimpleLoginForward(bg, e.idOf(t, "forged@x"))
+	require.NoError(t, err)
+	assert.False(t, f.Trusted, "the user's verdict on the mail does not make SimpleLogin its sender")
 	f, err = e.s.GetSimpleLoginForward(bg, e.idOf(t, "real@x"))
 	require.NoError(t, err)
 	assert.True(t, f.Trusted, "no verdict against it")
@@ -105,4 +108,21 @@ func TestSimpleLoginForgedForwardNotTrusted(t *testing.T) {
 			assert.Nil(t, m.Via, "not shown as through an alias")
 		}
 	}
+}
+
+// A reverse alias shows as its person with the address SimpleLogin keeps
+// for the contact and the name a forward gave, though the forward names no
+// address (no Original-From).
+func TestSimpleLoginPeopleMergesFields(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	_, err := e.s.ReverseAliasFor(bg, shop, "bob@example.org")
+	require.NoError(t, err)
+	ra := simplelogintest.ReverseAlias(shop, "bob@example.org")
+	e.put(t, "INBOX", eml("fw@x", `"Bob Smith" <`+ra+`>`, "shop.cat@sl.example", "Order", day, "shipped",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	e.sync(t)
+	got, err := e.s.simpleLoginPeople(bg, []string{ra})
+	require.NoError(t, err)
+	assert.Equal(t, slPerson{name: "Bob Smith", email: "bob@example.org"}, got[ra])
 }

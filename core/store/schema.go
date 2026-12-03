@@ -1107,13 +1107,17 @@ var Migrations = [][]string{{
 	// Mail SimpleLogin forwarded, by its headers (or, for mail synced before
 	// they were fetched, by its From and To), whether or not the integration
 	// is on: the alias it was sent to (lower case), the sender SimpleLogin
-	// claims ('' unknown) and the reverse alias it came from.
+	// claims ('' unknown) and the reverse alias it came from. auth_failed:
+	// the receiver's authentication failed for its From, so SimpleLogin did
+	// not send it; kept here, as the message's security verdict is the
+	// user's to change.
 	`CREATE TABLE simplelogin_mail (
 		message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 		alias TEXT NOT NULL,
 		sender_name TEXT NOT NULL DEFAULT '',
 		sender_email TEXT NOT NULL DEFAULT '',
-		reverse_alias TEXT NOT NULL DEFAULT '')`,
+		reverse_alias TEXT NOT NULL DEFAULT '',
+		auth_failed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE INDEX simplelogin_mail_alias ON simplelogin_mail(alias)`,
 	`CREATE INDEX simplelogin_mail_reverse ON simplelogin_mail(reverse_alias)`,
 	// A draft sent from an alias (its address, lower case): it leaves from

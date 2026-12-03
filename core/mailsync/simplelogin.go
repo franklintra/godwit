@@ -21,8 +21,8 @@ func simpleLoginMail(folderID int64, ref string, p *mail.Parsed) sqlite.Statemen
 		reverse = strings.ToLower(a.Address)
 	}
 	return sqlite.Statement{
-		SQL: `INSERT OR REPLACE INTO simplelogin_mail(message_id, alias, sender_name, sender_email, reverse_alias)
-			VALUES ((SELECT message_id FROM message_locations WHERE folder_id = ? AND server_ref = ?), ?, ?, ?, ?)`,
-		Args: []any{folderID, ref, p.SimpleLoginAlias, name, addr, reverse},
+		SQL: `INSERT OR REPLACE INTO simplelogin_mail(message_id, alias, sender_name, sender_email, reverse_alias, auth_failed)
+			VALUES ((SELECT message_id FROM message_locations WHERE folder_id = ? AND server_ref = ?), ?, ?, ?, ?, ?)`,
+		Args: []any{folderID, ref, p.SimpleLoginAlias, name, addr, reverse, mail.AuthFailed(p.From, p.AuthenticationResults)},
 	}
 }

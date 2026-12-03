@@ -62,6 +62,12 @@ func SimpleLoginSender(from, originalFrom string) (name, addr string) {
 	return display, ""
 }
 
+// AuthFailed reports whether the receiver's authentication results fail
+// the From address from: a mail it did not really send.
+func AuthFailed(from, authResults string) bool {
+	return EvaluateSecurity(from, authResults).WarningKind == WarnAuthFailed
+}
+
 // atAddress is the address s spells as "local at domain" or
 // "local(a)domain", "" when s is not one.
 func atAddress(s string) string {
