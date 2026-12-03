@@ -278,7 +278,7 @@ func bareAddr(col string) string {
 func rewrittenLiteral(keys []string) string {
 	b, _ := json.Marshal(keys)
 	list := "(SELECT value FROM json_each('" + strings.ReplaceAll(string(b), "'", "''") + "'))"
-	return "COALESCE(lower(" + bareAddr("m.from_addr") + ") IN " + list + " AND COALESCE(trim(m.reply_to), '') != '' AND COALESCE(trim(m.list_id), '') != '' AND lower(" +
+	return "COALESCE(lower(" + bareAddr("m.from_addr") + ") IN " + list + " AND COALESCE(trim(m.reply_to), '') != '' AND " + listRewroteSQL("m") + " AND lower(" +
 		bareAddr("m.reply_to") + ") NOT IN " + list + ", 0)"
 }
 
@@ -726,7 +726,7 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 	for i, t := range items {
 		args[i] = t.ID
 	}
-	rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.id, COALESCE(m.message_id, ''), m.from_addr, m.to_addrs, "+shownFolders+", m.reply_to FROM messages m WHERE m.thread_id IN ("+
+	rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.id, COALESCE(m.message_id, ''), m.from_addr, m.to_addrs, "+shownFolders+", m.reply_to, "+listIDIfReplyTo+" FROM messages m WHERE m.thread_id IN ("+
 		placeholders(len(args))+") AND "+e.notIn+" ORDER BY m.date, m.id", args...)
 	if err != nil {
 		return err
@@ -739,7 +739,7 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 			mine[tid] = map[string]bool{}
 			first[tid] = jsonList(store.Str(r[4]))
 		}
-		lm := &logicalMail{from: store.Str(r[3]), replyTo: store.Str(r[6])}
+		lm := &logicalMail{from: store.Str(r[3]), replyTo: store.Str(r[6]), listID: store.Str(r[7])}
 		for _, id := range scanFolderIDs(r[5]) {
 			lm.roles = append(lm.roles, roles[id])
 		}

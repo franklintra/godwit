@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -156,7 +155,7 @@ func subjectThread(ctx context.Context, db *store.DB, a *account, p *mail.Parsed
 // Groups rewriting the sender for DMARC). core's fromSelf decides the same.
 func listMail(self []string, from, replyTo, listID string) bool {
 	k := mail.AddrKey(from)
-	return k != "" && strings.TrimSpace(listID) != "" && slices.ContainsFunc(self, func(s string) bool { return mail.AddrKey(s) == k }) && !mail.FromSelf(from, replyTo, self...)
+	return k != "" && mail.ListRewrote(replyTo, listID) && slices.ContainsFunc(self, func(s string) bool { return mail.AddrKey(s) == k }) && !mail.FromSelf(from, replyTo, self...)
 }
 
 // participants are the AddrKeys of addrs but the user's own (self), the

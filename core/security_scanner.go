@@ -110,7 +110,8 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim, m.reply_to FROM messages m
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim, m.reply_to, m.account_id, `+listIDIfReplyTo+`,
+		`+shownIn("(SELECT id FROM folders WHERE role = 'sent')")+` FROM messages m
 		WHERE m.security_scanned_at = 0
 		  AND NOT `+shownIn("(SELECT id FROM folders WHERE role IN ('drafts', 'trash'))")+`
 		  AND (NOT `+shownIn("(SELECT id FROM folders WHERE role = 'sent')")+` OR `+shownIn("(SELECT id FROM folders WHERE role = 'inbox')")+`)
@@ -132,6 +133,10 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	ownEmails := make(map[string]bool)
 	for _, ar := range accountRows.Values {
 		ownEmails[strings.ToLower(strings.TrimSpace(store.Str(ar[0])))] = true
+	}
+	sets, err := s.addressSets(ctx) // with the 发件身份: for the user's mail in Sent
+	if err != nil {
+		return 0, err
 	}
 
 	// Without a configured model the judge is nil: the native verdicts still land.
@@ -171,6 +176,12 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		}
 		if replyTo := strings.TrimSpace(store.Str(r[4])); isOwnEmail && replyTo != "" {
 			isOwnEmail = ownEmails[gomail.AddrKey(replyTo)]
+		}
+		// In Sent too (and an inbox, or it would not be scanned): the user's
+		// own unless a list sent it through their address (fromSelf), from
+		// any of the account's addresses, its 发件身份 included.
+		if store.Int(r[7]) != 0 {
+			isOwnEmail, _ = fromSelf(sets[store.Int(r[5])], fromAddr, store.Str(r[4]), store.Str(r[6]))
 		}
 
 		// Step 1: Native evaluation (Header, SPF/DKIM/DMARC, Spoofing, Freemail)

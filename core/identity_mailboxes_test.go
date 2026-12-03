@@ -221,7 +221,8 @@ func TestFromSelf(t *testing.T) {
 		{"Alice <alice@example.com>", "", "", true, false},
 		{"Acme <contact@example.org>", "alice@example.com", list, true, false},
 		{"'Bank' via Contact <contact@example.org>", "Bank <support@bank.example>", list, false, true},
-		{"Sales <contact@example.org>", "support@helpdesk.example", "", true, false}, // an identity's own Reply-To
+		{"Sales <contact@example.org>", "support@helpdesk.example", "", true, false},                       // an identity's own Reply-To
+		{"Alice <alice@example.com>", "dev@lists.example.org", "Dev <dev.lists.example.org>", true, false}, // a list answering to itself returns the user's post
 		{"Bob <bob@example.com>", "", "", false, false},
 		{"Bob <bob@example.com>", "alice@example.com", list, false, false},
 	} {

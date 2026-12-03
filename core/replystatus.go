@@ -231,7 +231,7 @@ func (s *Service) sentMailPeople(ctx context.Context, roles map[int64]string) (s
 		// A list's mail Gmail filed in Sent (fromSelf's rewritten: a List-ID,
 		// and a Reply-To that is not the From, which Sent mail is the user's):
 		// not the user's writing.
-		if replyTo := store.Str(r[3]); store.Str(r[4]) != "" && strings.TrimSpace(replyTo) != "" && ownKey(replyTo) != ownKey(store.Str(r[0])) {
+		if replyTo := store.Str(r[3]); gomail.ListRewrote(replyTo, store.Str(r[4])) && strings.TrimSpace(replyTo) != "" && ownKey(replyTo) != ownKey(store.Str(r[0])) {
 			continue
 		}
 		p.own[ownKey(store.Str(r[0]))] = true
@@ -249,7 +249,7 @@ func (p mailPeople) fromSelf(from, replyTo, listID string) (own, rewritten bool)
 	if !p.own[ownKey(from)] {
 		return false, false
 	}
-	if strings.TrimSpace(listID) == "" || strings.TrimSpace(replyTo) == "" || p.own[ownKey(replyTo)] {
+	if !gomail.ListRewrote(replyTo, listID) || strings.TrimSpace(replyTo) == "" || p.own[ownKey(replyTo)] {
 		return true, false
 	}
 	return false, true

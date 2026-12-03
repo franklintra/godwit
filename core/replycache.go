@@ -99,13 +99,16 @@ func newReplyFact(msgs map[string]*logicalMail, last int64, p mailPeople) *reply
 	}
 	isOwn := func(a string) bool { return p.own[ownKey(a)] }
 	m := newest
-	senders := []string{m.from, m.replyTo}
+	senders, fromKey := []string{m.from, m.replyTo}, gomail.AddrKey(m.from)
 	if _, rewritten := p.fromSelf(m.from, m.replyTo, m.listID); rewritten {
-		senders = []string{m.replyTo} // From is the user's address the list wrote in (ADR 0052)
+		// From is the user's address the list wrote in (ADR 0052): the
+		// sender is the Reply-To, and the user writing to their own group
+		// says nothing of them.
+		senders, fromKey = []string{m.replyTo}, ""
 	}
 	addrs := !(len(m.to) == 0 && len(m.cc) > 0 || len(m.to) > 0 && !slices.ContainsFunc(m.to, isOwn)) &&
 		!slices.ContainsFunc(senders, automatedSender)
-	return &replyFact{last: last, newest: m.id, date: m.date, mid: m.mid, fromKey: gomail.AddrKey(m.from), replyToKey: gomail.AddrKey(m.replyTo),
+	return &replyFact{last: last, newest: m.id, date: m.date, mid: m.mid, fromKey: fromKey, replyToKey: gomail.AddrKey(m.replyTo),
 		mine: p.mine(m), elsewhere: m.in("archive") && !m.in("inbox"), answered: m.answered, engagedOwn: engaged, addrs: addrs,
 		impersonal: slices.ContainsFunc(senders, impersonalSender), settled: settledAt}
 }
@@ -224,7 +227,9 @@ func (s *Service) evalReplyFacts(ctx context.Context, now int64, people mailPeop
 			st.Settled = max(st.Settled, mark.date)
 		}
 		out[c.tid] = st
-		if st.Kind == ReplyStatusUnreplied && !c.engaged {
+		// Mail through the user's own group carries its footer's
+		// "unsubscribe": it is no mass mail for that (ADR 0052).
+		if st.Kind == ReplyStatusUnreplied && !c.engaged && !people.ownList(c.f.listID) {
 			strangers[c.tid] = c.f
 		}
 	}

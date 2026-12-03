@@ -508,7 +508,15 @@ func ownAddrSQL(a, col string, addrs []string) (string, []any) {
 func rewrittenSQL(a string, addrs []string) (string, []any) {
 	from, args := ownAddrSQL(a, "from_addr", addrs)
 	reply, rargs := ownAddrSQL(a, "reply_to", addrs)
-	return "(" + from + " AND COALESCE(trim(" + a + ".reply_to), '') != '' AND COALESCE(trim(" + a + ".list_id), '') != '' AND NOT " + reply + ")", append(args, rargs...)
+	return "(" + from + " AND COALESCE(trim(" + a + ".reply_to), '') != '' AND " + listRewroteSQL(a) + " AND NOT " + reply + ")", append(args, rargs...)
+}
+
+// listRewroteSQL is mail.ListRewrote on messages alias a: a List-ID, and a
+// Reply-To that is not the list's own address. Never NULL.
+func listRewroteSQL(a string) string {
+	l := "lower(trim(COALESCE(" + a + ".list_id, '')))"
+	id := "trim(rtrim(CASE WHEN instr(" + l + ", '<') > 0 THEN substr(" + l + ", instr(" + l + ", '<') + 1) ELSE " + l + " END, '>'))"
+	return "(" + id + " != '' AND replace(lower(" + bareAddr("COALESCE("+a+".reply_to, '')") + "), '@', '.') != " + id + ")"
 }
 
 // fromSelf reports whether mail from from with Reply-To replyTo and
@@ -523,7 +531,7 @@ func fromSelf(keys map[string]bool, from, replyTo, listID string) (own, rewritte
 	if !keys[gomail.AddrKey(from)] {
 		return false, false
 	}
-	if strings.TrimSpace(listID) == "" || strings.TrimSpace(replyTo) == "" || keys[gomail.AddrKey(replyTo)] {
+	if !gomail.ListRewrote(replyTo, listID) || strings.TrimSpace(replyTo) == "" || keys[gomail.AddrKey(replyTo)] {
 		return true, false
 	}
 	return false, true

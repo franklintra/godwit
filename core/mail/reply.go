@@ -69,6 +69,24 @@ func FromSelf(from, replyTo string, self ...string) bool {
 	return keys[AddrKey(from)] && (replyTo == "" || keys[AddrKey(replyTo)])
 }
 
+// ListRewrote reports whether a list (List-ID listID) sent a mail whose
+// Reply-To replyTo is someone else's, the real sender (Google Groups
+// rewriting From for DMARC): it has a List-ID, and the Reply-To is not the
+// list's own address, as a list that answers to itself (Mailman's
+// reply_goes_to_list) sets on the poster's own mail. A list's address
+// local@domain has the List-ID local.domain.
+func ListRewrote(replyTo, listID string) bool {
+	id := strings.ToLower(strings.TrimSpace(listID))
+	if i := strings.LastIndexByte(id, '<'); i >= 0 {
+		id = strings.TrimSuffix(id[i+1:], ">")
+	}
+	if id = strings.TrimSpace(id); id == "" {
+		return false
+	}
+	local, domain, ok := strings.Cut(AddrKey(replyTo), "@")
+	return !ok || local+"."+domain != id
+}
+
 // QuoteHTML returns the "on {date}, {from} wrote:" line plus the original in a blockquote.
 func QuoteHTML(orig *Parsed) string { return QuoteHTMLIn(orig, "") }
 
