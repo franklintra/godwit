@@ -277,19 +277,15 @@ type viewEval struct {
 	replyDates string // the 期限's version (meta reply_dates_version), bumped by every write
 	// deadlines is the 期限 in effect by conversation, removal markers included.
 	deadlines map[int64]Deadline
+	roles     map[int64]string // rolesOf folders
+	people    mailPeople       // read once for the statuses, wrote and fillRecipients
 }
 
 func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	now := s.clk().Now().Unix()
-	roles, err := s.folderRoles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return nil, err
-	}
-	statuses, err := s.replyStatusesWith(ctx, now, roles, people)
+	// The statuses come with the folder roles and mailPeople they were
+	// computed with, handed on: the reply cache keeps them between calls.
+	statuses, roles, people, err := s.replyStatusesCached(ctx, now, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +327,8 @@ func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	if len(version.Values) > 0 {
 		replyDates = store.Str(version.Values[0][0])
 	}
-	e := &viewEval{now: now, statuses: statuses, notIn: notIn, unread: unread, wrote: wrote, wroteTo: string(list), today: s.userNow(ctx), replyDates: replyDates}
+	e := &viewEval{now: now, statuses: statuses, notIn: notIn, unread: unread, wrote: wrote, wroteTo: string(list), today: s.userNow(ctx), replyDates: replyDates,
+		roles: roles, people: people}
 	rows, err := s.db.Query(ctx, "SELECT thread_id FROM thread_deadlines")
 	if err != nil {
 		return nil, err
@@ -699,14 +696,7 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 	if len(items) == 0 {
 		return nil
 	}
-	roles, err := s.folderRoles(ctx)
-	if err != nil {
-		return err
-	}
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return err
-	}
+	roles, people := e.roles, e.people
 	args := make([]any, len(items))
 	for i, t := range items {
 		args[i] = t.ID
@@ -1163,7 +1153,7 @@ func (s *Service) archiveMarkWrites(ctx context.Context, marks map[int64]archive
 	if len(marks) == 0 {
 		return nil, nil, nil
 	}
-	had, err := s.archiveMarks(ctx)
+	had, err := s.archiveMarks(ctx, slices.Collect(maps.Keys(marks)))
 	if err != nil {
 		return nil, nil, err
 	}

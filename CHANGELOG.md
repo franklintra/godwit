@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.43.0](https://github.com/godwit-email/godwit/compare/v1.42.2...v1.43.0) (2026-12-02)
+
+
+### Features
+
+* **core:** keep a change journal the interface can ask ([#966](https://github.com/godwit-email/godwit/issues/966)) ([7c06dd0](https://github.com/godwit-email/godwit/commit/7c06dd09af3a1149f4a57f12296e5ed368459491))
+* **perfbench:** add a reproducible benchmark harness ([#962](https://github.com/godwit-email/godwit/issues/962)) ([27faf9d](https://github.com/godwit-email/godwit/commit/27faf9d634a4eaa2bb29c65be7a4cae91bc70c12))
+
+
+### Bug Fixes
+
+* **app:** keep a saved account over an older load, and sync before mail tests start ([#986](https://github.com/godwit-email/godwit/issues/986)) ([e6faa48](https://github.com/godwit-email/godwit/commit/e6faa48f8994524525bd7d9a7b1d419cc398a841))
+* **app:** read the folders when switching to one the list has not read ([#987](https://github.com/godwit-email/godwit/issues/987)) ([50f1499](https://github.com/godwit-email/godwit/commit/50f149917f3a1775f1d75ebc73f48a246bc95838))
+* **onboarding:** let a failed oauth check go back to the provider list ([#983](https://github.com/godwit-email/godwit/issues/983)) ([8a3fa81](https://github.com/godwit-email/godwit/commit/8a3fa810b266f9c068d528830de76f58e5bff612))
+
+
+### Performance Improvements
+
+* **app:** show the mail list before the view counts, read counts less during sync ([#965](https://github.com/godwit-email/godwit/issues/965)) ([460160b](https://github.com/godwit-email/godwit/commit/460160b4a1463c45724c978043b2e8c3ea1fbdde))
+* **core:** cache reply facts across view reads ([#976](https://github.com/godwit-email/godwit/issues/976)) ([4eff443](https://github.com/godwit-email/godwit/commit/4eff443007d5f473c71afd28a361df8bb591c0bb))
+* **reader:** open a mail with one call, prefetch the next ([#973](https://github.com/godwit-email/godwit/issues/973)) ([8acb9e6](https://github.com/godwit-email/godwit/commit/8acb9e66aeb479fd67a1d631bf60585e4ad524a9))
+* **store:** index the counts, starred lists and sender scans ([#968](https://github.com/godwit-email/godwit/issues/968)) ([db9b427](https://github.com/godwit-email/godwit/commit/db9b427b3c3ccc96cf6f36a3888b368216513156))
+* **store:** keep mail bodies in their own table ([#977](https://github.com/godwit-email/godwit/issues/977)) ([265fbae](https://github.com/godwit-email/godwit/commit/265fbae02be8aeb1654a583dc45898b8c206fbb6))
+* **store:** read beside the writer, by caller lane ([#972](https://github.com/godwit-email/godwit/issues/972)) ([396ad86](https://github.com/godwit-email/godwit/commit/396ad8694ca2821a69ba0423e2701ca98c9da2e7))
+* **store:** store HTML bodies compressed with zstd ([#978](https://github.com/godwit-email/godwit/issues/978)) ([0ee625c](https://github.com/godwit-email/godwit/commit/0ee625c87d0814db1fd253840b405e613e8a720d))
+* **sync:** run long background reads and writes in short chunks ([#961](https://github.com/godwit-email/godwit/issues/961)) ([13a91d3](https://github.com/godwit-email/godwit/commit/13a91d3aac04b27931e32536c83a6ccc4bab678a))
+* **views:** read one thread's reply status and skip whole-table reads ([#974](https://github.com/godwit-email/godwit/issues/974)) ([82b0ef0](https://github.com/godwit-email/godwit/commit/82b0ef07c1bd285363271706acfdbdfe02a07c37))
+* **web:** load one language and the Wit panel on demand ([#963](https://github.com/godwit-email/godwit/issues/963)) ([94b492c](https://github.com/godwit-email/godwit/commit/94b492c6179b7ca66969352af9c4f4a7d435fedc))
+
+## [1.42.2](https://github.com/godwit-email/godwit/compare/v1.42.1...v1.42.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **report:** give bug reports the cause, a report button and a log on disk ([#952](https://github.com/godwit-email/godwit/issues/952)) ([b6efee5](https://github.com/godwit-email/godwit/commit/b6efee51c2105eeb18840192e6c32d55cb797ba3))
+* **windows:** draw the window's own color where Windows has no Mica ([#980](https://github.com/godwit-email/godwit/issues/980)) ([ed069d8](https://github.com/godwit-email/godwit/commit/ed069d8ad225b15976a8413e13e26bcec42d5e86)), closes [#979](https://github.com/godwit-email/godwit/issues/979)
+
 ## [1.42.1](https://github.com/godwit-email/godwit/compare/v1.42.0...v1.42.1) (2026-12-01)
 
 

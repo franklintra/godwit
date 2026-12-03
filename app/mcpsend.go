@@ -158,7 +158,7 @@ func (a *App) mcpSendDialog(c *ui.Context) {
 		}
 		field(i18n.T("compose.subject"), func() { ui.Text(c, d.Subject).Selectable() })
 		ui.Text(c, mail.HTMLToText(d.HTML)).Selectable().Padding(th.Space(3), 0, 0, 0).BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border)
-		draftAttachments(c, d.Attachments)
+		draftAttachments(c, d.Attachments, func(att core.DraftAttachment) { a.openDraftAttachment(d.ID, att.ID) })
 	}, func() {
 		if kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
 			s.open = false

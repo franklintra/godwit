@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import type { Approval, BodyChange, ComposeState, Review, RunStart, WitEvent } from "@/mygo";
 import { type Legacy, legacy } from "@/wit/fixtures";
 import { ComposePage } from "./ComposePage";
+// ComposePage imports the panel on demand: load it with the file, not inside setup's first wait
+import "@/wit/Panel";
 import type * as Saver from "./saver";
 
 // Runs at the moment the saver takes a stored revision: a send from then on passes it.

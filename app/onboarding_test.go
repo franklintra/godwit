@@ -351,6 +351,27 @@ func TestOnboardingCheckFailure(t *testing.T) {
 	}
 }
 
+// A failed OAuth check in the first-run window, which has no other way out,
+// offers going back to the provider list besides signing in again (#981).
+func TestOnboardingOAuthCheckFailureGoesBack(t *testing.T) {
+	h := newHarness(t)
+	o := h.firstRun()
+	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
+	h.app.oauth = fo
+	h.click("Outlook / Hotmail")
+	h.until("OpenURL of the sign-in page", func() bool {
+		return slices.Contains(h.plat.Calls(), "OpenURL https://login.example/authorize?n=1")
+	})
+	fo.finish("f1", "me@outlook.com")
+	h.until("the check", func() bool { return o.step == stepChecking })
+	// The fake flow left no grant in the Service, so the check fails.
+	h.see("连接失败")
+	h.see("重新登录")
+	h.click("← 换一个邮箱")
+	h.until("the provider list", func() bool { return o.step == stepPick })
+	h.see("Outlook / Hotmail")
+}
+
 func TestOnboardingDetect(t *testing.T) {
 	h := newHarness(t)
 	h.firstRun()

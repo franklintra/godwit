@@ -415,6 +415,11 @@ func (s *Service) SearchWith(ctx context.Context, q SearchQuery, limit int) ([]M
 	return s.searchMessages(ctx, cond+" AND "+fcond, append(args, fargs...), limit)
 }
 
+// fromHeadersSQL lists the stored From headers matching the condition
+// that follows it, on from_addr only. A LIKE '%…%' has no index range, so it
+// scans messages_from rather than the message rows.
+const fromHeadersSQL = "SELECT DISTINCT from_addr FROM messages WHERE "
+
 // withSenders resolves q.FromAddr to the From headers stored for it, as
 // AddrKey reads them: SQLite folds only ASCII case, and a header may quote
 // its local part ("a b"@x) or wrap it in a display name.
@@ -427,7 +432,7 @@ func (s *Service) withSenders(ctx context.Context, q SearchQuery) (SearchQuery, 
 	if at := strings.LastIndexByte(key, '@'); at >= 0 && strings.IndexFunc(key[at:], func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
 		cond, args = `from_addr LIKE ? ESCAPE '\'`, []any{likeArg(key[at:])} // narrowed by an ASCII domain, which LIKE folds
 	}
-	rows, err := s.db.Query(ctx, "SELECT DISTINCT from_addr FROM messages WHERE "+cond, args...)
+	rows, err := s.db.Query(ctx, fromHeadersSQL+cond, args...)
 	if err != nil {
 		return q, err
 	}
@@ -467,7 +472,7 @@ func searchText(text string) (string, []any) {
 	case utf8.RuneCountInString(query) < 3:
 		// ponytail: full scan; use a bigram index when mailboxes get large.
 		like := likeArg(query)
-		cond = `(m.subject LIKE ? ESCAPE '\' OR m.from_addr LIKE ? ESCAPE '\' OR m.body_text LIKE ? ESCAPE '\' OR m.id IN (SELECT ml.message_id FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.active = 1 AND (l.name LIKE ? ESCAPE '\' OR l.slug LIKE ? ESCAPE '\')))`
+		cond = `(m.subject LIKE ? ESCAPE '\' OR m.from_addr LIKE ? ESCAPE '\' OR ` + bodyText("m") + ` LIKE ? ESCAPE '\' OR m.id IN (SELECT ml.message_id FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.active = 1 AND (l.name LIKE ? ESCAPE '\' OR l.slug LIKE ? ESCAPE '\')))`
 		args = []any{like, like, like, like, like}
 	default:
 		like := likeArg(query)
@@ -532,7 +537,7 @@ func searchFilter(q SearchQuery) (string, []any) {
 func (s *Service) RebuildSearchIndex(ctx context.Context) error {
 	_, err := s.db.Transaction(ctx, []sqlite.Statement{
 		{SQL: "DELETE FROM messages_fts"},
-		{SQL: "INSERT INTO messages_fts(rowid, subject, from_addr, body) SELECT id, subject, from_addr, body_text FROM messages"},
+		{SQL: "INSERT INTO messages_fts(rowid, subject, from_addr, body) SELECT id, subject, from_addr, " + bodyText("messages") + " FROM messages"},
 	})
 	return err
 }
@@ -557,14 +562,14 @@ func (s *Service) StoredHTML(ctx context.Context, id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rows, err := s.db.Query(ctx, "SELECT body_html FROM messages WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+bodyHTML("messages")+" FROM messages WHERE id = ?", id)
 	if err != nil {
 		return "", err
 	}
 	if len(rows.Values) == 0 {
 		return "", fmt.Errorf("message %d not found", id)
 	}
-	return store.Str(rows.Values[0][0]), nil
+	return store.BodyString(rows.Values[0][0]), nil
 }
 
 // GetMessage returns the message with sanitized HTML. Inline images are
@@ -602,14 +607,14 @@ func (s *Service) inlineImageRefs(ctx context.Context, id int64) ([]inlineImageR
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT body_html FROM messages WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+bodyHTML("messages")+" FROM messages WHERE id = ?", id)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows.Values) == 0 {
 		return nil, fmt.Errorf("message %d not found", id)
 	}
-	raw := store.Str(rows.Values[0][0])
+	raw := store.BodyString(rows.Values[0][0])
 	ar, err := s.db.Query(ctx, "SELECT id, content_type, content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return nil, err
@@ -715,7 +720,7 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 	if err != nil {
 		return Message{}, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+msgCols+", m.reply_to, m.body_text, m.body_html, m.body_truncated, "+msgInJunk+" FROM messages m WHERE m.id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+msgCols+", m.reply_to, "+bodyText("m")+", "+bodyHTML("m")+", m.body_truncated, "+msgInJunk+" FROM messages m WHERE m.id = ?", id)
 	if err != nil {
 		return Message{}, err
 	}
@@ -728,8 +733,8 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 		return Message{}, err
 	}
 	summary := summaries[0]
-	msg := Message{MessageSummary: summary, ReplyTo: store.Str(r[msgColCount]), Text: store.Str(r[msgColCount+1]), Truncated: store.Int(r[msgColCount+3]) != 0, InJunk: store.Int(r[msgColCount+4]) != 0, AuthResults: summary.AuthResults, Security: summary.Security}
-	raw := store.Str(r[msgColCount+2])
+	msg := Message{MessageSummary: summary, ReplyTo: store.Str(r[msgColCount]), Text: store.BodyString(r[msgColCount+1]), Truncated: store.Int(r[msgColCount+3]) != 0, InJunk: store.Int(r[msgColCount+4]) != 0, AuthResults: summary.AuthResults, Security: summary.Security}
+	raw := store.BodyString(r[msgColCount+2])
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, inline, content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return Message{}, err
@@ -1322,7 +1327,7 @@ func (s *Service) gmailAccount(ctx context.Context, acc int64) (bool, error) {
 		return allMail(d), nil
 	}
 	if store.Int(r.Values[0][1]) != 0 { // the next sign-in records the rest
-		_, err := s.db.Execute(ctx, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(backend.Description{Identity: backend.IdentityStable}), acc)
+		_, err := s.execAccount(ctx, acc, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(backend.Description{Identity: backend.IdentityStable}), acc)
 		return true, err
 	}
 	// Gmail always lists its [Gmail] or [Google Mail] system folders; a synced
