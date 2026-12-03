@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"unicode/utf8"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // ErrBadToast is returned for a toast of a kind native does not draw, or
@@ -57,18 +55,6 @@ func (p *ComposePage) Toast(ctx context.Context, kind, text string) error {
 	return nil
 }
 
-// ToastBar is where the page's bar along its foot and the bar's input are,
-// in CSS pixels from the page's top-left: native's toasts rise 8 above bar,
-// level with field's right edge. Empty rectangles put them in the corner.
-func (p *ComposePage) ToastBar(ctx context.Context, bar, field ui.Rect) error {
-	win, ok := p.d.WinOf(ctx)
-	if !ok || p.d.ToastBar == nil {
-		return ErrNoDraft
-	}
-	p.d.ToastBar(win, bar, field)
-	return nil
-}
-
 // TitleBar shows title (the subject, or 新邮件) and status (the save state)
 // in the calling compose window's title bar, which native draws.
 func (p *ComposePage) TitleBar(ctx context.Context, title, status string) error {
@@ -92,19 +78,6 @@ func (p *WitPage) Toast(ctx context.Context, kind, text string) error {
 	}
 	if p.w.d.Toast != nil {
 		p.w.d.Toast(kind, text)
-	}
-	return nil
-}
-
-// ToastBar is where the Wit page's composer and its input are, in CSS
-// pixels from the page's top-left: native's toasts rise 8 above bar, level
-// with field's right edge. Empty rectangles put them in the panel's corner.
-func (p *WitPage) ToastBar(ctx context.Context, bar, field ui.Rect) error {
-	if _, _, err := p.w.caller(ctx); err != nil {
-		return keyed(err)
-	}
-	if p.w.d.ToastBar != nil {
-		p.w.d.ToastBar(bar, field)
 	}
 	return nil
 }

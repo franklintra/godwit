@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -223,10 +222,9 @@ type PageDeps struct {
 	// OpenAttachment opens attachment id of draft draftID with its
 	// application (app.App.OpenDraftAttachment in production).
 	OpenAttachment func(ctx context.Context, draftID, id int64) error
-	// Toast, ToastBar and TitleBar hand window winID's toasts, where its send
-	// bar is, and its title bar's text to native, which draws them.
+	// Toast and TitleBar hand window winID's toasts and its title bar's text
+	// to native, which draws them.
 	Toast    func(winID int, kind, text string)
-	ToastBar func(winID int, bar, field ui.Rect)
 	TitleBar func(winID int, title, status string)
 }
 

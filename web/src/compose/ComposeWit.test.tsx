@@ -52,7 +52,6 @@ vi.mock("@/mygo", () => ({
     checkCited: vi.fn(),
     titleBar: vi.fn(),
     toast: vi.fn(),
-    toastBar: vi.fn(),
   },
   events: {
     closing: { on: () => () => {} },
@@ -291,7 +290,7 @@ beforeEach(() => {
   vi.mocked(api.review).mockResolvedValue(inline);
   vi.mocked(api.stop).mockResolvedValue();
   vi.mocked(api.setModel).mockResolvedValue();
-  for (const f of [api.titleBar, api.toast, api.toastBar]) vi.mocked(f).mockResolvedValue();
+  for (const f of [api.titleBar, api.toast]) vi.mocked(f).mockResolvedValue();
 });
 
 const body = () => screen.findByRole("textbox", { name: "正文" });
@@ -733,6 +732,34 @@ test("after a ⌘K run, free input in the panel runs Ask", async () => {
   );
   await waitFor(() => expect(api.ask).toHaveBeenCalledWith("更正式", [], "", "", zone));
   expect(api.rewrite).toHaveBeenCalledTimes(1);
+});
+
+test("what is queued and typed during a ⌘K run outlives the panel's remount: the queue is asked", async () => {
+  vi.mocked(api.rewrite).mockResolvedValue({
+    run: 9,
+    revision: 8,
+    conflict: false,
+    conversation: 0,
+    turn: "9",
+  });
+  vi.mocked(api.ask).mockResolvedValue(rs(10));
+  await setup();
+  const b = (await body()) as HTMLTextAreaElement;
+  await userEvent.clear(b);
+  await userEvent.type(b, "Hello world");
+  b.setSelectionRange(6, 11);
+  fireEvent.keyDown(b, { key: "k", metaKey: true });
+  await userEvent.type(screen.getByRole("textbox", { name: "修改选中的内容" }), "更正式{Enter}");
+  await waitFor(() => expect(b).toHaveAttribute("readonly"));
+  const panelInput = () => screen.getByRole("textbox", { name: "告诉 Wit 你想怎么回" });
+  await userEvent.type(panelInput(), "然后加署名{Enter}");
+  await userEvent.type(panelInput(), "还没写完");
+  expect(api.ask).not.toHaveBeenCalled();
+  vi.mocked(api.latest).mockResolvedValue(latest("Hello world", 8));
+  emit({ run: 9, conversation: 3, kind: "done" });
+  await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2)); // the panel remounts
+  await waitFor(() => expect(api.ask).toHaveBeenCalledWith("然后加署名", [], "", "", zone));
+  expect(panelInput()).toHaveValue("还没写完");
 });
 
 test("⌘K goes to Wit only with a model and unlocked; else the link popover", async () => {

@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NativeToasts, toast } from "@/components/toast";
 import {
   type Approval,
@@ -42,10 +42,6 @@ export function WitPage() {
   const [view, setView] = useState<{ history: WitHistory; tr: WitTransport; key: number }>();
   const [handed, setHanded] = useState<{ text: string; hits: MailHit[] }>(); // a question native handed over, with the mail it quotes
   const witResume = useResume(view?.tr);
-  const dock = useRef({
-    bar: { current: null as HTMLDivElement | null },
-    input: { current: null as HTMLDivElement | null },
-  });
   const resetResume = useRef(witResume.reset);
   // the shown conversation's model and reasoning effort, as the next question asks on them
   const pick = useRef({ model: "", effort: "" });
@@ -192,11 +188,10 @@ export function WitPage() {
           decide={witResume.decide}
           handed={handed}
           onAsked={() => setHanded(undefined)}
-          dock={dock.current}
           t={t}
         />
       )}
-      <NativeToasts api={api} bar={dock.current.bar} input={dock.current.input} />
+      <NativeToasts api={api} />
     </main>
   );
 }
@@ -209,7 +204,6 @@ function Conversation({
   decide,
   handed,
   onAsked,
-  dock,
   t,
 }: {
   view: { history: WitHistory; tr: WitTransport };
@@ -219,7 +213,6 @@ function Conversation({
   decide: ReturnType<typeof useResume>["decide"];
   handed?: { text: string; hits: MailHit[] };
   onAsked(): void;
-  dock: ComponentProps<typeof Panel>["dock"];
   t: T;
 }) {
   const fail = (e: unknown) => toast.error(witError(message(e), t));
@@ -298,7 +291,6 @@ function Conversation({
       }
       ask={handed}
       onAsked={onAsked}
-      dock={dock}
       t={t}
       model={model}
       popup={native ? api.popupMenu : undefined}

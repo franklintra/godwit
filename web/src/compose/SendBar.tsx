@@ -1,5 +1,4 @@
 import { RiArrowDownSLine } from "@remixicon/react";
-import type { Ref } from "react";
 import { Button } from "@/components/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { type PopupMenu, popupUnder, separator } from "@/components/wit-menu";
@@ -37,7 +36,6 @@ export function presets(now: Date): { key: string; at: Date }[] {
  * with a native menu: send now, the presets, and Send later…, native's dialog for any date and time.
  */
 export function SendBar({
-  anchor,
   sending,
   frozen,
   anyway = false,
@@ -49,8 +47,6 @@ export function SendBar({
   later,
   t,
 }: {
-  /** The buttons' box, which the toasts line their right edge up with. */
-  anchor?: Ref<HTMLDivElement>;
   sending: boolean;
   /** True while any operation runs: the buttons are inert. */
   frozen: boolean;
@@ -102,7 +98,7 @@ export function SendBar({
   };
   const off = sending || frozen;
   return (
-    <ButtonGroup ref={anchor} className="ml-auto">
+    <ButtonGroup className="ml-auto">
       <Button disabled={off} onClick={onSend}>
         {t(anyway ? "compose.send_anyway" : "compose.send")}
       </Button>

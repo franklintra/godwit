@@ -2756,6 +2756,11 @@
   "wit_skill_tone_friendly": "Friendlier",
   "wit_skill_tone_friendly_hint": "Tone",
   "wit_stop": "Stop",
+  "wit_queued": "Sends in order when Wit is done",
+  "wit_queued_edit": "Edit in the input",
+  "wit_queued_move": "Reorder: drag, or press ↑ ↓",
+  "wit_queued_remove": "Remove from the queue",
+  "wit_queued_send_now": "Send now",
   "wit_suspect": "Source {arg1} contains suspected instructions. It was treated as mail content only and not followed.",
   "@wit_suspect": {
     "placeholders": {

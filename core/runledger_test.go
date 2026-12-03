@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/ai"
@@ -22,7 +23,7 @@ type ledgerHost struct {
 
 func (h *ledgerHost) resume(runID int64) error { h.resumed = append(h.resumed, runID); return nil }
 
-func (h *ledgerHost) closedHistory(context.Context, int64, int64, snapshot, []ai.ToolResult) ([]sqlite.Statement, func(), error) {
+func (h *ledgerHost) closedHistory(context.Context, int64, int64, snapshot, []ai.ToolResult, bool) ([]sqlite.Statement, func(), error) {
 	return nil, nil, nil
 }
 
@@ -102,6 +103,30 @@ func TestLedgerClaim(t *testing.T) {
 	assert.ErrorIs(t, err, refused)
 	assert.Equal(t, "failed", queryStr(t, e.s, "SELECT state FROM runs ORDER BY id DESC LIMIT 1"), "a start that fails fails the run")
 	assert.Empty(t, e.l.active, "and stops tracking it")
+}
+
+// A message sent as a run's interrupted event arrives, its drive not yet
+// untracked, waits for that drive to end, then closes the run and starts.
+func TestLedgerClaimWaitsForEndingDrive(t *testing.T) {
+	e := newLedgerEnv(t)
+	ctx := t.Context()
+	job := e.run(t)
+	require.NoError(t, e.l.interrupt(ctx, job.id, 0, []ai.ToolCall{{ID: "a", Name: "fake_draft"}}, []prepared{{Args: json.RawMessage(`{}`)}}))
+	claimed := make(chan error, 1)
+	go func() { claimed <- e.l.claim(ctx, e.conv, "", nil, ok, func(*runJob) error { return nil }) }()
+	select {
+	case err := <-claimed:
+		t.Fatalf("claimed (%v) while the interrupted drive was still tracked", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	e.l.release(job)
+	select {
+	case err := <-claimed:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the claim did not go on once the drive ended")
+	}
+	assert.Equal(t, "cancelled", e.state(t, job.id))
 }
 
 func TestLedgerSettleOnlyInFlight(t *testing.T) {

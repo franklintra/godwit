@@ -52,10 +52,13 @@ type runHost interface {
 	approvalRows(ctx context.Context, where string, args ...any) ([]approvalRow, error)
 	auditRow(a approvalRow, decision string) sqlite.Statement
 	// closedHistory is what closes runID's calls in conversation convID with
-	// results; after, if set, runs once that committed.
-	closedHistory(ctx context.Context, convID, runID int64, snap snapshot, results []ai.ToolResult) (stmts []sqlite.Statement, after func(), err error)
+	// results; after, if set, runs once that committed. keep: a question the
+	// run asked again stays asked (a new message follows it).
+	closedHistory(ctx context.Context, convID, runID int64, snap snapshot, results []ai.ToolResult, keep bool) (stmts []sqlite.Statement, after func(), err error)
 	// resume continues runID, claimed (resuming), in the background.
 	resume(runID int64) error
+	// approvalsChanged says conversation convID's approvals changed.
+	approvalsChanged(convID int64)
 }
 
 // The runs.state sets a transition leaves.
@@ -88,15 +91,35 @@ func (l *runLedger) state(ctx context.Context, runID int64) (string, error) {
 
 // claim records a running run of conv unless the conversation has one not
 // over (ErrRunActive), once check passes, and tracks it; start, holding the
-// lock, sets it off. A start that fails fails the run.
+// lock, sets it off. A start that fails fails the run. A run waiting at its
+// approvals is closed first (closeWaiting): it does not block a new message.
 func (l *runLedger) claim(ctx context.Context, conv Conversation, ref string, tools []string, check func() error, start func(job *runJob) error) error {
 	if l.beforeClaim != nil {
 		l.beforeClaim(ctx)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	for {
+		l.mu.Lock()
+		wait, err := l.claimLocked(ctx, conv, ref, tools, check, start)
+		l.mu.Unlock()
+		if wait == nil {
+			return err
+		}
+		select { // the waiting run's drive is still ending: look again once it has
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// claimLocked is claim holding the lock; wait, if set, is the done channel
+// of a drive to wait for before claiming again.
+func (l *runLedger) claimLocked(ctx context.Context, conv Conversation, ref string, tools []string, check func() error, start func(job *runJob) error) (wait <-chan struct{}, err error) {
 	if err := check(); err != nil {
-		return err
+		return nil, err
+	}
+	if wait, err := l.closeWaiting(ctx, conv.ID); wait != nil || err != nil {
+		return wait, err
 	}
 	toolsJSON, _ := json.Marshal(tools)
 	snap, _ := json.Marshal(snapshot{MailIDs: true})
@@ -105,17 +128,42 @@ func (l *runLedger) claim(ctx context.Context, conv Conversation, ref string, to
 		SELECT ?, 'running', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM runs WHERE conversation_id = ?
 		AND state IN (`+notOver+`))`, conv.ID, ref, string(toolsJSON), snap, now, now, conv.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if r.Changes == 0 {
-		return ErrRunActive
+		return nil, ErrRunActive
 	}
 	job := l.track(ctx, r.LastInsertID, conv, 0)
 	if err := start(job); err != nil {
 		l.untrack(job)
-		return errors.Join(err, l.exec(context.WithoutCancel(ctx), moveRun(job.id, "failed", inFlight)))
+		return nil, errors.Join(err, l.exec(context.WithoutCancel(ctx), moveRun(job.id, "failed", inFlight)))
 	}
-	return nil
+	return nil, nil
+}
+
+// closeWaiting closes conversation convID's run that waits at its approvals
+// as cancelled, as CancelRun does, except that a question it asked again
+// stays asked: a new message answers it in their place, and follows it. One
+// whose drive is still ending (tracked: its interrupted event can come
+// first) is waited for (wait). One with an approved call still executing is
+// left open (claim then refuses). The lock is held.
+func (l *runLedger) closeWaiting(ctx context.Context, convID int64) (wait <-chan struct{}, err error) {
+	rows, err := l.db.Query(ctx, "SELECT id FROM runs WHERE conversation_id = ? AND state = 'interrupted'", convID)
+	if err != nil || len(rows.Values) == 0 {
+		return nil, err
+	}
+	id := store.Int(rows.Values[0][0])
+	if job := l.active[id]; job != nil {
+		return job.done, nil
+	}
+	if l.externalOf(id) != nil {
+		return nil, nil
+	}
+	if _, err := l.closeAs(ctx, id, "cancelled", msgCancelled, true); err != nil {
+		return nil, err
+	}
+	l.host.approvalsChanged(convID)
+	return nil, nil
 }
 
 // track registers a run in flight; the lock is held (claim's start, or the
@@ -344,6 +392,12 @@ func (l *runLedger) fail(ctx context.Context, runID int64, cause error) (int64, 
 // flight (hold waits for them), or none is left open. One left executing
 // anyway is an external run whose outcome could not be recorded.
 func (l *runLedger) close(ctx context.Context, runID int64, final, pendingMsg string) (int64, error) {
+	return l.closeAs(ctx, runID, final, pendingMsg, false)
+}
+
+// closeAs is close; keep commits a question the run asked again instead of
+// discarding it (closedHistory).
+func (l *runLedger) closeAs(ctx context.Context, runID int64, final, pendingMsg string, keep bool) (int64, error) {
 	rows, err := l.db.Query(ctx, "SELECT conversation_id, snapshot FROM runs WHERE id = ?", runID)
 	if err != nil {
 		return 0, err
@@ -374,7 +428,7 @@ func (l *runLedger) close(ctx context.Context, runID int64, final, pendingMsg st
 		}
 		results = append(results, a.toolResult())
 	}
-	hist, after, err := l.host.closedHistory(ctx, convID, runID, snap, results)
+	hist, after, err := l.host.closedHistory(ctx, convID, runID, snap, results, keep)
 	if err != nil {
 		return convID, err
 	}

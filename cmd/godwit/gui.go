@@ -210,11 +210,6 @@ func gui(ctx context.Context, dataDir, open string) int {
 				f.Toast(kind, text)
 			}
 		},
-		ToastBar: func(winID int, bar, field ui.Rect) {
-			if f := frames.get(winID); f != nil {
-				f.SetToastBar(bar, field)
-			}
-		},
 		TitleBar: func(winID int, title, status string) {
 			if f := frames.get(winID); f != nil {
 				f.SetTitleBar(title, status)
@@ -276,8 +271,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 		EditRule: func(r core.Rule, conv, approval int64, ask string) {
 			onApp(func(a *app.App) { a.EditRule(r, conv, approval, ask) })
 		},
-		Toast:    func(kind, text string) { onApp(func(a *app.App) { a.WitToast(kind, text) }) },
-		ToastBar: func(bar, field ui.Rect) { onApp(func(a *app.App) { a.WitToastBar(bar, field) }) },
+		Toast: func(kind, text string) { onApp(func(a *app.App) { a.WitToast(kind, text) }) },
 	})
 	mygo.Bind(webui.NewWitPage(wit))
 	reader := webui.NewReader(roles, readerDeps(roles, onApp, func(id int) *bodyView { return plat.bodies[id] }))

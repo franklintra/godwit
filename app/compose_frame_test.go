@@ -19,8 +19,8 @@ import (
 type stubView struct{ ui.NativeWebView }
 
 // A compose window's native layer: the title bar names the draft and its save
-// state above the page, and the page's toasts rise 8 above its send bar, level
-// with the bar's input, in the window's coordinates (under the title bar).
+// state above the page, and the page's toasts sit in the window's bottom
+// right corner, 16 in, whatever the page draws there.
 func TestComposeFrame(t *testing.T) {
 	h := newHarness(t)
 	drawn := 0
@@ -37,8 +37,6 @@ func TestComposeFrame(t *testing.T) {
 		t.Fatalf("the page at (%d, %d) is not under the title bar %v", ox, oy, title)
 	}
 
-	bar, field := ui.Rect{X: 8, Y: 600, W: 844, H: 112}, ui.Rect{X: 620, Y: 660, W: 220, H: 32}
-	f.SetToastBar(bar, field)
 	f.Toast(kit.ToastError, "出错了：boom")
 	for range 3 {
 		tt.Frame()
@@ -48,11 +46,11 @@ func TestComposeFrame(t *testing.T) {
 	if !ok {
 		t.Fatalf("no toast: %q", tt.Texts())
 	}
-	right, top := float32(ox)+field.X+field.W, float32(oy)+bar.Y-8 // the design's 8 above the bar
-	if msg.Y+msg.H > top || msg.X+msg.W > right || msg.X < right-theme.ToastWidth {
-		t.Errorf("toast text at %v, want it in the 360 wide toast ending at x %v, above y %v", msg, right, top)
+	right, bottom := float32(860-16), float32(720-16)
+	if msg.Y+msg.H > bottom || msg.Y+msg.H < bottom-80 || msg.X+msg.W > right || msg.X < right-theme.ToastWidth {
+		t.Errorf("toast text at %v, want it in the 360 wide toast in the corner (%v, %v)", msg, right, bottom)
 	}
-	if drawn < 3 {
+	if drawn < 2 {
 		t.Errorf("the setters asked for %d frames, want one each", drawn)
 	}
 	shoot(t, tt, "ComposeFrame.png")

@@ -580,6 +580,39 @@ func TestCancelRunClosesHistory(t *testing.T) {
 	assert.Equal(t, calls, results, "every tool request in the history has its result")
 }
 
+// A message sent while a run waits at its approvals closes that run as
+// Stop does (approvals rejected, results in the history) and is answered.
+func TestNewMessageClosesWaitingRun(t *testing.T) {
+	e := newApprovalEnv(t)
+	conv := e.newConv(t, "ask", 0)
+	in := e.interrupt(t, conv, testllm.Call{Name: "fake_draft", Args: `{"subject":"A"}`}, testllm.Call{Name: "fake_draft", Args: `{"subject":"B"}`})
+	sub, unsub := e.s.Subscribe()
+	defer unsub()
+	evs := e.start(t, conv, "never mind")
+	assert.Equal(t, "done", evs[len(evs)-1].Kind)
+	assert.NotEqual(t, in.RunID, evs[len(evs)-1].RunID)
+	e.waitRun(t, in.RunID, "cancelled")
+	for _, a := range in.Approvals {
+		got := e.approval(t, a.ID)
+		assert.Equal(t, "rejected", got.State)
+		assert.Equal(t, msgCancelled, got.Error)
+	}
+	assert.Zero(t, e.applied.Load(), "nothing approved runs")
+	reqs := e.srv.Requests()
+	require.Len(t, reqs, 2, "closing does not ask the model; the new message does")
+	calls, results := toolPairs(t, reqs[1])
+	assert.Len(t, calls, 2)
+	assert.Equal(t, calls, results, "every call has its result before the new message")
+	for got := false; !got; {
+		select {
+		case ev := <-sub:
+			got = ev.Type == "approvals.changed" && ev.ConversationID == conv.ID
+		case <-time.After(time.Second):
+			t.Fatal("no approvals.changed")
+		}
+	}
+}
+
 func TestOneActiveRun(t *testing.T) {
 	e := newApprovalEnv(t)
 	conv := e.newConv(t, "ask", 0)
@@ -595,11 +628,8 @@ func TestOneActiveRun(t *testing.T) {
 	evs := drainWit(t, ch)
 	assert.Equal(t, "done", evs[len(evs)-1].Kind)
 
-	// interrupted
-	in := e.interrupt(t, conv, testllm.Call{Name: "fake_draft", Args: `{"subject":"A"}`})
-	_, err = e.s.startRun(t.Context(), conv, "third", nil)
-	require.ErrorIs(t, err, ErrRunActive)
-	require.NoError(t, e.s.CancelRun(t.Context(), in.RunID))
+	// interrupted: a new message closes it (TestNewMessageClosesWaitingRun)
+	e.interrupt(t, conv, testllm.Call{Name: "fake_draft", Args: `{"subject":"A"}`})
 	evs = e.start(t, conv, "fourth")
 	assert.Equal(t, "done", evs[len(evs)-1].Kind)
 

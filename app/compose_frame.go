@@ -13,7 +13,7 @@ import (
 // ComposeFrame is a compose window's native layer around its page: the title
 // bar with the draft's subject and save status, which drags the window clear
 // of its controls; the page's web view under it; and, over both, the toasts
-// the page asks for, above its send bar. Its setters run on any goroutine and
+// the page asks for, in the window's corner. Its setters run on any goroutine and
 // ask the window to draw again; App.ComposeView draws it on the UI thread.
 type ComposeFrame struct {
 	view       ui.NativeWebView
@@ -22,7 +22,6 @@ type ComposeFrame struct {
 	mu            sync.Mutex
 	title, status string
 	toasts        []ui.Toast
-	bar, field    ui.Rect // the page's, in its own coordinates
 	origin        ui.Rect // where the view is in the window, as last laid out
 	later         *laterAsk
 	closed        bool // the window closed: send later answers 0
@@ -59,12 +58,6 @@ func (f *ComposeFrame) SetTitleBar(title, status string) {
 // ToastError, or "" for a plain one.
 func (f *ComposeFrame) Toast(kind, text string) {
 	f.set(func() { f.toasts = append(f.toasts, ui.Toast{ID: text, Title: text, Type: kind}) })
-}
-
-// SetToastBar places the toasts above the page's bar, level with field's
-// right edge; empty rectangles put them back in the window's corner.
-func (f *ComposeFrame) SetToastBar(bar, field ui.Rect) {
-	f.set(func() { f.bar, f.field = bar, field })
 }
 
 // SendLater opens send later at at, unix ms, and waits for the time chosen,
@@ -118,7 +111,7 @@ func (a *App) ComposeView(f *ComposeFrame) func(*ui.Context) {
 		kit.NewFrame(c)
 		t, th := theme.Of(c), c.Theme()
 		f.mu.Lock()
-		title, status, toasts, bar, field, later := f.title, f.status, f.toasts, f.bar, f.field, f.later
+		title, status, toasts, later := f.title, f.status, f.toasts, f.later
 		f.toasts = nil
 		f.mu.Unlock()
 		for _, ts := range toasts {
@@ -139,11 +132,6 @@ func (a *App) ComposeView(f *ComposeFrame) func(*ui.Context) {
 				f.mu.Lock()
 				f.origin = b
 				f.mu.Unlock()
-			}
-			if bar.W > 0 && field.W > 0 {
-				o := view.Bounds()
-				kit.ToastBarRect(c, ui.Rect{X: o.X + bar.X, Y: o.Y + bar.Y, W: bar.W, H: bar.H},
-					ui.Rect{X: o.X + field.X, Y: o.Y + field.Y, W: field.W, H: field.H})
 			}
 		})
 		if later != nil {

@@ -59,6 +59,7 @@ async function setup(
   o: {
     history?: WitHistory;
     locked?: boolean;
+    busy?: boolean;
     review?: PanelReview;
     onRunning?(on: boolean): void;
     onDecide?(a: Approval, accept: boolean, all: boolean): Promise<boolean>;
@@ -91,11 +92,12 @@ async function setup(
   api.follow.mockResolvedValue(o.history ?? empty);
   const onLink = vi.fn().mockResolvedValue(undefined);
   await tr.follow(); // as the page does: the history read through this transport
-  const ui = (resume?: { run: number }) => (
+  const ui = (resume?: { run: number }, busy = o.busy) => (
     <Panel
       info={o.info ?? info}
       history={o.history ?? empty}
       locked={o.locked ?? false}
+      busy={busy}
       review={o.review}
       resume={resume}
       onRunning={o.onRunning}
@@ -117,7 +119,15 @@ async function setup(
   );
   const r = render(ui());
   const emit = (e: Partial<WitEvent>) => act(() => listener?.(ev(e)));
-  return { ...r, api, tr, emit, onLink, resume: (run: number) => r.rerender(ui({ run })) };
+  return {
+    ...r,
+    api,
+    tr,
+    emit,
+    onLink,
+    resume: (run: number) => r.rerender(ui({ run })),
+    rerenderBusy: (busy: boolean) => r.rerender(ui(undefined, busy)),
+  };
 }
 
 const input = (name = "告诉 Wit 你想怎么回") => screen.getByRole("textbox", { name });
@@ -515,6 +525,19 @@ describe("Panel", () => {
     expect(input()).toHaveValue("");
   });
 
+  it("while Wit answers, the / menu's 调整 and 翻译 are greyed: picking one drops nothing", async () => {
+    const user = userEvent.setup();
+    const { api } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "/更正");
+    const item = await screen.findByRole("option", { name: /更正式/ });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Enter}");
+    expect(api.skill).not.toHaveBeenCalled();
+    expect(input()).toHaveValue("/更正");
+  });
+
   it("the 调整 menu shows each skill's hint", async () => {
     const user = userEvent.setup();
     await setup();
@@ -563,6 +586,242 @@ describe("Panel", () => {
     emit({ kind: "error", error: "" }); // the stop: no failure
     expect(await screen.findByRole("button", { name: "发送给 Wit" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+  });
+
+  it("questions sent while Wit answers queue one row each, asked in turn as each run ends", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    emit({ kind: "text", text: "Hel" });
+    await user.type(input(), "more{Enter}");
+    await user.type(input(), "and this");
+    await user.click(screen.getByRole("button", { name: "发送给 Wit" })); // Send queues too
+    expect(api.ask).toHaveBeenCalledTimes(1);
+    expect(input()).toHaveValue("");
+    const rows = () =>
+      within(screen.getByRole("list", { name: "Wit 回复完后依次发送" }))
+        .queryAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(rows()).toEqual(["more", "and this"]);
+    expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument();
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    expect(api.ask.mock.calls[1][0]).toBe("more");
+    expect(rows()).toEqual(["and this"]);
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(3));
+    expect(api.ask.mock.calls[2][0]).toBe("and this");
+    expect(screen.queryByRole("list", { name: "Wit 回复完后依次发送" })).toBeNull();
+  });
+
+  it("a queued question can be moved (↑ ↓ on its handle), removed, or put back in the input", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    for (const q of ["one", "two", "three"]) await user.type(input(), `${q}{Enter}`);
+    const list = () => screen.getByRole("list", { name: "Wit 回复完后依次发送" });
+    const rows = () =>
+      within(list())
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    const handles = () =>
+      within(list()).getAllByRole("button", { name: "调整顺序：拖动，或按 ↑ ↓" });
+    handles()[2].focus();
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(rows()).toEqual(["three", "one", "two"]);
+    // down moves the focused row's own node: its handle keeps the focus for the next press
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}{ArrowUp}");
+    expect(rows()).toEqual(["three", "one", "two"]);
+    expect(document.activeElement).toBe(handles()[0]);
+    await user.click(within(list()).getAllByRole("button", { name: "移出队列" })[1]);
+    expect(rows()).toEqual(["three", "two"]);
+    await user.click(within(list()).getAllByRole("button", { name: "放回输入框编辑" })[1]);
+    expect(rows()).toEqual(["three"]);
+    expect(input()).toHaveValue("two");
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    expect(api.ask.mock.calls[1][0]).toBe("three");
+  });
+
+  it("removing the row sent now cancels 立即发送: the next run's rows wait, reorder and go back as usual", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "gone{Enter}");
+    await user.click(screen.getByRole("button", { name: "立即发送" }));
+    await user.click(screen.getByRole("button", { name: "移出队列" }));
+    emit({ kind: "error", error: "" });
+    await screen.findByRole("button", { name: "发送给 Wit" });
+    expect(api.ask).toHaveBeenCalledTimes(1);
+
+    api.ask.mockResolvedValueOnce({ run: 8, turn: "2" });
+    await user.type(input(), "next{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    emit({ run: 8, turn: "2", kind: "text", text: "On it" });
+    await screen.findByText("On it");
+    await user.type(input(), "a{Enter}");
+    await user.type(input(), "b{Enter}");
+    expect(screen.getAllByRole("button", { name: "立即发送" })).toHaveLength(2);
+    // failed: the rows go back in the input, in order, and none is asked
+    emit({ run: 8, turn: "2", kind: "error", error: "ai.failed" });
+    await waitFor(() => expect(input()).toHaveValue("a\nb"));
+    expect(api.ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("a panel gone while the run's end is read back asks nothing of its queue", async () => {
+    const user = userEvent.setup();
+    const { api, emit, unmount } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "queued{Enter}");
+    let read!: (h: WitHistory) => void;
+    api.follow.mockReturnValueOnce(new Promise<WitHistory>((r) => (read = r)));
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2));
+    unmount(); // another conversation shown: the transport follows it
+    read(empty);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("Enter while questions still wait their turn queues behind them", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "first{Enter}");
+    // the run's end is read back first: the queued question waits for that read
+    let read!: (h: WitHistory) => void;
+    api.follow.mockReturnValueOnce(new Promise<WitHistory>((r) => (read = r)));
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2));
+    await user.type(input(), "late{Enter}");
+    expect(api.ask).toHaveBeenCalledTimes(1);
+    read(empty);
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    expect(api.ask.mock.calls[1][0]).toBe("first");
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(3));
+    expect(api.ask.mock.calls[2][0]).toBe("late");
+  });
+
+  it("Stop puts a queued question back in the input; a row's 立即发送 stops the run to ask it first", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "later{Enter}");
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    expect(api.stop).toHaveBeenCalledWith(7);
+    emit({ kind: "error", error: "" });
+    await waitFor(() => expect(input()).toHaveValue("later")); // once the run is over and read back
+    await screen.findByRole("button", { name: "发送给 Wit" });
+    expect(api.ask).toHaveBeenCalledTimes(1);
+
+    await user.clear(input());
+    await user.type(input(), "again{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    await user.type(input(), "later on{Enter}");
+    await user.type(input(), "now please{Enter}");
+    // 立即发送 is a row's: the second goes first, the other waits its turn
+    await user.click(screen.getAllByRole("button", { name: "立即发送" })[1]);
+    expect(api.stop).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "立即发送" })).toBeNull();
+    emit({ kind: "error", error: "" });
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(3));
+    expect(api.ask.mock.calls[2][0]).toBe("now please");
+    const list = screen.getByRole("list", { name: "Wit 回复完后依次发送" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["later on"]);
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(4));
+    expect(api.ask.mock.calls[3][0]).toBe("later on");
+  });
+
+  it("a run stopping at approvals puts the queued question back; sending it closes their cards", async () => {
+    const user = userEvent.setup();
+    const onDecide = vi.fn().mockResolvedValue(true);
+    const { api, emit } = await setup({ onDecide });
+    await user.type(input(), "ping{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "skip it{Enter}");
+    const call = { id: "p1", name: "plugin_netty_ping", args: "{}" };
+    const approval: Approval = {
+      id: 5,
+      run: 7,
+      callId: "p1",
+      tool: "plugin_netty_ping",
+      summary: "",
+      state: "pending",
+      error: "",
+      destinations: [],
+      args: "{}",
+      draftEdit: false,
+      sessionAllow: false,
+      draft: 0,
+    };
+    emit({ kind: "tool_call", call });
+    emit({ kind: "interrupted", interrupts: [call], approvals: [approval], ends: true });
+    await waitFor(() => expect(input()).toHaveValue("skip it"));
+    expect(api.ask).toHaveBeenCalledTimes(1);
+    const card = "Wit 想要：plugin_netty_ping";
+    expect(screen.getByText(card)).toBeInTheDocument();
+
+    // refused while the approval still waits (as read back): its card comes back
+    api.follow.mockResolvedValue(
+      hist({
+        ...empty,
+        messages: [
+          {
+            id: "a1",
+            role: "assistant",
+            text: "",
+            reasoning: "",
+            quoted: [],
+            calls: [call],
+            results: [],
+            citations: [],
+            runs: [7],
+            elapsed: 0,
+          },
+        ],
+        approvals: [approval],
+      }),
+    );
+    api.ask.mockRejectedValueOnce(new Error("error.run_active"));
+    await user.type(input(), "{Enter}");
+    await waitFor(() => expect(input()).toHaveValue("skip it"));
+    expect(await screen.findByText(card)).toBeInTheDocument();
+
+    // refused after core closed it: it stays gone
+    api.follow.mockResolvedValue(empty);
+    api.ask.mockRejectedValueOnce(new Error("error.ai_failed"));
+    await user.type(input(), "{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(input()).toHaveValue("skip it"));
+    expect(screen.queryByText(card)).toBeNull();
+
+    await user.type(input(), "{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(4));
+    expect(screen.queryByText(card)).toBeNull();
+  });
+
+  it("in compose, a question sent during a ⌘K run (busy) waits for it", async () => {
+    const user = userEvent.setup();
+    const { api, rerenderBusy } = await setup({ busy: true });
+    await user.type(input(), "after it{Enter}");
+    expect(api.ask).not.toHaveBeenCalled();
+    expect(screen.getByRole("list", { name: "Wit 回复完后依次发送" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "立即发送" })).toBeNull(); // not the panel's to stop
+    rerenderBusy(false);
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    expect(api.ask.mock.calls[0][0]).toBe("after it");
   });
 
   it("reasoning shows as a running 思考中 line, then folds under 思考 · its first sentence", async () => {
@@ -901,6 +1160,80 @@ describe("Panel", () => {
     expect(await screen.findByText("旧答案")).toBeInTheDocument();
     expect(input("向 Wit 提问")).toHaveValue("总结！");
     expect(screen.getByText("正在编辑这条提问，发送后会替换它和之后的对话")).toBeInTheDocument();
+  });
+
+  it("an edit that failed with a question queued: the edit goes back first, the queue after it", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup({ page: true, history: turn });
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await user.type(input("向 Wit 提问"), "！{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledWith("总结！", [9], "0"));
+    emit({ kind: "text", text: "半" });
+    await screen.findByText("半");
+    await user.type(input("向 Wit 提问"), "再列个表{Enter}");
+    let read!: (h: WitHistory) => void;
+    api.follow.mockReturnValueOnce(new Promise<WitHistory>((r) => (read = r)));
+    emit({ kind: "error", error: "ai.failed" });
+    await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2));
+    expect(input("向 Wit 提问")).toHaveValue(""); // the queue waits for the read
+    read(turn);
+    await waitFor(() => expect(input("向 Wit 提问")).toHaveValue("总结！\n再列个表"));
+    expect(screen.getByText("正在编辑这条提问，发送后会替换它和之后的对话")).toBeInTheDocument();
+    expect(api.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("an edit stopped with a question queued: the edit goes back first, the queue after it", async () => {
+    const user = userEvent.setup();
+    const { api, emit } = await setup({ page: true, history: turn });
+    await user.click(screen.getByRole("button", { name: "编辑" }));
+    await user.type(input("向 Wit 提问"), "！{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledWith("总结！", [9], "0"));
+    emit({ kind: "text", text: "半" });
+    await screen.findByText("半");
+    await user.type(input("向 Wit 提问"), "再列个表{Enter}");
+    await user.click(screen.getByRole("button", { name: "停止" }));
+    expect(input("向 Wit 提问")).toHaveValue(""); // the queue waits for the run's end
+    emit({ kind: "error", error: "" }); // the stop
+    await waitFor(() => expect(input("向 Wit 提问")).toHaveValue("总结！\n再列个表"));
+    expect(screen.getByText("正在编辑这条提问，发送后会替换它和之后的对话")).toBeInTheDocument();
+    expect(api.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queued question is asked once when a ⌘K run ends while the run's end is read back", async () => {
+    const user = userEvent.setup();
+    const { api, emit, rerenderBusy } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "later{Enter}");
+    let read!: (h: WitHistory) => void;
+    api.follow.mockReturnValueOnce(new Promise<WitHistory>((r) => (read = r)));
+    emit({ kind: "done" });
+    await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2));
+    rerenderBusy(true);
+    rerenderBusy(false);
+    read(empty);
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.ask).toHaveBeenCalledTimes(2);
+    expect(api.ask.mock.calls[1][0]).toBe("later");
+  });
+
+  it("a queue going back after a failed run is not also asked when a ⌘K run ends meanwhile", async () => {
+    const user = userEvent.setup();
+    const { api, emit, rerenderBusy } = await setup();
+    await user.type(input(), "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(input(), "later{Enter}");
+    let read!: (h: WitHistory) => void;
+    api.follow.mockReturnValueOnce(new Promise<WitHistory>((r) => (read = r)));
+    emit({ kind: "error", error: "ai.failed" });
+    await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2));
+    rerenderBusy(true);
+    rerenderBusy(false);
+    read(empty);
+    await waitFor(() => expect(input()).toHaveValue("later"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.ask).toHaveBeenCalledTimes(1);
   });
 
   it("an edit cancelled leaves the conversation as it was", async () => {
@@ -2260,6 +2593,29 @@ describe("Panel", () => {
     await user.type(box, "合");
     expect(await screen.findByRole("option", { name: /合同/ })).toBeInTheDocument();
     expect(screen.queryByText("最近的邮件")).toBeNull();
+  });
+
+  it("a queued question removed while its mail is checked: the next is checked and asked", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn().mockResolvedValue([{ id: 9, subject: "发票", from: "f", date: 0 }]);
+    let done!: () => void;
+    const onCheckCited = vi.fn(() => new Promise<void>((r) => (done = r)));
+    const { api, emit } = await setup({ page: true, onSearch, onCheckCited });
+    const box = input("向 Wit 提问");
+    await user.type(box, "hi{Enter}");
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(1));
+    await user.type(box, "@x");
+    await screen.findByRole("option", { name: /发票/ });
+    await user.keyboard("{Enter}");
+    await user.type(box, "first{Enter}");
+    await user.type(box, "second{Enter}");
+    emit({ kind: "done" });
+    await waitFor(() => expect(onCheckCited).toHaveBeenCalledTimes(1));
+    const list = screen.getByRole("list", { name: "Wit 回复完后依次发送" });
+    await user.click(within(list).getAllByRole("button", { name: "移出队列" })[0]);
+    done();
+    await waitFor(() => expect(api.ask).toHaveBeenCalledTimes(2));
+    expect(api.ask.mock.calls[1][0]).toBe("second");
   });
 
   it("sending checks the quoted mail first: a deleted one leaves the input, the rest wait", async () => {

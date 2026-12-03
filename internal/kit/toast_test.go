@@ -9,13 +9,11 @@ import (
 )
 
 // toastScene is a window with a content panel, a bar along its foot with
-// an input of fieldWidth centered in it, and toasts; bar says whether the
-// bar registers itself.
+// an input centered in it (toasts keep to the corner all the same), and
+// toasts.
 type toastScene struct {
-	bar        bool
-	fieldWidth float32
-	toasts     []ui.Toast
-	added      int
+	toasts []ui.Toast
+	added  int
 }
 
 func (s *toastScene) view(c *ui.Context) {
@@ -25,13 +23,8 @@ func (s *toastScene) view(c *ui.Context) {
 	panel := ui.Column(c).FillWidth().Height(c.Root().Bounds().H)
 	panel.Children(func() {
 		ui.Box(c).Grow(1)
-		if !s.bar {
-			return
-		}
-		bar := ui.Column(c).FillWidth().Height(60).AlignItems(ui.Center).Justify(ui.Center)
-		bar.Children(func() {
-			field := ui.Box(c).Width(s.fieldWidth).Height(36)
-			ToastBar(c, bar, field)
+		ui.Column(c).FillWidth().Height(60).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Box(c).Width(300).Height(36)
 		})
 	})
 	ToastAnchor(c, panel)
@@ -63,38 +56,19 @@ func TestToastPlacement(t *testing.T) {
 	cases := []struct {
 		name                string
 		w, h                int
-		bar                 bool
-		field               float32
 		wantRight, wantBott float32
 	}{
-		{"panel corner", 800, 600, false, 0, 800 - 16, 600 - 16},
-		{"bar, narrow input", 800, 600, true, 300, 400 + 150, 600 - 60 - 8},
-		{"bar, input at its max width", 1600, 700, true, theme.ReaderMaxWidth, 800 + theme.ReaderMaxWidth/2, 700 - 60 - 8},
+		{"panel corner", 800, 600, 800 - 16, 600 - 16},
+		{"wide window", 1600, 700, 1600 - 16, 700 - 16},
 	}
 	for _, tc := range cases {
-		s := &toastScene{bar: tc.bar, fieldWidth: tc.field, toasts: []ui.Toast{closeable("Saved")}}
+		s := &toastScene{toasts: []ui.Toast{closeable("Saved")}}
 		tt := ui.NewTester(themed(s.view), tc.w, tc.h)
 		settle(tt)
 		right, bottom := toastEdges(t, tt)
 		if !within(right, tc.wantRight) || !within(bottom, tc.wantBott) {
 			t.Errorf("%s: toast ends at (%v, %v), want (%v, %v)", tc.name, right, bottom, tc.wantRight, tc.wantBott)
 		}
-	}
-}
-
-// TestToastPlacementBarGone: once the bar stops registering, the toast
-// falls back to the panel's corner.
-func TestToastPlacementBarGone(t *testing.T) {
-	s := &toastScene{bar: true, fieldWidth: 300, toasts: []ui.Toast{closeable("Saved")}}
-	tt := ui.NewTester(themed(s.view), 800, 600)
-	settle(tt)
-	if _, bottom := toastEdges(t, tt); bottom > 600-60-8+1.5 {
-		t.Fatalf("toast bottom %v, want it above the bar", bottom)
-	}
-	s.bar = false
-	settle(tt)
-	if right, bottom := toastEdges(t, tt); right < 800-16-1.5 || right > 800-16+1.5 || bottom < 600-16-1.5 || bottom > 600-16+1.5 {
-		t.Errorf("toast ends at (%v, %v), want the panel's corner (784, 584)", right, bottom)
 	}
 }
 
@@ -246,7 +220,7 @@ func TestToastIcon(t *testing.T) {
 // TestToastFrontStays: the newest toast does not move as the stack spreads,
 // and the older ones open above it, as wide as it, a gap apart.
 func TestToastFrontStays(t *testing.T) {
-	s := &toastScene{bar: true, fieldWidth: 360, toasts: []ui.Toast{
+	s := &toastScene{toasts: []ui.Toast{
 		closeable("old"), closeable("mid"), {ID: "new", Title: "new", Action: "Undo", Timeout: -1},
 	}}
 	tt := ui.NewTester(themed(s.view), 800, 600)
@@ -296,26 +270,3 @@ func TestToastActionFromFolded(t *testing.T) {
 }
 
 func within(got, want float32) bool { return got > want-1.5 && got < want+1.5 }
-
-// TestToastStaysInANarrowWindow: a bar's field near the window's left (a
-// 640-wide compose window with the Wit panel open, Send ending at 312) keeps
-// the toast inside the window, its icon and first words shown.
-func TestToastStaysInANarrowWindow(t *testing.T) {
-	const text = "Couldn't send: the server closed the connection"
-	added := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if !added {
-			c.AddToast(ui.Toast{ID: "x", Title: text, Type: ToastError, Timeout: -1})
-			added = true
-		}
-		ui.Column(c).Fill().Children(func() { ui.Box(c).Grow(1) })
-		ToastBarRect(c, ui.Rect{X: 8, Y: 400, W: 320, H: 60}, ui.Rect{X: 200, Y: 412, W: 112, H: 32})
-		ToastHost(c, "Close")
-	}), 640, 480)
-	settle(tt)
-	tt.Frame()
-	r, ok := tt.Find(text)
-	if !ok || r.X < 16 {
-		t.Fatalf("toast text at %+v (found %v), want it inside the window, 16 from its left or more", r, ok)
-	}
-}

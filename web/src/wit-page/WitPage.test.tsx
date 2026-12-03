@@ -24,7 +24,6 @@ const h = vi.hoisted(() => {
 vi.mock("@/mygo", () => ({
   WitPage: {
     toast: vi.fn(async () => {}),
-    toastBar: vi.fn(async () => {}),
     load: vi.fn(),
     follow: vi.fn(),
     ask: vi.fn(),

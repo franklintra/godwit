@@ -3,13 +3,16 @@ import {
   RiAddLine,
   RiArrowDownLine,
   RiArrowDownSLine,
+  RiArrowRightLine,
   RiArrowUpLine,
   RiBox3Line,
   RiBrainLine,
   RiCheckboxCircleLine,
   RiCloseCircleLine,
   RiContractUpDownLine,
+  RiDeleteBinLine,
   RiDraftLine,
+  RiDraggable,
   RiEditBoxLine,
   RiEditLine,
   RiEqualizerLine,
@@ -20,6 +23,7 @@ import {
   RiInformationLine,
   RiLoaderLine,
   RiMailLine,
+  RiPencilLine,
   RiRefreshLine,
   RiSearchLine,
   RiSettings3Line,
@@ -35,9 +39,9 @@ import {
   type FormEvent,
   Fragment,
   type ReactNode,
-  type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -133,6 +137,24 @@ export { formRound } from "./questions";
 
 /** The emails a question quotes at most (core maxQuoted). */
 const MAX_QUOTED = 10;
+
+/** A question sent while Wit answered, asked in its turn once the run ends. */
+/** What a panel keeps across its remount: the input, its quoted mail, and the queue. */
+export interface Kept {
+  draft: string;
+  quoted: MailHit[];
+  queue: Queued[];
+}
+
+export interface Queued {
+  id: number;
+  text: string;
+  hits: MailHit[];
+}
+
+// a's quoted mail, then b's not among them, up to MAX_QUOTED
+const joinHits = (a: MailHit[], b: MailHit[]) =>
+  [...a, ...b.filter((h) => !a.some((x) => x.id === h.id))].slice(0, MAX_QUOTED);
 
 // ponytail: shadcn's spinner.tsx fails the typecheck (children on a Remix icon); its markup here.
 /** How full the history is (0–1), as a ring: the attention colour from 80%. */
@@ -1589,6 +1611,8 @@ export function Panel({
   info,
   history,
   locked,
+  busy,
+  kept,
   review,
   resume,
   onRunning,
@@ -1613,11 +1637,17 @@ export function Panel({
   skills,
   onNew,
   popup,
-  dock,
 }: {
   info?: WitInfo;
   history: WitHistory;
   locked: boolean;
+  /** Another run of the host is going (compose's ⌘K): a question sent waits for it, as for the panel's. */
+  busy?: boolean;
+  /**
+   * Where the host keeps what is typed, quoted and queued across a remount of the panel (compose's,
+   * after a ⌘K run): read as it mounts, written as it changes.
+   */
+  kept?: { current: Kept };
   review?: PanelReview;
   resume?: { run: number };
   onRunning?(on: boolean): void;
@@ -1660,7 +1690,6 @@ export function Panel({
   /** Shows the input's menus (+, the model, /) as the system's; without it, web menus. */
   popup?: PopupMenu;
   /** The page's input row and its input, which the page's toasts rise above and line up with. */
-  dock?: { bar: RefObject<HTMLDivElement | null>; input: RefObject<HTMLDivElement | null> };
 }) {
   // A command's question: the skill as its menu names it (翻译成…, or the adjustment).
   const commandLabel = (c: WitCommand) => {
@@ -1686,13 +1715,13 @@ export function Panel({
   // decisionKey's of the approvals decided here
   const [decided, setDecided] = useState<string[]>([]);
   const chat = useChat<WitUIMessage>({ transport, messages: start.messages });
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(kept?.current.draft ?? "");
   // as they are now, for what a run's end decides after reading the history
   const chatRef = useRef(chat);
   chatRef.current = chat;
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const [quoted, setQuoted] = useState<MailHit[]>([]);
+  const [quoted, setQuoted] = useState<MailHit[]>(kept?.current.quoted ?? []);
   // a submit checking its quoted mail
   const checking = useRef(false);
   // cited messages found deleted since this conversation was read
@@ -1700,6 +1729,16 @@ export function Panel({
   const [choices, setChoices] = useState<ModelChoice[]>();
   // The question being edited: sending asks it in place of the one of turn at.
   const [editing, setEditing] = useState<{ at: string }>();
+  // What was sent while Wit answered: asked once the run ends, or at once with now (Stop first).
+  const [queue, setQueue] = useState<Queued[]>(kept?.current.queue ?? []);
+  // 立即发送 pressed: the queue's first is asked as soon as the run stops, whatever it ended at
+  const [sendingNow, setSendingNow] = useState(false);
+  const queueIds = useRef(Math.max(0, ...queue.map((q) => q.id)));
+  useEffect(() => {
+    if (kept) kept.current = { draft, quoted, queue };
+  }, [kept, draft, quoted, queue]);
+  // the cards of the approvals a question asked over them closed (core closes their run)
+  const overruled = useRef<string[]>([]);
   // what the input holds now, for a submit whose checks answer later
   const latest = useRef({ draft, quoted, editing });
   latest.current = { draft, quoted, editing };
@@ -1727,6 +1766,8 @@ export function Panel({
   const [skillList, setSkillList] = useState<SkillChoice[]>();
   const full = quoted.length >= MAX_QUOTED;
   const running = chat.status === "submitted" || chat.status === "streaming";
+  // what a question sent now waits for
+  const waiting = running || !!busy;
   const { resumeStream } = chat;
   const locale = currentLocale();
   const menuLanguages = useMemo(
@@ -1762,6 +1803,8 @@ export function Panel({
   // A run over (its stream ended): the saved history replaces what streamed (core may drop text
   // for a slow subscriber), unless another stream started meanwhile or the read lacks the run.
   const wasRunning = useRef(false);
+  // the last run-end read, settled: a queued question waits for it (a run's start would drop it)
+  const settled = useRef<Promise<void>>(Promise.resolve());
   const { setMessages } = chat;
   useEffect(() => {
     const ended = wasRunning.current && !running;
@@ -1769,7 +1812,7 @@ export function Panel({
     const run = transport.run;
     if (!ended || !run) return;
     let live = true;
-    transport.history().then(
+    settled.current = transport.history().then(
       (h) => {
         if (!live || !h) return;
         setUsage(h.usage); // a run that saved nothing may still have taken tokens
@@ -1807,15 +1850,17 @@ export function Panel({
   }, [resume]);
 
   const ask = (text: string, metadata?: WitMeta) => {
-    if (locked || running || !text) return;
+    if (locked || waiting || !text) return;
     setCompacted(false);
     setModelNotice(null);
+    overruled.current = open.map(decisionKey);
+    if (open.length > 0) setDecided((d) => [...d, ...overruled.current]);
     void chat.sendMessage({ text, metadata: { ...metadata, time: Date.now() } });
   };
   const asked = useRef<object | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new handed question asks, once the panel takes one
   useEffect(() => {
-    if (!handed || asked.current === handed || locked || running) return;
+    if (!handed || asked.current === handed || locked || waiting) return;
     // After the mount settles: a question asked as the panel mounts is lost when StrictMode
     // mounts it again, and the remount's own run would find it asked.
     const timer = setTimeout(() => {
@@ -1825,16 +1870,19 @@ export function Panel({
       ask(handed.text, hits.length > 0 ? { quoted: hits.map((h) => h.id), hits } : undefined);
     });
     return () => clearTimeout(timer);
-  }, [handed, locked, running]);
+  }, [handed, locked, waiting]);
   // A question not asked after all goes back to the input, unless something was typed since: its
   // text, its quotes, and an edit still one (sent again, it still replaces the old question).
   const putBack = (q: WitUIMessage) => {
     if (draftRef.current) return;
+    putBacks.current++;
     setDraft(textOf(q));
     setQuoted(q.metadata?.hits ?? []);
     const r = q.metadata?.rewind;
     if (r !== undefined) setEditing({ at: r });
   };
+  // questions put back so far: the queue, back in the input after one, follows it
+  const putBacks = useRef(0);
   const putBackRef = useRef(putBack);
   putBackRef.current = putBack;
   // A start refused (nothing answered the question): its text goes back to the input, not lost.
@@ -1843,6 +1891,27 @@ export function Panel({
   useEffect(() => {
     if (refused?.role !== "user") return;
     putBack(refused);
+    // the approvals it would have closed come back if still waiting: core may have closed them
+    // before the start failed
+    const back = overruled.current;
+    overruled.current = [];
+    if (back.length > 0)
+      transport.history().then(
+        (h) => {
+          if (!h) return;
+          const pending = new Set(
+            historyToMessages(h, labelRef.current).flatMap((m) =>
+              m.parts.flatMap((p) =>
+                p.type === "data-approvals"
+                  ? p.data.filter((a) => a.state === "pending").map(decisionKey)
+                  : [],
+              ),
+            ),
+          );
+          setDecided((d) => d.filter((k) => !back.includes(k) || !pending.has(k)));
+        },
+        () => {},
+      );
     if (refused.metadata?.rewind === undefined) return;
     // the host changed nothing: what it would have replaced comes back, the refusal as a toast
     toast.error(witError(chat.error?.message ?? "", t));
@@ -1855,7 +1924,7 @@ export function Panel({
     transport.rewinds && m.metadata?.canAskAgain ? m.metadata.turn : undefined;
   // Asks again in place of the question of turn i: what came from it on goes, here and in the host.
   const again = (i: string, text: string, hits: MailHit[]) => {
-    if (locked || running) return;
+    if (locked || waiting) return;
     const k = chat.messages.findIndex((m) => m.id === questionId(i));
     shelved.current = k < 0 ? [] : chat.messages.slice(k);
     if (k >= 0) chat.setMessages(chat.messages.slice(0, k));
@@ -1863,7 +1932,16 @@ export function Panel({
   };
   const submit = () => {
     const text = draft.trim();
-    if (!text || locked || running) return;
+    if (!text || locked) return;
+    // behind a run, a compaction, or questions still waiting their turn
+    if (waiting || compacting || queue.length > 0) {
+      if (editing) return;
+      setQueue((q) => [...q, { id: ++queueIds.current, text, hits: quoted }]);
+      setDraft("");
+      setQuoted([]);
+      setPicking(undefined);
+      return;
+    }
     if (text === "/compact" && transport.compacts && !editing) {
       setDraft("");
       if (!compacting) compact();
@@ -1966,7 +2044,70 @@ export function Panel({
   };
   const fail = (e: unknown) =>
     toast.error(witError(String((e as Error | undefined)?.message ?? e), t));
-  const stop = () => void transport.stop().catch(fail);
+  // text and its quoted mail back in the input: before what it holds, or after it
+  const restore = (text: string, hits: MailHit[], after = false) => {
+    setDraft((d) => (!d ? text : after ? `${d}\n${text}` : `${text}\n${d}`));
+    setQuoted((q) => (after ? joinHits(q, hits) : joinHits(hits, q)));
+  };
+  // the queued questions back in the input, in their order
+  const unqueue = (items = queue, after = false) => {
+    setQueue([]);
+    setSendingNow(false);
+    if (items.length === 0) return;
+    restore(
+      items.map((q) => q.text).join("\n"),
+      items.reduce<MailHit[]>((hs, q) => joinHits(hs, q.hits), []),
+      after,
+    );
+  };
+  const dropQueued = (id: number) => {
+    if (queue[0]?.id === id) setSendingNow(false); // the one to send now went: none is
+    setQueue((qs) => qs.filter((x) => x.id !== id));
+  };
+  const unqueueOne = (id: number) => {
+    const q = queue.find((x) => x.id === id);
+    dropQueued(id);
+    if (q) restore(q.text, q.hits);
+  };
+  // moves queued question id to the place `to` finds in the queue as it is then: by id, so a row
+  // asked or removed meanwhile moves nothing else
+  const moveQueued = (id: number, to: (qs: Queued[]) => number) =>
+    setQueue((qs) => {
+      if (sendingNow) return qs; // the one sent now stays first
+      const from = qs.findIndex((x) => x.id === id);
+      const at = to(qs);
+      if (from < 0 || at < 0 || at >= qs.length || from === at) return qs;
+      const next = [...qs];
+      next.splice(at, 0, ...next.splice(from, 1));
+      return next;
+    });
+  // the row being dragged (its id)
+  const dragged = useRef<number>(undefined);
+  // Stop was pressed: at the run's end the queue goes back in the input
+  const stopped = useRef(false);
+  // the row moved by the keyboard: its handle keeps the focus, though React moved its node
+  const queueList = useRef<HTMLOListElement>(null);
+  const movedByKey = useRef<number>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: after each reorder, once React moved the rows
+  useLayoutEffect(() => {
+    const id = movedByKey.current;
+    movedByKey.current = undefined;
+    if (id !== undefined)
+      queueList.current?.querySelector<HTMLElement>(`[data-queued-handle="${id}"]`)?.focus();
+  }, [queue]);
+  // Stop puts the queued questions back in the input; sending one now moves it first and stops the
+  // run to ask it, the rest still waiting their turn.
+  // (back once the run has ended and been read back, after a question asked in place it put back)
+  const stop = () => {
+    stopped.current = true;
+    setSendingNow(false);
+    void transport.stop().catch(fail);
+  };
+  const sendNow = (id: number) => {
+    setQueue((qs) => [...qs.filter((x) => x.id === id), ...qs.filter((x) => x.id !== id)]);
+    setSendingNow(true);
+    void transport.stop().catch(fail);
+  };
   // Compacting on demand (the meter's button, or /compact sent): the usage is read again once the
   // summary is saved.
   const compact = () => {
@@ -2039,6 +2180,114 @@ export function Panel({
   const open = [...approvals.values()].filter(
     (a) => a.state === "pending" && !decided.includes(decisionKey(a)),
   );
+  // The queue's first is asked once nothing holds it (a run, a compaction, the host's lock), the
+  // next once that one's run ends; a queue kept across a remount, as soon as it mounts. A run of
+  // the panel's own that failed or waits at approvals puts them all back in the input instead
+  // (sending closes those).
+  const queueRan = useRef(queue.length > 0);
+  const holding = waiting || compacting;
+  const blocked = holding || locked;
+  // the panel's own run went while it held: only its end says failed or waiting (not a ⌘K's)
+  const ownRan = useRef(false);
+  useEffect(() => {
+    if (running) ownRan.current = true;
+  }, [running]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only what held it letting go asks
+  useEffect(() => {
+    const ended = queueRan.current && !blocked;
+    queueRan.current = blocked;
+    if (!ended) return;
+    const own = ownRan.current;
+    ownRan.current = false;
+    const wasStopped = stopped.current;
+    stopped.current = false;
+    if (queue.length === 0) return setSendingNow(false);
+    if (own && (wasStopped || (!sendingNow && (chat.error || open.length > 0)))) {
+      // Back in the input once the run's end is read back: a question asked in place that failed
+      // goes back there first (the read's put-back), as a refused one already did; the queued
+      // ones, sent after it, follow it.
+      const refusedFirst = refused?.role === "user";
+      const mark = putBacks.current;
+      returning.current = true; // going back: a drain meanwhile asks none of it
+      void settled.current.then(() => {
+        if (mounted.current) returnQueued.current(refusedFirst || putBacks.current !== mark);
+      });
+      return;
+    }
+    void settled.current.then(() => askQueued.current());
+  }, [blocked]);
+  // the queue as it is now back in the input, after what it holds or before
+  const returnQueued = useRef((_after: boolean) => {});
+  // the queue is going back in the input: until it has emptied (rendered), a drain asks none of it
+  // (a drain chained on the same read runs before that render, on the queue as it was)
+  const returning = useRef(false);
+  useEffect(() => {
+    if (queue.length === 0) returning.current = false;
+  }, [queue]);
+  returnQueued.current = (after) => unqueue(queue, after);
+  // Asks the queue's first as it is now. It stays queued while its quoted mail is checked (as
+  // submit checks it), so what is sent meanwhile queues behind it.
+  const askQueued = useRef(() => {});
+  // a drain or check that answers after the panel went (another conversation shown, the transport
+  // following it) asks nothing
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // the queued question whose mail is being checked: one check at a time
+  const checkingQueued = useRef<number>(undefined);
+  askQueued.current = () => {
+    const first = queue[0];
+    if (
+      !mounted.current ||
+      returning.current ||
+      !first ||
+      first.id === taken.current ||
+      locked ||
+      holding ||
+      checkingQueued.current !== undefined
+    )
+      return;
+    checkingQueued.current = first.id;
+    if (!onCheckCited || first.hits.length === 0) return checked.current(first.id, [], false);
+    void Promise.allSettled(first.hits.map((h) => onCheckCited(h.id))).then((rs) => {
+      const gone = first.hits
+        .filter(
+          (_, i) => rs[i].status === "rejected" && isGone((rs[i] as PromiseRejectedResult).reason),
+        )
+        .map((h) => h.id);
+      for (const id of gone) markGone(id);
+      checked.current(
+        first.id,
+        gone,
+        rs.some((r) => r.status === "rejected"),
+      );
+    });
+  };
+  // Queued question id checked, against the queue as it is now: one removed or moved meanwhile is
+  // not asked, the first now is checked in its place; mail gone since drops out; a failed check
+  // puts the questions back in the input.
+  const checked = useRef((_id: number, _gone: number[], _failed: boolean) => {});
+  // the queued question last taken to ask: a drain that runs before its removal has rendered (one
+  // more chained on the same read) sees it still first, and must not ask it again
+  const taken = useRef<number>(undefined);
+  checked.current = (id, gone, failed) => {
+    checkingQueued.current = undefined;
+    if (!mounted.current) return;
+    const q = queue[0];
+    if (q?.id !== id) return askQueued.current();
+    const hits = q.hits.filter((h) => !gone.includes(h.id));
+    if (failed) return unqueue([{ ...q, hits }, ...queue.slice(1)]);
+    if (locked || holding || taken.current === id) return;
+    taken.current = id;
+    setQueue((qs) => qs.filter((x) => x.id !== id));
+    setSendingNow(false);
+    if (q.text === "/compact" && transport.compacts) return compact();
+    ask(q.text, hits.length > 0 ? { quoted: hits.map((h) => h.id), hits } : undefined);
+  };
   // Decides a, or with all its run's pending calls; its cards go once decided.
   const decideAs = async (a: Approval, accept: boolean, all: boolean, editedArgs?: string) => {
     if (!onDecide || deciding.length > 0) return;
@@ -2226,6 +2475,8 @@ export function Panel({
           icon: <RiEqualizerLine />,
           label: sk.label,
           hint: sk.hint,
+          // while Wit answers, greyed as the tray's 调整 is: a skill run does not queue
+          disabled: waiting,
           run: now(() => ask(sk.label, { skill: sk.id, lang: "" })),
         }))
       : []),
@@ -2235,6 +2486,7 @@ export function Panel({
           group: t("wit.compose.translate"),
           icon: <RiTranslate2 />,
           label: t("wit.compose.translate_to", l.label),
+          disabled: waiting,
           run: now(() =>
             ask(t("wit.compose.translate_to", l.label), {
               skill: "translate-draft",
@@ -2425,7 +2677,7 @@ export function Panel({
                         </BubbleContent>
                       </Bubble>
                       <div className="flex items-center gap-1.5">
-                        {at(m) !== undefined && !running && !locked && (
+                        {at(m) !== undefined && !waiting && !locked && (
                           // shown on the turn's hover, or when focused
                           <Button
                             variant="ghost"
@@ -2457,7 +2709,7 @@ export function Panel({
                     onAgain={(() => {
                       const q = chat.messages[i - 1];
                       const k = q?.role === "user" ? at(q) : undefined;
-                      return m === last && !locked && k !== undefined
+                      return m === last && !locked && !waiting && k !== undefined
                         ? () => again(k, textOf(q), q.metadata?.hits ?? [])
                         : undefined;
                     })()}
@@ -2468,7 +2720,7 @@ export function Panel({
                 )}
               </MessageScrollerItem>
             ))}
-            {page && chat.messages.length === 0 && !running && !locked && (
+            {page && chat.messages.length === 0 && !waiting && !locked && (
               <div className="flex flex-col items-center gap-3 pt-30 text-center">
                 <span className="flex size-12 items-center justify-center rounded-2xl border border-glass-border bg-glass-bg shadow-(--shadow-xs)">
                   <RiSparkling2Line className="size-6" />
@@ -2536,14 +2788,11 @@ export function Panel({
   const meter = usage.input > 0 || usage.history > 0;
   // Send keeps the Primary look while nothing can be sent (an empty or locked input): only a
   // disabled control would grey the whole group.
-  const idle = locked || !draft.trim() || running;
+  const idle = locked || !draft.trim() || (waiting && !!editing);
   const input = (
-    <InputGroup
-      ref={dock?.input}
-      className="relative gap-2 rounded-2xl border-[0.5px] border-glass-border bg-glass-bg px-3 py-2.5 shadow-(--shadow-float) outline-none has-[[data-slot=input-group-control]:focus-visible]:border-glass-border has-[[data-slot=input-group-control]:focus-visible]:ring-0"
-    >
+    <InputGroup className="relative gap-2 rounded-2xl border-[0.5px] border-glass-border bg-glass-bg px-3 py-2.5 shadow-(--shadow-float) outline-none has-[[data-slot=input-group-control]:focus-visible]:border-glass-border has-[[data-slot=input-group-control]:focus-visible]:ring-0">
       {editing && (
-        <div className="-mx-3 -mt-2.5 mb-0.5 flex items-center gap-2 rounded-t-2xl bg-muted px-3 py-1.5 text-muted-foreground text-xs">
+        <div className="-mx-3 -mt-2.5 mb-0.5 flex items-center gap-2 self-stretch rounded-t-2xl bg-muted px-3 py-1.5 text-muted-foreground text-xs">
           <RiEditLine className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1">{t("wit.editing")}</span>
           <InputGroupButton
@@ -2556,6 +2805,105 @@ export function Panel({
             {t("common.cancel")}
             <kbd className="font-sans text-muted-foreground">Esc</kbd>
           </InputGroupButton>
+        </div>
+      )}
+      {queue.length > 0 && (
+        // the rows' hover spans the card: each row holds its own padding
+        <div className="-mx-3 -mt-2.5 mb-0.5 flex flex-col gap-0.5 self-stretch rounded-t-2xl bg-muted py-1.5 text-muted-foreground text-xs">
+          <div className="flex min-h-6 items-center gap-2 px-3">
+            <span role="status" className="min-w-0 flex-1 truncate">
+              {t("wit.queued")}
+            </span>
+            <span className="rounded-full bg-(--tint-2) px-1.5 text-foreground tabular-nums">
+              {queue.length}
+            </span>
+          </div>
+          <ol
+            ref={queueList}
+            aria-label={t("wit.queued")}
+            className="flex max-h-40 flex-col overflow-y-auto"
+          >
+            {queue.map((q) => (
+              <li
+                key={q.id}
+                draggable={queue.length > 1 && !sendingNow}
+                onDragStart={(e) => {
+                  dragged.current = q.id;
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragEnd={() => {
+                  dragged.current = undefined; // dropped elsewhere, or cancelled
+                }}
+                // only a row of the queue lands here, not a file or text dragged in
+                onDragOver={(e) => dragged.current !== undefined && e.preventDefault()}
+                onDrop={(e) => {
+                  const id = dragged.current;
+                  dragged.current = undefined;
+                  if (id === undefined) return;
+                  e.preventDefault();
+                  moveQueued(id, (qs) => qs.findIndex((x) => x.id === q.id));
+                }}
+                className="group/queued relative flex min-h-6 items-center px-3 hover:bg-(--tint-2)"
+              >
+                {queue.length > 1 && (
+                  <InputGroupButton
+                    variant="ghost"
+                    size="icon-xs"
+                    // in the padding left of the text, shown on the row's hover or the keyboard's
+                    // focus: the text lines up with the title's
+                    className="absolute left-0 w-3 cursor-grab opacity-0 group-hover/queued:opacity-100 focus-visible:opacity-100 [&_svg]:size-3"
+                    aria-label={t("wit.queued.move")}
+                    data-queued-handle={q.id}
+                    // the keyboard's way to drag: ↑ and ↓ move it a place
+                    onKeyDown={(e) => {
+                      const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+                      if (!by) return;
+                      e.preventDefault();
+                      movedByKey.current = q.id;
+                      moveQueued(q.id, (qs) => qs.findIndex((x) => x.id === q.id) + by);
+                    }}
+                  >
+                    <RiDraggable />
+                  </InputGroupButton>
+                )}
+                <span className="mr-1 min-w-0 flex-1 truncate text-foreground" title={q.text}>
+                  {q.text}
+                </span>
+                {running && !sendingNow && (
+                  <InputGroupButton
+                    variant="ghost"
+                    size="icon-xs"
+                    className="size-5"
+                    aria-label={t("wit.queued.send_now")}
+                    title={t("wit.queued.send_now")}
+                    onClick={() => sendNow(q.id)}
+                  >
+                    <RiArrowRightLine />
+                  </InputGroupButton>
+                )}
+                <InputGroupButton
+                  variant="ghost"
+                  size="icon-xs"
+                  className="size-5"
+                  aria-label={t("wit.queued.edit")}
+                  title={t("wit.queued.edit")}
+                  onClick={() => unqueueOne(q.id)}
+                >
+                  <RiPencilLine />
+                </InputGroupButton>
+                <InputGroupButton
+                  variant="ghost"
+                  size="icon-xs"
+                  className="size-5"
+                  aria-label={t("wit.queued.remove")}
+                  title={t("wit.queued.remove")}
+                  onClick={() => dropQueued(q.id)}
+                >
+                  <RiDeleteBinLine />
+                </InputGroupButton>
+              </li>
+            ))}
+          </ol>
         </div>
       )}
       {slash !== undefined && commands.length > 0 && !locked && (
@@ -2738,7 +3086,7 @@ export function Panel({
             </InputGroupButton>
           )
         )}
-        {running ? (
+        {running && (
           <InputGroupButton
             className={cn(!model && !meter && "ml-auto", "text-foreground")}
             variant="outline"
@@ -2748,9 +3096,11 @@ export function Panel({
           >
             <RiStopFill />
           </InputGroupButton>
-        ) : (
+        )}
+        {/* while Wit answers, Send queues what is typed */}
+        {(!waiting || (draft.trim() && !locked)) && (
           <InputGroupButton
-            className={cn(!model && !meter && "ml-auto")}
+            className={cn(!model && !meter && !running && "ml-auto")}
             variant="default"
             size="icon-sm"
             aria-label={t("wit.send")}
@@ -2780,7 +3130,7 @@ export function Panel({
           {conversation}
           <div className="relative bg-background">
             {fade}
-            <div ref={dock?.bar} className="mx-auto flex w-full max-w-202 flex-col gap-2 px-6 pb-6">
+            <div className="mx-auto flex w-full max-w-202 flex-col gap-2 px-6 pb-6">
               {error}
               {input}
             </div>
@@ -2826,7 +3176,7 @@ export function Panel({
             {!only && (
               <DropdownMenu>
                 <DropdownMenuTrigger
-                  disabled={locked}
+                  disabled={locked || waiting}
                   render={trayButton(RiEqualizerLine, t("wit.compose.adjust"))}
                 />
                 <DropdownMenuContent side="top" align="start" className="w-auto min-w-72 max-w-md">
@@ -2847,7 +3197,7 @@ export function Panel({
             )}
             <DropdownMenu>
               <DropdownMenuTrigger
-                disabled={locked}
+                disabled={locked || waiting}
                 render={trayButton(RiTranslate2, t("wit.compose.translate"))}
               />
               <DropdownMenuContent side="top" align="start" className="w-auto min-w-48">

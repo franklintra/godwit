@@ -23,10 +23,9 @@ type ToastData struct{ Deadline time.Time }
 
 // toastPlace is what the page registered this frame to place the toasts by.
 type toastPlace struct {
-	panel            ui.Element
-	bar, field       ui.Rect // in the window, as last laid out
-	hasPanel, hasBar bool
-	now              time.Time
+	panel    ui.Element
+	hasPanel bool
+	now      time.Time
 }
 
 type toastPlaceKey struct{}
@@ -46,23 +45,10 @@ func ToastAnchor(c *ui.Context, panel ui.Element) {
 // without it, the window's.
 func ToastNow(c *ui.Context, now time.Time) { toastPlaceOf(c).now = now }
 
-// ToastBar registers a bar along the panel's foot, and field, its input: the
-// toasts rise above bar and line up with field's right edge. Call it every
-// frame the bar shows; a frame without it puts them back in the panel's corner.
-func ToastBar(c *ui.Context, bar, field ui.Element) { ToastBarRect(c, bar.Bounds(), field.Bounds()) }
-
-// ToastBarRect is ToastBar for a bar drawn by a page in a web view: bar and
-// field are where it is in the window.
-func ToastBarRect(c *ui.Context, bar, field ui.Rect) {
-	p := toastPlaceOf(c)
-	p.bar, p.field, p.hasBar = bar, field, true
-}
-
 // inset returns how far the toasts' right and bottom edges are from the
-// window's, from where the registered elements were the last frame: 16 in
-// from the panel's corner (the window's without a panel), or, over a bar, 8
-// above its top and level with its input's right edge. measured is false
-// until the elements have been laid out once.
+// window's, from where the panel was the last frame: 16 in from its corner
+// (the window's without a panel), whatever a page draws there, as toasts are
+// the window's. measured is false until the panel has been laid out once.
 func (p toastPlace) inset(c *ui.Context) (right, bottom float32, measured bool) {
 	th := c.Theme()
 	right, bottom = th.Space(4), th.Space(4)
@@ -79,13 +65,6 @@ func (p toastPlace) inset(c *ui.Context) (right, bottom float32, measured bool) 
 			measured = false
 		}
 	}
-	if p.hasBar {
-		if bar, field := p.bar, p.field; bar.W > 0 && field.W > 0 {
-			edgeX, edgeY = field.X+field.W, bar.Y-th.Space(2)
-		}
-		// a field near the window's left (a narrow compose window) keeps the toast inside it
-		edgeX = max(edgeX, min(win.X+win.W-th.Space(4), win.X+th.Space(4)+theme.ToastWidth))
-	}
 	return win.X + win.W - edgeX, win.Y + win.H - edgeY, measured
 }
 
@@ -98,7 +77,7 @@ type toastStack struct {
 }
 
 // ToastHost draws the window's toasts (c.Toast, c.AddToast) in the bottom
-// right corner, where ToastAnchor and ToastBar put it, the newest in front
+// right corner (of ToastAnchor's panel), over everything, the newest in front
 // and at most theme.ToastMax; call it once in the view, after the page. Only
 // the newest is in the layout, so it never moves: the older ones are placed
 // against the window beside it, behind it and narrower, showing their edge,

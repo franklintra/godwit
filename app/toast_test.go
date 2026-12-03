@@ -90,11 +90,10 @@ func TestArchiveToastUndoEndsWithItsWindow(t *testing.T) {
 	}
 }
 
-// TestToastBeyondReplyBar: with the reader open the toast rises 8 above the
-// reply bar and ends at its input's right edge, which the 720 column keeps
-// off the window's; archiving the last mail takes the bar away, and the toast
-// falls back to the content panel's corner.
-func TestToastBeyondReplyBar(t *testing.T) {
+// TestToastInCornerOverReplyBar: with the reader open, its reply bar along
+// the foot, the toast keeps to the content panel's corner (the window's, 8
+// in, then 16), as toasts are the window's.
+func TestToastInCornerOverReplyBar(t *testing.T) {
 	for _, size := range [][2]int{{1280, 820}, {1800, 900}} {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
 			h, _ := archiveOnlyMail(t)
@@ -105,31 +104,13 @@ func TestToastBeyondReplyBar(t *testing.T) {
 			})
 			h.see("go")
 			h.settleToast()
-			r := h.app.mail.reader
-			col := min(h.app.readerMaxWidth(), r.pane.W-2*28) // the bar pads its column 28 each side
-			if size[0] > 1500 && col != theme.ReaderMaxWidth {
-				t.Fatalf("the input is %v wide, want the 720 column", col)
-			}
+			w, ht := h.windowSize()
 			right, bottom := h.toastEnd(i18n.T("toast.close"))
-			wantRight := r.pane.X + r.pane.W/2 + col/2
-			wantBottom := r.pane.Y + r.pane.H - r.barBottom - 8
-			if !near(right, wantRight) || !near(bottom, wantBottom) {
-				t.Errorf("toast ends at (%v, %v), want (%v, %v)", right, bottom, wantRight, wantBottom)
+			if !near(right, w-8-16) || !near(bottom, ht-8-16) {
+				t.Errorf("toast ends at (%v, %v), want the panel's corner (%v, %v)", right, bottom, w-24, ht-24)
 			}
 		})
 	}
-	t.Run("bar gone", func(t *testing.T) {
-		h, _ := archiveOnlyMail(t)
-		h.click("first")
-		h.tt.Key(0, ui.KeyE)
-		h.see(i18n.T("compose.undo"))
-		h.settleToast()
-		w, ht := h.windowSize()
-		right, bottom := h.toastEnd(i18n.T("compose.undo"))
-		if !near(right, w-8-16) || !near(bottom, ht-8-16) {
-			t.Errorf("without the bar the toast ends at (%v, %v), want the panel's corner (%v, %v)", right, bottom, w-24, ht-24)
-		}
-	})
 }
 
 // TestImportToastCancel: the progress toast offers 取消导入, which stops the
