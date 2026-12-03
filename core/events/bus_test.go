@@ -121,3 +121,89 @@ func TestUnsubscribeClosesChannel(t *testing.T) {
 	// Publishing after unsubscribe must not panic.
 	assert.NotPanics(t, func() { b.Publish(Event{Type: SyncStarted}) })
 }
+
+// The tap sees every event, in publish order, even past a subscriber that
+// drops; concurrent publishers get one order.
+func TestTapSeesEveryEvent(t *testing.T) {
+	b := New()
+	var seen []int64
+	b.Tap(func(e Event) { seen = append(seen, e.FolderID) }) // under the Bus's lock
+	_, cancel := b.Subscribe()                               // never read
+	defer cancel()
+	done := make(chan struct{})
+	for g := range 4 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for i := range 500 {
+				b.Publish(Event{Type: MessagesChanged, FolderID: int64(g*1000 + i)})
+			}
+		}()
+	}
+	for range 4 {
+		<-done
+	}
+	require.Len(t, seen, 2000)
+	for g := range 4 { // each publisher's own events keep their order
+		var mine []int64
+		for _, f := range seen {
+			if f/1000 == int64(g) {
+				mine = append(mine, f)
+			}
+		}
+		assert.True(t, slices.IsSorted(mine))
+		assert.Len(t, mine, 500)
+	}
+}
+
+// A subscriber that falls behind gets a Dropped marker where it lost
+// events, then the newest events in order; after it catches up, a new loss
+// gets a new marker. The forwarder may hand a marker on while the burst
+// goes on, so a later loss in the same burst gets its own: every gap is
+// right after a marker.
+func TestDroppedMarker(t *testing.T) {
+	b := New()
+	ch, cancel := b.Subscribe()
+	defer cancel()
+	burst := func(from int) []Event {
+		for i := range 3 * subscriberBuffer {
+			b.Publish(Event{Type: MessagesChanged, FolderID: int64(from + i)})
+		}
+		var got []Event
+		for ev := range drain(ch) {
+			got = append(got, ev)
+		}
+		return got
+	}
+	for round, from := range []int{0, 10_000} {
+		got := burst(from)
+		marks, lost := 0, false
+		prev := int64(from - 1) // the last event before the gap or marker
+		for i, e := range got {
+			if e.Type == Dropped {
+				marks++
+				continue
+			}
+			if e.FolderID != prev+1 {
+				lost = true
+				require.True(t, i > 0 && got[i-1].Type == Dropped, "round %d: events %d..%d were lost without a marker", round, prev+1, e.FolderID-1)
+			}
+			prev = e.FolderID
+		}
+		require.Positive(t, marks, "round %d: a marker for the burst", round)
+		assert.True(t, lost, "round %d: the burst overflowed the queue", round)
+		assert.NotEqual(t, Dropped, got[len(got)-1].Type, "round %d: the newest events follow the last marker", round)
+		assert.Equal(t, int64(from+3*subscriberBuffer-1), prev, "round %d: the newest event arrives", round)
+	}
+}
+
+// A reader that keeps up never sees a marker.
+func TestNoMarkerWithoutLoss(t *testing.T) {
+	b := New()
+	ch, cancel := b.Subscribe()
+	defer cancel()
+	for i := range 10 * subscriberBuffer {
+		b.Publish(Event{Type: MessagesChanged, FolderID: int64(i)})
+		ev := <-ch
+		require.NotEqual(t, Dropped, ev.Type)
+	}
+}

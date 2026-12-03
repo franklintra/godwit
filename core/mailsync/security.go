@@ -33,15 +33,26 @@ func refreshAuthenticationResults(ctx context.Context, db *store.DB, recv backen
 }
 
 func refreshFolder(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int64, f *folder, r *result) (bool, error) {
-	// Newest first: a backend's refs need not sort by age, IMAP's do within a folder.
-	rows, err := db.Query(ctx, `SELECT m.id,l.server_ref,m.from_addr FROM message_locations l JOIN messages m ON m.id=l.message_id
-		WHERE m.account_id=? AND l.folder_id=? AND l.server_ref IS NOT NULL AND m.auth_results IS NULL ORDER BY l.server_ref DESC LIMIT 50`,
-		accountID, f.id)
-	if err != nil || len(rows.Values) == 0 {
+	// Newest first: a backend's refs need not sort by age, IMAP's do within a
+	// folder. Most rows have their results, so a statement that looked for
+	// the first refreshBatch without them could read the whole folder: the
+	// chunks read every row of their range and keep those without.
+	// The account test (+, no index) keeps the folder's index the driver.
+	var todo [][]any
+	err := refChunks(ctx, db, `SELECT m.id,l.server_ref,m.from_addr,m.auth_results IS NULL FROM message_locations l JOIN messages m ON m.id=l.message_id
+		WHERE +m.account_id=? AND l.folder_id=? AND l.server_ref IS NOT NULL`, []any{accountID, f.id}, 1, true, func(rows [][]any) (bool, error) {
+		for _, row := range rows {
+			if store.Int(row[3]) != 0 && len(todo) < refreshBatch {
+				todo = append(todo, row)
+			}
+		}
+		return len(todo) < refreshBatch, nil
+	})
+	if err != nil || len(todo) == 0 {
 		return false, err
 	}
-	refs := make([]backend.MessageRef, len(rows.Values))
-	for i, row := range rows.Values {
+	refs := make([]backend.MessageRef, len(todo))
+	for i, row := range todo {
 		refs[i] = backend.MessageRef(store.Str(row[1]))
 	}
 	headers, err := recv.Headers(ctx, f.ref, refs, headerFields)
@@ -55,7 +66,7 @@ func refreshFolder(ctx context.Context, db *store.DB, recv backend.Receiver, acc
 	// a scanned fraud verdict and a user's classification both outlive late headers
 	keep := "(security_status='warning' OR COALESCE(security_reason, '') IN " + mail.ManualSecuritySQL + ")"
 	var stmts []sqlite.Statement
-	for i, row := range rows.Values {
+	for i, row := range todo {
 		id, ref, sender := store.Int(row[0]), refs[i], store.Str(row[2])
 		h, ok := headers[ref]
 		if !ok {
@@ -86,5 +97,9 @@ func refreshFolder(ctx context.Context, db *store.DB, recv backend.Receiver, acc
 			return false, err
 		}
 	}
-	return len(rows.Values) == 50 && len(stmts) > 0, nil
+	return len(todo) == refreshBatch && len(stmts) > 0, nil
 }
+
+// refreshBatch is how many messages of a folder one refresh round asks the
+// server for.
+const refreshBatch = 50

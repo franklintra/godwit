@@ -31,6 +31,7 @@ type Service interface {
 	BlockSender(ctx context.Context, from string) error
 	BlockedSenders(ctx context.Context) ([]string, error)
 	CachedAttachments(ctx context.Context, attachmentIDs []int64) (map[int64]string, error)
+	DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]core.DraftFile, error)
 	CancelOAuth(flowID string)
 	CancelOutbox(ctx context.Context, id int64) error
 	CancelPluginLogin(ctx context.Context, name, flow string) error
@@ -205,6 +206,7 @@ type Service interface {
 	TestCapability(ctx context.Context, id int64, in core.ModelServiceInput, c string) (core.CapStatus, error)
 	TestPluginModel(ctx context.Context, ref string) (core.CapStatus, error)
 	ThreadLabels(ctx context.Context, threadIDs []int64) (map[int64][]core.AppliedLabel, error)
+	OpenThread(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error)
 	TrustImageSender(ctx context.Context, from string) error
 	TrustedImageSenders(ctx context.Context) ([]string, error)
 	UnblockSender(ctx context.Context, addr string) error
@@ -233,7 +235,7 @@ type Service interface {
 	SetThreadDeadline(ctx context.Context, threadID int64, d core.Deadline) (core.RemovedDeadline, error)
 	UndoSetThreadDeadline(ctx context.Context, before core.RemovedDeadline) error
 	AddAddressBook(ctx context.Context, in core.AddressBookInput) (core.AddressBook, error)
-	ContactAvatar(ctx context.Context, addr string) (core.Avatar, error)
+	ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error)
 	ListAddressBookPresets() []core.AddressBookPreset
 	ListAddressBooks(ctx context.Context) ([]core.AddressBook, error)
 	RemoveAddressBook(ctx context.Context, id int64) error

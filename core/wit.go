@@ -829,11 +829,12 @@ func (s *Service) readSkillFile(ctx context.Context, args json.RawMessage) (any,
 
 // draftArgs are create_draft's arguments; prepared, they are the final ones.
 type draftArgs struct {
-	AccountID int64    `json:"account_id"`
-	To        []string `json:"to"`
-	Cc        []string `json:"cc"`
-	Subject   string   `json:"subject"`
-	HTML      string   `json:"html"`
+	AccountID  int64    `json:"account_id"`
+	To         []string `json:"to"`
+	Cc         []string `json:"cc"`
+	Subject    string   `json:"subject"`
+	HTML       string   `json:"html"`
+	IdentityID int64    `json:"identity_id,omitempty"` // set by prepareDraft, never the model's
 }
 
 // prepareDraft resolves the account (the default one if none is given),
@@ -866,6 +867,7 @@ func (s *Service) prepareDraft(ctx context.Context, _ Conversation, args json.Ra
 	if err != nil {
 		return prepared{}, err
 	}
+	in.IdentityID = d.IdentityID // the 发件身份 whose signature the body ends with
 	if in.HTML, err = s.sanitizeDraft(ctx, 0, mail.StripMarkers(ensureHTML(in.HTML))+d.HTML); err != nil {
 		return prepared{}, err
 	}
@@ -959,9 +961,10 @@ func (s *Service) applyDraft(_ context.Context, a Approval) ([]sqlite.Statement,
 	if err := json.Unmarshal(a.Args, &in); err != nil {
 		return nil, nil, nil, err
 	}
-	return []sqlite.Statement{{SQL: `INSERT INTO drafts(account_id, mode, to_addrs, cc_addrs, bcc_addrs, reply_to, subject, body_html,
-		updated_at, ai_approval_id, from_program) VALUES (?, 'new', ?, ?, '[]', '', ?, ?, ?, ?, 1)`,
-			Args: []any{in.AccountID, encodeList(in.To), encodeList(in.Cc), in.Subject, in.HTML, time.Now().Unix(), a.ID}}},
+	return []sqlite.Statement{{SQL: `INSERT INTO drafts(account_id, mode, to_addrs, cc_addrs, bcc_addrs, identity_id, reply_to, subject, body_html,
+		updated_at, ai_approval_id, from_program) VALUES (?, 'new', ?, ?, '[]', ` + draftIdentitySQL + `, ?, ?, ?, ?, 1)`,
+			Args: []any{in.AccountID, encodeList(in.To), encodeList(in.Cc), in.IdentityID, in.AccountID, in.IdentityID, in.AccountID,
+				in.Subject, in.HTML, time.Now().Unix(), a.ID}}},
 		map[string]any{"created": true, "subject": in.Subject}, nil, nil
 }
 
@@ -1247,21 +1250,21 @@ func (s *Service) getAllLinks(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT body_html, body_text FROM messages WHERE id = ?", msgID)
+	rows, err := s.db.Query(ctx, "SELECT "+bodyHTML("messages")+", "+bodyText("messages")+" FROM messages WHERE id = ?", msgID)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows.Values) == 0 {
 		return nil, fmt.Errorf("mail %d %w", in.ID, errMailNotFound)
 	}
-	bodyHTML := store.Str(rows.Values[0][0])
-	bodyText := store.Str(rows.Values[0][1])
+	rawHTML := store.BodyString(rows.Values[0][0])
+	rawText := store.BodyString(rows.Values[0][1])
 
 	seen := make(map[string]bool)
 	var links []mailLink
 
-	if bodyHTML != "" {
-		doc, err := html.Parse(strings.NewReader(bodyHTML))
+	if rawHTML != "" {
+		doc, err := html.Parse(strings.NewReader(rawHTML))
 		if err == nil {
 			var extract func(*html.Node)
 			extract = func(n *html.Node) {
@@ -1295,9 +1298,9 @@ func (s *Service) getAllLinks(ctx context.Context, raw json.RawMessage) (any, er
 		}
 	}
 
-	if len(links) == 0 && bodyText != "" {
+	if len(links) == 0 && rawText != "" {
 		re := regexp.MustCompile(`https?://[^\s<>"]+`)
-		matches := re.FindAllString(bodyText, -1)
+		matches := re.FindAllString(rawText, -1)
 		for _, m := range matches {
 			if !seen[m] {
 				seen[m] = true
@@ -1365,7 +1368,14 @@ type replyForwardArgs struct {
 	Cc              []string `json:"cc"`
 	Subject         string   `json:"subject"`
 	HTML            string   `json:"html"`
+	IdentityID      int64    `json:"identity_id,omitempty"`
 }
+
+// draftIdentitySQL is an approved draft's identity_id and reply_to: the
+// 发件身份 the proposal was signed as, if the account still has it (it may
+// have been removed before the approval), else the account's own address.
+const draftIdentitySQL = `(SELECT id FROM identities WHERE id = ? AND account_id = ?),
+	COALESCE((SELECT reply_to FROM identities WHERE id = ? AND account_id = ?), '')`
 
 func (s *Service) prepareReplyMail(ctx context.Context, _ Conversation, raw json.RawMessage) (prepared, error) {
 	var in struct {
@@ -1411,6 +1421,7 @@ func (s *Service) prepareReplyMail(ctx context.Context, _ Conversation, raw json
 		Cc:              d.Cc,
 		Subject:         d.Subject,
 		HTML:            sanitized,
+		IdentityID:      d.IdentityID,
 	}
 	b, err := json.Marshal(args)
 	if err != nil {
@@ -1472,6 +1483,7 @@ func (s *Service) prepareForwardMail(ctx context.Context, _ Conversation, raw js
 		Cc:              in.Cc,
 		Subject:         d.Subject,
 		HTML:            sanitized,
+		IdentityID:      d.IdentityID,
 	}
 	b, err := json.Marshal(args)
 	if err != nil {
@@ -1490,8 +1502,10 @@ func (s *Service) applyReplyOrForwardDraft(ctx context.Context, a Approval) ([]s
 	if err := json.Unmarshal(a.Args, &in); err != nil {
 		return nil, nil, nil, err
 	}
-	res, err := s.db.Execute(ctx, `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs, reply_to, subject, body_html, updated_at, ai_approval_id, from_program) VALUES (?, ?, ?, ?, ?, '[]', '', ?, ?, ?, ?, 1)`,
-		in.AccountID, in.Mode, in.SourceMessageID, encodeList(in.To), encodeList(in.Cc), in.Subject, in.HTML, time.Now().Unix(), a.ID)
+	res, err := s.db.Execute(ctx, `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs, identity_id, reply_to, subject, body_html,
+		updated_at, ai_approval_id, from_program) VALUES (?, ?, ?, ?, ?, '[]', `+draftIdentitySQL+`, ?, ?, ?, ?, 1)`,
+		in.AccountID, in.Mode, in.SourceMessageID, encodeList(in.To), encodeList(in.Cc), in.IdentityID, in.AccountID, in.IdentityID, in.AccountID,
+		in.Subject, in.HTML, time.Now().Unix(), a.ID)
 	if err != nil {
 		return nil, nil, nil, err
 	}

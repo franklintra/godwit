@@ -371,6 +371,59 @@ func (s *Service) enabledCardComponentOf(ctx context.Context, email string, skip
 	return addrs, cardIDs, nil
 }
 
+// contactsSQL is what contacts reads of the mail: per From header, the
+// mail received (received) and the newest with a List-Unsubscribe header
+// (lists), both with args; and the user's own mail, oldest first (ours,
+// with oursArgs).
+type contactsSQL struct {
+	received, lists, ours string
+	args, oursArgs        []any
+}
+
+// shownOutside is the condition that message alias m shows in a folder
+// and in none of folders, a parenthesized SQL list: what shownFolder IS
+// NOT NULL AND NOT shownIn(folders) says, in one read of m's locations.
+// max() of no row is NULL, so mail shown nowhere fails it too.
+// shownFolder's join to folders cannot drop a location: folder_id
+// references folders.
+func shownOutside(folders string) string {
+	return "(SELECT max(l.folder_id IN " + folders + ") FROM message_locations l WHERE l.message_id = m.id AND l.shown) = 0"
+}
+
+// contactQueries are contacts' statements for the folders left out of a
+// contact's mail (left), the Sent folders and accountID (0: all). None
+// reads a message row but the user's own mail: received walks
+// messages_from and lists messages_from_list, both by sender and date, and
+// ours starts from the Sent folders' locations. The account test is
+// +m.account_id, so no index on account_id draws the plan back to the
+// table. They run on every Find, so each message costs one read of its
+// locations (shownOutside), not three. scope is the access scope's condition on messages m ("1": none).
+func contactQueries(left, sent []any, accountID int64, scope string) contactsSQL {
+	acc, accArgs := " AND "+scope, []any(nil)
+	if accountID != 0 {
+		acc, accArgs = acc+" AND +m.account_id = ?", []any{accountID}
+	}
+	from := " FROM messages m WHERE " + shownOutside("("+placeholders(len(left))+")") + acc
+	args := append(slices.Clone(left), accArgs...)
+	return contactsSQL{
+		// A bare column beside max() (m.id here and in lists) comes from the
+		// first row holding the max: the indexes keep a sender's mail of one
+		// date in id order, so it is the lowest id. A scan of the table gave
+		// the same; for one account the plan walked messages_account_date
+		// before, which gave the highest.
+		received: `SELECT m.from_addr, count(*), sum(instr(m.flags, '\Seen') = 0), sum(` + shownIn("(SELECT id FROM folders WHERE role = 'inbox')") + `), max(m.date), m.id` +
+			from + " GROUP BY m.from_addr ORDER BY 5, 1",
+		// octet_length is list_unsubscribe <> '' read from the row's header:
+		// the value sits after the inline bodies. messages_from_list holds
+		// these rows only, and a query uses it with this term as written.
+		lists: "SELECT m.from_addr, max(m.date), m.id" + from + " AND octet_length(m.list_unsubscribe) > 0 GROUP BY m.from_addr",
+		ours: "SELECT m.to_addrs, m.cc_addrs, m.date, m.from_addr, m.reply_to, " + listIDIfReplyTo + " FROM messages m WHERE m.id IN (SELECT l.message_id FROM message_locations l WHERE l.shown AND l.folder_id IN (" +
+			placeholders(len(sent)) + "))" + acc + " ORDER BY m.date",
+		args:     args,
+		oursArgs: append(slices.Clone(sent), accArgs...),
+	}
+}
+
 // contacts gathers the contacts of accountID's mail (0: every account's plus
 // zero-mail enabled address-book contacts).
 func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, error) {
@@ -398,25 +451,17 @@ func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, err
 	if err != nil {
 		return nil, err
 	}
-	acc, accArgs := " AND "+s.accessScope(ctx).messages("m"), []any(nil)
-	if accountID != 0 {
-		acc, accArgs = acc+" AND m.account_id = ?", []any{accountID}
-	}
-	from := " FROM messages m WHERE " + shownFolder + " IS NOT NULL AND NOT " + shownIn("("+placeholders(len(left))+")") + acc
-	args := append(slices.Clone(left), accArgs...)
+	q := contactQueries(left, sent, accountID, s.accessScope(ctx).messages("m"))
 	// shortcut: gathers every contact in Go on each call; keep a contacts table if large stores get slow.
-	// A bare column beside max() (m.id here and below) comes from the row holding the max.
-	rows, err := s.db.Query(ctx, `SELECT m.from_addr, count(*), sum(instr(m.flags, '\Seen') = 0), sum(`+shownIn("(SELECT id FROM folders WHERE role = 'inbox')")+`), max(m.date), m.id`+
-		from+" GROUP BY m.from_addr ORDER BY 5, 1", args...)
+	rows, err := s.db.Query(ctx, q.received, q.args...)
 	if err != nil {
 		return nil, err
 	}
-	lists, err := s.db.Query(ctx, "SELECT m.from_addr, max(m.date), m.id"+from+" AND m.list_unsubscribe <> '' GROUP BY m.from_addr", args...)
+	lists, err := s.db.Query(ctx, q.lists, q.args...)
 	if err != nil {
 		return nil, err
 	}
-	out, err := s.db.Query(ctx, "SELECT m.to_addrs, m.cc_addrs, m.date, m.from_addr, m.reply_to FROM messages m WHERE "+shownIn("("+placeholders(len(sent))+")")+acc+" ORDER BY m.date",
-		append(slices.Clone(sent), accArgs...)...)
+	out, err := s.db.Query(ctx, q.ours, q.oursArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -525,7 +570,7 @@ func (s *Service) contacts(ctx context.Context, accountID int64) ([]Contact, err
 		}
 	}
 	for _, r := range out.Values {
-		if _, rewritten := fromSelf(skip, store.Str(r[3]), store.Str(r[4])); rewritten {
+		if _, rewritten := fromSelf(skip, store.Str(r[3]), store.Str(r[4]), store.Str(r[5])); rewritten {
 			continue // a list's mail Gmail filed in Sent: the user did not write it (ADR 0052)
 		}
 		seenAddr := map[string]bool{}
@@ -698,7 +743,7 @@ func (s *Service) fromHeadersForAddrs(ctx context.Context, keys []string) ([]str
 		}
 		cond = "(" + strings.Join(parts, " OR ") + ")"
 	}
-	rows, err := s.db.Query(ctx, "SELECT DISTINCT from_addr FROM messages WHERE "+cond, args...)
+	rows, err := s.db.Query(ctx, fromHeadersSQL+cond, args...)
 	if err != nil {
 		return nil, err
 	}

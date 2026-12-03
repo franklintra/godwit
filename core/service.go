@@ -34,6 +34,7 @@ import (
 	"github.com/godwit-email/godwit/internal/avatar"
 	"github.com/godwit-email/godwit/internal/imagecache"
 	"github.com/godwit-email/godwit/internal/imagefetch"
+	"github.com/godwit-email/godwit/internal/perftrace"
 	"github.com/godwit-email/godwit/internal/sysproxy"
 )
 
@@ -138,6 +139,8 @@ type Service struct {
 	skillsMu  sync.Mutex
 	db        *store.DB
 	bus       *events.Bus
+	journal   *journal   // what each published event changed (Changes, ADR 0051)
+	replies   replyCache // what 回复状态 reads from the mail, kept current from the journal
 	dataDir   string
 	opts      Options
 	installID string // namespaces this data directory's keychain entries
@@ -308,6 +311,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	perftrace.Mark("core.store.Open")
 	install, err := loadInstallID(ctx, db)
 	if err != nil {
 		db.Close()
@@ -315,11 +319,15 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	s := &Service{db: db, bus: events.New(), dataDir: opts.DataDir, opts: opts, installID: install, streamsEnd: make(chan struct{}),
 		clock: testClock, hookClock: testHookClock, pluginClock: testPluginClock, labelWake: make(chan struct{}, 1), summaryWake: make(chan struct{}, 1), securityWake: make(chan struct{}, 1), reclaimWake: make(chan struct{}, 1), abWake: make(chan struct{}, 1)}
+	perftrace.Mark("core.install_id")
+	s.journal = newServiceJournal()
+	s.bus.Tap(s.journal.record)
 	s.ledger = &runLedger{db: db, host: s}
 	if err := s.recoverOutbox(ctx); err != nil {
 		db.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.recover_outbox")
 	s.labelJudge = s.defaultLabelJudge
 	s.securityJudge = s.defaultSecurityJudge
 	s.securityRaw = s.GetRawMessage
@@ -360,72 +368,90 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if opts.RecognitionModelClient == nil {
 		s.opts.RecognitionModelClient = &http.Client{Transport: imagefetch.NewTransport(false)} // no overall limit: downloadFile stops a stalled one
 	}
+	perftrace.Mark("core.proxy_and_clients")
 	if err := s.openImageCache(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("image cache: %w", err)
 	}
+	perftrace.Mark("core.image_cache")
 	s.registerAskTools()
 	s.registerAssistTools()
 	s.registerQuestionTool()
+	perftrace.Mark("core.register_tools")
 	if err := s.backfillHistories(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("conversation histories: %w", err)
 	}
+	perftrace.Mark("core.backfill_histories")
 	if err := s.backfillPi(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("conversation histories: %w", err)
 	}
+	perftrace.Mark("core.backfill_pi")
 	if err := s.backfillSlugs(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("model service slugs: %w", err)
 	}
+	perftrace.Mark("core.backfill_slugs")
 	if err := s.captureAliases(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("model service aliases: %w", err)
 	}
+	perftrace.Mark("core.capture_aliases")
 	if err := s.fixSignatureNames(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("signature names: %w", err)
 	}
+	perftrace.Mark("core.fix_signature_names")
 	if err := s.seedLabels(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("labels: %w", err)
 	}
+	perftrace.Mark("core.seed_labels")
 	if err := s.seedSavedViews(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("views: %w", err)
 	}
+	perftrace.Mark("core.seed_saved_views")
 	if err := s.sweepModelKeys(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("model service keys: %w", err)
 	}
+	perftrace.Mark("core.sweep_model_keys")
 	if err := s.cleanOrphans(ctx); err != nil {
 		db.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.clean_orphans")
 	if opts.Registry != nil {
 		if err := s.applyCachedRegistry(ctx); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("plugin registry: %w", err)
 		}
 	}
+	perftrace.Mark("core.registry_cache")
 	s.sweepAssets(ctx) // best effort: what is left is only disk space
 	// 保留 30 天 holds with masking or the AI off since, when nothing reads or writes the log.
+	perftrace.Mark("core.sweep_assets")
 	if err := s.exec(ctx, pruneMaskLog()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("masking log: %w", err)
 	}
+	perftrace.Mark("core.prune_mask_log")
 	if err := s.startPlugins(ctx); err != nil {
 		s.Close() // stops dispatchers already started
 		return nil, err
 	}
+	perftrace.Mark("core.start_plugins")
 	if err := s.loadMCPSecrets(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.mcp_secrets")
 	s.startJanitor()
 	s.startExternalSync()
 	s.startReclaim()
+	s.startBackfills()
 	s.startImageRetention()
 	if err := s.startRules(ctx); err != nil {
 		s.Close()
@@ -448,6 +474,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		s.loadCatalog()
 		s.startCatalogRefresh()
 	}
+	perftrace.Mark("core.start_background")
 	accs, err := s.ListAccounts(ctx)
 	if err != nil {
 		s.Close()
@@ -458,11 +485,14 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 			s.startWorker(a.ID)
 		}
 	}
+	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
+	perftrace.Mark("core.address_books")
 	if err := s.ledger.recover(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.ledger_recover")
 	return s, nil
 }
 
@@ -852,7 +882,10 @@ func (s *Service) dialAccount(ctx context.Context, accountID int64) (recv backen
 		return nil, nil, err
 	}
 	if err := s.ifCurrent(accountID, ver, func() error {
-		_, err := s.db.Execute(ctx, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(d), accountID)
+		// Each sign-in describes the same server: rewrite the row only when
+		// that changed, not once per worker round.
+		f := encodeFeatures(d)
+		_, err := s.execAccount(ctx, accountID, "UPDATE accounts SET features = ? WHERE id = ? AND features IS NOT ?", f, accountID, f)
 		return err
 	}); err != nil {
 		recv.Close()
@@ -861,7 +894,7 @@ func (s *Service) dialAccount(ctx context.Context, accountID int64) (recv backen
 	// The credentials work: clear reauth_required as it is now, not as it was read
 	// above, since another login may have failed meanwhile. A parked worker resumes.
 	// SMTP's refusal (smtp_reauth) is separate and stays until checkSMTP clears it.
-	r, err := s.db.Execute(ctx, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'reauth_required'", accountID)
+	r, err := s.execAccount(ctx, accountID, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'reauth_required'", accountID)
 	if err != nil {
 		recv.Close()
 		return nil, nil, err
@@ -1007,7 +1040,7 @@ func (s *Service) checkSMTP(ctx context.Context, accountID int64, explicit bool)
 	if err != nil {
 		return false, err
 	}
-	_, err = s.db.Execute(ctx, "UPDATE accounts SET smtp_reauth = 0 WHERE id = ?", accountID)
+	_, err = s.execAccount(ctx, accountID, "UPDATE accounts SET smtp_reauth = 0 WHERE id = ? AND smtp_reauth <> 0", accountID)
 	return err == nil, err
 }
 
@@ -1045,7 +1078,8 @@ func (s *Service) announce(ctx context.Context, accountID int64, ids []int64) {
 }
 
 func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail string) error {
-	_, err := s.db.Execute(ctx, "UPDATE accounts SET status = ?, status_detail = ? WHERE id = ?", status, detail, accountID)
+	_, err := s.execAccount(ctx, accountID, "UPDATE accounts SET status = ?, status_detail = ? WHERE id = ? AND (status IS NOT ? OR status_detail IS NOT ?)",
+		status, detail, accountID, status, detail)
 	return err
 }
 
@@ -1065,19 +1099,42 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	}
 	type counts struct{ unread, total int }
 	byFolder := make(map[int64]counts, len(rows.Values))
-	crows, err := s.db.Query(ctx, `SELECT l.folder_id,
-		SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
-		COUNT(*)
-		FROM folders f
-		JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
-		JOIN messages m ON m.id = l.message_id
-		WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
-		GROUP BY l.folder_id`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range crows.Values {
-		byFolder[store.Int(r[0])] = counts{unread: int(store.Int(r[1])), total: int(store.Int(r[2]))}
+	if sc == nil {
+		// No scope: the counts read no message row they can do without.
+		// The totals come from the locations alone and the unread counts
+		// read the account's unread mail through messages_unseen, so both
+		// scale with what they count, not with the account's mail.
+		totals, err := s.db.Query(ctx, folderTotals, accountID)
+		if err != nil {
+			return nil, err
+		}
+		unread, err := s.db.Query(ctx, folderUnread, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range totals.Values {
+			byFolder[store.Int(r[0])] = counts{total: int(store.Int(r[1]))}
+		}
+		for _, r := range unread.Values {
+			c := byFolder[store.Int(r[0])]
+			c.unread = int(store.Int(r[1]))
+			byFolder[store.Int(r[0])] = c
+		}
+	} else {
+		crows, err := s.db.Query(ctx, `SELECT l.folder_id,
+			SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
+			COUNT(*)
+			FROM folders f
+			JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+			JOIN messages m ON m.id = l.message_id
+			WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
+			GROUP BY l.folder_id`, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range crows.Values {
+			byFolder[store.Int(r[0])] = counts{unread: int(store.Int(r[1])), total: int(store.Int(r[2]))}
+		}
 	}
 	// Resolve each overridable role with the same precedence as mailsync.RoleFolder:
 	// role_override == role, else role_override == '' and role == role, else AltRole(role), lowest id first.
@@ -1129,10 +1186,34 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	return out, nil
 }
 
+// locPurgeWaits is mailsync.PurgeWaits on location alias l: a permanent
+// delete of its message waits to be pushed. It needs no message row.
+const locPurgeWaits = "EXISTS (SELECT 1 FROM ops o WHERE o.message_id = l.message_id AND o.kind = 'purge' AND o.state = 'pending')"
+
+// folderTotals counts, per folder of account ?, the shown locations whose
+// message notPurgedCond keeps. It reads no message row.
+const folderTotals = `SELECT l.folder_id, count(*)
+	FROM folders f JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+	WHERE f.account_id = ? AND NOT ` + locPurgeWaits + ` GROUP BY l.folder_id`
+
+// folderUnread counts, per folder, the shown locations of account ?'s
+// unread messages that notPurgedCond keeps. A location's message is in its
+// folder's account, so the account's unread mail is the folder's. The term
+// instr(m.flags, '\Seen') = 0 is messages_unseen's condition as written, so
+// the query reads unread mail only.
+const folderUnread = `SELECT l.folder_id, count(*) FROM messages m JOIN message_locations l ON l.message_id = m.id AND l.shown = 1
+	WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND ` + notPurgedCond + ` GROUP BY l.folder_id`
+
+// starredCountsSQL is StarredCounts' query. Its WHERE holds the term of the
+// partial index messages_flagged as written, and the index holds every
+// column the query reads, so it counts from the index alone;
+// TestStarredPlans checks the plan.
+const starredCountsSQL = `SELECT m.account_id, count(*) FROM messages m
+	WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND ` + notPurgedCond + ` GROUP BY m.account_id`
+
 // StarredCounts returns the unread count of starred messages by account ID, and total unread across all accounts.
 func (s *Service) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
-	rows, err := s.db.Query(ctx, `SELECT account_id, count(*) FROM messages m
-		WHERE instr(flags, '\Flagged') > 0 AND instr(flags, '\Seen') = 0 AND `+notPurgedCond+` GROUP BY account_id`)
+	rows, err := s.db.Query(ctx, starredCountsSQL)
 	if err != nil {
 		return nil, 0, err
 	}

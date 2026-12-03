@@ -503,29 +503,41 @@ func ownAddrSQL(a, col string, addrs []string) (string, []any) {
 }
 
 // rewrittenSQL is the condition that messages alias a is From one of
-// addrs but has a Reply-To that is none of them: mail a list sent through
-// the user's address (fromSelf's rewritten), never NULL.
+// addrs but has a List-ID and a Reply-To that is none of them: mail a list
+// sent through the user's address (fromSelf's rewritten), never NULL.
 func rewrittenSQL(a string, addrs []string) (string, []any) {
 	from, args := ownAddrSQL(a, "from_addr", addrs)
 	reply, rargs := ownAddrSQL(a, "reply_to", addrs)
-	return "(" + from + " AND COALESCE(trim(" + a + ".reply_to), '') != '' AND NOT " + reply + ")", append(args, rargs...)
+	return "(" + from + " AND COALESCE(trim(" + a + ".reply_to), '') != '' AND COALESCE(trim(" + a + ".list_id), '') != '' AND NOT " + reply + ")", append(args, rargs...)
 }
 
-// fromSelf reports whether mail from from with Reply-To replyTo ("" none)
-// is the user's own at the addresses whose AddrKeys are keys, as
-// mail.FromSelf decides it: From one of them, with no Reply-To or one of
-// them too. rewritten is mail From one of them whose Reply-To is someone
-// else's: a list (Google Groups rewriting the sender for DMARC) sent it
-// through the user's address, so it is the other person's mail, though
-// Gmail files it in Sent.
-func fromSelf(keys map[string]bool, from, replyTo string) (own, rewritten bool) {
+// fromSelf reports whether mail from from with Reply-To replyTo and
+// List-ID listID ("" none) is the user's own at the addresses whose
+// AddrKeys are keys: From one of them. rewritten is such mail that a list
+// (Google Groups rewriting the sender for DMARC) sent through the user's
+// address: it has a List-ID and a Reply-To someone else's, the real sender,
+// so it is the other person's mail, though Gmail files it in Sent. Without
+// a List-ID a Reply-To elsewhere is the user's choice (an identity's, or
+// one typed in compose), and the mail stays theirs.
+func fromSelf(keys map[string]bool, from, replyTo, listID string) (own, rewritten bool) {
 	if !keys[gomail.AddrKey(from)] {
 		return false, false
 	}
-	if strings.TrimSpace(replyTo) == "" || keys[gomail.AddrKey(replyTo)] {
+	if strings.TrimSpace(listID) == "" || strings.TrimSpace(replyTo) == "" || keys[gomail.AddrKey(replyTo)] {
 		return true, false
 	}
 	return false, true
+}
+
+// addrKeys is the AddrKeys of addrs, as fromSelf takes them.
+func addrKeys(addrs []string) map[string]bool {
+	out := make(map[string]bool, len(addrs))
+	for _, a := range addrs {
+		if k := gomail.AddrKey(a); k != "" {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 // isReply is whether a draft of mode answers a message.

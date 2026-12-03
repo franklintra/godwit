@@ -71,6 +71,14 @@ type readerPane struct {
 	gistFn     func(ctx context.Context, messageID int64) (string, error)            // tests wrap it
 	skillsFn   func(ctx context.Context) ([]core.SkillInfo, error)                   // tests wrap it
 	actionsFn  func(ctx context.Context, kind string) ([]core.ActionInfo, error)     // tests wrap it
+
+	openThread func(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error) // tests wrap it
+	deadlineFn func(ctx context.Context, threadID int64) (core.ReaderDeadline, error)          // tests wrap it
+	// seed is the body an open read with its thread (OpenThread), for
+	// loadBody to take instead of reading it again; set only while the
+	// open's result is applied.
+	seed *core.OpenedThread
+	pre  prefetchState // the next and previous rows' opens, read ahead (reader_prefetch.go)
 }
 
 // session is the thread, or message, the pane shows: from the route naming
@@ -189,6 +197,16 @@ type msgBody struct {
 
 	timing bodyTiming // how long the body took to show (GODWIT_READER_TIMING)
 
+	// shown: the page painted (or failed, or the wait for it ended) since
+	// the body was read; onPaint are the calls that wait for that
+	// (whenPainted), so they never queue before the body's read.
+	shown     bool
+	onPaint   []func()
+	paintWait func() // stops sideCallsWait's timer
+	// allowed is ImagesAllowed as read with the body; allowedFresh while
+	// no avatar read has used it yet: the avatar then asks no second time.
+	allowed, allowedFresh bool
+
 	unsub     core.Unsubscribe // how it unsubscribes, by its headers; none until asked
 	unsubbing bool             // its unsubscribe is under way
 	attSel    map[int64]bool   // selected attachment IDs for batch save
@@ -198,7 +216,7 @@ type msgBody struct {
 
 func newReader(p *mailPage) *reader {
 	r := &reader{readerPane: &readerPane{p: p, ai: map[int64]*msgAI{},
-		getThread: p.a.svc.GetThread, getMessage: p.a.svc.GetMessageLazyImages, getAvatar: p.a.svc.SenderAvatar, runSkill: p.a.svc.RunSkill,
+		getThread: p.a.svc.GetThread, openThread: p.a.svc.OpenThread, deadlineFn: p.a.svc.ThreadDeadline, getMessage: p.a.svc.GetMessageLazyImages, getAvatar: p.a.svc.SenderAvatar, runSkill: p.a.svc.RunSkill,
 		cardsFn: p.a.svc.PluginCards, tagsFn: p.a.svc.PluginTags, quickFn: p.a.svc.QuickReplies, gistFn: p.a.svc.MessageGist, skillsFn: p.a.svc.ListSkills, actionsFn: p.a.svc.ListActions}}
 	r.session = r.newSession([2]int64{})
 	return r
@@ -214,6 +232,9 @@ func (r *reader) sync(reread bool) {
 	k := [2]int64{a.route.ThreadID, a.route.MessageID}
 	if a.route.Page != PageMail {
 		k = [2]int64{}
+	}
+	if k[0] == 0 {
+		r.dropPrefetched() // the user left the reader: its neighbours' opens are not wanted
 	}
 	switch {
 	case r.prev != nil && k == r.prev.key:
@@ -256,7 +277,9 @@ func (r *reader) sync(reread bool) {
 	if k[0] != 0 {
 		r.load(k)
 	}
-	r.loadWhy()
+	if r.loaded || k[0] == 0 { // a thread opening reads why once its body shows (load)
+		r.loadWhy()
+	}
 }
 
 // reset closes the session shown and starts thread k's, at its top.
@@ -297,17 +320,23 @@ func (r *reader) waiting() bool {
 }
 
 // load reads thread k: the one shown again, or the one to switch to
-// (r.next), which replaces what shows once read.
+// (r.next), which replaces what shows once read. A thread opening (a switch,
+// or a session not yet loaded) is read in one call, its newest or routed
+// message's body with it (OpenThread), or taken from the prefetched opens;
+// what shows beside the body is read once the body has painted. A thread
+// read again (an event) reads only the thread and its labels.
 func (r *reader) load(k [2]int64) {
 	a, s, get := r.p.a, r.session, r.getThread
 	route := k
+	opening := r.next == k || !r.loaded
 	// Only two routes into the same thread can transfer a live page.
 	checkTransfer := r.next == k && (r.key[0] == k[0] || r.prev != nil && r.prev.key[0] == k[0])
 	var transferID int64
 	var transferTrusted bool
 	var th core.Thread
 	var labels map[int64][]core.AppliedLabel
-	r.read.Run(a, func(ctx context.Context) (err error) {
+	var opened *core.OpenedThread
+	read := func(ctx context.Context) (err error) {
 		if th, err = get(ctx, k[0]); err != nil {
 			return err
 		}
@@ -326,14 +355,43 @@ func (r *reader) load(k [2]int64) {
 		}
 		labels, err = a.svc.ThreadLabels(ctx, []int64{k[0]})
 		return err
-	}, func(err error) {
+	}
+	if opening {
+		pre := r.takePrefetched(k)
+		open, apart := r.openThread, read
+		read = func(ctx context.Context) error {
+			var ot core.OpenedThread
+			if pre != nil {
+				ot = *pre
+			} else {
+				var err error
+				if ot, err = open(ctx, k[0], k[1]); err != nil {
+					if ctx.Err() != nil {
+						return err
+					}
+					// Read apart: a thread that reads while its body does
+					// not shows, with the body's own error and Retry.
+					return apart(ctx)
+				}
+			}
+			opened, th, labels = &ot, ot.Thread, map[int64][]core.AppliedLabel{k[0]: ot.Labels}
+			if k[1] != 0 && ot.MessageID != 0 {
+				k[1] = ot.MessageID // the routed message, or the one it merged into (ADR 0034)
+			}
+			if checkTransfer && ot.MessageID != 0 && ot.MessageID == cmp.Or(k[1], th.Messages[len(th.Messages)-1].ID) {
+				transferID, transferTrusted = ot.MessageID, ot.ImagesAllowed
+			}
+			return nil
+		}
+	}
+	r.read.Run(a, read, func(err error) {
 		if !r.has(s) {
 			return
 		}
-		if switching := r.next == route; switching { // what showed stays drawn till this one's body is sized
+		switching := r.next == route
+		if switching { // what showed stays drawn till this one's body is sized
 			r.next = [2]int64{}
 			r.retire(route)
-			defer r.loadWhy()
 		}
 		if err != nil {
 			if r.loaded {
@@ -341,9 +399,15 @@ func (r *reader) load(k [2]int64) {
 			} else {
 				r.loadErr = err
 			}
+			if opening {
+				r.loadWhy()
+			}
 			return
 		}
 		r.loadErr = nil
+		if opened != nil && opened.Deadline != nil {
+			r.setDeadline(*opened.Deadline) // the band in the thread's first layout, not after its paint
+		}
 		r.threadIDs, r.labels, r.thread, r.programReply = nil, labels[k[0]], th, newProgramReply(th.Drafts)
 		for _, m := range th.Messages {
 			r.threadIDs = append(r.threadIDs, m.ID)
@@ -369,6 +433,8 @@ func (r *reader) load(k [2]int64) {
 			}
 		}
 		var unread []core.MessageSummary
+		var opens *msgBody // the body this open shows: what is read beside it waits for its paint
+		r.seed = opened
 		for i, m := range msgs {
 			if prev, ok := known[m.ID]; ok {
 				if b := r.bodies[m.ID]; b != nil {
@@ -403,10 +469,29 @@ func (r *reader) load(k [2]int64) {
 					}
 				}
 				r.expand(m.ID)
+				if opening {
+					opens = r.bodies[m.ID]
+				}
 			}
 		}
-		r.markRead(unread)
-		r.startAI()
+		r.seed = nil
+		s := r.session
+		after := func(f func()) {
+			run := func() {
+				if r.has(s) {
+					f()
+				}
+			}
+			r.whenPainted(opens, run)
+		}
+		r.markRead(unread) // at once, as before: a move before the paint still marks it read
+		after(func() {
+			r.startAI()
+			if opening {
+				r.loadWhy()
+				r.prefetchSoon()
+			}
+		})
 	})
 }
 
@@ -436,10 +521,16 @@ func (r *reader) markRead(msgs []core.MessageSummary) {
 // (then its page is made again), and starts its AI.
 func (r *reader) expand(id int64) {
 	r.open[id] = true
-	r.startFor(id)
 	if b := r.bodies[id]; b == nil || !b.ready || b.err != nil {
 		r.loadBody(id)
+		s := r.session
+		r.whenPainted(r.bodies[id], func() { // its cards and summary wait for its body
+			if r.has(s) {
+				r.startFor(id)
+			}
+		})
 	} else {
+		r.startFor(id)
 		if b.avatarPending() {
 			r.loadAvatar(id, b.avatarAllow)
 		}
@@ -468,7 +559,10 @@ func (r *reader) toggle(id int64) {
 }
 
 // loadBody reads the message off the UI thread (remote images blocked:
-// its page asks for them itself), then makes its page.
+// its page asks for them itself), then makes its page. The body an open read
+// with its thread (seed) is taken as read. What shows beside the body (the
+// avatar, how it unsubscribes, the attachments' cache) is read once
+// its page has painted.
 func (r *reader) loadBody(id int64) {
 	a, s, get := r.p.a, r.session, r.getMessage
 	b := r.bodies[id]
@@ -476,10 +570,17 @@ func (r *reader) loadBody(id int64) {
 		b = &msgBody{}
 		r.bodies[id] = b
 	}
+	if sd := r.seed; sd != nil && sd.MessageID == id && sd.Message.ID == id {
+		b.read.Stop()
+		b.err, b.shown = nil, false
+		b.timing.begin()
+		r.bodyRead(b, id, sd.Message, sd.ImagesAllowed)
+		return
+	}
 	if b.read.loading {
 		return
 	}
-	b.err = nil
+	b.err, b.shown = nil, false
 	b.timing.begin()
 	var m core.Message
 	var trusted bool
@@ -496,16 +597,68 @@ func (r *reader) loadBody(id int64) {
 		if err != nil {
 			b.stopAwaitingPaint()
 			b.err = err
+			b.flushPainted()
 			return
 		}
-		b.msg, b.ready, b.trusted = m, true, trusted
-		b.timing.readDone()
-		b.avatarBlocked = !trusted
-		r.openView(id, &m)
+		r.bodyRead(b, id, m, trusted)
+	})
+}
+
+// bodyRead shows message id, read as m with its images allowed or not:
+// its page now, what shows beside it once the page has painted.
+func (r *reader) bodyRead(b *msgBody, id int64, m core.Message, trusted bool) {
+	a, s := r.p.a, r.session
+	b.msg, b.ready, b.trusted = m, true, trusted
+	b.allowed, b.allowedFresh = trusted, true
+	b.timing.readDone()
+	b.avatarBlocked = !trusted
+	r.openView(id, &m)
+	r.whenPainted(b, func() {
+		if !r.has(s) || r.bodies[id] != b {
+			return
+		}
 		r.loadAvatar(id, b.avatarAllow)
 		r.loadUnsubscribe(id)
-		a.stageCached(m.Attachments)
+		a.stageCached(b.msg.Attachments)
 	})
+}
+
+// sideCallsWait is how long what shows beside a body waits for the body's
+// page to paint at most: a page in a background window may never paint.
+const sideCallsWait = time.Second
+
+// whenPainted runs f once b's page has painted since b was read, or the
+// read or the page failed, or sideCallsWait has passed: at once when that
+// is so already, or when there is no body to wait for. What the reader
+// reads beside a body so never queues before the body's read on the way to
+// its first paint.
+func (r *reader) whenPainted(b *msgBody, f func()) {
+	if b == nil || b.shown || b.err != nil {
+		f()
+		return
+	}
+	b.onPaint = append(b.onPaint, f)
+	if b.paintWait == nil {
+		b.paintWait = r.p.a.after(sideCallsWait, func() {
+			b.paintWait = nil
+			b.flushPainted()
+		})
+	}
+}
+
+// flushPainted marks b's page painted (or given up on) and runs what waited
+// for it.
+func (b *msgBody) flushPainted() {
+	b.shown = true
+	if b.paintWait != nil {
+		b.paintWait()
+		b.paintWait = nil
+	}
+	fs := b.onPaint
+	b.onPaint = nil
+	for _, f := range fs {
+		f()
+	}
 }
 
 // loadUnsubscribe asks how message id unsubscribes after its body shows:
@@ -551,6 +704,7 @@ func (r *reader) openView(id int64, initial *core.Message) {
 	if err != nil {
 		b.stopAwaitingPaint()
 		b.err = err
+		b.flushPainted()
 		return
 	}
 	b.view, b.close, b.height = v, closeView, -1
@@ -563,6 +717,11 @@ func (r *reader) openView(id int64, initial *core.Message) {
 
 // drop closes b's page and drops its reads: it leaves the session.
 func (b *msgBody) drop() {
+	b.onPaint = nil // the session it was read for is gone
+	if b.paintWait != nil {
+		b.paintWait()
+		b.paintWait = nil
+	}
 	b.read.Stop()
 	b.stopAvatar()
 	b.closeView(true)
@@ -602,6 +761,7 @@ func (b *msgBody) awaitPaint(a *App) {
 				b.read.Stop()
 				b.closeView(false) // retry with a fresh renderer, not the unresponsive one
 				b.err = context.DeadlineExceeded
+				b.flushPainted()
 			}
 		})
 	}
@@ -1648,6 +1808,23 @@ func (p *mailPage) titleActions(c *ui.Context) {
 		kit.GroupDivider(c).Margin(0, th.Space(1.5))
 		ui.Row(c).Gap(th.Space(0.5)).AlignItems(ui.Center).Children(func() {
 			kit.ButtonGroup(c, file...)
+			kit.IconButton(c, "sparkles", i18n.T("reader.agents"), kit.ButtonOpts{Variant: kit.Ghost}).TextColor(t.Foreground).Menu(func(m *ui.Menu) {
+				if len(r.msgs) == 0 {
+					return
+				}
+				msg := r.msgs[len(r.msgs)-1]
+				link := ""
+				if m.Item(i18n.T("reader.agents.claude")).Icon(menuIcon("sparkles")).Chosen() {
+					link = claudeLink(msg)
+				}
+				if m.Item(i18n.T("reader.agents.codex")).Icon(menuIcon("sparkles")).Chosen() {
+					link = codexLink(msg)
+				}
+				if link != "" {
+					a := r.p.a
+					a.do(func(context.Context) error { return a.plat.OpenURL(link) }, a.toastErr)
+				}
+			})
 			kit.IconButton(c, "ellipsis", i18n.T("reader.more"), kit.ButtonOpts{Variant: kit.Ghost}).TextColor(t.Foreground).Menu(func(m *ui.Menu) {
 				if m.Item(i18n.T("reader.save")).Icon(menuIcon("save")).Chosen() {
 					r.saveMail()
@@ -2642,6 +2819,7 @@ func (a *App) bodyDrawable(b *msgBody, id int64) {
 	}
 	b.stopAwaitingPaint()
 	logBodyTiming(&b.timing, id)
+	b.flushPainted()
 	if b.printPending {
 		b.printPending = false
 		r := a.mail.reader
@@ -2785,6 +2963,7 @@ func (r *reader) sendUnsubscribe(id int64) {
 // toasts (a failure offers the page in the browser), a draft opens in a
 // compose window, never sent.
 func (a *App) unsubscribed(u core.Unsubscribe, res core.UnsubscribeResult, err error) {
+	a.mailWritten() // a mailto: unsubscribe leaves a draft
 	switch {
 	case err != nil:
 		a.toastErr(err)
@@ -2884,6 +3063,7 @@ func (a *App) setBlocked(from string, block bool, done func()) {
 		}
 		return a.svc.UnblockSender(ctx, from)
 	}, func(err error) {
+		a.mailWritten() // the sender's mail leaves or comes back to the counts
 		if err != nil {
 			a.toastErr(err)
 			return

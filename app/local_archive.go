@@ -177,6 +177,7 @@ func (p *mailPage) importEML(acc, folderID int64, dir bool) {
 		case picked:
 			a.toasts = append(a.toasts, importSummary(acc, sum))
 		}
+		a.mailWritten() // the badge and the accounts' unread count the imported mail
 		p.reload()
 	})
 }

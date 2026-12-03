@@ -542,6 +542,15 @@ func (s *syncRun) HeldRefs(ctx context.Context, ref backend.FolderRef, refs []ba
 	return out, nil
 }
 
+// heldIDs is the stored server_ids of a folder's messages, read from the
+// index messages_server_id alone. A join of the locations with messages
+// read every location's message row, and server_id sits after the inline
+// bodies, so each read walked the body's overflow pages. +id keeps SQLite
+// from looking the folder's ids up in the table. Accounts without a stable
+// identity store no server_id: their range of the index is empty.
+const heldIDs = `SELECT id, server_id FROM messages WHERE account_id = ? AND server_id IS NOT NULL
+	AND +id IN (SELECT message_id FROM message_locations WHERE folder_id = ?)`
+
 // Held is backend.Local's: every server location in folder, with its message's server_id.
 func (s *syncRun) Held(ctx context.Context, ref backend.FolderRef) (map[backend.MessageRef]string, error) {
 	out := map[backend.MessageRef]string{}
@@ -549,13 +558,22 @@ func (s *syncRun) Held(ctx context.Context, ref backend.FolderRef) (map[backend.
 	if f == nil {
 		return out, nil
 	}
-	rows, err := s.db.Query(ctx, `SELECT l.server_ref, m.server_id FROM message_locations l JOIN messages m ON m.id = l.message_id
-		WHERE l.folder_id = ? AND l.server_ref IS NOT NULL`, f.id)
+	rows, err := s.db.Query(ctx, `SELECT server_ref, message_id FROM message_locations WHERE folder_id = ? AND server_ref IS NOT NULL`, f.id)
 	if err != nil {
 		return nil, err
 	}
+	ids := map[int64]string{}
+	if len(rows.Values) > 0 {
+		idRows, err := s.db.Query(ctx, heldIDs, s.a.id, f.id)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range idRows.Values {
+			ids[store.Int(v[0])] = store.Str(v[1])
+		}
+	}
 	for _, v := range rows.Values {
-		out[backend.MessageRef(store.Str(v[0]))] = store.Str(v[1])
+		out[backend.MessageRef(store.Str(v[0]))] = ids[store.Int(v[1])]
 	}
 	for _, it := range s.stash[f.id] { // stored once the folder's arrivals end
 		out[it.m.Ref] = it.m.ServerID
@@ -705,50 +723,135 @@ func dropOrphans(ctx context.Context, db *store.DB, accountID int64, ids []int64
 				OR EXISTS (SELECT 1 FROM folders WHERE account_id = messages.account_id AND role = 'all'))`
 		args = append(args, anys(r.expunged)...)
 	}
-	gone, tids, err := doomed(ctx, db, where, args...)
+	gone, tidOf, err := doomedRows(ctx, db, where, args...)
 	if err != nil || len(gone) == 0 {
 		return err
 	}
-	files, err := db.Query(ctx, "SELECT cache_path FROM attachments WHERE cache_path IS NOT NULL AND message_id IN ("+marks(len(gone))+")", anys(gone)...)
-	if err != nil {
-		return err
-	}
-	hashes, err := db.Query(ctx, "SELECT content_hash FROM messages WHERE content_hash IS NOT NULL AND id IN ("+marks(len(gone))+")", anys(gone)...)
-	if err != nil {
-		return err
-	}
-	stmts := append([]sqlite.Statement{{SQL: "DELETE FROM messages WHERE id IN (" + marks(len(gone)) + ")", Args: anys(gone)}}, tidyThreads(accountID, tids)...)
-	if len(hashes.Values) > 0 {
-		_, err = db.DurableTransaction(ctx, stmts)
-	} else {
-		_, err = db.Transaction(ctx, stmts)
-	}
-	if err != nil {
-		return err
-	}
-	r.gone(gone, tids)
-	for _, h := range hashes.Values {
-		r.dropped = append(r.dropped, store.Str(h[0]))
-	}
-	for _, p := range files.Values {
-		os.Remove(store.Str(p[0])) // best effort, see above
+	// Short transactions of at most deleteBatch messages: each delete also
+	// removes the message's FTS row, attachments and locations, and one
+	// long transaction holds the writer the user's own writes wait for.
+	// The last batch also deletes every empty thread of the account, as one
+	// transaction did; a batch that fails leaves the earlier ones committed,
+	// and the next round's stray check finds the rest.
+	for i := 0; i < len(gone); i += deleteBatch {
+		j := min(i+deleteBatch, len(gone))
+		if err := dropBatch(ctx, db, accountID, gone[i:j], tidOf[i:j], j == len(gone), where, args, r); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+// dropBatch deletes the messages ids, of threads tidOf (0: none), with
+// their threads left empty, or with last every empty thread of the account.
+// The DELETE checks where (with args) again: a location or a pending op
+// added since the listing keeps its message. The originals and cached
+// files of the messages it kept stay: a file left behind is only
+// unreferenced, but one removed under a kept message is lost.
+func dropBatch(ctx context.Context, db *store.DB, accountID int64, ids, tidOf []int64, last bool, where string, args []any, r *result) error {
+	var tids []int64
+	for _, t := range tidOf {
+		if t != 0 {
+			tids = append(tids, t)
+		}
+	}
+	files, err := db.Query(ctx, "SELECT message_id, cache_path FROM attachments WHERE cache_path IS NOT NULL AND message_id IN ("+marks(len(ids))+")", anys(ids)...)
+	if err != nil {
+		return err
+	}
+	hashes, err := db.Query(ctx, "SELECT id, content_hash FROM messages WHERE content_hash IS NOT NULL AND id IN ("+marks(len(ids))+")", anys(ids)...)
+	if err != nil {
+		return err
+	}
+	tidy := tidyThreadsOf(tids)
+	if last {
+		tidy = tidyThreads(accountID, tids)
+	}
+	if BeforeDropBatch != nil {
+		BeforeDropBatch(ids)
+	}
+	del := sqlite.Statement{SQL: "DELETE FROM messages WHERE id IN (" + marks(len(ids)) + ") AND " + where, Args: append(anys(ids), args...)}
+	stmts := append([]sqlite.Statement{del}, tidy...)
+	var res []sqlite.Result
+	if len(hashes.Values) > 0 {
+		res, err = db.DurableTransaction(ctx, stmts)
+	} else {
+		res, err = db.Transaction(ctx, stmts)
+	}
+	if err != nil {
+		return err
+	}
+	kept := map[int64]bool{}
+	if int(res[0].Changes) != len(ids) {
+		rows, err := db.Query(ctx, "SELECT id FROM messages WHERE id IN ("+marks(len(ids))+")", anys(ids)...)
+		if err != nil {
+			r.gone(ids, tids) // committed: the list drops them; their files stay, unreferenced
+			return err
+		}
+		for _, v := range rows.Values {
+			kept[store.Int(v[0])] = true
+		}
+	}
+	r.gone(ids, tids)
+	for _, h := range hashes.Values {
+		if !kept[store.Int(h[0])] {
+			r.dropped = append(r.dropped, store.Str(h[1]))
+		}
+	}
+	for _, p := range files.Values {
+		if !kept[store.Int(p[0])] {
+			os.Remove(store.Str(p[1])) // best effort, see dropOrphans
+		}
+	}
+	return nil
+}
+
+// BeforeDropBatch, when set, runs before each orphan delete transaction
+// with its message ids. Tests only.
+var BeforeDropBatch func(ids []int64)
+
+// tidyThreadsOf is tidyThreads for the threads tids only: it deletes those
+// left without messages and recomputes last_date of the others.
+func tidyThreadsOf(tids []int64) []sqlite.Statement {
+	tids = slices.Compact(slices.Sorted(slices.Values(tids)))
+	if len(tids) == 0 {
+		return nil
+	}
+	out := []sqlite.Statement{{
+		SQL:  "DELETE FROM threads WHERE id IN (" + marks(len(tids)) + ") AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = threads.id)",
+		Args: anys(tids),
+	}}
+	for _, t := range tids {
+		out = append(out, sqlite.Statement{
+			SQL:  "UPDATE threads SET last_date = (SELECT max(date) FROM messages WHERE thread_id = threads.id) WHERE id = ?",
+			Args: []any{t},
+		})
+	}
+	return out
+}
+
 // doomed returns the IDs and thread IDs of the messages matching where.
 func doomed(ctx context.Context, db *store.DB, where string, args ...any) (ids, tids []int64, err error) {
+	ids, tidOf, err := doomedRows(ctx, db, where, args...)
+	for _, t := range tidOf {
+		if t != 0 {
+			tids = append(tids, t)
+		}
+	}
+	return ids, tids, err
+}
+
+// doomedRows returns the IDs of the messages matching where and, at the same
+// index, each one's thread ID (0: none).
+func doomedRows(ctx context.Context, db *store.DB, where string, args ...any) (ids, tidOf []int64, err error) {
 	rows, err := db.Query(ctx, "SELECT id, thread_id FROM messages WHERE "+where, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, v := range rows.Values {
-		ids = append(ids, store.Int(v[0]))
-		if t := store.Int(v[1]); t != 0 {
-			tids = append(tids, t)
-		}
+		ids, tidOf = append(ids, store.Int(v[0])), append(tidOf, store.Int(v[1]))
 	}
-	return ids, tids, nil
+	return ids, tidOf, nil
 }
 
 // twinKey is what a claim tells copies apart by: Message-ID and size.

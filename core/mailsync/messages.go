@@ -41,7 +41,7 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 
 	// The user's own mail is not checked; a list's mail sent through their
 	// address, which Gmail files in Sent too (ADR 0052), is.
-	if f.role == "sent" && !listMail(a.selves, p.From, p.ReplyTo) || f.role == "drafts" {
+	if f.role == "sent" && !listMail(a.selves, p.From, p.ReplyTo, p.ListID) || f.role == "drafts" {
 		secStatus = "neutral"
 		secReason = "unverified"
 		secScanned = time.Now().Unix()
@@ -71,13 +71,17 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	args := append([]any{a.id}, plan.args...)
 	args = append(args, nullable(p.MessageID), nullable(p.InReplyTo), nullable(strings.Join(p.References, " ")), p.Subject, p.From,
 		jsonList(p.To), jsonList(p.Cc), nullable(p.ReplyTo), p.Date.Unix(), flagString(m.Flags), size,
-		mail.Snippet(p.Text), p.Text, nullable(p.HTML), p.Truncated, len(p.Attachments) > 0, nullable(labelFP(p, size)),
+		mail.Snippet(p.Text), p.Truncated, len(p.Attachments) > 0, nullable(labelFP(p, size)),
 		p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID, p.AutoSubmitted, p.Precedence, p.AuthenticationResults, secStatus, secReason, secScanned, verifyDKIM, p.RuleSent, nullable(m.ServerID), a.id, hash, hash)
-	stmts := append(plan.pre, sqlite.Statement{
-		SQL: `INSERT INTO messages(account_id, thread_id,
+	// The body goes to its own table (ADR 0055), first: the message takes
+	// its id, and messages_ai indexes it with the message. It runs before
+	// plan.pre, whose thread insert plan.expr may read as last_insert_rowid().
+	stmts := append([]sqlite.Statement{{SQL: store.InsertBodyFirst, Args: []any{p.Text, nullable(p.HTML)}}}, plan.pre...)
+	stmts = append(stmts, sqlite.Statement{
+		SQL: `INSERT INTO messages(id, account_id, thread_id,
 			message_id, in_reply_to, refs, subject, from_addr, to_addrs, cc_addrs, reply_to, date, flags, size,
-			snippet, body_text, body_html, body_truncated, has_attachments, label_fp, list_unsubscribe, list_unsubscribe_post, list_id, auto_submitted, precedence, auth_results, security_status, security_reason, security_scanned_at, security_verify_dkim, rule_sent, server_id, content_hash)
-			VALUES (?, ` + plan.expr + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+			snippet, body_truncated, has_attachments, label_fp, list_unsubscribe, list_unsubscribe_post, list_id, auto_submitted, precedence, auth_results, security_status, security_reason, security_scanned_at, security_verify_dkim, rule_sent, server_id, content_hash)
+			VALUES (` + store.NewMessageID + `, ?, ` + plan.expr + `, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 			CASE WHEN EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND content_hash = ?) THEN NULL ELSE ? END)`,
 		Args: args,
 	}, sqlite.Statement{
@@ -109,7 +113,7 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	}
 	tid := plan.target
 	if tid == 0 {
-		tid = res[0].LastInsertID
+		tid = res[1].LastInsertID // plan.pre's thread insert, after the body
 	}
 	if len(plan.others) > 0 {
 		r.gone(plan.moved, nil)
@@ -139,8 +143,10 @@ func (r *result) logArrivals(ctx context.Context, db *store.DB, accountID int64)
 	}
 }
 
-// arrivalBatch keeps logArrivals' bound id lists under SQLite's variable limit.
-const arrivalBatch = 500
+// arrivalBatch keeps logArrivals' bound id lists under SQLite's variable
+// limit, and each of its transactions short: it rewrites up to that many
+// message rows.
+const arrivalBatch = deleteBatch
 
 func (r *result) logArrivalBatch(ctx context.Context, db *store.DB, accountID int64) (int, error) {
 	rows, err := db.Query(ctx, `SELECT m.id, m.thread_id, m.subject, m.from_addr, m.date, i.arrival, i.verdict
@@ -265,22 +271,39 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	}
 	msg := fmt.Sprintf("%d message(s) moved to %s could not be matched to the copy there; the copy is kept as a new message and changes queued for the original were not applied",
 		len(msgs), strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
-	ids, tids, err := doomed(ctx, db, unlocated+" AND id IN ("+marks(len(msgs))+")", msgs...)
-	if err != nil {
-		return err
+	// One transaction per deleteBatch messages: each message's ops, delete
+	// and settle commit together, so a failed batch leaves the next round
+	// its messages, still awaiting their claim. Each batch tidies its own
+	// threads; the last also deletes every empty thread of the account, as
+	// the single transaction did.
+	done := 0
+	defer func() {
+		if done > 0 { // the committed batches' messages are in conflict now
+			r.conflicts = append(r.conflicts, msg)
+		}
+	}()
+	for batch := range slices.Chunk(msgs, deleteBatch) {
+		ids, tids, err := doomed(ctx, db, unlocated+" AND id IN ("+marks(len(batch))+")", batch...)
+		if err != nil {
+			return err
+		}
+		tidy := tidyThreadsOf(tids)
+		if done+len(batch) == len(msgs) {
+			tidy = tidyThreads(accountID, tids)
+		}
+		stmts := []sqlite.Statement{
+			opsTo(opConflict, fromUnfinished, "last_error = ?", "message_id IN ("+marks(len(batch))+")", append([]any{msg}, batch...)...),
+			{SQL: "DELETE FROM messages WHERE " + unlocated + " AND id IN (" + marks(len(batch)) + ")", Args: batch},
+		}
+		for _, m := range batch {
+			stmts = append(stmts, settle(store.Int(m))...)
+		}
+		if _, err := db.Transaction(ctx, append(stmts, tidy...)); err != nil {
+			return err
+		}
+		done += len(batch)
+		r.gone(ids, tids)
 	}
-	stmts := []sqlite.Statement{
-		opsTo(opConflict, fromUnfinished, "last_error = ?", "message_id IN ("+marks(len(msgs))+")", append([]any{msg}, msgs...)...),
-		{SQL: "DELETE FROM messages WHERE " + unlocated + " AND id IN (" + marks(len(msgs)) + ")", Args: msgs},
-	}
-	for _, m := range msgs {
-		stmts = append(stmts, settle(store.Int(m))...)
-	}
-	if _, err := db.Transaction(ctx, append(stmts, tidyThreads(accountID, tids)...)); err != nil {
-		return err
-	}
-	r.gone(ids, tids)
-	r.conflicts = append(r.conflicts, msg)
 	return nil
 }
 
@@ -302,12 +325,14 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 	q := "SELECT messages.id, l.server_ref, flags, thread_id, " + pendingFlags +
 		" FROM message_locations l JOIN messages ON messages.id = l.message_id WHERE l.folder_id = ? AND l.server_ref IS NOT NULL"
 	var values [][]any
-	if refs == nil {
-		rows, err := db.Query(ctx, q, f.id)
+	if refs == nil { // the whole folder, in short statements
+		err := refChunks(ctx, db, q, []any{f.id}, 1, false, func(rows [][]any) (bool, error) {
+			values = append(values, rows...)
+			return true, nil
+		})
 		if err != nil {
 			return err
 		}
-		values = rows.Values
 	}
 	for page := range slices.Chunk(refs, 500) {
 		rows, err := db.Query(ctx, q+" AND l.server_ref IN ("+marks(len(page))+")", append([]any{f.id}, anys(page)...)...)
@@ -316,36 +341,65 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 		}
 		values = append(values, rows.Values...)
 	}
-	var stmts []sqlite.Statement
-	var changed, tids, vanished []int64
+	// One message's statements, and the ids its events and orphan check take.
+	type change struct {
+		stmts  []sqlite.Statement
+		id     int64
+		tids   []int64
+		vanish bool
+	}
+	var changes []change
 	for _, v := range values {
 		id, flags := store.Int(v[0]), store.Str(v[2])
 		remote, ok := snap[backend.MessageRef(store.Str(v[1]))]
 		fl := flagString(remote)
 		switch {
 		case !ok && r.inboxOnly: // kept where it shows, with no server location
-			stmts = append(stmts, unlocate(id, f.id)...)
-			tids = append(tids, store.Int(v[3]))
+			changes = append(changes, change{stmts: unlocate(id, f.id), id: id, tids: []int64{store.Int(v[3])}})
 		case !ok:
-			stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM message_locations WHERE message_id = ? AND folder_id = ?", Args: []any{id, f.id}})
-			tids, vanished = append(tids, store.Int(v[3])), append(vanished, id)
+			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "DELETE FROM message_locations WHERE message_id = ? AND folder_id = ?", Args: []any{id, f.id}}},
+				id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:
 			// Checked again in the UPDATE: a local edit may commit between this read and the write.
-			stmts = append(stmts, sqlite.Statement{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}})
-		default:
-			continue
+			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}},
+				id: id, tids: []int64{store.Int(v[3])}}) // a change names its thread (ADR 0051)
 		}
-		changed = append(changed, id)
 	}
 	if BeforeFlagsWrite != nil {
 		BeforeFlagsWrite()
 	}
-	if _, err := db.Transaction(ctx, stmts); err != nil {
-		return err
+	// Short transactions of at most deleteBatch messages each: a snapshot
+	// can change thousands of rows, and one transaction would hold the
+	// writer that the user's own writes wait for. Each message's statements
+	// stay in one transaction. A batch that fails leaves the earlier ones
+	// committed: their events go out, and their messages whose location
+	// went are still orphan-checked below, even when ctx ended.
+	var vanished []int64
+	var werr error
+	for batch := range slices.Chunk(changes, deleteBatch) {
+		var stmts []sqlite.Statement
+		var changed, tids, gone []int64
+		for _, c := range batch {
+			stmts = append(stmts, c.stmts...)
+			changed, tids = append(changed, c.id), append(tids, c.tids...)
+			if c.vanish {
+				gone = append(gone, c.id)
+			}
+		}
+		if _, werr = db.Transaction(ctx, stmts); werr != nil {
+			break
+		}
+		vanished = append(vanished, gone...)
+		r.gone(changed, tids)
 	}
-	r.gone(changed, tids)
 	if f.role == "trash" || f.role == "junk" { // Gmail keeps no other label on binned mail
 		r.expunged = append(r.expunged, vanished...)
+	}
+	if werr != nil {
+		// The next round cannot find these (their location row is gone) and
+		// the stray check skips a message with a location of no server_ref.
+		_ = r.orphan(context.WithoutCancel(ctx), db, stable, accountID, vanished)
+		return werr
 	}
 	return r.orphan(ctx, db, stable, accountID, vanished)
 }

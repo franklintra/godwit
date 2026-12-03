@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/stretchr/testify/assert"
@@ -65,6 +66,17 @@ func TestSidebarMailboxRows(t *testing.T) {
 	h.click("contact@")
 	h.until("the mailbox view", func() bool { return h.app.route.View == core.IdentityView(1) })
 	h.waitMail("its mail", func() bool { return len(h.items()) == 1 })
+	// An arrow-key stop right after its account's inbox: ↑ opens that inbox.
+	stops := h.app.mail.side.stops
+	k := slices.Index(stops, core.IdentityView(1))
+	require.Greater(t, k, 0, "the mailbox row is a stop: %v", stops)
+	h.tt.Key(0, ui.KeyLeft)
+	h.drain()
+	h.tt.Key(0, ui.KeyUp)
+	h.until("its account's inbox", func() bool { return h.app.route.View == stops[k-1] })
+	assert.Equal(t, accs[0].ID, h.app.mail.viewAccount(stops[k-1]))
+	h.tt.Key(0, ui.KeyDown)
+	h.until("the mailbox again", func() bool { return h.app.route.View == core.IdentityView(1) })
 
 	// Removed, its mailbox leaves the route and the history.
 	require.NoError(t, h.env.Svc.RemoveIdentity(ctx, 1))

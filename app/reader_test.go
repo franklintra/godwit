@@ -1285,13 +1285,20 @@ func TestReaderBodyRetry(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Flaky", "eventually shown"))
 	r := h.app.mail.reader
-	var failed atomic.Bool
+	var failed, openFailed atomic.Bool
 	real := r.getMessage
 	r.getMessage = func(ctx context.Context, id int64, remote bool) (core.Message, error) {
 		if failed.CompareAndSwap(false, true) {
 			return core.Message{}, errors.New("server went away")
 		}
 		return real(ctx, id, remote)
+	}
+	open := r.openThread
+	r.openThread = func(ctx context.Context, tid, mid int64) (core.OpenedThread, error) {
+		if openFailed.CompareAndSwap(false, true) { // the body fails within the open: the thread is read apart
+			return core.OpenedThread{}, errors.New("server went away")
+		}
+		return open(ctx, tid, mid)
 	}
 	h.openThread(m.ThreadID)
 	h.see("server went away")
@@ -1491,6 +1498,9 @@ func TestJunkActionNotInJunk(t *testing.T) {
 	f := h.folderOf(acc, "junk")
 	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.until("the junk folder", func() bool { return h.app.mail.view.FolderID == f.ID && !h.app.mail.list.loading })
+	if role := h.app.mail.currentFolderRole(); role != "junk" { // the folder came after the list's last read: the switch reads it
+		t.Fatalf("the switch to a folder the list had not read shows role %q", role)
+	}
 	h.openThread(m.ThreadID)
 	h.see("回复")
 	if h.tt.HasText("移到垃圾邮件") {
@@ -2539,5 +2549,34 @@ func TestReaderAttachmentsStagedForDrag(t *testing.T) {
 		if _, err := os.Stat(filepath.Dir(p)); !os.IsNotExist(err) {
 			t.Errorf("the staged copy's directory outlived Close: %v", err)
 		}
+	}
+}
+
+func TestReaderAgents(t *testing.T) {
+	for _, tc := range []struct{ agent, prefix string }{
+		{"claude", "claude://code/new?q="},
+		{"codex", "codex://new?prompt="},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			h, accs := mailHarness(t, nil, "alice@example.com")
+			acc := accs[0]
+			m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Agent Test", "Body contents here"))
+			h.openThread(m.ThreadID)
+			h.seeBody(m.ID)
+			h.click(i18n.T("reader.agents"))
+			if err := h.tt.ChooseMenuItem(i18n.T("reader.agents." + tc.agent)); err != nil {
+				t.Fatalf("%v; menu %q", err, h.tt.Menu())
+			}
+			h.drain()
+			link := h.callArg("OpenURL")
+			encoded, ok := strings.CutPrefix(link, tc.prefix)
+			if !ok {
+				t.Fatalf("unexpected link: %q", link)
+			}
+			prompt, err := url.QueryUnescape(encoded)
+			if err != nil || !strings.Contains(prompt, fmt.Sprintf("message_id=%d, thread_id=%d.", m.ID, m.ThreadID)) {
+				t.Fatalf("unexpected prompt: %q, %v", prompt, err)
+			}
+		})
 	}
 }
