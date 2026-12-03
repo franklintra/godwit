@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -121,13 +122,14 @@ func subjectThread(ctx context.Context, db *store.DB, a *account, p *mail.Parsed
 	if key == "" {
 		return 0, nil
 	}
-	mine := participants(a.selves, p.ReplyTo, append([]string{p.From}, append(p.To, p.Cc...)...))
+	mine := participants(a.selves, p.ReplyTo, p.ListID, append([]string{p.From}, append(p.To, p.Cc...)...))
 	if len(mine) == 0 {
 		return 0, nil
 	}
 	d := p.Date.Unix()
 	w := int64(subjectWindow / time.Second)
-	rows, err := db.Query(ctx, `SELECT thread_id, subject, from_addr, to_addrs, cc_addrs, reply_to FROM messages
+	rows, err := db.Query(ctx, `SELECT thread_id, subject, from_addr, to_addrs, cc_addrs, reply_to,
+		CASE WHEN COALESCE(reply_to, '') != '' THEN COALESCE(list_id, '') ELSE '' END FROM messages
 		WHERE account_id = ? AND thread_id IS NOT NULL AND date BETWEEN ? AND ? ORDER BY date DESC`, a.id, d-w, d+w)
 	if err != nil {
 		return 0, err
@@ -139,7 +141,7 @@ func subjectThread(ctx context.Context, db *store.DB, a *account, p *mail.Parsed
 		var to, cc []string
 		json.Unmarshal([]byte(store.Str(r[3])), &to)
 		json.Unmarshal([]byte(store.Str(r[4])), &cc)
-		for k := range participants(a.selves, store.Str(r[5]), append([]string{store.Str(r[2])}, append(to, cc...)...)) {
+		for k := range participants(a.selves, store.Str(r[5]), store.Str(r[6]), append([]string{store.Str(r[2])}, append(to, cc...)...)) {
 			if mine[k] {
 				return store.Int(r[0]), nil
 			}
@@ -148,19 +150,20 @@ func subjectThread(ctx context.Context, db *store.DB, a *account, p *mail.Parsed
 	return 0, nil
 }
 
-// listMail is whether mail from from with Reply-To replyTo is a list's sent
-// through one of the user's addresses (self): From one of them, but not the
-// user's own by mail.FromSelf (Google Groups rewriting the sender for DMARC).
-func listMail(self []string, from, replyTo string) bool {
+// listMail is whether mail from from with Reply-To replyTo and List-ID
+// listID is a list's sent through one of the user's addresses (self): From
+// one of them, with a List-ID and a Reply-To that is none of them (Google
+// Groups rewriting the sender for DMARC). core's fromSelf decides the same.
+func listMail(self []string, from, replyTo, listID string) bool {
 	k := mail.AddrKey(from)
-	return k != "" && slices.ContainsFunc(self, func(s string) bool { return mail.AddrKey(s) == k }) && !mail.FromSelf(from, replyTo, self...)
+	return k != "" && strings.TrimSpace(listID) != "" && slices.ContainsFunc(self, func(s string) bool { return mail.AddrKey(s) == k }) && !mail.FromSelf(from, replyTo, self...)
 }
 
 // participants are the AddrKeys of addrs but the user's own (self), the
 // first of addrs being From. A list's mail through the user's address
 // (From one of self, Reply-To someone else's: Google Groups rewriting the
 // sender) has its Reply-To, the real sender, as a participant too.
-func participants(self []string, replyTo string, addrs []string) map[string]bool {
+func participants(self []string, replyTo, listID string, addrs []string) map[string]bool {
 	own := map[string]bool{}
 	for _, s := range self {
 		own[mail.AddrKey(s)] = true
@@ -171,7 +174,7 @@ func participants(self []string, replyTo string, addrs []string) map[string]bool
 			out[k] = true
 		}
 	}
-	if len(addrs) > 0 && listMail(self, addrs[0], replyTo) {
+	if len(addrs) > 0 && listMail(self, addrs[0], replyTo, listID) {
 		if k := mail.AddrKey(replyTo); k != "" {
 			out[k] = true
 		}

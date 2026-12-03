@@ -2,7 +2,10 @@
 // It is not a reliable delivery channel; plugin hooks read the database cursor instead.
 package events
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 const (
 	MessageReceived     = "message.received"
@@ -41,6 +44,17 @@ const (
 	// MessageIDs[0]'s sign-in code card (Kind "link": its sign-in link card);
 	// the backend's tray, which the card belongs to, shows it.
 	SignInCodePreview = "signin_code.preview"
+	// AccountsChanged: account AccountID's own row changed (its status,
+	// features, settings or position), or the account was added or removed.
+	AccountsChanged = "accounts.changed"
+	// FoldersChanged: the user added, renamed or removed a folder of account
+	// AccountID, or gave a folder a role. A sync round's folder changes come
+	// with its sync.finished.
+	FoldersChanged = "folders.changed"
+	// Dropped: this subscriber's queue lost at least one event before this
+	// one (Publish). The subscriber pulls core.Service.Changes, or re-reads
+	// everything. The Bus makes it; nobody publishes it.
+	Dropped = "events.dropped"
 )
 
 // Command reports whether an event of type t asks the interface to do
@@ -49,6 +63,10 @@ const (
 func Command(t string) bool {
 	return t == NotificationClicked || t == QuitRequested || t == OpenRequested || t == ComposeRequested || t == SignInCodePreview
 }
+
+// kept reports whether a full queue keeps an event of type t: a command, or
+// the Dropped marker, which stands for every event lost before it.
+func kept(t string) bool { return Command(t) || t == Dropped }
 
 // subscriberBuffer is the per-subscriber queue capacity.
 const subscriberBuffer = 64
@@ -77,6 +95,7 @@ type Bus struct {
 	mu   sync.Mutex
 	next uint64
 	subs map[uint64]*sub
+	tap  func(Event)
 }
 
 // sub is one subscriber. Events go straight into out while it has room and
@@ -115,6 +134,16 @@ func (b *Bus) Subscribe() (<-chan Event, func()) {
 	}
 }
 
+// Tap makes f see every event Publish gets, before any subscriber, in the
+// order Publish took them. f runs under the Bus's lock, so it must be fast
+// and must not publish. Core's change journal (ADR 0051) is the tap: unlike a
+// subscriber, it never loses an event.
+func (b *Bus) Tap(f func(Event)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tap = f
+}
+
 // forward hands s's queue on to s.out, oldest first, until unsubscribed.
 func (b *Bus) forward(s *sub) {
 	defer close(s.out)
@@ -145,10 +174,16 @@ func (b *Bus) forward(s *sub) {
 // Publish delivers e to every subscriber without blocking. Past a full out,
 // a subscriber's queue keeps at most subscriberBuffer events, losing its
 // oldest that is not a Command (UI only, lossy by design; plugins read the
-// database cursor): the tray's Open or Quit and clicks survive a burst.
+// database cursor): the tray's Open or Quit and clicks survive a burst. The
+// first event lost becomes a Dropped marker in its place, so the subscriber
+// learns of the loss in order; one marker stands for every loss before it.
+// The tap (Tap) sees e first, in the same order for every publisher.
 func (b *Bus) Publish(e Event) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.tap != nil {
+		b.tap(e)
+	}
 	for _, s := range b.subs {
 		if !s.busy && len(s.q) == 0 {
 			select {
@@ -160,10 +195,25 @@ func (b *Bus) Publish(e Event) {
 		s.q = append(s.q, e)
 		if len(s.q) > subscriberBuffer {
 			i := 0
-			for i < len(s.q)-1 && Command(s.q[i].Type) {
+			for i < len(s.q)-1 && kept(s.q[i].Type) {
 				i++
 			}
-			s.q = append(s.q[:i], s.q[i+1:]...)
+			// A marker can only sit in the kept head of the queue, before i.
+			if slices.ContainsFunc(s.q[:i], func(e Event) bool { return e.Type == Dropped }) {
+				s.q = slices.Delete(s.q, i, i+1)
+			} else {
+				// The marker takes the lost event's place, and the next
+				// event that may go makes room for it, so the queue stays
+				// within subscriberBuffer.
+				s.q[i] = Event{Type: Dropped}
+				j := i + 1
+				for j < len(s.q)-1 && kept(s.q[j].Type) {
+					j++
+				}
+				if j < len(s.q)-1 {
+					s.q = slices.Delete(s.q, j, j+1)
+				}
+			}
 		}
 		select {
 		case s.wake <- struct{}{}:

@@ -282,6 +282,18 @@ func TestOpenUnnamedForwardedMessageAsEML(t *testing.T) {
 	if got := h.callArg("OpenPath"); filepath.Base(got) != "attachment.eml" {
 		t.Fatalf("opened %q", got)
 	}
+
+	// Forwarded, the draft's copy opens the same way.
+	d, err := h.env.Svc.NewDraft(context.Background(), accs[0].ID, "forward", m.ID)
+	if err != nil || len(d.Attachments) != 1 {
+		t.Fatalf("forward: %v, %d attachments", err, len(d.Attachments))
+	}
+	if err := h.app.OpenDraftAttachment(context.Background(), d.ID, d.Attachments[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if calls := h.plat.Calls(); filepath.Base(calls[len(calls)-1]) != "attachment.eml" { // the last call, OpenPath <path>
+		t.Fatalf("draft opened %q", calls[len(calls)-1])
+	}
 }
 
 // The type tile holds at most four letters: a long subtype says FILE (#942).

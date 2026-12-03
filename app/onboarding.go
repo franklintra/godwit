@@ -1513,6 +1513,9 @@ func (o *onboarding) checkView(c *ui.Context) {
 	title := i18n.T("onboarding.check.connecting")
 	if failed {
 		title = i18n.T("onboarding.check.failed")
+		// OAuth's only action signs in again; without this the first-run window,
+		// which has no sidebar or close, could not leave a provider that keeps failing.
+		o.backLink(c)
 	}
 	o.titledHeader(c, title, strings.TrimSpace(o.email))
 	kit.Card(c, ui.Column(c), kit.ToneOutline).Padding(th.Space(4)).Children(func() {

@@ -208,24 +208,26 @@ func TestGroupMailIsNotOwn(t *testing.T) {
 	}
 }
 
-// fromSelf is mail.FromSelf on a set of addresses, and tells a list's mail
-// through the user's address apart.
+// fromSelf tells a list's mail through the user's address (a List-ID and a
+// Reply-To someone else's) apart from the user's own; without a List-ID a
+// Reply-To elsewhere is the user's own choice.
 func TestFromSelf(t *testing.T) {
 	keys := map[string]bool{"alice@example.com": true, "contact@example.org": true}
+	const list = "Contact <contact.example.org>"
 	for _, c := range []struct {
-		from, replyTo  string
-		own, rewritten bool
+		from, replyTo, listID string
+		own, rewritten        bool
 	}{
-		{"Alice <alice@example.com>", "", true, false},
-		{"Acme <contact@example.org>", "alice@example.com", true, false},
-		{"'Bank' via Contact <contact@example.org>", "Bank <support@bank.example>", false, true},
-		{"Bob <bob@example.com>", "", false, false},
-		{"Bob <bob@example.com>", "alice@example.com", false, false},
+		{"Alice <alice@example.com>", "", "", true, false},
+		{"Acme <contact@example.org>", "alice@example.com", list, true, false},
+		{"'Bank' via Contact <contact@example.org>", "Bank <support@bank.example>", list, false, true},
+		{"Sales <contact@example.org>", "support@helpdesk.example", "", true, false}, // an identity's own Reply-To
+		{"Bob <bob@example.com>", "", "", false, false},
+		{"Bob <bob@example.com>", "alice@example.com", list, false, false},
 	} {
-		own, rewritten := fromSelf(keys, c.from, c.replyTo)
+		own, rewritten := fromSelf(keys, c.from, c.replyTo, c.listID)
 		assert.Equal(t, c.own, own, c.from)
 		assert.Equal(t, c.rewritten, rewritten, c.from)
-		assert.Equal(t, c.own, mail.FromSelf(c.from, c.replyTo, "alice@example.com", "contact@example.org"), c.from)
 	}
 	assert.Equal(t, "contact.example.org", listKey("Contact <CONTACT@example.org>"))
 	assert.Empty(t, listKey("nope"))

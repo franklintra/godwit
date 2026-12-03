@@ -11,7 +11,7 @@ const kind = (name: string) => {
 };
 
 /**
- * The draft's attachments, each removable, the names refused for size, those that failed, and those
+ * The draft's attachments, each opened by a click and removable, the names refused for size, those that failed, and those
  * refused for the body as no image it can show.
  */
 export function Attachments({
@@ -20,6 +20,7 @@ export function Attachments({
   failed = [],
   notImage = [],
   frozen,
+  onOpen,
   onRemove,
   t,
 }: {
@@ -28,6 +29,8 @@ export function Attachments({
   failed?: string[];
   notImage?: string[];
   frozen: boolean;
+  /** Opens the attachment with its application; it works while frozen, as it changes nothing. */
+  onOpen?(id: number): void;
   onRemove(id: number): void;
   t: T;
 }) {
@@ -40,13 +43,20 @@ export function Attachments({
               key={a.id}
               className="flex w-70.5 max-w-full items-center gap-1.5 rounded-lg border bg-background px-2.5 py-2"
             >
-              <span className="flex h-8.5 w-7 shrink-0 items-center justify-center rounded-md bg-(--hover-tint) text-muted-foreground text-xs uppercase">
-                {kind(a.filename)}
-              </span>
-              <span className="ml-1 flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm">{a.filename}</span>
-                <span className="text-muted-foreground text-xs">{byteSize(a.size)}</span>
-              </span>
+              <button
+                type="button"
+                title={a.filename}
+                className="flex min-w-0 flex-1 cursor-default items-center gap-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => onOpen?.(a.id)}
+              >
+                <span className="flex h-8.5 w-7 shrink-0 items-center justify-center rounded-md bg-(--hover-tint) text-muted-foreground text-xs uppercase">
+                  {kind(a.filename)}
+                </span>
+                <span className="ml-1 flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm">{a.filename}</span>
+                  <span className="text-muted-foreground text-xs">{byteSize(a.size)}</span>
+                </span>
+              </button>
               <Button
                 variant="ghost"
                 size="icon-sm"

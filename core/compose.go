@@ -298,7 +298,7 @@ func signatureHTML(sig string, cids map[string]bool, delim bool) string {
 
 // sourceMessage rebuilds what replying and forwarding need from the stored message.
 func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail.Parsed, error) {
-	rows, err := s.db.Query(ctx, `SELECT message_id, subject, from_addr, reply_to, to_addrs, cc_addrs, date, body_text, body_html
+	rows, err := s.db.Query(ctx, `SELECT m.message_id, m.subject, m.from_addr, m.reply_to, m.to_addrs, m.cc_addrs, m.date, `+bodyText("m")+`, `+bodyHTML("m")+`, COALESCE(m.list_id, '')
 		FROM messages m WHERE id = ? AND (account_id = ? OR account_id IN (SELECT id FROM accounts WHERE kind = ?)) AND `+s.accessScope(ctx).messages("m"), id, accountID, KindLocalArchive) // a local archive's mail is answered from another account (ADR 0036)
 	if err != nil {
 		return nil, err
@@ -307,18 +307,9 @@ func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail
 		return nil, fmt.Errorf("message %d not found in account %d", id, accountID)
 	}
 	r := rows.Values[0]
-	p := &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
+	return &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
 		To: jsonList(store.Str(r[4])), Cc: jsonList(store.Str(r[5])), Date: time.Unix(store.Int(r[6]), 0),
-		Text: store.Str(r[7]), HTML: store.Str(r[8])}
-	// The group it came through, for replyIdentity (ADR 0052).
-	l, err := s.db.Query(ctx, "SELECT COALESCE(list_id, '') FROM messages WHERE id = ?", id)
-	if err != nil {
-		return nil, err
-	}
-	if len(l.Values) > 0 {
-		p.ListID = store.Str(l.Values[0][0])
-	}
-	return p, nil
+		Text: store.BodyString(r[7]), HTML: store.BodyString(r[8]), ListID: store.Str(r[9])}, nil // ListID: the group it came through, for replyIdentity (ADR 0052)
 }
 
 func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64) error {
@@ -712,6 +703,34 @@ func (s *Service) checkRevision(ctx context.Context, draftID, rev int64) error {
 func bumpRevision(ctx context.Context, draftID int64) sqlite.Statement {
 	return sqlite.Statement{SQL: "UPDATE drafts SET revision = revision + 1, updated_at = ?, from_program = MAX(from_program, ?) WHERE id = ?",
 		Args: []any{time.Now().Unix(), fromProgram(ctx), draftID}}
+}
+
+// DraftFile is a draft attachment's stored file and the name and type it is sent under.
+type DraftFile struct {
+	ID          int64
+	Filename    string
+	ContentType string
+	Path        string
+}
+
+// DraftAttachmentFiles returns the stored files of the requested attachments
+// of this draft, in ID order; an ID not in the draft is left out. The native
+// interface reads them locally to open them (ADR 0038).
+func (s *Service) DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]DraftFile, error) {
+	ids, err := json.Marshal(attachmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT id, filename, content_type, path FROM draft_attachments
+		WHERE draft_id = ? AND path IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id`, draftID, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DraftFile, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		out = append(out, DraftFile{ID: store.Int(r[0]), Filename: store.Str(r[1]), ContentType: store.Str(r[2]), Path: store.Str(r[3])})
+	}
+	return out, nil
 }
 
 // RemoveAttachment deletes the attachment from the draft and its file.

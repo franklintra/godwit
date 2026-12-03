@@ -4,6 +4,7 @@ import (
 	"bytes"
 	netmail "net/mail"
 	"testing"
+	"time"
 
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/godwit-email/godwit/core/mail"
@@ -219,4 +220,27 @@ func TestIdentityMailIsOwn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "bob@example.com", mail.AddrKey(page.Items[0].From), "the user's own reply is not the conversation's sender")
+}
+
+// 回复状态 counts mail from an identity address as the user's, outside Sent
+// too, and the reply cache sees an identity added after it was built.
+func TestIdentityReplyIsWaiting(t *testing.T) {
+	e := newSendEnv(t, false)
+	e.put(t, "INBOX", eml("q@x", "Bob <bob@example.com>", "contact@acme.example", "quote", day, "price?"))
+	e.put(t, "INBOX", eml("a@x", "Acme <contact@acme.example>", "bob@example.com", "Re: quote", "Mon, 05 Oct 2026 10:00:00 +0000", "42", "In-Reply-To: <q@x>", "References: <q@x>"))
+	e.sync(t)
+	now := time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC).Unix()
+	kind := func() string {
+		st, err := e.s.replyStatuses(bg, now)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(st), 1)
+		for _, s := range st {
+			return s.Kind
+		}
+		return ""
+	}
+	assert.NotEqual(t, ReplyStatusWaiting, kind(), "not the user's address yet")
+	_, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example"})
+	require.NoError(t, err)
+	assert.Equal(t, ReplyStatusWaiting, kind(), "the newest mail is the user's reply")
 }

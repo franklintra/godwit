@@ -421,6 +421,7 @@ func (r *reader) runAction(id, title string, msgID int64, approve bool) {
 		}
 		return err
 	}, func(err error) {
+		a.mailWritten() // an action may flag or move mail
 		run := res.run
 		run.running = false
 		current := r.has(s) && st.result == res
