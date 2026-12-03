@@ -60,11 +60,15 @@ func refReplyStatuses(ctx context.Context, s *Service, now int64) (map[int64]rep
 		if newest == nil || newest.date < cutoff {
 			continue
 		}
-		engaged = engaged || people.known[gomail.AddrKey(newest.from)] || people.known[gomail.AddrKey(newest.replyTo)]
+		fromKnown := people.known[gomail.AddrKey(newest.from)]
+		if _, rewritten := people.fromSelf(newest.from, newest.replyTo, newest.listID); rewritten {
+			fromKnown = false // the user's own group's address: not the sender
+		}
+		engaged = engaged || fromKnown || people.known[gomail.AddrKey(newest.replyTo)]
 		if st, ok := refThreadReplyStatus(newest, people, engaged, marks[tid], repliedAt[tid]); ok {
 			st.Settled, st.Newest = settled(msgs, people, marks[tid], repliedAt[tid]), newest.id
 			out[tid] = st
-			if st.Kind == ReplyStatusUnreplied && !engaged {
+			if st.Kind == ReplyStatusUnreplied && !engaged && !people.ownList(newest.listID) {
 				strangers[newest.id] = tid
 			}
 		}
