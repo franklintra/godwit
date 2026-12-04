@@ -621,10 +621,11 @@ func (s *syncer) backfillRange(ctx context.Context, f *folder) error {
 
 // snapshot reports the flags of 1:last UID, which local storage diffs for
 // changed flags and expunged locations. Nothing unless the FETCH completed:
-// a missing UID might only mean a dropped connection. Its cost grows with
+// a missing UID might only mean a dropped connection. A held location the
+// FETCH left out is checked again first (confirmGone). Its cost grows with
 // the folder, so with CONDSTORE flags goes by increments instead and takes a
 // snapshot only now and then (ADR 0061).
-func (s *syncer) snapshot(f *folder) error {
+func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 	if f.last == 0 {
 		return nil
 	}
@@ -638,7 +639,63 @@ func (s *syncer) snapshot(f *folder) error {
 	for _, b := range bufs {
 		snap.Messages[f.ref(uint32(b.UID))] = flagsOf(b.Flags)
 	}
+	whole, err := s.confirmGone(ctx, f, snap.Messages)
+	if err != nil || !whole {
+		return err
+	}
 	return s.put(f, []backend.Change{snap}, false)
+}
+
+// confirmGone asks the server again about the held locations of f that a
+// snapshot's FETCH left out, before local storage deletes them as expunged.
+// Some servers complete a FETCH with OK but skip a message they cannot read
+// at that moment: DavMail takes a message out of its cached list while it
+// fetches the message again from Microsoft Graph, which can take 40 s when
+// Graph throttles. A location below the cursor that is dropped by mistake
+// never comes back, because sync imports only UIDs above the cursor. A UID
+// that UID SEARCH still finds is fetched again into msgs. When the FETCH
+// skips it again, whole is false: the folder skips its snapshot this round,
+// and nothing is deleted.
+func (s *syncer) confirmGone(ctx context.Context, f *folder, msgs map[backend.MessageRef]backend.Flags) (whole bool, err error) {
+	held, err := s.held(ctx, f)
+	if err != nil {
+		return false, err
+	}
+	var missing imap.UIDSet
+	for ref := range held {
+		if _, ok := msgs[ref]; ok {
+			continue
+		}
+		if v, uid := Decode(string(ref)); v == f.validity && uid != 0 && uid <= f.last {
+			missing.AddNum(imap.UID(uid))
+		}
+	}
+	if len(missing) == 0 {
+		return true, nil
+	}
+	found, err := s.c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{missing}}, nil).Wait()
+	if err != nil {
+		return false, err
+	}
+	uids := found.AllUIDs()
+	if len(uids) == 0 {
+		return true, nil // expunged indeed
+	}
+	bufs, err := s.c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, Flags: true}).Collect()
+	if err != nil {
+		return false, err
+	}
+	for _, b := range bufs {
+		msgs[f.ref(uint32(b.UID))] = flagsOf(b.Flags)
+	}
+	for _, u := range uids {
+		if _, ok := msgs[f.ref(uint32(u))]; !ok && uint32(u) <= f.last {
+			slog.Warn("imap: the server left a message it still has out of a FETCH; snapshot postponed",
+				"folder", f.name, "uid", uint32(u))
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // identify gives Gmail X-GM-MSGIDs to the locations local storage holds

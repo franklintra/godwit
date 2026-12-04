@@ -79,7 +79,7 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 	whole := !s.condstore || hi == 0 || !known || prev.Validity != f.validity || prev.ModSeq == 0 ||
 		hi < prev.ModSeq || now.Sub(time.Unix(prev.Full, 0)) >= fullFlagsEvery
 	if whole {
-		if err := s.snapshot(f); err != nil {
+		if err := s.snapshot(ctx, f); err != nil {
 			return err
 		}
 		if hi != 0 && s.condstore {
