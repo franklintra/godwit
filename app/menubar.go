@@ -193,3 +193,20 @@ func (p *mailPage) menuListState(on []mailItem) {
 	s.Can[MenuToggleRead] = p.cannot(on, read) == ""
 	s.Can[MenuToggleStar] = p.cannot(on, star) == ""
 }
+
+// menuItems are the reader's items for the menu, a thread's with the
+// unread and starred counts its labels read (Mark as Read, Star).
+func (r *reader) menuItems() []mailItem {
+	items := r.items()
+	if len(items) == 1 && items[0].Thread {
+		for _, m := range r.msgs {
+			if !slices.Contains(m.Flags, `\Seen`) {
+				items[0].Unread++
+			}
+			if slices.Contains(m.Flags, `\Flagged`) {
+				items[0].Flagged++
+			}
+		}
+	}
+	return items
+}

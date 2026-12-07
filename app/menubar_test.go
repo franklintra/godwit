@@ -86,3 +86,21 @@ func TestMenuCommandDropped(t *testing.T) {
 		}
 	}
 }
+
+// With no row chosen (a mail opened from a link), the Message commands act
+// on the mail the reader shows, as the title bar's buttons do.
+func TestMenuActsOnReader(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	var told MenuState
+	h.app.OnMenuState(func(s MenuState) { told = s })
+	acc := accs[0]
+	m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Opened From A Link", "x"))
+	h.app.mail.ls().sel.Clear()
+	h.openThread(m.ThreadID)
+	h.seeBody(m.ID)
+	h.until("menu told of the reader's mail", func() bool {
+		return told.Chosen == 1 && told.Can[MenuArchive] && !told.Read && told.Star
+	})
+	h.app.RunMenuCommand(MenuArchive)
+	h.until("archived", func() bool { return h.countIn(h.folderOf(acc, "archive")) == 1 })
+}

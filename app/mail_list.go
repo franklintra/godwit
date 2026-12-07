@@ -1888,8 +1888,13 @@ func (p *mailPage) listView(c *ui.Context) {
 			act, target = k.act, p.chosen(rows)
 		}
 	}
-	// The menu bar's Message commands act on the same mail as these keys.
+	// The menu bar's Message commands act on the same mail as these keys or,
+	// with none chosen (a mail opened from a link), on the reader's, as the
+	// title bar's buttons do.
 	on := p.chosenIn(rows, es)
+	if r, ok := p.openReader(); ok && len(on) == 0 && p.reader.prev == nil {
+		on = r.menuItems()
+	}
 	p.menuListState(on)
 	for _, cmd := range []MenuCommand{MenuArchive, MenuDelete, MenuJunk, MenuInbox, MenuToggleRead, MenuToggleStar} {
 		if p.a.menu.state.Can[cmd] && p.a.menuCmd(cmd) {
