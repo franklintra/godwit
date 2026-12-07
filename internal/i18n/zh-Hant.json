@@ -2706,5 +2706,10 @@
   "compose_from_other_alias": "其他別名…",
   "compose_alias_pick_title": "選擇別名",
   "compose_alias_pick_search": "搜尋別名",
-  "compose_alias_pick_none": "沒有符合的別名"
+  "compose_alias_pick_none": "沒有符合的別名",
+  "menu_file": "檔案",
+  "menu_view": "顯示方式",
+  "menu_mailbox": "信箱",
+  "menu_message": "郵件",
+  "menu_go": "前往"
 }

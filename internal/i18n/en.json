@@ -4722,5 +4722,10 @@
   "compose_from_other_alias": "Other alias…",
   "compose_alias_pick_title": "Choose an alias",
   "compose_alias_pick_search": "Search aliases",
-  "compose_alias_pick_none": "No alias matches"
+  "compose_alias_pick_none": "No alias matches",
+  "menu_file": "File",
+  "menu_view": "View",
+  "menu_mailbox": "Mailbox",
+  "menu_message": "Message",
+  "menu_go": "Go"
 }

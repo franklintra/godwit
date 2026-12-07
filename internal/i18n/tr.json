@@ -2706,5 +2706,10 @@
   "compose_from_other_alias": "Başka takma ad…",
   "compose_alias_pick_title": "Takma ad seç",
   "compose_alias_pick_search": "Takma ad ara",
-  "compose_alias_pick_none": "Eşleşen takma ad yok"
+  "compose_alias_pick_none": "Eşleşen takma ad yok",
+  "menu_file": "Dosya",
+  "menu_view": "Görüntü",
+  "menu_mailbox": "Posta Kutusu",
+  "menu_message": "İleti",
+  "menu_go": "Git"
 }

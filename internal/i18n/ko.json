@@ -2706,5 +2706,10 @@
   "compose_from_other_alias": "다른 별칭…",
   "compose_alias_pick_title": "별칭 선택",
   "compose_alias_pick_search": "별칭 검색",
-  "compose_alias_pick_none": "일치하는 별칭 없음"
+  "compose_alias_pick_none": "일치하는 별칭 없음",
+  "menu_file": "파일",
+  "menu_view": "보기",
+  "menu_mailbox": "메일상자",
+  "menu_message": "메시지",
+  "menu_go": "이동"
 }

@@ -617,11 +617,13 @@ func (a *App) View(c *ui.Context) {
 	a.toasts, a.closeToasts = nil, nil
 	kit.DialogShown() // forget another window's
 	kit.NewFrame(c)
+	a.menuFrameStart(c)
+	defer a.menuFrameEnd()
 
-	if c.Shortcut(ui.Cmd, ui.KeyBracketLeft) {
+	if c.Shortcut(ui.Cmd, ui.KeyBracketLeft) || a.menuCmd(MenuBack) {
 		a.back()
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyBracketRight) {
+	if c.Shortcut(ui.Cmd, ui.KeyBracketRight) || a.menuCmd(MenuForwardNav) {
 		a.forward()
 	}
 	barH, _ := chromeMetrics(c.TitleBar().Height, theme.Of(c))
@@ -638,7 +640,7 @@ func (a *App) View(c *ui.Context) {
 		bareBar(c, barH, false) // onboarding draws the brand mark in its left column
 		ui.Column(c).Grow(1).Children(func() { a.page().Content(c) })
 	default:
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
+		if c.Shortcut(ui.Cmd, ui.KeyK) || a.menuCmd(MenuSearch) {
 			a.openPalette()
 		}
 		a.titleBar(c, barH)

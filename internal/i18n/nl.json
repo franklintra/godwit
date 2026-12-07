@@ -2706,5 +2706,10 @@
   "compose_from_other_alias": "Andere alias…",
   "compose_alias_pick_title": "Kies een alias",
   "compose_alias_pick_search": "Aliassen zoeken",
-  "compose_alias_pick_none": "Geen alias komt overeen"
+  "compose_alias_pick_none": "Geen alias komt overeen",
+  "menu_file": "Archief",
+  "menu_view": "Weergave",
+  "menu_mailbox": "Postbus",
+  "menu_message": "Bericht",
+  "menu_go": "Ga"
 }
