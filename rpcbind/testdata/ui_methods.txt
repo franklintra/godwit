@@ -25,6 +25,7 @@ InboxOnly
 InlineImagesStream
 InstallPluginFromRegistryStream
 ModelServiceAvatar
+OpenPGPMessage
 OpenThread
 PluginReadme
 PrepareModelStream
@@ -36,6 +37,7 @@ ReplaceUIBackend
 SendLater
 SenderAvatar
 SetComposeOpen
+SetGPGPath
 SetInboxOnly
 SetTimeZone
 SetUIForeground

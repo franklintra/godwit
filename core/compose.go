@@ -72,6 +72,9 @@ type Draft struct {
 	// groupCc is the Cc address buildDraft added for an identity shown as a
 	// mailbox (ADR 0052), stored as drafts.group_cc by NewDraft.
 	groupCc string
+	// OpenPGP is whether it is signed and encrypted when sent: its account's
+	// defaults until SetDraftOpenPGP sets it. SaveDraft ignores this field.
+	OpenPGP DraftOpenPGP
 }
 
 // DraftAttachment is a file copied into the draft's directory.
@@ -578,7 +581,8 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	// An identity of another account (none should be) sends as the account itself.
 	rows, err := s.db.Query(ctx, `SELECT d.account_id, d.mode, d.source_message_id, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to,
 		d.subject, d.body_html, d.updated_at, d.revision, d.from_program, d.scheduled_for, COALESCE(i.id, 0),
-		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, ''), d.headers, d.read_receipt
+		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, ''), d.headers, d.read_receipt,
+		d.openpgp_sign, d.openpgp_encrypt
 		FROM drafts d LEFT JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
 		WHERE d.id = ? AND `+s.accessScope(ctx).drafts("d"), id)
 	if err != nil {
@@ -595,6 +599,9 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 		From:    fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17])),
 		Headers: decodeHeaders(store.Str(r[18])), ReadReceipt: store.Int(r[19]) != 0}
 	if d.HTML, err = s.sanitizeDraft(ctx, id, store.Str(r[8])); err != nil {
+		return Draft{}, err
+	}
+	if d.OpenPGP, err = s.draftOpenPGP(ctx, d.AccountID, r[20], r[21]); err != nil {
 		return Draft{}, err
 	}
 	if err := s.simpleLoginDraft(ctx, &d); err != nil {
@@ -1090,6 +1097,10 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	stmts = append(slices.Clone(stmts), slSent...) // the alias was used to send, with the item
 	if rs != nil && rs.ruleID != 0 {
 		o.Header = map[string]string{mail.RuleHeader: strconv.FormatInt(rs.ruleID, 10)}
+	} else if o.OpenPGP, err = s.outgoingOpenPGP(ctx, d); err != nil {
+		// A rule's forward is never signed or encrypted: it goes unattended,
+		// with no one there to give gpg-agent a passphrase (ADR 0046).
+		return err
 	}
 	if _, err := s.threadHeaders(ctx, d, &o); err != nil {
 		return err

@@ -34,6 +34,8 @@ const (
 // put a draft or a message the user already has on the user's screen in
 // Godwit (starting its window if none is open) for the user to review: they
 // return nothing of it, and send or change nothing.
+// SetDraftOpenPGP turns a draft's OpenPGP signing or encryption on or up,
+// never off or down (core refuses a program's downgrade); it sends nothing.
 // Each returns only data inside the access scope the user gave the mcp role
 // (ADR 0045, core/scope.go), what is outside it answering as missing; they
 // behave as described otherwise.
@@ -50,6 +52,7 @@ var mcpMethods = map[string]bool{
 	"SavedViews": true, "ViewContents": true, "ViewGroupPage": true,
 	"RequestMCPSend": true, "SetThreadDeadline": true, "AddAttachmentAt": true,
 	"ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
+	"SetDraftOpenPGP": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not
