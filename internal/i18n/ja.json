@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "ほかのエイリアス…",
   "compose_alias_pick_title": "エイリアスを選択",
   "compose_alias_pick_search": "エイリアスを検索",
-  "compose_alias_pick_none": "一致するエイリアスはありません"
+  "compose_alias_pick_none": "一致するエイリアスはありません",
+  "menu_file": "ファイル",
+  "menu_view": "表示",
+  "menu_mailbox": "メールボックス",
+  "menu_message": "メッセージ",
+  "menu_go": "移動"
 }

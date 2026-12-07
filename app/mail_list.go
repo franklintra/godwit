@@ -1010,7 +1010,10 @@ func (p *mailPage) advance(gone []mailItem) {
 }
 
 // chosen are the rows chosen, or the one open when none is.
-func (p *mailPage) chosen(rows []mailItem) []mailItem {
+func (p *mailPage) chosen(rows []mailItem) []mailItem { return p.chosenIn(rows, p.entries(rows)) }
+
+// chosenIn is chosen with the list's entries of rows built already.
+func (p *mailPage) chosenIn(rows []mailItem, es []listEntry) []mailItem {
 	l := p.ls()
 	var out []mailItem
 	for _, it := range rows {
@@ -1018,7 +1021,7 @@ func (p *mailPage) chosen(rows []mailItem) []mailItem {
 			out = append(out, it)
 		}
 	}
-	if i := rowOf(p.entries(rows), l.cur); len(out) == 0 && i >= 0 {
+	if i := rowOf(es, l.cur); len(out) == 0 && i >= 0 {
 		out = append(out, rows[i])
 	}
 	return out
@@ -1883,6 +1886,14 @@ func (p *mailPage) listView(c *ui.Context) {
 	}{{0, ui.KeyE, "archive"}, {ui.Shift, ui.Key3, "delete"}, {0, ui.KeyBackspace, "delete"}, {0, ui.KeyDelete, "delete"}, {0, ui.KeyU, "toggle_read"}, {0, ui.KeyS, "toggle_star"}} {
 		if ls.list.Shortcut(c, k.mods, k.key) {
 			act, target = k.act, p.chosen(rows)
+		}
+	}
+	// The menu bar's Message commands act on the same mail as these keys.
+	on := p.chosenIn(rows, es)
+	p.menuListState(on)
+	for _, cmd := range []MenuCommand{MenuArchive, MenuDelete, MenuJunk, MenuInbox, MenuToggleRead, MenuToggleStar} {
+		if p.a.menu.state.Can[cmd] && p.a.menuCmd(cmd) {
+			act, target = string(cmd), on
 		}
 	}
 	p.listKeys(c, ls.list)

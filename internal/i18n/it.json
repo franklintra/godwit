@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "Altro alias…",
   "compose_alias_pick_title": "Scegli un alias",
   "compose_alias_pick_search": "Cerca alias",
-  "compose_alias_pick_none": "Nessun alias corrisponde"
+  "compose_alias_pick_none": "Nessun alias corrisponde",
+  "menu_file": "File",
+  "menu_view": "Vista",
+  "menu_mailbox": "Casella",
+  "menu_message": "Messaggio",
+  "menu_go": "Vai"
 }

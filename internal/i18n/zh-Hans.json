@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "其他别名…",
   "compose_alias_pick_title": "选择别名",
   "compose_alias_pick_search": "搜索别名",
-  "compose_alias_pick_none": "没有匹配的别名"
+  "compose_alias_pick_none": "没有匹配的别名",
+  "menu_file": "文件",
+  "menu_view": "显示",
+  "menu_mailbox": "邮箱",
+  "menu_message": "邮件",
+  "menu_go": "前往"
 }

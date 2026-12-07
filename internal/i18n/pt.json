@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "Outro alias…",
   "compose_alias_pick_title": "Escolher um alias",
   "compose_alias_pick_search": "Pesquisar aliases",
-  "compose_alias_pick_none": "Nenhum alias corresponde"
+  "compose_alias_pick_none": "Nenhum alias corresponde",
+  "menu_file": "Arquivo",
+  "menu_view": "Visualizar",
+  "menu_mailbox": "Caixa de Correio",
+  "menu_message": "Mensagem",
+  "menu_go": "Ir"
 }

@@ -1428,10 +1428,13 @@ func (r *reader) draw(c *ui.Context, next *session) {
 		// (readerOf).
 		col.IgnoreInput(true)
 	} else {
-		if c.Shortcut(ui.Cmd, ui.KeyS) {
+		a := r.p.a
+		menu := !a.palette.open
+		a.menu.state.Document = menu
+		if c.Shortcut(ui.Cmd, ui.KeyS) || menu && a.menuCmd(MenuSave) {
 			r.saveMail()
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyP) {
+		if c.Shortcut(ui.Cmd, ui.KeyP) || menu && a.menuCmd(MenuPrint) {
 			r.printMail()
 		}
 	}
@@ -1768,11 +1771,17 @@ func (p *mailPage) titleActions(c *ui.Context) {
 	t, th := theme.Of(c), c.Theme()
 	// ⌘R and ⇧⌘R are the reply group's first two buttons; a held key drafts once.
 	if p.reader.prev == nil {
-		if c.Shortcut(ui.Cmd, ui.KeyR) && !c.ShortcutRepeated() {
+		a := p.a
+		menu := !a.palette.open // the menu's commands act on the window, not under the palette
+		a.menu.state.Reply = menu
+		if c.Shortcut(ui.Cmd, ui.KeyR) && !c.ShortcutRepeated() || menu && a.menuCmd(MenuReply) {
 			r.draft("reply")
 		}
-		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) && !c.ShortcutRepeated() {
+		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) && !c.ShortcutRepeated() || menu && a.menuCmd(MenuReplyAll) {
 			r.draft("reply_all")
+		}
+		if menu && a.menuCmd(MenuForward) {
+			r.draft("forward")
 		}
 	}
 	// While a switch builds, the pane keeps the thread before it and ignores input; so do its actions.

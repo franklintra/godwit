@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "Inny alias…",
   "compose_alias_pick_title": "Wybierz alias",
   "compose_alias_pick_search": "Szukaj aliasów",
-  "compose_alias_pick_none": "Żaden alias nie pasuje"
+  "compose_alias_pick_none": "Żaden alias nie pasuje",
+  "menu_file": "Plik",
+  "menu_view": "Widok",
+  "menu_mailbox": "Skrzynka",
+  "menu_message": "Wiadomość",
+  "menu_go": "Idź"
 }

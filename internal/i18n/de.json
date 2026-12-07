@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "Anderer Alias…",
   "compose_alias_pick_title": "Alias wählen",
   "compose_alias_pick_search": "Aliasse durchsuchen",
-  "compose_alias_pick_none": "Kein Alias passt"
+  "compose_alias_pick_none": "Kein Alias passt",
+  "menu_file": "Ablage",
+  "menu_view": "Darstellung",
+  "menu_mailbox": "Postfach",
+  "menu_message": "E-Mail",
+  "menu_go": "Gehe zu"
 }

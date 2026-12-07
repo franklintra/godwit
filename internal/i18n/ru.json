@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "Другой псевдоним…",
   "compose_alias_pick_title": "Выбрать псевдоним",
   "compose_alias_pick_search": "Искать псевдонимы",
-  "compose_alias_pick_none": "Нет подходящих псевдонимов"
+  "compose_alias_pick_none": "Нет подходящих псевдонимов",
+  "menu_file": "Файл",
+  "menu_view": "Вид",
+  "menu_mailbox": "Ящик",
+  "menu_message": "Сообщение",
+  "menu_go": "Переход"
 }

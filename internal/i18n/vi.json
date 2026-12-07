@@ -2620,5 +2620,10 @@
   "compose_from_other_alias": "Bí danh khác…",
   "compose_alias_pick_title": "Chọn bí danh",
   "compose_alias_pick_search": "Tìm bí danh",
-  "compose_alias_pick_none": "Không có bí danh phù hợp"
+  "compose_alias_pick_none": "Không có bí danh phù hợp",
+  "menu_file": "Tệp",
+  "menu_view": "Xem",
+  "menu_mailbox": "Hộp thư",
+  "menu_message": "Thư",
+  "menu_go": "Đi"
 }
