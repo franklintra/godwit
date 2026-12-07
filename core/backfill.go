@@ -33,7 +33,7 @@ func (s *Service) startBackfills() {
 	}
 	go func() {
 		defer end()
-		for _, b := range store.Backfills {
+		for _, b := range append(store.Backfills[:len(store.Backfills):len(store.Backfills)], forkBackfills...) {
 			s.runBackfill(ctx, b)
 		}
 	}()
