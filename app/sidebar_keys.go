@@ -10,7 +10,7 @@ import (
 // Sidebar arrow keys. ← in the mail list moves the keyboard focus to the
 // sidebar row of the view shown; there ↓ and ↑ open the view of the row
 // below or above at once, as Mail does, and → gives the focus back to the
-// list. The rows that open a view are the stops, in the order the sidebar
+// list, choosing its first mail when none is. The rows that open a view are the stops, in the order the sidebar
 // shows them: a folded group's rows are not built, so they are skipped.
 
 // sideKeys is the mail page's state of the sidebar arrow keys.
@@ -68,9 +68,9 @@ func sideStep(stops []core.View, v core.View, step int) (core.View, bool) {
 }
 
 // listKeys handles the sidebar arrow keys on the mail list's side: ← moves
-// the focus to the sidebar, and a → from there brings it back. Call it after
-// building the list.
-func (p *mailPage) listKeys(c *ui.Context, list *ui.ListState) {
+// the focus to the sidebar, and a → from there brings it back. It reports
+// whether it just gave the list the focus. Call it after building the list.
+func (p *mailPage) listKeys(c *ui.Context, list *ui.ListState) bool {
 	// no sidebar built to take the focus: leave ← alone, or the request
 	// would wait and take the focus whenever the sidebar shows again
 	if !p.a.sidebarHidden && list.Shortcut(c, 0, ui.KeyLeft) {
@@ -78,5 +78,12 @@ func (p *mailPage) listKeys(c *ui.Context, list *ui.ListState) {
 	}
 	if p.side.focusList && list.Focus(c) {
 		p.side.focusList = false
+		return true
 	}
+	return false
+}
+
+// firstMail is the entry of the first mail in es, -1 for none.
+func firstMail(es []listEntry) int {
+	return slices.IndexFunc(es, func(e listEntry) bool { return e.group == "" && e.head == "" })
 }

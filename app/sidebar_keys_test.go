@@ -68,12 +68,13 @@ func TestSidebarArrowKeys(t *testing.T) {
 	h.until("up again", func() bool { return h.app.route.View == stops[i+1] })
 
 	h.tt.Key(0, ui.KeyRight)
-	h.drain()
+	h.until("the list's first mail", func() bool { return h.app.mail.ls().cur >= 0 })
 	if h.app.mail.side.focusList {
 		t.Fatal("→ left the list focus request pending")
 	}
-	h.tt.Key(0, ui.KeyDown) // the list's now: the view stays
-	h.drain()
+	cur := h.app.mail.ls().cur
+	h.tt.Key(0, ui.KeyDown) // the list's now: the next mail, the same view
+	h.until("the next mail", func() bool { return h.app.mail.ls().cur > cur })
 	if h.app.route.View != stops[i+1] {
 		t.Fatalf("↓ after → changed the view to %v", h.app.route.View)
 	}
