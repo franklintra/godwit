@@ -85,7 +85,7 @@ var ForkMigrations = []ForkMigration{{
 }, {
 	Name: "identities",
 	Stmts: []string{
-		// 发件身份 (ADR 0048): the other names and addresses an account sends as
+		// 发件身份 (ADR 0047): the other names and addresses an account sends as
 		// (a Gmail send-as address, a shared mailbox, a second name on the same
 		// address). signature_id NULL writes with the account's signature;
 		// is_default marks the one new mail starts from, none the account's own.
@@ -104,7 +104,7 @@ var ForkMigrations = []ForkMigration{{
 }, {
 	Name: "openpgp",
 	Stmts: []string{
-		// OpenPGP through the user's GnuPG (ADR 0050): the secret key an account
+		// OpenPGP through the user's GnuPG (ADR 0046): the secret key an account
 		// signs with (its fingerprint; '' none) and its defaults for new drafts,
 		// and a draft's own choices, NULL while it follows its account's.
 		// openpgp_encrypt is off, auto or on.
@@ -165,11 +165,11 @@ var ForkMigrations = []ForkMigration{{
 }, {
 	Name: "linked-mailboxes",
 	Stmts: []string{
-		// Attached accounts (ADR 0054): the account another one is shown
+		// Attached accounts (ADR 0058): the account another one is shown
 		// under, one level deep. NULL: a top-level account; removing the
 		// parent makes its children top-level again.
 		`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,
-		// An identity shown as a mailbox (ADR 0055): 'off', 'also' (a row of
+		// An identity shown as a mailbox (ADR 0052): 'off', 'also' (a row of
 		// its own besides the inbox) or 'only' (its mail leaves the inbox).
 		`ALTER TABLE identities ADD COLUMN mailbox TEXT NOT NULL DEFAULT 'off'`,
 		// The Cc address a draft's From choice added for an identity shown as
@@ -179,7 +179,7 @@ var ForkMigrations = []ForkMigration{{
 }, {
 	Name: "simplelogin",
 	Stmts: []string{
-		// The SimpleLogin integration (ADR 0056). simplelogin_mailboxes and
+		// The SimpleLogin integration (ADR 0053). simplelogin_mailboxes and
 		// simplelogin_aliases cache the user's mailboxes and aliases by
 		// SimpleLogin's own ids, replaced at each refresh; an alias's mailboxes
 		// are a JSON array of {"ID","Email"}, and reverse_domain is the domain of
