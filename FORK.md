@@ -1,31 +1,44 @@
 # franklintra/godwit fork
 
-This branch, `franklin/integration`, is upstream Godwit (`godwit-email/godwit`) plus the fork's feature
-branches, merged for one local build. Upstream PRs come from the feature branches, never from here.
+This branch, `franklin/integration-145`, is upstream Godwit (`godwit-email/godwit`) v1.45.0 plus the
+fork's features that upstream does not have, merged for one local build. Upstream PRs come from the
+`up/*` branches, never from here. `build/integration-145` is the same commit, pushed to start the macOS
+build.
 
 ## Branches
 
-- Base: upstream v1.40.2 (`a6040c1`), the fork's `main`.
-- Upstream 1.42.1 (`b6efee5`) merged in on top; `store.ForkBase` is 88 from then on.
-- Merged, in this order: `feat/headers`, `feat/privacy`, `feat/server-drafts`, `feat/identities`,
-  `feat/automation`, `feat/openpgp`, `feat/plaintext`.
+- Base: upstream v1.45.0 (`f8c7b0c0`). `store.ForkBase` is 94.
+- Merged, in this order: `up/headers`, `up/privacy`, `up/server-drafts`, `up/automation`, `up/openpgp`,
+  `up/attached-accounts`, `up/plaintext`.
+- Cherry-picked from the earlier fork builds (`build/perf-arch-sl` and the `feat/*` branches merged into
+  `main`): IMAP flags by CONDSTORE and the UIDNEXT skip, Backspace on recipient chips, attached accounts in
+  the From menu, → choosing the first mail, inline parts and Find counts, a program's draft write reaching
+  its compose window, ThreadRows and the targeted refresh, Quick Look on Space, the attachment line above
+  the body, extensions for nameless attachments, and `adoptUpdateChecks` (privacy) that the upstream
+  rewrite of `up/privacy` left out.
+- Upstream 1.43 to 1.45 adopted the rest of the fork, under its own code and ADR numbers: identities,
+  identity mailboxes, SimpleLogin, lanes by caller, the body table, compressed bodies, the change journal,
+  the reply-status cache, list-before-counts, sidebar arrow keys, opening a draft's attachments, and the
+  compose reload on a draft changed elsewhere. The fork's versions of those are gone.
 
-Each feature branch stays based on upstream, so it can become an upstream PR on its own. To add one:
+Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
-1. Merge it with `git merge --no-ff feat/<name>`.
+1. Merge it with `git merge --no-ff up/<name>`.
 2. If it appended a numbered migration to `core/store/schema.go`, move those statements to a new entry in
    `store.ForkMigrations` (`core/store/fork.go`) and remove them from `schema.go`. This step is required,
    even when git merges `schema.go` without a conflict. `TestMigrationsAreUpstreams` fails until it is done.
-   The branch's own migration test then uses `store.ForkMigrations` instead of cutting `store.Migrations`
-   (see `core/store/draft_headers_migration_test.go`).
-3. Renumber its ADR if the number is taken, and fix the references (`git grep 'ADR 00xx'`). The fork
-   uses 0060 headers (0045 until upstream 1.42 took that number for the MCP access scope), 0046
-   network privacy, 0047 server drafts, 0048 identities, 0049 open from outside (automation), 0050
-   OpenPGP, 0051 plain-text drafts, 0052 lanes by caller (perf/arch), 0053 mail bodies in their own table, 0054 attached accounts and 0055 identity mailboxes (linked mailboxes),
-   0056 SimpleLogin, and, from perf/arch's waves 2 and 3, 0057 change journal, 0058 compressed HTML
-   bodies and 0059 targeted refresh (perf/arch numbers them 0054 to 0056).
-4. Regenerate `uiclient/client_gen.go` (`go generate ./uiclient`) and `mcpserver/views/draft.html`
-   (`cd web && bun run views`) if the merge changed their inputs, then run the checks in "Checks".
+3. Renumber its ADR if the number is taken, and fix the references (`git grep 'ADR 00xx'`). Upstream 1.45
+   uses 0046 OpenPGP, 0047 send-as identities, 0048 plain-text drafts, 0049 network privacy, 0050 server
+   drafts, 0051 change journal, 0052 identity mailboxes, 0053 SimpleLogin, 0054 lanes, 0055 the body table
+   and 0056 compressed bodies (several are the fork's, adopted). The fork-only ADRs are 0057 open from
+   outside (automation), 0058 attached accounts, 0059 targeted refresh, 0060 draft header fields and 0061
+   IMAP flags by CONDSTORE. Older fork commits use other numbers: map fork 0046→0049, 0047→0050,
+   0048→0047, 0049→0057, 0050→0046, 0051→0048, 0052→0054, 0053→0055, 0054→0058, 0055→0052, 0056→0053,
+   0057→0051, 0058→0056.
+4. Regenerate the generated files, in this order: `go tool mygo generate` (it writes the i18n catalog,
+   then may fail on a stale client), `go generate ./uiclient`, `go tool mygo generate` again. Commit
+   `uiclient/client_gen.go`, and `mcpserver/views/draft.html` (`cd web && bun run views`) if its inputs
+   changed. Then run the checks in "Checks".
 
 ## Fork migrations
 
@@ -44,8 +57,7 @@ The fork therefore never adds a numbered migration:
   missing. No step is recorded. A second open changes nothing. A column lost to a rollback, a downgrade
   or an upstream table rebuild comes back (empty).
 - A fork database keeps upstream's `user_version`. The next upstream release runs all of its own
-  migrations on it, and stock 1.40.2 still opens it. Stock Godwit ignores the extra columns and tables. It
-  reads moved mail bodies only after `godwit fork-undo bodies` (see "Fork rewrites").
+  migrations on it, and stock Godwit of the same release still opens it. Stock Godwit ignores the extra columns and tables.
 - If upstream adopts a fork feature with the same names, its migration skips each statement that creates
   an object a fork step declares and the database already has (`skipForkObjects`). It runs its other
   statements as written. Statements for objects that no fork step declares are never skipped.
@@ -60,73 +72,46 @@ Rules:
   that holds fork columns (`CREATE TABLE x_new …; INSERT … SELECT …; DROP TABLE x; ALTER TABLE x_new
   RENAME TO x`) drops their data. An `INSERT INTO x_new SELECT * FROM x` fails on the extra columns. Patch
   such a migration in the fork to carry the fork columns over.
-- Data changes (backfills) cannot be fork steps. If one is needed, make it a fork rewrite (below), or make
-  it idempotent and run it from `applyFork` with its own guard.
+- Data changes (backfills) cannot be fork steps. If one is needed, add it to `forkBackfills`
+  (`core/forkbridge.go`), which runs after upstream's `store.Backfills` with the same runner, or make it
+  idempotent and run it from `applyFork` with its own guard.
 
 Tests: `core/store/fork_test.go`.
 
-## Fork rewrites
+## Retired fork rewrites
 
-Fork rewrites (`store.ForkRewrites`, `core/store/rewrite.go`) are the only non-additive fork steps. The
-rule "never a numbered fork migration" still holds: a rewrite has a name, not a number.
+The fork once ran two data rewrites of its own, `fork.bodies` (bodies to `message_bodies`) and
+`fork.bodies_zstd` (compressed HTML), with a `godwit fork-undo` command to reverse them. Upstream 1.43
+adopted both as migrations 90 and 91 and the backfills `bodies_move` and `bodies_zstd`, with the same
+tables, triggers and zstd framing (a frame in a BLOB, level 3, no dictionary, read by
+`store.BodyString`). The fork's rewrite code (`core/store/rewrite.go`, `core/forkrewrite.go`,
+`cmd/godwit/forkundo.go`) is gone, and so is `fork-undo`.
 
-- `Ensure` runs on every `Open`, after upstream's numbered migrations and the `ForkMigrations`, in one
-  transaction. It creates its tables with their full shape and compares the SQL of each of its triggers in
-  `sqlite_master` with its own. It drops and re-creates a trigger that differs or is missing, so a trigger
-  that an upstream migration redefined comes back. On a database that is up to date it only reads
-  `sqlite_master` and `meta`.
-- `Backfill` moves data in the background (`core/forkrewrite.go`, started next to `startReclaim`), one
-  short transaction per batch (about 20 ms or 2 MB, then a pause of at least 30 ms and at least the
-  batch's own time). It pauses while the volume has less than 512 MB free.
-  It records its state in `meta` under `fork.<name>` (`moving`, then `done`) and its position under
-  `fork.<name>.cursor`. Each batch leaves the database correct: a crash or a quit between two batches loses
-  nothing, and the next start goes on. Readers work during the backfill.
-- `Undo` is the reverse step: `godwit fork-undo <name> [--data-dir <dir>]` (hidden; quit Godwit first).
-  It brings the data back to stock Godwit's layout in the same kind of batches. The fork's next start
-  does the rewrite again.
+A database the fork rewrote (user_version 88 plus fork steps) meets migrations 89 to 94 with those
+objects already there. The bridge (`core/store/forkbridge.go`) handles it:
 
-`fork.bodies` (ADR 0053): mail bodies live in `message_bodies`. `messages.body_text` and
-`messages.body_html` stay in the schema and are NULL once a message's body has moved. Read a body only with
-`bodyText`/`bodyHTML` (`core/bodysql.go`) or `store.BodyTextSQL`/`BodyHTMLSQL`, and its value with
-`store.BodyString`. `TestBodiesReadThroughHelper` fails on any other read of those columns. The fork owns
-the triggers `messages_au` (it no longer fires on `body_text`), `messages_ai` (it indexes the body from
-`message_bodies`, else inline), `messages_bodies_ad` (the body table has no foreign key, so this trigger
-deletes a body with its message), `message_bodies_ai`, `message_bodies_au`, `messages_body_move` and
-`messages_body_move_au` (the last two move a body that some other writer stores inline). The sync writers
-(`core/mailsync/messages.go`, `local.go`) store the body first (`store.InsertBodyFirst`) and then the
-message at the same id (`store.NewMessageID`), so the full-text row is written once. The move goes in
-passes of 4,096 ids per batch; it is done after a pass that finds no inline body.
+- `skipForkObjects` skips upstream's `CREATE TABLE` for `message_bodies` and `message_bodies_plain`, and
+  drops each of the rewrites' triggers before upstream's `CREATE TRIGGER`, so upstream's definitions are
+  the ones kept.
+- `bridgeRetired`, after the numbered migrations and the fork steps, maps the rewrites' state in `meta`
+  to upstream's: `fork.bodies = done` makes `bodies_move` done, `fork.bodies_zstd = done` makes
+  `bodies_zstd` done, and a zstd pass that was moving hands its cursor and end to upstream's. It then
+  deletes the `fork.bodies*` keys. Any other state leaves upstream's backfill pending, and it moves or
+  compresses what is left.
+- The fork's `simplelogin_mail` lacks upstream's `auth_failed`: the bridge adds it and marks the
+  background pass `fork.simplelogin_auth` (`core/forkbridge.go`), which sets it from each message's From
+  and Authentication-Results as upstream's sync does, then deletes its key.
 
-Before moving to a newer upstream release, also read its migrations and code for:
+Every step is guarded by what the database holds, so a second open, or a database the fork never
+rewrote, changes nothing. Tests: `core/store/forkbridge_test.go`.
 
-- a migration that rebuilds `messages` (`CREATE TABLE messages_new …; DROP TABLE messages`): it must keep
-  each message's id, or the bodies in `message_bodies` lose their message. The drop also drops the fork's
-  triggers on `messages`; `Ensure` puts them back and the move checks again.
-- a rebuild or reindex of `messages_fts` from `messages.body_text`: it would index NULL bodies. Patch it to
-  read `store.BodyTextSQL`.
-- new triggers on `messages`, or a new definition of `messages_au` or `messages_ai`: check them against
-  the fork's (`core/store/bodies.go`). `Ensure` puts the fork's back after the migration. `fork-undo`
-  restores upstream's last definition from `store.Migrations`.
-- any upstream migration statement that names `body_text` or `body_html`: `TestUpstreamBodyColumns` lists
-  the known ones and fails on a new one. Check it, patch it if it reads moved bodies, then add it to the list.
-- new code that reads `body_text` or `body_html` from `messages`: `TestBodiesReadThroughHelper` names it.
-
-Stock Godwit still opens a fork database, and its writes stay correct (the safety triggers move what it
-stores inline), but it shows empty bodies for moved mail. To go back to stock Godwit, quit the fork and run
-`godwit fork-undo bodies` first.
-
-`fork.bodies_zstd` (ADR 0058) runs after `fork.bodies`: it stores `message_bodies.body_html` as a zstd
-frame (a BLOB; plain HTML is TEXT). `Reclaim`, now paced, gives the freed pages back on its next passes. `body_text` stays plain. Writers still
-store plain HTML; two fork triggers queue each such write in `message_bodies_plain`, and a later pass (the
-next start, or `Reclaim`) compresses the queue. So SQL may only return
-`body_html`, never compare, search or measure it: `TestBodiesNoSQLOnHTML` fails on such SQL. Go reads the
-value with `store.BodyString`, which decompresses. `godwit fork-undo bodies` decompresses first;
-`godwit fork-undo bodies_zstd` only decompresses. A fork build without this rewrite (or stock Godwit after
-`fork-undo` was skipped) shows the frame's bytes as the HTML.
+Stock Godwit 1.45 opens a bridged database. A fork build older than this one does not (it refuses
+user_version 94), so going back to the `build/perf-arch-sl` app needs the database backup taken before
+the first open of this build.
 
 ## The macOS build
 
-`.github/workflows/fork-macos.yml` runs on a push to `franklin/integration` (and by hand once it is on
+`.github/workflows/fork-macos.yml` runs on a push to `franklin/integration` or any `build/**` branch (and by hand once it is on
 the default branch). It runs the steps of `ci.yml`'s `package` job for `darwin/arm64` without a DMG,
 signing or notarization, on `macos-15-intel` with the newest Xcode (it cross-compiles; the hosted arm64
 pool kept acquiring no runner), and keeps `Godwit.app` as the artifact `Godwit-macOS-arm64-<sha>` for 14 days:
@@ -146,14 +131,17 @@ release replaces the fork build.
 
 ## Checks
 
-Heavy work runs on the VPS (`.worktrees/vps-test integration '<command>'`), not on the Mac:
+Heavy work runs on the VPS (`.worktrees/vps-test <worktree> '<command>'`), not on the Mac. `go test ./app`
+and `go test ./core` as a whole go over the job's 3 GB cap: run them with `-run`.
 
 ```sh
-go tool mygo generate && go generate ./uiclient
+(cd web && bun install --frozen-lockfile)
+go tool mygo generate; go generate ./uiclient && go tool mygo generate
 test -z "$(gofmt -l $(git ls-files '*.go'))"
 go tool mygo i18n check
-go build ./... && go vet ./core/... ./rpcbind/... ./mcpserver/... ./webui/... ./app/...
-go test ./core/store ./core/mail ./rpcbind ./mcpserver ./webui ./uiclient ./internal/gpg/... ./backend/jmap ./cmd/godwit
-go test ./core -run 'Draft|Header|Server|Network|Setting|Catalog|Registry|Avatar|BIMI|Migration|Identit|OpenPGP|Open|MessageID|Mailto|Send'
-cd web && bun run typecheck && bunx vitest run src/compose src/mcp
+go build ./... && go vet ./...
+go test ./core/store ./core/mail ./core/mailsync ./core/events ./rpcbind ./mcpserver ./webui ./uiclient ./internal/... ./backend/... ./cmd/godwit
+go test ./core -run 'Draft|Header|Server|Network|Setting|Identit|OpenPGP|Open|Send|ThreadRows|Find|Program|Sync|Attach|Account|Mailbox|SimpleLogin|Plain|Bod|Backfill|Fork|Change|Reply|Count|Thread'
+go test ./app -run 'Sidebar|Refresh|Shell|Draft|Reader|Attach|Download|Settings|Network|Compose|Boot|Mailbox|SimpleLogin|Account|Plain|OpenPGP|Find'
+cd web && bun run typecheck && bun run lint && bunx vitest run
 ```
