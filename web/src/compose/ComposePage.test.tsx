@@ -786,6 +786,10 @@ test("switches the body to plain text and back, saving first", async () => {
     body,
     fromProgram: false,
     format,
+    openpgp: state.openpgp,
+    identity: 0,
+    headers: [],
+    readReceipt: false,
   });
   vi.mocked(api.setFormat)
     .mockResolvedValueOnce(change("plain", "<p>正文!</p><p>  第二段</p>", 9))
@@ -835,6 +839,8 @@ test("picking an identity sends as it, with its signature and Reply-To", async (
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
     replyTo: "team@x.com",
     cc: [],
+
+    openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
   await body();
@@ -858,6 +864,8 @@ test("picking an identity shown as a mailbox on a reply puts its group in Cc (AD
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
     replyTo: "",
     cc: ["contact@x.com"],
+
+    openpgp: { available: false, sign: false, encrypt: "off" },
   });
   render(<ComposePage />);
   await body();
