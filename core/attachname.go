@@ -38,6 +38,9 @@ func AttachmentName(filename, contentType string) string {
 	if mt, _, err := mime.ParseMediaType(ct); err == nil {
 		ct = mt
 	}
+	if ct == "application/octet-stream" { // says nothing; its extension would come from the system's mime.types
+		return name
+	}
 	if ext, ok := commonExt[ct]; ok {
 		return name + ext
 	}

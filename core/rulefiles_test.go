@@ -81,7 +81,8 @@ func TestAttachmentInfoName(t *testing.T) {
 		filename, contentType, want string
 	}{
 		{"report.pdf", "application/pdf", "report.pdf"},
-		{"", "application/pdf", "attachment"},
+		{"", "application/pdf", "attachment.pdf"}, // its media type's extension, for Quick Look
+		{"scan", "image/jpeg", "scan.jpg"},
 		{"", "application/octet-stream", "attachment"},
 		{"", "message/rfc822", "attachment.eml"},
 		{"", "Message/RFC822", "attachment.eml"},

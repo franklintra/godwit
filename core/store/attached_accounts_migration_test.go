@@ -2,8 +2,6 @@ package store_test
 
 import (
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/godwit-email/godwit/core/store"
@@ -13,11 +11,9 @@ import (
 // Accounts stored before attached accounts existed read as top-level ones;
 // removing a parent account makes its children top-level again (ADR 0058).
 func TestMigrationAttachedAccounts(t *testing.T) {
-	all := store.Migrations
-	i := slices.IndexFunc(all, func(m []string) bool { return strings.Contains(strings.Join(m, "\n"), "parent_id") })
-	require.Positive(t, i)
-	store.Migrations = all[:i]
-	defer func() { store.Migrations = all }()
+	all := store.ForkMigrations
+	store.ForkMigrations = nil // upstream's schema alone: the columns are fork steps (FORK.md)
+	defer func() { store.ForkMigrations = all }()
 	path := filepath.Join(t.TempDir(), "attached.db")
 	db, err := store.Open(t.Context(), path)
 	require.NoError(t, err)
@@ -25,7 +21,7 @@ func TestMigrationAttachedAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
-	store.Migrations = all
+	store.ForkMigrations = all
 	db, err = store.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer db.Close()
