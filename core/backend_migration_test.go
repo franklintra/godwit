@@ -112,6 +112,7 @@ var toPreBackendSchema = []string{
 	`DROP TABLE account_openpgp`,
 	`ALTER TABLE drafts DROP COLUMN openpgp_sign`,
 	`ALTER TABLE drafts DROP COLUMN openpgp_encrypt`,
+	`ALTER TABLE accounts DROP COLUMN parent_id`,
 	fmt.Sprintf("PRAGMA user_version = %d", slices.IndexFunc(store.Migrations, func(m []string) bool {
 		return strings.Contains(strings.Join(m, "\n"), "ADD COLUMN server_ref")
 	})),

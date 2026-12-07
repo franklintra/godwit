@@ -245,6 +245,7 @@ type Service struct {
 	labelsMu          sync.Mutex                 // label writes: a name is checked and saved under it
 	sigMu             sync.Mutex                 // signature writes (read, images stored, HTML saved, unused images cleaned), and a draft taking a signature; before editMu
 	identityMu        sync.Mutex                 // identity writes: the uniqueness check and the write
+	parentMu          sync.Mutex                 // attaching an account: the one-level check and the write (ADR 0058)
 	labelWake         chan struct{}              // wakes the label classifier
 	summaryWake       chan struct{}              // wakes 收到就总结's summarizer
 	securityMu        sync.Mutex                 // scan admission and progress scope

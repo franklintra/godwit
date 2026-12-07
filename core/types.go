@@ -70,6 +70,10 @@ type Account struct {
 	Kind                                    string // "" a mail account, KindLocalArchive
 	ReceiveOnly                             bool   // added without working SMTP: it syncs but never sends (ErrReceiveOnly)
 	Position                                int    // its place in the accounts list, shared with standalone address books (ReorderAccountEntries)
+	// ParentID is the account this one is attached to (ADR 0058): the
+	// sidebar shows it under that account, as one of its mailboxes. 0 for
+	// a top-level account. Only one level: a parent has none itself.
+	ParentID int64
 	// Features is what its receiving server can do (协议能力), recorded at
 	// the add-account check, a server change and each sign-in (ADR 0034);
 	// nil before the first. See Unsupported.
@@ -156,6 +160,7 @@ type AccountPatch struct {
 	AIInstructions         *string // trimmed, at most MaxAIInstructions runes
 	LabelKeywords          *bool   // turning it on imports the server's keywords at once
 	ServerDrafts           *bool   // turning it on stores the account's drafts in its Drafts folder from its next sync
+	ParentID               *int64  // Account.ParentID: the account to attach it to, 0 to detach (ErrAccountParent)
 }
 
 // AccountIcon is an account's uploaded icon image.

@@ -27,6 +27,9 @@ _Avoid_: 别名文件夹、虚拟文件夹
 **SimpleLogin 别名**（`SimpleLoginAlias`）：
 用户 SimpleLogin 账号里的转发地址。发到别名的信由 SimpleLogin 转给它的邮箱（mailbox，用户的真实地址，通常是某个账户的地址），发件人换成反向别名（reverse alias，代表原发件人的 SimpleLogin 地址）。从别名发信时，信从是该别名邮箱的账户地址发给各收件人的反向别名，SimpleLogin 再把 From 换成别名；草稿里仍显示别名和真实收件人（ADR 0053）。不是发件身份：身份只换 From，别名的信要经 SimpleLogin 中转。
 _Avoid_: 身份（指别名时）、alias（单独用时）
+**附属账户**（`Account.ParentID`）：
+在侧栏里显示在另一个账户下、作为它的一个邮箱的账户，如通过同一个登录访问的共享邮箱。它仍是独立的账户：自己的收件箱、文件夹、同步和未读数，统一收件箱照常包含它。只有一层：被附属的账户自己不能再附属于别的账户（ADR 0058）。
+_Avoid_: 子账户、合并账户
 
 **服务商**（provider）：
 提供邮箱的公司或服务器配置，如 Gmail、QQ、飞书/Lark；决定登录方式和服务器地址。
