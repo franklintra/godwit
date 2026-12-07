@@ -111,22 +111,27 @@ func (a *App) showUnread(inbox int) {
 // new compose window.
 const OpenWindow, OpenCompose = "window", "compose"
 
-// Open shows what a launch (godwit --open, or a mailto: link the system
-// hands Godwit as its mail app) or the backend's tray asks for: OpenWindow,
-// OpenCompose, a mailto: link (a draft it fills, from the default account),
-// or else a notification id (NotificationClicked).
+// Open shows what a launch (godwit --open), the backend's tray or a
+// program (core.OpenDraft, OpenMessage) asks for: OpenWindow, OpenCompose,
+// a draft (draft:<id>) in its compose window, a mailto: or godwit: link
+// (openTarget), or else a notification id such as message:<id>
+// (NotificationClicked).
 func (a *App) Open(what string) {
-	mailto := IsMailto(what)
+	_, draft := core.ParseOpenTarget(what, core.OpenDraftPrefix)
 	switch {
 	case what == OpenWindow:
 		a.plat.ShowWindow()
-	case !a.loaded && (what == OpenCompose || mailto): // no account to write from yet: after the first load, as a click waits
-		a.plat.ShowWindow()
-		a.noteFirst = what
-	case what == OpenCompose:
-		a.Compose()
-	case mailto:
-		a.mailto(what, 0)
+	case what == OpenCompose || draft || IsOpenURL(what):
+		if !a.loaded { // no account to write from yet: after the first load, as a click waits
+			a.plat.ShowWindow()
+			a.noteFirst = what
+			return
+		}
+		if what == OpenCompose {
+			a.Compose()
+			return
+		}
+		a.openTarget(what)
 	default:
 		a.NotificationClicked(what)
 	}
