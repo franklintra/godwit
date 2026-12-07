@@ -357,7 +357,7 @@ func TestWireCodesPinned(t *testing.T) {
 		"openpgp_failed":           &core.OpenPGPError{Op: "signing", Message: "Operation cancelled"},
 		"openpgp_keys_missing":     &core.OpenPGPKeysMissingError{Addresses: []string{"carol@example.com"}},
 	}
-	assert.Len(t, pinned, len(sentinels())+10, "every registration is pinned")
+	assert.Len(t, pinned, len(sentinels())+11, "every registration is pinned")
 	for code, err := range pinned {
 		we := c.Encode(err, nil)
 		assert.Equal(t, rpc.CodeApp, we.Code, code)
