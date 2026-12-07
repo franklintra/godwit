@@ -34,6 +34,16 @@ type Draft struct {
 	ReplyTo, Subject, HTML string
 	Attachments            []DraftAttachment
 	UpdatedAt              time.Time
+	// Headers are more header fields the message carries, in order, such as
+	// a program's X-Tracking-ID: mail.CheckHeaders says which (no field
+	// Godwit writes, nor one that adds or redirects recipients; Reply-To is
+	// ReplyTo). SaveDraft keeps the stored ones when Headers is nil and
+	// replaces them otherwise, so an empty list removes them.
+	Headers []mail.Header
+	// ReadReceipt asks the recipients for a read receipt, sent back to the
+	// sending account's own address (Disposition-Notification-To); no other
+	// address can be named, which is why the header itself is refused.
+	ReadReceipt bool
 	// Revision grows by one on every update, an attachment added or removed
 	// included (refetch it after one). SaveDraft with a non-zero Revision
 	// fails with ErrStaleDraft unless it is still the stored one.
@@ -116,6 +126,24 @@ var draftModes = map[string]bool{"new": true, "reply": true, "reply_all": true, 
 func encodeList(l []string) string {
 	b, _ := json.Marshal(l)
 	return string(b)
+}
+
+// encodeHeaders is a draft's headers as stored, or nil (SQL NULL) for nil.
+func encodeHeaders(hs []mail.Header) any {
+	if hs == nil {
+		return nil
+	}
+	b, _ := json.Marshal(hs)
+	return string(b)
+}
+
+// decodeHeaders reads a draft's stored headers; none is nil.
+func decodeHeaders(s string) []mail.Header {
+	var hs []mail.Header
+	if json.Unmarshal([]byte(s), &hs) != nil || len(hs) == 0 {
+		return nil
+	}
+	return hs
 }
 
 func nullID(id int64) any {
@@ -338,9 +366,11 @@ func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64)
 	return nil
 }
 
-// SaveDraft inserts d (ID 0) or updates its addresses, subject and body. The
-// HTML is sanitized for composing (no scripts, handlers or remote resources).
-// Attachments are changed with AddAttachment and RemoveAttachment.
+// SaveDraft inserts d (ID 0) or updates its addresses, subject, body, read
+// receipt and, unless nil, headers. The HTML is sanitized for composing (no scripts,
+// handlers or remote resources); headers mail.CheckHeaders refuses fail it
+// with a *mail.HeaderError. Attachments are changed with AddAttachment and
+// RemoveAttachment.
 func (s *Service) SaveDraft(ctx context.Context, d Draft) (Draft, error) {
 	found, args := s.draftFound(ctx), []any{d.ID}
 	if d.ID == 0 {
@@ -416,6 +446,10 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 		return Draft{}, err
 	}
 	d.HTML = html
+	if d.Headers, err = mail.CheckHeaders(d.Headers); err != nil {
+		return Draft{}, err
+	}
+	headers := encodeHeaders(d.Headers) // nil keeps the stored ones
 	now := time.Now().Unix()
 	if d.ID == 0 {
 		if !draftModes[d.Mode] {
@@ -439,9 +473,9 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 			}
 		}
 		r, err := s.db.Execute(ctx, `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
-			reply_to, subject, body_html, updated_at, from_program, identity_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			reply_to, subject, body_html, updated_at, from_program, identity_id, headers, read_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?)`,
 			d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
-			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID))
+			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt)
 		if err != nil {
 			return Draft{}, err
 		}
@@ -453,8 +487,9 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 	}
 	inScope := s.accessScope(ctx).drafts("drafts")
 	q, args := `UPDATE drafts SET to_addrs = ?, cc_addrs = ?, bcc_addrs = ?, reply_to = ?, subject = ?,
-		body_html = ?, updated_at = ?, revision = revision + 1, from_program = MAX(from_program, ?) WHERE id = ? AND `+inScope,
-		[]any{encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), d.ID}
+		body_html = ?, headers = COALESCE(?, headers), read_receipt = ?, updated_at = ?, revision = revision + 1,
+		from_program = MAX(from_program, ?) WHERE id = ? AND `+inScope,
+		[]any{encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, d.HTML, headers, d.ReadReceipt, now, fromProgram(ctx), d.ID}
 	if d.Revision != 0 {
 		q, args = q+" AND revision = ?", append(args, d.Revision)
 	}
@@ -538,7 +573,7 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	// An identity of another account (none should be) sends as the account itself.
 	rows, err := s.db.Query(ctx, `SELECT d.account_id, d.mode, d.source_message_id, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to,
 		d.subject, d.body_html, d.updated_at, d.revision, d.from_program, d.scheduled_for, COALESCE(i.id, 0),
-		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, '')
+		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, ''), d.headers, d.read_receipt
 		FROM drafts d LEFT JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
 		WHERE d.id = ? AND `+s.accessScope(ctx).drafts("d"), id)
 	if err != nil {
@@ -552,7 +587,8 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 		To: jsonList(store.Str(r[3])), Cc: jsonList(store.Str(r[4])), Bcc: jsonList(store.Str(r[5])),
 		ReplyTo: store.Str(r[6]), Subject: store.Str(r[7]), UpdatedAt: time.Unix(store.Int(r[9]), 0), Revision: store.Int(r[10]),
 		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
-		From: fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17]))}
+		From:    fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17])),
+		Headers: decodeHeaders(store.Str(r[18])), ReadReceipt: store.Int(r[19]) != 0}
 	if d.HTML, err = s.sanitizeDraft(ctx, id, store.Str(r[8])); err != nil {
 		return Draft{}, err
 	}
@@ -986,9 +1022,11 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 		return ErrReceiveOnly
 	}
 	// From is the account's or its identity's (GetDraft); the envelope sender
-	// stays the account's own address (sendItem).
+	// stays the account's own address (sendItem). A read receipt goes back to
+	// that From (mail.Build).
 	o := mail.Outgoing{From: d.From, ReplyTo: d.ReplyTo,
-		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML}
+		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Headers: d.Headers,
+		ReadReceipt: d.ReadReceipt}
 	var stmts []sqlite.Statement
 	if rs != nil {
 		stmts = rs.stmts

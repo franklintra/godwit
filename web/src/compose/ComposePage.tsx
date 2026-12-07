@@ -43,6 +43,7 @@ import {
   type FieldsHandle,
 } from "./fields/Fields";
 import { useFileDrop } from "./fileDrop";
+import { Headers } from "./Headers";
 import { Notices } from "./Notices";
 import { CmdK } from "./review/CmdK";
 import { BODY, Review, reviewSummary, Static } from "./review/Review";
@@ -394,6 +395,8 @@ function Compose({
       ? { scheme: "light", fg: "#000", bg: "#fff" }
       : { ...quoteColors, bg: "transparent" };
   const [attachments, setAttachments] = useState<Attachment[]>(state.attachments);
+  const [headers, setHeaders] = useState(state.headers); // read-only: saves leave them to core
+  const [readReceipt, setReadReceipt] = useState(state.readReceipt); // read-only, as headers
   const [tooLarge, setTooLarge] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
   const [notImage, setNotImage] = useState<string[]>([]);
@@ -526,6 +529,8 @@ function Compose({
       setQuoteHtml(l.quoteHtml ?? "");
       setAttachments(l.attachments);
       if ("images" in l) addImages(l.images);
+      setHeaders(l.headers);
+      setReadReceipt(l.readReceipt);
       setSavedAt(fmt(new Date(l.updatedAt)));
     });
     editorRef.current?.setValue(l.body);
@@ -962,6 +967,8 @@ function Compose({
         setQuoteHtml(l.quoteHtml ?? "");
         setAttachments(l.attachments);
         addImages(l.images);
+        setHeaders(l.headers);
+        setReadReceipt(l.readReceipt);
       });
       if (mine) {
         await sv.keepMine(l.revision);
@@ -1156,6 +1163,7 @@ function Compose({
                 onClose={() => setAliasFor(0)}
                 t={t}
               />
+              <Headers items={headers} readReceipt={readReceipt} t={t} />
               {/* The body: locked while Wit writes or an edit waits (typing there toasts why, once). */}
               <div ref={bodyRef} className="flex flex-col">
                 {reloadErr && (
