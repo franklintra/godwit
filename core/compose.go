@@ -928,12 +928,13 @@ func (s *Service) deleteDraft(ctx context.Context, id int64) error {
 	if r.Changes == 0 {
 		return fmt.Errorf("draft %d not found", id)
 	}
-	s.bus.Publish(events.Event{Type: events.DraftsChanged})
-	s.serverDraftFlush.Delete(id)
-	s.draftGone(copies)
 	if fromProgram(ctx) == 1 { // its open compose window closes (the interface's own deletes close it themselves)
 		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: id, Kind: "deleted"})
+	} else {
+		s.bus.Publish(events.Event{Type: events.DraftsChanged}) // the sidebar counts drafts
 	}
+	s.serverDraftFlush.Delete(id)
+	s.draftGone(copies)
 	return os.RemoveAll(s.draftDir(id))
 }
 

@@ -104,7 +104,8 @@ func attachSrc(t *testing.T, name string) string {
 }
 
 // A program's write or delete names the draft, so its open compose window
-// reloads or closes; the interface's own writes and deletes publish none.
+// reloads or closes; the interface's own writes publish none, and its
+// deletes only the plain event the drafts' counts follow.
 func TestProgramDraftChangeNamesDraft(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	acc := e.AddAccount(t, "alice@example.com")
@@ -128,10 +129,13 @@ func TestProgramDraftChangeNamesDraft(t *testing.T) {
 
 	d, err := e.Svc.SaveDraft(ui, core.Draft{AccountID: acc.ID, Mode: "new", HTML: "<p>mine</p>"})
 	require.NoError(t, err)
+	ev, ok := next()
+	require.True(t, ok, "a new draft: the sidebar counts drafts")
+	assert.Zero(t, ev.DraftID, "the interface's own: no window to tell")
 	d.HTML = "<p>a program's</p>"
 	d, err = e.Svc.SaveDraft(api, d)
 	require.NoError(t, err)
-	ev, ok := next()
+	ev, ok = next()
 	require.True(t, ok, "a program's save")
 	assert.Equal(t, d.ID, ev.DraftID)
 	assert.Empty(t, ev.Kind)
@@ -149,7 +153,10 @@ func TestProgramDraftChangeNamesDraft(t *testing.T) {
 
 	own, err := e.Svc.SaveDraft(ui, core.Draft{AccountID: acc.ID, Mode: "new", HTML: "<p>x</p>"})
 	require.NoError(t, err)
+	_, ok = next() // its creation
+	require.True(t, ok)
 	require.NoError(t, e.Svc.DeleteDraft(ui, own.ID))
-	_, ok = next()
-	assert.False(t, ok, "the interface's delete")
+	ev, ok = next()
+	require.True(t, ok, "the interface's delete still refreshes the drafts' counts")
+	assert.Equal(t, events.Event{Type: events.DraftsChanged}, ev, "naming no draft: its window closes itself")
 }
