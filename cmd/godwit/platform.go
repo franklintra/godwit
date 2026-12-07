@@ -560,6 +560,30 @@ func syncUpdateChecks(on bool) {
 	}
 }
 
+// adoptUpdateChecks reconciles Settings.UpdateChecks with the updater's
+// file at start, before its first check: automatic checks turned off in
+// updater.json, by hand before Godwit had the setting, stay off, and the
+// setting follows; otherwise the file follows the setting. It returns the
+// settings to start with.
+func adoptUpdateChecks(ctx context.Context, svc interface {
+	SetSettings(context.Context, core.Settings) (core.Settings, error)
+}, st core.Settings) core.Settings {
+	if packaged() {
+		return st
+	}
+	if st.UpdateChecks && !updater.AutomaticChecks() {
+		st.UpdateChecks = false
+		saved, err := svc.SetSettings(ctx, st)
+		if err != nil {
+			log.Printf("turning automatic update checks off as updater.json has them: %v", err)
+			return st
+		}
+		return saved
+	}
+	syncUpdateChecks(st.UpdateChecks)
+	return st
+}
+
 func (p *platform) UpdatesInstallThemselves() bool {
 	return !packaged() && updater.AutomaticDownloads() // the Store's package: the Store's page installs it
 }

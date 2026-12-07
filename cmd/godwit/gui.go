@@ -328,6 +328,9 @@ func gui(ctx context.Context, dataDir, open string) int {
 			var stErr error
 			if r.err == nil {
 				st, stErr = r.c.GetSettings(ctx)
+				if stErr == nil {
+					st = adoptUpdateChecks(ctx, r.c, st)
+				}
 			}
 			adopted := false
 			defer func() {
