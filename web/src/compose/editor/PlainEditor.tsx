@@ -11,6 +11,13 @@ import type { T } from "@/shared/i18n";
 import type { EditorHandle } from "./Editor";
 import { plainHTML, plainText } from "./plain";
 
+/** fitHeight makes the text area as tall as its text, which it then never scrolls itself. */
+function fitHeight(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
 /**
  * A plain draft's body: a text area in a fixed-width font, loaded from `initial` (plainHTML's form,
  * read at mount only) and reporting every change as plainHTML. No formats: its toolbar is the
@@ -37,12 +44,27 @@ export function PlainEditor(props: {
     [],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text
+  useLayoutEffect(() => fitHeight(area.current), [text]);
+  // The lines also wrap anew when the width changes (the window resized, the Wit panel opened) or
+  // the font loads late. The area hides its own overflow, so a height left from before would clip
+  // the end of the text, and the wheel would have nothing to scroll: only the caret's keys reached it.
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return; // fitHeight's own height change
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    ro.observe(el);
+    let live = true;
+    document.fonts?.ready.then(() => live && fitHeight(el));
+    return () => {
+      live = false;
+      ro.disconnect();
+    };
+  }, []);
   const toolbar = <div className="-ml-1.5 flex flex-wrap items-center gap-0.5">{attach}</div>;
   return (
     <div className="flex flex-col">
