@@ -587,6 +587,8 @@ type BodyChange struct {
 	// FromProgram is core.Draft.FromProgram as stored: a Wit edit marks the
 	// draft, and the page shows the notice from then on (ADR 0043).
 	FromProgram bool `json:"fromProgram"`
+	// Format, Body, Quote and the signature are as in ComposeState.
+	Format string `json:"format"`
 }
 
 // RunStart is a run started: its conversation (made for a new one) and the
@@ -761,13 +763,17 @@ func bodyChange(ctx context.Context, svc Service, s *session, err error) (BodyCh
 	if err != nil {
 		return BodyChange{}, keyed(err)
 	}
-	body := s.adopt(d)
+	body := pageBody(d, s.adopt(d))
 	images, err := draftImageURLs(ctx, svc, d.ID, mail.CIDs(s.quote))
 	if err != nil {
 		return BodyChange{}, keyed(err)
 	}
-	return BodyChange{QuoteHTML: quoteShown(s.quote, images), Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), Quote: mail.HTMLToText(s.quote), To: nz(d.To), Cc: nz(d.Cc),
-		Bcc: nz(d.Bcc), ReplyTo: d.ReplyTo, Subject: d.Subject, Body: body, Headers: headers(d), ReadReceipt: d.ReadReceipt, FromProgram: d.FromProgram}, nil
+	quoteHTML := ""
+	if d.Format != core.FormatPlain { // a plain draft's quote is the text it is sent with (Quote)
+		quoteHTML = quoteShown(s.quote, images)
+	}
+	return BodyChange{QuoteHTML: quoteHTML, Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), Quote: quoteOf(d, s.quote), To: nz(d.To), Cc: nz(d.Cc),
+		Bcc: nz(d.Bcc), ReplyTo: d.ReplyTo, Subject: d.Subject, Body: body, Headers: headers(d), ReadReceipt: d.ReadReceipt, FromProgram: d.FromProgram, Format: d.Format}, nil
 }
 
 // Undo takes back the latest edit Wit applied to the calling window's

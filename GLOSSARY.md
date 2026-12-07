@@ -90,6 +90,8 @@ _Avoid_: 草稿同步、云草稿
 **OpenPGP**（`AccountOpenPGP`、`DraftOpenPGP`）：
 用用户自己的 GnuPG 给发出的邮件签名、加密，给收到的邮件验证签名、解密；密钥只在用户的 GnuPG 里，解密的内容不落盘（ADR 0046）。单说「签名」指邮件末尾的签名块，指 OpenPGP 时说「OpenPGP 签名」。
 _Avoid_: PGP 加密（指这项功能时）、数字签名
+**纯文本草稿**（`Draft.Format` 为 `plain`）：
+只以 `text/plain; format=flowed` 发出的草稿：引用是 `>` 开头的行，签名在 `-- ` 之后（若开了分隔线）。新草稿的格式取账户的默认（`Account.ComposeFormat`），再取设置的（`Settings.ComposeFormat`）；撰写窗口里可以切换，正文随之转换（ADR 0048）。
 
 **下载**（`download`）：
 一组附件加一个去处（打开、保存、文件夹），由界面进程排队：一次一个，先来先做，可以取消；同一附件、同一种去处不重复排队。附件先取进缓存，再按原名写到去处（ADR 0044）。
