@@ -136,6 +136,7 @@ MoveToRole
 NewConversation
 NewDraft
 NewMailtoDraft
+OpenServerDraft
 PendingLabels
 PendingMCPSends
 PendingOps

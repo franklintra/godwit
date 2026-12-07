@@ -107,6 +107,8 @@ var toPreBackendSchema = []string{
 	`DROP INDEX messages_from`,
 	`DROP INDEX messages_from_list`,
 	`DROP INDEX signature_images_cid`,
+	`DROP TABLE server_drafts`,
+	`ALTER TABLE accounts DROP COLUMN server_drafts`,
 	fmt.Sprintf("PRAGMA user_version = %d", slices.IndexFunc(store.Migrations, func(m []string) bool {
 		return strings.Contains(strings.Join(m, "\n"), "ADD COLUMN server_ref")
 	})),
