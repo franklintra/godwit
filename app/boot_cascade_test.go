@@ -321,7 +321,7 @@ func TestRefreshReusesLoadReads(t *testing.T) {
 	if got := svc.accounts.calls.Load() - accounts; got != 1 {
 		t.Fatalf("%d ListAccounts in one refresh", got)
 	}
-	if got := svc.folders.calls.Load() - folders; got != 1 { // the changed account's alone (ADR 0052)
+	if got := svc.folders.calls.Load() - folders; got != 1 { // the changed account's alone (ADR 0059)
 		t.Fatalf("%d ListFolders in one refresh of one account's mail", got)
 	}
 	if got := svc.settings.calls.Load() - settings; got != 1 {

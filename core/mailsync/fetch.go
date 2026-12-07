@@ -88,7 +88,7 @@ func (r *result) gone(ids, tids []int64) {
 
 // merged repoints thread IDs collected so far from the merged-away threads to
 // target. The merged-away threads are changed too: they are gone, and a reader
-// that re-reads only the threads an event names drops their rows (ADR 0052).
+// that re-reads only the threads an event names drops their rows (ADR 0059).
 func (r *result) merged(target int64, others []int64) {
 	for _, l := range [][]int64{r.threads, r.changedThreads} {
 		for i, t := range l {

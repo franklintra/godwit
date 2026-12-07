@@ -403,7 +403,7 @@ func TestThreadingOutOfOrder(t *testing.T) {
 		assert.ElementsMatch(t, []int64{e.idOf(t, "a@t"), e.idOf(t, "b@t"), e.idOf(t, "c@t")}, changed[0].MessageIDs)
 	}
 	for _, ev := range evs {
-		if ev.Type != events.MessagesChanged { // it names the deleted thread: its row goes (ADR 0052)
+		if ev.Type != events.MessagesChanged { // it names the deleted thread: its row goes (ADR 0059)
 			assert.NotContains(t, ev.ThreadIDs, dropped, ev.Type)
 		}
 	}
