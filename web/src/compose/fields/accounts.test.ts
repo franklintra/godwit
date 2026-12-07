@@ -1,7 +1,7 @@
 import type { Account } from "@/mygo";
 import { accountLabel, fromAddress, fromEntries } from "./Fields";
 
-// Velari with its attached shared mailbox (ADR 0054), then Belcova with an identity.
+// Velari with its attached shared mailbox (ADR 0058), then Belcova with an identity.
 const accounts: Account[] = [
   { id: 2, email: "franklin@velarihq.com", name: "Franklin", identities: [] },
   { id: 3, email: "admin@velarihq.com", name: "Velari", parentId: 2, identities: [] },

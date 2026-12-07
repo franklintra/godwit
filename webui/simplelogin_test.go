@@ -55,7 +55,7 @@ func TestComposeSimpleLoginReplyDefaultsToAlias(t *testing.T) {
 	}
 }
 
-// The From menu lists an attached account (ADR 0054) right after its
+// The From menu lists an attached account (ADR 0058) right after its
 // parent, with its name, before the next top-level account.
 func TestComposeAttachedAccountsFollowParent(t *testing.T) {
 	f := newFixture(t)

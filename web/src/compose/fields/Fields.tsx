@@ -71,7 +71,7 @@ function aliasLabel(al: Alias) {
 }
 
 /**
- * How the From menu names an account: an attached one (ADR 0054, a shared mailbox of its parent)
+ * How the From menu names an account: an attached one (ADR 0058, a shared mailbox of its parent)
  * as "Name <address>", as an identity is; a top-level one by its address.
  */
 export function accountLabel(a: Account) {
