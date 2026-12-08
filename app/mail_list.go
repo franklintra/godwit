@@ -1901,6 +1901,9 @@ func (p *mailPage) listView(c *ui.Context) {
 			act, target = string(cmd), on
 		}
 	}
+	if len(p.a.menu.state.Folders) > 0 && p.a.menuCmd(MenuMove) {
+		p.menuMove(on)
+	}
 	p.listKeys(c, ls.list)
 	if act != "" {
 		p.batch(act, target)

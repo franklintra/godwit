@@ -4595,5 +4595,6 @@
   "settings_shortcuts_search_kind": "Change the kind of result",
   "settings_shortcuts_search_ask": "Ask Wit",
   "settings_shortcuts_search_close": "Close",
-  "menu_format": "Format"
+  "menu_format": "Format",
+  "mail_action_move": "Move to"
 }

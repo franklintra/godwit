@@ -2649,5 +2649,6 @@
   "settings_shortcuts_search_kind": "Art des Ergebnisses wechseln",
   "settings_shortcuts_search_ask": "Wit fragen",
   "settings_shortcuts_search_close": "Schließen",
-  "menu_format": "Format"
+  "menu_format": "Format",
+  "mail_action_move": "Verschieben nach"
 }

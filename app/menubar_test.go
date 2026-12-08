@@ -6,6 +6,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/i18n"
 )
 
 // The menu bar's Message commands act on the mail chosen in the list as
@@ -103,4 +104,48 @@ func TestMenuActsOnReader(t *testing.T) {
 	})
 	h.app.RunMenuCommand(MenuArchive)
 	h.until("archived", func() bool { return h.countIn(h.folderOf(acc, "archive")) == 1 })
+}
+
+// Move to lists the folders of the chosen mail's account as the sidebar
+// does, offers those the sidebar's drop rules allow, and moves the mail
+// there as a drop would.
+func TestMenuMoveTo(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	acc := accs[0]
+	var told MenuState
+	h.app.OnMenuState(func(s MenuState) { told = s })
+	if err := h.env.IMAP(acc.ID).User.Create("Projects", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.syncNow(acc)
+	h.waitMail("Projects in the sidebar", func() bool { return h.tt.HasText("Projects") })
+	m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Move Me", "x"))
+	h.openThread(m.ThreadID)
+	h.seeBody(m.ID)
+	var projects MenuFolder
+	h.until("menu lists Projects", func() bool {
+		for _, f := range told.Folders {
+			if f.Label == "Projects" {
+				projects = f
+			}
+		}
+		return projects.ID != 0
+	})
+	inbox := h.folderOf(acc, "inbox")
+	for _, f := range told.Folders {
+		if f.ID == inbox.ID && f.On {
+			t.Errorf("Inbox offered while the mail is in it: %v", told.Folders)
+		}
+		if f.Label == i18n.T("mail.folder.sent") || f.Label == i18n.T("mail.folder.drafts") {
+			t.Errorf("%s listed: %v", f.Label, told.Folders)
+		}
+	}
+	if !projects.On {
+		t.Fatalf("Projects not offered: %v", told.Folders)
+	}
+
+	h.app.RunMenuMove(projects.ID)
+	h.until("moved to Projects", func() bool {
+		return h.countIn(core.Folder{ID: projects.ID}) == 1 && h.countIn(inbox) == 0
+	})
 }

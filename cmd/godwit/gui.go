@@ -520,13 +520,15 @@ func gui(ctx context.Context, dataDir, open string) int {
 							}
 						}
 					}
-					updateMenu := func() {
+					move := func(folder int64) { a.OnUI(func() { a.RunMenuMove(folder) }) } // a frame takes it
+					var updateMenu func()
+					updateMenu = func() {
 						openSettings := func(*mygo.MenuItem, *mygo.Window) { plat.ShowWindow(); a.OpenSettings() }
 						shortcuts := &mygo.MenuItem{Label: i18n.T("settings.shortcuts"), Click: func(*mygo.MenuItem, *mygo.Window) { plat.ShowWindow(); a.OpenShortcuts() }}
 						if runtime.GOOS == "darwin" {
 							// The commands that act on the main window follow what it shows
 							// (mailMenus); Compose and Close act anywhere.
-							mail.menu, mail.cmds, mail.shown = nil, nil, nil
+							mail.menu, mail.cmds, mail.shown, mail.rebuild = nil, nil, nil, nil
 							fileMenu := append([]*mygo.MenuItem{{Label: i18n.T("mail.compose"), Accelerator: "CmdOrCtrl+N", Click: compose}},
 								mail.items(fileCmds, runMenu)...)
 							fileMenu = append(fileMenu, mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleClose})
@@ -555,13 +557,13 @@ func gui(ctx context.Context, dataDir, open string) int {
 								{Role: mygo.RoleEditMenu},
 								{Label: i18n.T("menu.view"), Submenu: viewMenu},
 								{Label: i18n.T("menu.mailbox"), Submenu: mailboxMenu},
-								{Label: i18n.T("menu.message"), Submenu: mail.items(messageCmds, runMenu)},
+								{Label: i18n.T("menu.message"), Submenu: slices.Insert(mail.items(messageCmds, runMenu), moveAt(messageCmds), mail.moveItem(move))},
 								{Label: i18n.T("menu.format"), Submenu: mail.formatItems(format)},
 								{Label: i18n.T("menu.go"), Submenu: mail.items(goCmds, runMenu)},
 								{Role: mygo.RoleWindowMenu, Submenu: windowMenu(plat.ShowWindow)},
 								{Role: mygo.RoleHelp, Submenu: []*mygo.MenuItem{shortcuts}}, // AppKit adds its search field
 							})
-							mail.menu = bar
+							mail.menu, mail.rebuild = bar, updateMenu
 							mygo.App.SetMenu(bar)
 						} else {
 							// Windows and Linux (invoked via Alt / F10): standard File / Edit / View / Godwit menu.
