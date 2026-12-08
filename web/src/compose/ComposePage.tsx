@@ -275,6 +275,9 @@ const fmt = (d: Date) =>
 
 /** The read-only signature: Go's sanitized HTML (core.SignatureShown), "" for none. */
 const sigOf = (s: { signatureHtml: string }) => s.signatureHtml;
+/** The Apple relay alias a draft replies through (ADR 0062), "" unknown; undefined for none. */
+const relayOf = (s: { appleRelay?: boolean; appleRelayAlias?: string }) =>
+  s.appleRelay ? (s.appleRelayAlias ?? "") : undefined;
 
 const editOf = (s: ComposeEdit): ComposeEdit => ({
   to: s.to,
@@ -391,6 +394,8 @@ function Compose({
   const [from, setFrom] = useState(state.from);
   const [identity, setIdentity] = useState(state.identity); // ADR 0045: 0 is the account's own address
   const [alias, setAlias] = useState(state.alias ?? 0); // ADR 0053: the SimpleLogin alias it is sent from, 0 none
+  // ADR 0062: a reply through an Apple relay alias, the alias ("" unknown); undefined for other drafts.
+  const [relay, setRelay] = useState(relayOf(state));
   const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
   const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
   const [accounts, setAccounts] = useState(state.accounts);
@@ -541,6 +546,7 @@ function Compose({
       setFrom(l.from);
       setIdentity(l.identity);
       setAlias(l.alias ?? 0);
+      setRelay(relayOf(l));
       setFromProgram(l.fromProgram);
       setPgp(l.openpgp);
       setSignature(sigOf(l));
@@ -770,16 +776,19 @@ function Compose({
     }
   };
   const onFrom = async (account: number, ident: number) => {
-    if (!sv || (account === from && ident === identity && alias === 0)) return;
-    const prev = { from, identity, alias };
+    if (!sv || (account === from && ident === identity && alias === 0 && relay === undefined))
+      return;
+    const prev = { from, identity, alias, relay };
     const back = () => {
       setFrom(prev.from);
       setIdentity(prev.identity);
       setAlias(prev.alias);
+      setRelay(prev.relay);
     };
     setFrom(account);
     setIdentity(ident);
     setAlias(0); // another From is no SimpleLogin alias
+    setRelay(undefined); // nor an Apple relay alias (core unbinds it)
     try {
       const r = await sv.run((rev) => api.setFrom(account, ident, rev));
       if (!r || r.conflict) back();
@@ -801,15 +810,17 @@ function Compose({
   // A SimpleLogin alias (ADR 0053): the account it goes through first, if another, then the alias.
   const onAlias = async (account: number, al: number) => {
     if (!sv || (account === from && al === alias)) return;
-    const prev = { from, identity, alias };
+    const prev = { from, identity, alias, relay };
     const back = () => {
       setFrom(prev.from);
       setIdentity(prev.identity);
       setAlias(prev.alias);
+      setRelay(prev.relay);
     };
     setFrom(account);
     setIdentity(0);
     setAlias(al);
+    setRelay(undefined); // a SimpleLogin alias ends a reply through an Apple relay alias
     try {
       if (account !== prev.from || prev.identity !== 0) {
         const r = await sv.run((rev) => api.setFrom(account, 0, rev));
@@ -1032,6 +1043,7 @@ function Compose({
         setFrom(l.from);
         setIdentity(l.identity);
         setAlias(l.alias ?? 0);
+        setRelay(relayOf(l));
         setFromProgram(l.fromProgram);
         setPgp(l.openpgp);
         setSignature(sigOf(l));
@@ -1223,6 +1235,7 @@ function Compose({
                 signatures={signatures}
                 onSignature={onSignature}
                 alias={alias}
+                relay={relay}
                 onAlias={onAlias}
                 onNewAlias={setAliasFor}
                 onPickAlias={() => setPickAlias(true)}

@@ -578,6 +578,10 @@ type BodyChange struct {
 	Bcc        []string          `json:"bcc"`
 	ReplyTo    string            `json:"replyTo"`
 	Subject    string            `json:"subject"`
+	// AppleRelay and AppleRelayAlias are the draft's Apple relay binding, as
+	// in ComposeState (ADR 0062).
+	AppleRelay      bool   `json:"appleRelay,omitempty"`
+	AppleRelayAlias string `json:"appleRelayAlias,omitempty"`
 	// Body is the editable HTML as stored.
 	Body string `json:"body"`
 	// Headers are the draft's own header fields as stored, as in ComposeState.
@@ -772,7 +776,7 @@ func bodyChange(ctx context.Context, svc Service, s *session, err error) (BodyCh
 	if d.Format != core.FormatPlain { // a plain draft's quote is the text it is sent with (Quote)
 		quoteHTML = quoteShown(s.quote, images)
 	}
-	return BodyChange{QuoteHTML: quoteHTML, Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), Quote: quoteOf(d, s.quote), To: nz(d.To), Cc: nz(d.Cc),
+	return BodyChange{QuoteHTML: quoteHTML, Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, Quote: quoteOf(d, s.quote), To: nz(d.To), Cc: nz(d.Cc),
 		Bcc: nz(d.Bcc), ReplyTo: d.ReplyTo, Subject: d.Subject, Body: body, Headers: headers(d), ReadReceipt: d.ReadReceipt, FromProgram: d.FromProgram, Format: d.Format}, nil
 }
 

@@ -2740,5 +2740,17 @@
   "menu_view": "顯示方式",
   "menu_mailbox": "信箱",
   "menu_message": "郵件",
-  "menu_go": "前往"
+  "menu_go": "前往",
+  "error_apple_relay_account": "Apple 轉送只接受來自別名轉寄目標地址的郵件。請從此帳號本身的地址傳送。未傳送任何內容。",
+  "error_apple_relay_recipient": "透過 Apple 轉送別名的回覆只能寄往 Apple 轉送地址，否則其他人會看到你的真實地址。未傳送任何內容。",
+  "error_apple_relay_openpgp": "透過 Apple 轉送別名的回覆無法簽署或加密：金鑰含有你的真實地址。未傳送任何內容。",
+  "mail_applerelay_label": "{arg1} 的 Apple 轉送信箱",
+  "mail_applerelay_name": "Apple 轉送",
+  "reader_applerelay_via": "經由 Apple",
+  "reader_applerelay_via_help": "Apple 私密轉送從 {arg1} 轉寄了這封郵件。回覆會寄到那裡，並以你的別名送達寄件人。Apple 無法從別名傳送新郵件。",
+  "settings_applerelay": "Apple 私密轉送",
+  "settings_applerelay_foot": "「使用 Apple 登入」與「隱藏我的電子郵件」地址轉寄的郵件。只有 Apple 的簽章驗證通過時，Godwit 才會這樣顯示。Apple 會轉送回覆，但無法從別名傳送新郵件。",
+  "settings_applerelay_mailbox_help": "側邊欄如何在各帳號收件匣下顯示 Apple 轉送轉寄的郵件",
+  "compose_from_apple_relay": "Apple 轉送別名",
+  "compose_from_apple_relay_help": "回覆會經由你的 Apple 轉送別名：從此帳號的地址寄出，Apple 會顯示別名。Apple 無法從別名傳送新郵件。"
 }

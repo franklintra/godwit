@@ -2740,5 +2740,17 @@
   "menu_view": "表示",
   "menu_mailbox": "メールボックス",
   "menu_message": "メッセージ",
-  "menu_go": "移動"
+  "menu_go": "移動",
+  "error_apple_relay_account": "Apple のリレーは、エイリアスの転送先アドレスからのメールしか受け付けません。このアカウント自身のアドレスから送信してください。何も送信されていません。",
+  "error_apple_relay_recipient": "Apple リレーのエイリアス経由の返信は Apple リレーのアドレスにしか送れません。他の宛先には本当のアドレスが見えてしまいます。何も送信されていません。",
+  "error_apple_relay_openpgp": "Apple リレーのエイリアス経由の返信は署名も暗号化もできません。鍵に本当のアドレスが含まれるためです。何も送信されていません。",
+  "mail_applerelay_label": "{arg1} の Apple リレーメールボックス",
+  "mail_applerelay_name": "Apple リレー",
+  "reader_applerelay_via": "Apple 経由",
+  "reader_applerelay_via_help": "Apple のプライベートリレーがこのメールを {arg1} から転送しました。返信はそこへ送られ、あなたのエイリアスから送信者に届きます。Apple はエイリアスから新規メールを送れません。",
+  "settings_applerelay": "Apple のプライベートリレー",
+  "settings_applerelay_foot": "「Apple でサインイン」と「メールを非公開」のアドレスが転送するメール。Godwit は Apple の署名が正しい場合だけこのように表示します。Apple は返信を中継しますが、エイリアスから新規メールは送れません。",
+  "settings_applerelay_mailbox_help": "Apple のリレーが転送するメールを、各アカウントの受信トレイの下にどう表示するか",
+  "compose_from_apple_relay": "Apple リレーのエイリアス",
+  "compose_from_apple_relay_help": "返信は Apple リレーのエイリアスを通ります。このアカウントのアドレスから送信され、Apple がエイリアスを表示します。Apple はエイリアスから新規メールを送れません。"
 }

@@ -510,6 +510,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	s.startAddressBookSync()
 	perftrace.Mark("core.address_books")
 	s.startSimpleLogin()
+	s.startAppleRelay()
 	if err := s.ledger.recover(ctx); err != nil {
 		s.Close()
 		return nil, err

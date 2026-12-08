@@ -2740,5 +2740,17 @@
   "menu_view": "보기",
   "menu_mailbox": "메일상자",
   "menu_message": "메시지",
-  "menu_go": "이동"
+  "menu_go": "이동",
+  "error_apple_relay_account": "Apple 릴레이는 별칭이 전달하는 주소에서 보낸 메일만 받습니다. 이 계정 자체 주소에서 보내세요. 아무것도 보내지 않았습니다.",
+  "error_apple_relay_recipient": "Apple 릴레이 별칭을 통한 답장은 Apple 릴레이 주소로만 보낼 수 있습니다. 그렇지 않으면 다른 사람이 실제 주소를 보게 됩니다. 아무것도 보내지 않았습니다.",
+  "error_apple_relay_openpgp": "Apple 릴레이 별칭을 통한 답장은 서명하거나 암호화할 수 없습니다. 키에 실제 주소가 들어 있습니다. 아무것도 보내지 않았습니다.",
+  "mail_applerelay_label": "{arg1} Apple 릴레이 메일함",
+  "mail_applerelay_name": "Apple 릴레이",
+  "reader_applerelay_via": "Apple 경유",
+  "reader_applerelay_via_help": "Apple 비공개 릴레이가 {arg1}에서 이 메일을 전달했습니다. 답장은 그곳으로 가서 별칭에서 보낸 것으로 보낸 사람에게 도착합니다. Apple은 별칭에서 새 메일을 보낼 수 없습니다.",
+  "settings_applerelay": "Apple 비공개 릴레이",
+  "settings_applerelay_foot": "'Apple로 로그인'과 '나의 이메일 가리기' 주소가 전달하는 메일입니다. Godwit은 Apple 서명이 확인될 때만 이렇게 표시합니다. Apple은 답장을 전달하지만 별칭에서 새 메일을 보낼 수는 없습니다.",
+  "settings_applerelay_mailbox_help": "Apple 릴레이가 전달한 메일을 각 계정의 받은편지함 아래에 사이드바가 표시하는 방식",
+  "compose_from_apple_relay": "Apple 릴레이 별칭",
+  "compose_from_apple_relay_help": "답장은 Apple 릴레이 별칭을 거칩니다. 이 계정 주소에서 나가고 Apple이 별칭을 표시합니다. Apple은 별칭에서 새 메일을 보낼 수 없습니다."
 }

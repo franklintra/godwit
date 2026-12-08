@@ -22,6 +22,8 @@ AgentMailReply
 AgentMailSend
 AllAccountLabels
 AnswerQuestion
+AppleRelay
+AppleRelayMailboxes
 ApplyEditedProposal
 ArchiveMessages
 ArchiveSender
@@ -82,6 +84,7 @@ FetchModels
 Find
 FindMessagesByMessageID
 FirstTimeRecipients
+GetAppleRelayForward
 GetAttachment
 GetConversation
 GetDraft
@@ -230,6 +233,7 @@ SendAcknowledgedRevision
 SendRevision
 SetAccountOpenPGP
 SetAddressBookCollectionEnabled
+SetAppleRelayMailbox
 SetConversationModel
 SetDraftAccount
 SetDraftFrom

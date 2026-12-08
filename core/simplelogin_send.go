@@ -90,7 +90,10 @@ func (s *Service) SetDraftSimpleLoginAlias(ctx context.Context, draftID, aliasID
 		SQL: `UPDATE drafts SET updated_at = ?, revision = revision + 1, from_program = MAX(from_program, ?)
 			WHERE id = ? AND revision = ?`,
 		Args: []any{time.Now().Unix(), fromProgram(ctx), draftID, revision},
-	}, bind})
+	}, bind, { // an alias ends a reply through an Apple relay alias (ADR 0062)
+		SQL:  "DELETE FROM apple_relay_drafts WHERE draft_id = ? AND ? != 0 AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND revision = ?)",
+		Args: []any{draftID, aliasID, draftID, revision + 1},
+	}})
 	if err != nil {
 		return Draft{}, err
 	}

@@ -432,6 +432,7 @@ func (p *mailPage) inboxRows(c *ui.Context, acc core.Account, indent float32) {
 		p.mailboxRow(c, acc, i, indent+4)
 	}
 	p.simpleLoginRows(c, acc, indent+4)
+	p.appleRelayRows(c, acc, indent+4)
 }
 
 // inboxAccountRow is an account's inbox listed under All Inboxes, indent

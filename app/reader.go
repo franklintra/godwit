@@ -2467,7 +2467,15 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 								kit.Badge(c, i18n.T("reader.blocked_badge"))
 							})
 						}
-						if m.Via != nil {
+						switch {
+						case m.Via != nil && m.Via.Relay == core.RelayApple: // Apple's private relay (ADR 0062)
+							text := i18n.T("reader.applerelay.via")
+							if m.Via.Alias != "" {
+								text = i18n.Tf("reader.simplelogin.via", m.Via.Alias)
+							}
+							via := kit.Badge(c, text)
+							kit.TooltipLabelled(c, via, i18n.Tf("reader.applerelay.via.help", addr))
+						case m.Via != nil:
 							via := kit.Badge(c, i18n.Tf("reader.simplelogin.via", m.Via.Alias))
 							kit.TooltipLabelled(c, via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))
 						}

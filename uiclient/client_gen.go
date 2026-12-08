@@ -57,6 +57,14 @@ func (cl *Client) AnswerQuestion(ctx context.Context, id int64, round int, answe
 	return callErr(cl, ctx, "AnswerQuestion", id, round, answers)
 }
 
+func (cl *Client) AppleRelay(ctx context.Context) (core.AppleRelayState, error) {
+	return call[core.AppleRelayState](cl, ctx, "AppleRelay")
+}
+
+func (cl *Client) AppleRelayMailboxes(ctx context.Context) ([]core.AppleRelayBox, error) {
+	return call[[]core.AppleRelayBox](cl, ctx, "AppleRelayMailboxes")
+}
+
 func (cl *Client) ApplyEditedProposal(ctx context.Context, approvalID int64, edited string) error {
 	return callErr(cl, ctx, "ApplyEditedProposal", approvalID, edited)
 }
@@ -883,6 +891,10 @@ func (cl *Client) SetAccountOpenPGP(ctx context.Context, accountID int64, o core
 
 func (cl *Client) SetAddressBookCollectionEnabled(ctx context.Context, collectionID int64, enabled bool) error {
 	return callErr(cl, ctx, "SetAddressBookCollectionEnabled", collectionID, enabled)
+}
+
+func (cl *Client) SetAppleRelayMailbox(ctx context.Context, mode string) (core.AppleRelayState, error) {
+	return call[core.AppleRelayState](cl, ctx, "SetAppleRelayMailbox", mode)
 }
 
 func (cl *Client) SetConversationModel(ctx context.Context, id int64, ref string, effort string) error {
