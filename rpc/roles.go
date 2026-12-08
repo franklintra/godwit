@@ -21,7 +21,7 @@ const (
 // 发件身份 a draft is sent as, as NewDraft picks the account; ListIdentities
 // reads the stored ones), and RequestMCPSend, whose outcome core decides by
 // the user's 通过 MCP 发送 setting. Nothing else
-// sends, and nothing here deletes, changes accounts, address books, settings,
+// sends, and nothing here but AgentMailDeleteDraft deletes, changes accounts, address books, settings,
 // extensions or model services, decides approvals or downloads attachments.
 // AddAttachmentAt only with inline: it reads the file at a path the program
 // names into a draft as an image for its body, and only a png, jpeg, gif or
@@ -44,6 +44,19 @@ const (
 // sent from, a draft write like SetDraftFrom: it sends nothing and asks
 // SimpleLogin nothing (the send that follows makes the reverse aliases,
 // under RequestMCPSend's rules).
+// The agent mail methods (ADR 0063) are mail-send-mcp's tools on the same
+// rules: AgentMailAccounts reads the accounts and identities;
+// AgentMailSend, AgentMailReply and AgentMailForward write a draft as the
+// draft methods do and send it only through RequestMCPSend. Unlike
+// AddAttachmentAt they attach any file at a path the program names, as
+// mail-send-mcp did, and the files of the archived mail they forward. A
+// reply or forward of archived mail reads the user's msgvault archive (a
+// local database or, audited, over ssh to the host the user set; nothing
+// when unset), refused while the scope limits the accounts. With a Hermes
+// session they append a line to the follow-up ledger on this computer.
+// AgentMailEditDraft changes a draft as SaveDraft, SetDraftFrom and the
+// attachment methods do; AgentMailDeleteDraft deletes only a draft a
+// program made (Draft.FromProgram), never one the user wrote, audited.
 var mcpMethods = map[string]bool{
 	"ListAccounts": true, "ListFolders": true, "ListThreads": true, "GetThread": true,
 	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true, "FindMessagesByMessageID": true,
@@ -52,7 +65,9 @@ var mcpMethods = map[string]bool{
 	"SavedViews": true, "ViewContents": true, "ViewGroupPage": true,
 	"RequestMCPSend": true, "SetThreadDeadline": true, "AddAttachmentAt": true,
 	"ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
-	"SetDraftOpenPGP": true,
+	"SetDraftOpenPGP":   true,
+	"AgentMailAccounts": true, "AgentMailSend": true, "AgentMailReply": true, "AgentMailForward": true,
+	"AgentMailEditDraft": true, "AgentMailDeleteDraft": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not

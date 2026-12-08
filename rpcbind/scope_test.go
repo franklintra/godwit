@@ -31,6 +31,9 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 	var shown []string // what OpenDraft and OpenMessage put on screen
 	e := coretest.New(t, coretest.WithoutAutoSync(), coretest.WithShowUI(func(what string) error { shown = append(shown, what); return nil }))
 	ctx := t.Context()
+	noMsgvault := must(t)(e.Svc.GetSettings(ctx)).(core.Settings)
+	noMsgvault.MsgvaultHost = "" // no ssh from tests
+	must(t)(e.Svc.SetSettings(ctx, noMsgvault))
 	a := e.AddAccount(t, "alice@example.com")
 	b := e.AddAccount(t, "bert@leak.example")
 	e.Deliver(t, a.ID, "INBOX", coretest.Msg("carol@example.com", "alice@example.com", "Hello", "Plain text."))
@@ -114,6 +117,9 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 	cDraft.To, cDraft.Subject = []string{"zq7@leak.example"}, "Zq7 draft"
 	cDraft = must(t)(e.Svc.SaveDraft(ctx, cDraft)).(core.Draft)
 	cReplyDraft := must(t)(e.Svc.NewDraft(ctx, c.ID, "reply", cArchived.ID)).(core.Draft)
+	// AgentMailDeleteDraft's own: B's and C's drafts above must outlive the unscoped runs.
+	bDel := must(t)(e.Svc.NewDraft(ctx, b.ID, "new", 0)).(core.Draft)
+	cDel := must(t)(e.Svc.NewDraft(ctx, c.ID, "new", 0)).(core.Draft)
 	viewID := must(t)(e.Svc.SaveView(ctx, core.SavedView{Name: "All", Icon: "team", Doc: core.SavedViewDoc{Match: core.MatchAll}})).(int64)
 	img := filepath.Join(t.TempDir(), "dot.png")
 	require.NoError(t, os.WriteFile(img, pngDot(), 0o600))
@@ -255,6 +261,43 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 		"SetDraftSimpleLoginAlias": {
 			func(w bool) []any { return []any{pick(w, bDraft.ID), 0, rev()} },
 			func(w bool) []any { return []any{pick(w, cDraft.ID), 1, revOf(cDraft.ID)} },
+		},
+		// The agent mail methods (ADR 0063); the msgvault archive is out of reach while scoped.
+		"AgentMailAccounts": {func(bool) []any { return nil }},
+		"AgentMailSend": {
+			func(w bool) []any {
+				return []any{core.AgentMailSendInput{To: []string{"x@example.com"}, Subject: "s", FromAccount: pickMID(w, "bert@leak.example")}}
+			},
+			func(w bool) []any {
+				return []any{core.AgentMailSendInput{To: []string{"x@example.com"}, Subject: "s", FromAccount: pickMID(w, "zq7i@leak.example")}}
+			},
+		},
+		"AgentMailReply": {
+			func(w bool) []any { return []any{core.AgentMailReplyInput{MessageID: pick(w, bMsg.ID), Body: "b"}} },
+			func(w bool) []any {
+				return []any{core.AgentMailReplyInput{MessageID: pick(w, cArchived.ID), Body: "b"}}
+			},
+			func(w bool) []any {
+				return []any{core.AgentMailReplyInput{RFC822MessageID: pickMID(w, "<zq7-b@leak.example>"), Body: "b"}}
+			},
+			func(w bool) []any { return []any{core.AgentMailReplyInput{MsgvaultID: pick(w, bMsg.ID), Body: "b"}} },
+		},
+		"AgentMailForward": {
+			func(w bool) []any {
+				return []any{core.AgentMailForwardInput{MsgvaultID: pick(w, bMsg.ID), To: []string{"x@example.com"}}}
+			},
+		},
+		"AgentMailEditDraft": {
+			func(w bool) []any {
+				return []any{core.AgentMailEditInput{DraftID: pick(w, bDraft.ID), Subject: new("edited")}}
+			},
+			func(w bool) []any {
+				return []any{core.AgentMailEditInput{DraftID: pick(w, cDraft.ID), Subject: new("edited")}}
+			},
+		},
+		"AgentMailDeleteDraft": {
+			func(w bool) []any { return []any{pick(w, bDel.ID)} },
+			func(w bool) []any { return []any{pick(w, cDel.ID)} },
 		},
 		"SavedViews":    {func(bool) []any { return nil }},
 		"ViewContents":  {func(bool) []any { return []any{viewID, 50} }},

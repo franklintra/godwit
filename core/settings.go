@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/core/agentmail"
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/ai/mask"
 	"github.com/godwit-email/godwit/core/events"
@@ -90,6 +91,18 @@ type Settings struct {
 	// signature, which clients such as Mutt and Thunderbird recognize and
 	// fold; off by default.
 	SignatureDelimiter bool
+	// MsgvaultDB and MsgvaultHost are where the agent mail tools read the
+	// user's msgvault archive (docs/adr/0063-agent-mail-tools.md): the path
+	// of its msgvault.db on this computer, else an ssh host that runs
+	// msgvault (agentmail.DefaultHost by default). Both "", nothing reaches
+	// msgvault.
+	MsgvaultDB, MsgvaultHost string
+	// AgentMailFollowups lets the agent mail tools tag a mail for Hermes'
+	// follow-ups when the call names a Hermes session; on by default.
+	// AgentMailLedger is the follow-up ledger, "" for
+	// agentmail.DefaultLedger.
+	AgentMailFollowups bool
+	AgentMailLedger    string
 	// ComposeFormat is the format new drafts start in (Draft.Format):
 	// FormatHTML (the default; "" too) or FormatPlain. An account's own
 	// Account.ComposeFormat comes first.
@@ -318,6 +331,7 @@ func defaultSettings() Settings {
 		ThreadCollapse: true, ThreadCollapseThreshold: DefaultThreadCollapse, AutoLabel: true, LabelDisplay: LabelDisplayBoth, JudgeThreshold: 0.8,
 		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, SecurityAI: false, ProxyMode: ProxySystem,
+		MsgvaultHost: agentmail.DefaultHost, AgentMailFollowups: true,
 		ModelCatalog: true, PluginRegistry: true, Gravatar: true, Favicons: true, BIMI: true, UpdateChecks: true}
 }
 
@@ -355,6 +369,10 @@ func (st Settings) validate(kept []mask.Rule) error {
 		return fmt.Errorf("at most %d hosts can skip the proxy", MaxProxyBypass)
 	case len(st.ProxyUser) > 255 || len(st.ProxyPassword) > 255: // SOCKS5's limit (RFC 1929)
 		return errors.New("proxy username and password must be at most 255 bytes")
+	case st.MsgvaultHost != "" && !agentmail.ValidHost(st.MsgvaultHost):
+		return fmt.Errorf("invalid msgvault ssh host %q", st.MsgvaultHost)
+	case !agentmail.ValidPath(st.MsgvaultDB), !agentmail.ValidPath(st.AgentMailLedger):
+		return errors.New("the msgvault database and the follow-up ledger need a full path (one starting with / or ~/)")
 	}
 	if st.ProxyMode == ProxyCustom {
 		if _, err := ParseProxyURL(st.ProxyURL); err != nil {
@@ -546,6 +564,9 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 		return Settings{}, err
 	}
 	stmts := []sqlite.Statement{stmt}
+	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && st.agentMailWidened(stored) { // as a wider MCPSend below
+		stmts = append(stmts, gateway.Audit(e, s.secrets.Redact))
+	}
 	arrive := st.SummaryMode == SummaryArrive && stored.SummaryMode != SummaryArrive
 	if arrive { // what it is chosen with, by the settings saved: mail from before stays, and a change of service pauses it
 		eff := st
@@ -826,4 +847,14 @@ func (s *Service) ImagesAllowed(ctx context.Context, message int64) (bool, error
 func validSidebarOrder(s string) bool {
 	_, ok := parseSidebarOrder(s)
 	return ok
+}
+
+// agentMailWidened reports whether st points the agent mail tools at a
+// msgvault archive or a follow-up ledger stored did not, which a program
+// setting it must leave an audit row for, as for MCPSend.
+func (st Settings) agentMailWidened(stored Settings) bool {
+	return st.MsgvaultDB != "" && st.MsgvaultDB != stored.MsgvaultDB ||
+		st.MsgvaultHost != "" && st.MsgvaultHost != stored.MsgvaultHost ||
+		st.AgentMailLedger != stored.AgentMailLedger ||
+		st.AgentMailFollowups && !stored.AgentMailFollowups
 }

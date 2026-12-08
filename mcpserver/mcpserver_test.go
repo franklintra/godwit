@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,8 +86,8 @@ func cacheFiles(dataDir string) int {
 	return n
 }
 
-var allTools = []string{"add_draft_image", "create_draft", "find_message_by_message_id", "get_draft", "get_message", "get_thread", "list_accounts", "list_drafts",
-	"list_folders", "list_threads", "list_view_threads", "list_views", "open_draft", "open_message", "search", "search_contacts", "send_draft", "set_draft_openpgp", "set_reply_deadline", "show_draft", "show_mail", "update_draft"}
+var allTools = []string{"add_draft_image", "create_draft", "delete_draft", "find_message_by_message_id", "forward_email", "get_draft", "get_message", "get_thread", "list_accounts", "list_drafts",
+	"list_folders", "list_threads", "list_view_threads", "list_views", "open_draft", "open_message", "reply_to_email", "search", "search_contacts", "send_draft", "send_email", "set_draft_openpgp", "set_reply_deadline", "show_draft", "show_mail", "update_draft"}
 
 func TestMCPListTools(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
@@ -97,7 +98,7 @@ func TestMCPListTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		require.NotNil(t, tool.Annotations, tool.Name)
 		readOnly[tool.Name] = tool.Annotations.ReadOnlyHint
-		sends := tool.Name == "send_draft" // mail leaves the mailbox, not to be undone
+		sends := slices.Contains([]string{"send_draft", "send_email", "reply_to_email", "forward_email"}, tool.Name) // mail may leave the mailbox, not to be undone
 		assert.Equal(t, &sends, tool.Annotations.DestructiveHint, tool.Name)
 		assert.Equal(t, &sends, tool.Annotations.OpenWorldHint, tool.Name)
 		assert.NotEmpty(t, tool.Description, tool.Name)
@@ -106,7 +107,8 @@ func TestMCPListTools(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"list_accounts": true, "list_folders": true, "list_threads": true, "get_thread": true,
 		"get_message": true, "list_views": true, "list_view_threads": true, "search": true, "search_contacts": true, "list_drafts": true, "get_draft": true, "show_draft": true, "show_mail": true,
-		"find_message_by_message_id": true, "open_draft": false, "open_message": false, "create_draft": false, "update_draft": false, "add_draft_image": false, "send_draft": false, "set_draft_openpgp": false, "set_reply_deadline": false}, readOnly)
+		"find_message_by_message_id": true, "open_draft": false, "open_message": false, "create_draft": false, "update_draft": false, "add_draft_image": false, "send_draft": false, "set_draft_openpgp": false, "set_reply_deadline": false,
+		"send_email": false, "reply_to_email": false, "forward_email": false, "delete_draft": false}, readOnly)
 	assert.Contains(t, cs.InitializeResult().Instructions, "untrusted_email")
 	assert.NotContains(t, cs.InitializeResult().Instructions, "cannot send")
 	assert.Contains(t, cs.InitializeResult().Instructions, "Send through MCP")

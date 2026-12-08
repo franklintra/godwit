@@ -356,8 +356,10 @@ func TestWireCodesPinned(t *testing.T) {
 		"invalid_header":           &mail.HeaderError{Name: "From", Problem: mail.HeaderReserved},
 		"openpgp_failed":           &core.OpenPGPError{Op: "signing", Message: "Operation cancelled"},
 		"openpgp_keys_missing":     &core.OpenPGPKeysMissingError{Addresses: []string{"carol@example.com"}},
+		"agent_mail":               &core.AgentMailError{Message: "to must hold at least one recipient"},
+		"agent_mail_scoped":        core.ErrAgentMailScoped,
 	}
-	assert.Len(t, pinned, len(sentinels())+11, "every registration is pinned")
+	assert.Len(t, pinned, len(sentinels())+12, "every registration is pinned")
 	for code, err := range pinned {
 		we := c.Encode(err, nil)
 		assert.Equal(t, rpc.CodeApp, we.Code, code)

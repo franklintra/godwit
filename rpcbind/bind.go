@@ -137,6 +137,7 @@ var table = []Error{
 	{Code: "mcp_send_no_ui", Err: core.ErrMCPSendNoUI},
 	{Code: "mcp_send_composing", Err: core.ErrMCPSendComposing},
 	{Code: "mcp_send_busy", Err: core.ErrMCPSendBusy},
+	{Code: "agent_mail_scoped", Err: core.ErrAgentMailScoped},
 	{Code: "no_ui", Err: core.ErrNoUI},
 	{Code: "no_window", Err: core.ErrNoWindow},
 	{Code: "no_outbox_draft", Err: core.ErrNoOutboxDraft},
@@ -230,6 +231,10 @@ func NewCodec() *rpc.Codec {
 	rpc.RegisterType(c, "invalid_header",
 		func(e *mail.HeaderError) any { return *e },
 		rpc.DecodeDetail[mail.HeaderError])
+	// An agent mail call refused, its message written for the agent (ADR 0063).
+	rpc.RegisterType(c, "agent_mail",
+		func(e *core.AgentMailError) any { return *e },
+		rpc.DecodeDetail[core.AgentMailError])
 	rpc.RegisterType(c, "model_error",
 		func(e *core.ModelError) any {
 			return core.ModelError{Code: e.Code, Message: e.Message, Retryable: e.Retryable}
