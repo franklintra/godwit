@@ -18,7 +18,7 @@ var settingsNav = []struct {
 	title string
 	pages []string
 }{
-	{"settings.app", []string{"general", "signatures", "labels", "rules"}},
+	{"settings.app", []string{"general", "signatures", "labels", "rules", "shortcuts"}},
 	{"settings.group.ai", []string{"models", "features", "skills", "mcp", "plugins", "clients"}},
 	{"settings.privacy", privacyPages},
 	{"", []string{"labs", "about"}},
@@ -36,6 +36,7 @@ var settingsPages = map[string]struct{ title, icon string }{
 	"signatures":  {"settings.signatures", "quill-pen"},
 	"labels":      {"settings.labels", "tag"},
 	"rules":       {"settings.rules", "filter"},
+	"shortcuts":   {"settings.shortcuts", "keyboard"},
 	"models":      {"settings.ai.tab.models", "brain-4"},
 	"features":    {"settings.ai", "sparkles"},
 	"skills":      {"settings.ext.sec.skills", "file-pen"},
