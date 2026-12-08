@@ -50,8 +50,7 @@ var tools = []tool{
 		`{"type":"object","properties":{"rfc822_message_id":{"type":"string","minLength":1}},"required":["rfc822_message_id"],"additionalProperties":false}`, findByMessageID},
 	{"create_draft", "Create a draft for the user to review and send; it is not sent. For a reply give reply_to_message_id, or the replied message's Message-ID header as reply_to_rfc822_message_id (and reply_all to answer everyone): the draft is in that message's account, addressed and quoted for you, and to, cc and subject override only if given. A new draft needs to and subject and uses account_id or the default account. from picks the address the draft is sent as: the account's own, one of its identities, or one of its SimpleLogin aliases from list_accounts (a name and address, or just the address; from an alias, a new draft goes from an account the alias can send from, and its recipients get reverse aliases when it is sent); left out, a reply goes from the address the message was sent to (for mail SimpleLogin forwarded, the alias it came through) and a new draft from the account's default. body is plain text. bcc adds blind-copy recipients and reply_to sets the address replies go to; request_read_receipt asks the recipients for a read receipt, sent back to the draft's From address. headers adds header fields the sent message carries (to tag it, so a reply can be matched to it later). format is how it is sent: html (HTML with a text version) or plain (text only); left out, the user's default for the account. The user sees all of these before sending. open: true also opens the draft in a Godwit compose window on the user's screen, for the user to review and send.", false,
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body":{"type":"string"},"account_id":{"type":"integer","minimum":1},"from":{"type":"string","minLength":1},"reply_to_message_id":{"type":"integer","minimum":1},"reply_to_rfc822_message_id":{"type":"string","minLength":1},"reply_all":{"type":"boolean"},"open":{"type":"boolean"},"format":` + formatArg + `,` + extraArgs + `},"required":["body"],"additionalProperties":false}`, createDraft},
-	{"update_draft", "Change a draft's subject, to, cc, bcc, reply_to (\"\" removes it), request_read_receipt, plain-text body, format (html or plain) or headers (which replace all of its header fields; {} removes them); fields left out stay as they are, and the quote and signature are kept, as are the images in the body (after the new text). revision is the draft's from get_draft: if the draft changed since, nothing is saved; read it again.", false,
-		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"subject":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"body":{"type":"string"},"format":` + formatArg + `,` + extraArgs + `},"required":["draft_id","revision"],"additionalProperties":false}`, updateDraft},
+	{"update_draft", updateDraftDesc, false, updateDraftSchema, updateDraft},
 	{"add_draft_image", "Read an image file on this computer and put it in a draft's body, after the text and before the quote and signature, for the user to review; it is not sent. path is the file's path. Only a png, jpeg, gif or webp (by its content) is taken, stored without its metadata (location, camera, text); nothing is fetched from a URL. The image counts toward the message's size limit and is sent inline with the message; a plain-text draft gets it as an attached file instead. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"path":{"type":"string","minLength":1}},"required":["draft_id","revision","path"],"additionalProperties":false}`, addDraftImage},
 	{"open_draft", "Open a draft in a Godwit compose window on the user's screen and bring Godwit to the front, for the user to review, edit and send it themselves. It sends nothing and returns nothing of the draft (use get_draft). Call it only when the user wants to see or finish the draft in Godwit.", false,
@@ -97,6 +96,9 @@ func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string
 		if a.IsDefault {
 			b.WriteString(" · default")
 		}
+		if a.ReceiveOnly {
+			b.WriteString(" · receive-only (mail from it goes from the default account)")
+		}
 		b.WriteByte('\n')
 		for _, i := range ids {
 			if i.AccountID == a.ID {
@@ -120,6 +122,7 @@ func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string
 			}
 		}
 	}
+	agentAccounts(ctx, c, &b)
 	return orNone(b.String(), "no accounts"), nil
 }
 
@@ -806,21 +809,6 @@ func openMessage(ctx context.Context, c *rpc.Client, args json.RawMessage) (stri
 		return "", err
 	}
 	return "opened in Godwit's window for the user", nil
-}
-
-func updateDraft(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
-	var a struct {
-		edit
-		DraftID  int64 `json:"draft_id"`
-		Revision int64 `json:"revision"`
-	}
-	if err := decode(args, &a); err != nil {
-		return "", err
-	}
-	if a.Revision <= 0 { // save treats 0 as "no check"
-		return "", errors.New("invalid argument: revision (expected integer ≥ 1)")
-	}
-	return save(ctx, c, a.DraftID, a.Revision, a.edit)
 }
 
 // addDraftImage adds the image to the draft at revision (AddAttachmentAt,
