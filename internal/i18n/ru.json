@@ -2648,5 +2648,6 @@
   "settings_shortcuts_search_all": "Показать в списке все найденные письма",
   "settings_shortcuts_search_kind": "Сменить вид результата",
   "settings_shortcuts_search_ask": "Спросить Wit",
-  "settings_shortcuts_search_close": "Закрыть"
+  "settings_shortcuts_search_close": "Закрыть",
+  "menu_format": "Формат"
 }

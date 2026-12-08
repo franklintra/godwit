@@ -2648,5 +2648,6 @@
   "settings_shortcuts_search_all": "Bulunan tüm e-postaları listede göster",
   "settings_shortcuts_search_kind": "Sonuç türünü değiştir",
   "settings_shortcuts_search_ask": "Wit'e sor",
-  "settings_shortcuts_search_close": "Kapat"
+  "settings_shortcuts_search_close": "Kapat",
+  "menu_format": "Biçim"
 }

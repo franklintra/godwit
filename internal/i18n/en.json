@@ -4594,5 +4594,6 @@
   "settings_shortcuts_search_all": "Show every mail found in the list",
   "settings_shortcuts_search_kind": "Change the kind of result",
   "settings_shortcuts_search_ask": "Ask Wit",
-  "settings_shortcuts_search_close": "Close"
+  "settings_shortcuts_search_close": "Close",
+  "menu_format": "Format"
 }

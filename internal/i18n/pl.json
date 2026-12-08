@@ -2648,5 +2648,6 @@
   "settings_shortcuts_search_all": "Pokaż na liście wszystkie znalezione wiadomości",
   "settings_shortcuts_search_kind": "Zmień rodzaj wyniku",
   "settings_shortcuts_search_ask": "Zapytaj Wit",
-  "settings_shortcuts_search_close": "Zamknij"
+  "settings_shortcuts_search_close": "Zamknij",
+  "menu_format": "Format"
 }

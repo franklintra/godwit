@@ -2648,5 +2648,6 @@
   "settings_shortcuts_search_all": "Mostrar na lista todos os e-mails encontrados",
   "settings_shortcuts_search_kind": "Mudar o tipo de resultado",
   "settings_shortcuts_search_ask": "Perguntar ao Wit",
-  "settings_shortcuts_search_close": "Fechar"
+  "settings_shortcuts_search_close": "Fechar",
+  "menu_format": "Formatar"
 }

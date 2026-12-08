@@ -81,6 +81,18 @@ const items: {
   },
 ];
 
+/**
+ * Runs format `key` on the editor as its toolbar button does (the Format menu); false for a key
+ * the toolbar has no button for, and for the link, which the editor's ⌘K opens.
+ */
+export function runFormat(e: SlateEditor, key: string): boolean {
+  const it = items.find((i) => i.key === key);
+  if (!it || it.key === "link") return false;
+  it.run(e);
+  e.tf.focus();
+  return true;
+}
+
 const fontSizes = [
   { label: "", value: "" }, // compose.size_default
   { label: "9 pt", value: "9pt" },
