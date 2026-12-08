@@ -258,6 +258,8 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 		opts.StopWithUI = os.Getenv("MYGO_ENV") == "development" // mygo dev runs the interface so; we inherit it
 	}
 	opts.TrayShown = func() bool { return trayShown != nil && trayShown() }
+	mcpHTTP := newBackendMCPHTTP(dataDir, !uiStarted)
+	opts.MCPHTTPStatus = mcpHTTP.Status
 	var show func(what string) error // set with the Service, before the Local API serves
 	if d != nil {                    // a desktop session: a window can be shown, or the interface started
 		opts.ShowUI = func(what string) error { return show(what) }
@@ -390,6 +392,9 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 			if uiStarted && ev.Type == events.SettingsChanged {
 				go followLocalAPI(ctx, svc, srv) // it may wait for dropped clients' calls: not on the pump
 			}
+			if ev.Type == events.SettingsChanged {
+				go mcpHTTP.follow(ctx, svc) // it may wait for a moved listener's requests
+			}
 			notifier.HandleEvent(ev)
 			if tray != nil {
 				tray.HandleEvent(ev)
@@ -398,6 +403,7 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 	}()
 
 	slog.Info("serving the Local API", "socket", srv.Path())
+	go mcpHTTP.follow(ctx, svc)
 	serveCtx, stopServe := context.WithCancel(ctx)
 	serveDone := make(chan error, 1)
 	go func() {
@@ -412,6 +418,7 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 	}()
 
 	return func() int {
+		mcpHTTP.Close()
 		stopServe()
 		err := <-serveDone
 		unsub()

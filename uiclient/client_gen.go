@@ -505,6 +505,14 @@ func (cl *Client) LoadOlder(ctx context.Context, folderID int64) (bool, error) {
 	return call[bool](cl, ctx, "LoadOlder", folderID)
 }
 
+func (cl *Client) MCPHTTPStatus(ctx context.Context) (core.MCPHTTPStatus, error) {
+	return call[core.MCPHTTPStatus](cl, ctx, "MCPHTTPStatus")
+}
+
+func (cl *Client) MCPHTTPToken(ctx context.Context) (string, error) {
+	return call[string](cl, ctx, "MCPHTTPToken")
+}
+
 func (cl *Client) MCPScope(ctx context.Context) (core.MCPScope, error) {
 	return call[core.MCPScope](cl, ctx, "MCPScope")
 }
@@ -791,6 +799,10 @@ func (cl *Client) RetryRuleRun(ctx context.Context, runID int64) error {
 
 func (cl *Client) RewriteSelection(ctx context.Context, draftID int64, sel core.Selection, instruction string) (<-chan core.WitEvent, error) {
 	return streamErr[core.WitEvent](cl, ctx, "RewriteSelection", draftID, sel, instruction)
+}
+
+func (cl *Client) RotateMCPHTTPToken(ctx context.Context) (string, error) {
+	return call[string](cl, ctx, "RotateMCPHTTPToken")
 }
 
 func (cl *Client) RuleHitCounts(ctx context.Context) (map[int64]int, error) {

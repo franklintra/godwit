@@ -140,6 +140,10 @@ func (a *App) setRoute(r Route) {
 // onEvent notes ev for the next refresh, at most one per refreshEvery; sync
 // events also update the sync status at once.
 func (a *App) onEvent(ev events.Event) {
+	if ev.Type == events.MCPHTTPChanged { // only the Local API page shows it: nothing to refresh
+		a.loadMCPHTTP()
+		return
+	}
 	a.events++
 	if ev.Type == events.DraftsChanged && ev.DraftID != 0 { // and the rest refreshes as for any drafts.changed
 		if ev.Kind == "deleted" { // a program deleted it: its window closes (ADR 0043)

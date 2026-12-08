@@ -123,6 +123,7 @@ ListSkills
 ListThreads
 ListTranslators
 LoadOlder
+MCPHTTPStatus
 MCPScope
 MailboxUnread
 MarkAllAsRead
