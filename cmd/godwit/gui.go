@@ -517,6 +517,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 					win.OnBlur(func() { mail.focus(false) })
 					updateMenu := func() {
 						openSettings := func(*mygo.MenuItem, *mygo.Window) { plat.ShowWindow(); a.OpenSettings() }
+						shortcuts := &mygo.MenuItem{Label: i18n.T("settings.shortcuts"), Click: func(*mygo.MenuItem, *mygo.Window) { plat.ShowWindow(); a.OpenShortcuts() }}
 						if runtime.GOOS == "darwin" {
 							// The commands that act on the main window follow what it shows
 							// (mailMenus); Compose and Close act anywhere.
@@ -552,6 +553,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 								{Label: i18n.T("menu.message"), Submenu: mail.items(messageCmds, runMenu)},
 								{Label: i18n.T("menu.go"), Submenu: mail.items(goCmds, runMenu)},
 								{Role: mygo.RoleWindowMenu, Submenu: windowMenu(plat.ShowWindow)},
+								{Role: mygo.RoleHelp, Submenu: []*mygo.MenuItem{shortcuts}}, // AppKit adds its search field
 							})
 							mail.menu = bar
 							mygo.App.SetMenu(bar)
@@ -572,6 +574,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 								{Role: mygo.RoleToggleFullScreen},
 							}
 							aboutMenu := []*mygo.MenuItem{
+								shortcuts,
 								{Label: i18n.T("settings.about"), Click: func(*mygo.MenuItem, *mygo.Window) { plat.ShowWindow(); a.OpenAbout() }},
 							}
 							if !packaged() {
