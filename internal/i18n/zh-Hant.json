@@ -2625,5 +2625,6 @@
   "menu_view": "顯示方式",
   "menu_mailbox": "信箱",
   "menu_message": "郵件",
-  "menu_go": "前往"
+  "menu_go": "前往",
+  "menu_main_window": "主視窗"
 }

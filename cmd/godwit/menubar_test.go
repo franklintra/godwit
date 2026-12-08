@@ -3,7 +3,9 @@ package main
 import (
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/godwit-email/godwit/app"
+	"github.com/godwit-email/godwit/internal/i18n"
 )
 
 func findCmd(t *testing.T, groups menuGroups, cmd app.MenuCommand) menuCmd {
@@ -54,6 +56,11 @@ func TestMailMenusEnabled(t *testing.T) {
 // Every accelerator is used once across the menus.
 func TestMailMenusKeysUnique(t *testing.T) {
 	seen := map[string]app.MenuCommand{"CmdOrCtrl+N": "compose", "CmdOrCtrl+Shift+N": "sync"}
+	for _, it := range windowMenu(func() {}) {
+		if it.Accelerator != "" {
+			seen[it.Accelerator] = app.MenuCommand(it.Label)
+		}
+	}
 	for _, groups := range []menuGroups{fileCmds, viewCmds, mailboxCmds, messageCmds, goCmds} {
 		for _, g := range groups {
 			for _, c := range g {
@@ -66,5 +73,23 @@ func TestMailMenusKeysUnique(t *testing.T) {
 				seen[c.key] = c.cmd
 			}
 		}
+	}
+}
+
+// Window › Main Window (⌘0) shows the main window, as the Dock icon does.
+func TestWindowMenuMainWindow(t *testing.T) {
+	shown := 0
+	var main *mygo.MenuItem
+	for _, it := range windowMenu(func() { shown++ }) {
+		if it.Accelerator == "CmdOrCtrl+0" {
+			main = it
+		}
+	}
+	if main == nil || main.Label != i18n.T("menu.main_window") {
+		t.Fatalf("no Main Window ⌘0 in %v", main)
+	}
+	main.Click(main, nil)
+	if shown != 1 {
+		t.Fatalf("Main Window showed the window %d times", shown)
 	}
 }

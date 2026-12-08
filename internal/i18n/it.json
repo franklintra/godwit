@@ -2625,5 +2625,6 @@
   "menu_view": "Vista",
   "menu_mailbox": "Casella",
   "menu_message": "Messaggio",
-  "menu_go": "Vai"
+  "menu_go": "Vai",
+  "menu_main_window": "Finestra principale"
 }

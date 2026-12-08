@@ -2625,5 +2625,6 @@
   "menu_view": "Darstellung",
   "menu_mailbox": "Postfach",
   "menu_message": "E-Mail",
-  "menu_go": "Gehe zu"
+  "menu_go": "Gehe zu",
+  "menu_main_window": "Hauptfenster"
 }

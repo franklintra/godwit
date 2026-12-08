@@ -2625,5 +2625,6 @@
   "menu_view": "Вид",
   "menu_mailbox": "Ящик",
   "menu_message": "Сообщение",
-  "menu_go": "Переход"
+  "menu_go": "Переход",
+  "menu_main_window": "Главное окно"
 }
