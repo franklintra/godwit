@@ -81,6 +81,11 @@ type Settings struct {
 	// MCPSend is what godwit mcp's send_draft does (通过 MCP 发送):
 	// MCPSendOff, MCPSendConfirm (the default; "" too) or MCPSendDirect.
 	MCPSend string
+	// MCPHTTP serves godwit mcp's tools over HTTP on 127.0.0.1:MCPHTTPPort
+	// while the backend runs and the Local API is on (ADR 0062); off by
+	// default. MCPHTTPPort 0 is DefaultMCPHTTPPort.
+	MCPHTTP     bool
+	MCPHTTPPort int
 	// SignatureDelimiter puts the RFC 3676 "-- " line before a new draft's
 	// signature, which clients such as Mutt and Thunderbird recognize and
 	// fold; off by default.
@@ -279,7 +284,7 @@ func defaultSettings() Settings {
 	return Settings{Theme: "system", Density: "standard", FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
 		BackgroundReceive: BackgroundReceiveUntilQuit, ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, BackgroundSync: BackgroundSyncInbox,
 		ThreadCollapse: true, ThreadCollapseThreshold: DefaultThreadCollapse, AutoLabel: true, LabelDisplay: LabelDisplayBoth, JudgeThreshold: 0.8,
-		MCPSend: MCPSendConfirm, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
+		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, SecurityAI: false, ProxyMode: ProxySystem}
 }
 
@@ -305,6 +310,8 @@ func (st Settings) validate(kept []mask.Rule) error {
 		return fmt.Errorf("invalid remote images mode %q", st.RemoteImages)
 	case !in(st.MCPSend, "", MCPSendOff, MCPSendConfirm, MCPSendDirect):
 		return fmt.Errorf("invalid MCP send level %q", st.MCPSend)
+	case st.MCPHTTPPort != 0 && (st.MCPHTTPPort < MinMCPHTTPPort || st.MCPHTTPPort > 65535):
+		return fmt.Errorf("the MCP port must be between %d and 65535", MinMCPHTTPPort)
 	case summaryRank(st.SummaryMode) < 0:
 		return fmt.Errorf("invalid summary level %q", st.SummaryMode)
 	case !in(st.ProxyMode, "", ProxySystem, ProxyCustom, ProxyOff):
@@ -516,7 +523,7 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 		}
 		stmts = append(stmts, c)
 	}
-	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && (mcpSendRank(st.MCPSend) > mcpSendRank(stored.MCPSend) || arrive) {
+	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && (mcpSendRank(st.MCPSend) > mcpSendRank(stored.MCPSend) || arrive || st.MCPHTTP && !stored.MCPHTTP) {
 		stmts = append(stmts, gateway.Audit(e, s.secrets.Redact))
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {

@@ -120,6 +120,9 @@ type Options struct {
 	// TrayShown reports whether the backend's tray shows Godwit's icon; nil:
 	// it has none (no graphical session).
 	TrayShown func() bool
+	// MCPHTTPStatus reports the MCP endpoint over HTTP (ADR 0062) the
+	// backend serves; nil: this process serves none (MCPHTTPUnavailable).
+	MCPHTTPStatus func() MCPHTTPStatus
 	// StopUIBackend shuts this backend down through its usual close path; set
 	// when the interface started it (ADR 0038). nil: the user started it, and
 	// the ui role's StopUIBackend is refused.
