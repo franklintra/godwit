@@ -69,9 +69,23 @@ godwit [--data-dir DIR]                                the desktop app
 godwit --headless [--data-dir DIR]                     serve the Local API without a window
 godwit call [--data-dir DIR] METHOD [JSON_ARGS_ARRAY]  call the running Godwit once
 godwit mcp [--data-dir DIR]                            an MCP server on stdio for agents
+godwit mcp --relay [--data-dir DIR] [--url URL]        the same tools on stdio, through MCP over HTTP
+godwit mcp token [--data-dir DIR] [--header-json] [--rotate]
+                                                       print (or first replace) the MCP over HTTP token
 godwit dev-sync-db                                    replace the dev database from production (development builds only)
 godwit --version
 ```
+
+### MCP over HTTP
+
+For MCP apps that connect to a URL rather than start a command, turn on **Serve MCP over HTTP** under **Settings › Intelligence › AI apps** (with the Local API on). Godwit's background process then serves the same tools as `godwit mcp` at `http://127.0.0.1:47620/mcp` (the port is a setting), to clients that send `Authorization: Bearer <token>` ([ADR 0062](docs/adr/0062-backend-serves-mcp-over-http.md)). `godwit mcp token` prints the token; for Claude Code:
+
+```json
+{"mcpServers": {"godwit": {"type": "http", "url": "http://127.0.0.1:47620/mcp",
+  "headersHelper": "godwit mcp token --header-json"}}}
+```
+
+It answers while the background process runs; set **Background receiving** to **Always keep receiving** to keep it after you quit Godwit. `godwit mcp --relay` gives stdio-only clients the same endpoint, and starts Godwit in the background if it is not running.
 
 ### Receive mail from login on Linux
 
