@@ -24,6 +24,7 @@ ImportAccountsFile
 InboxOnly
 InlineImagesStream
 InstallPluginFromRegistryStream
+MCPHTTPToken
 ModelServiceAvatar
 OpenPGPMessage
 OpenThread
@@ -34,6 +35,7 @@ RawMessageFile
 RecentLog
 RemoveAppAndWitDeadlines
 ReplaceUIBackend
+RotateMCPHTTPToken
 SendLater
 SenderAvatar
 SetComposeOpen
