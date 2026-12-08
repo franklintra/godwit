@@ -173,3 +173,9 @@ func pyJSON(v any) ([]byte, error) {
 	}
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
+
+// ValidPath reports whether p can be a msgvault database or ledger setting:
+// "" (the default) or a full path, ~/ allowed, on one line.
+func ValidPath(p string) bool {
+	return p == "" || (strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/")) && !strings.ContainsAny(p, "\x00\r\n")
+}

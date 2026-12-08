@@ -28,6 +28,7 @@ func TestSettingsDefaults(t *testing.T) {
 		BackgroundReceive: "until_quit", ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, ThreadCollapse: true, ThreadCollapseThreshold: 5, RemoteImages: "auto", AutoLabel: true, LabelDisplay: "both", JudgeThreshold: 0.8, BackgroundSync: "inbox",
 		MCPSend: "confirm", SummaryMode: "off", Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, ProxyMode: "system",
+		MsgvaultHost: "personal", AgentMailFollowups: true,
 		ModelCatalog: true, PluginRegistry: true, Gravatar: true, Favicons: true, BIMI: true, UpdateChecks: true}, got)
 }
 

@@ -50,6 +50,10 @@ var (
 	hostRE      = regexp.MustCompile(`^[A-Za-z0-9_.@:\[\]%-]+$`)
 )
 
+// DefaultHost is the ssh host the settings start with: this fork's VPS,
+// where msgvault runs, as in mail-send-mcp.
+const DefaultHost = "personal"
+
 // ValidHost reports whether host can be an ssh destination as Godwit runs
 // ssh: no option (a leading "-"), no space and no shell syntax.
 func ValidHost(host string) bool {
