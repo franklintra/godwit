@@ -18,8 +18,10 @@ import (
 // importMessage claims the message for a local row awaiting it or inserts it,
 // with its attachments and thread, in one transaction. twins is how many messages
 // of this fetch share its Message-ID and size. An inserted arrival logs its
-// pending receive event in that transaction; logArrivals publishes it after
-// a complete round knows its folders. A claim does not create an event.
+// pending receive event in that transaction; on location-identity accounts
+// (!stable) inbox arrivals are published as soon as the inbox commits, while
+// other arrivals wait for logArrivals after a complete round. A claim does not
+// create an event.
 func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m backend.MessageAppeared, p *mail.Parsed, twins int, arrival bool, r *result) error {
 	size := m.Content.Size
 	ref := string(m.Ref)
@@ -129,6 +131,11 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	if !arrival { // older mail and backfills only change the list
 		r.changed = append(r.changed, res[msgAt].LastInsertID)
 		r.changedThreads = append(r.changedThreads, tid)
+	} else if f.role == "inbox" {
+		if r.inboxArrivals == nil {
+			r.inboxArrivals = map[int64]bool{}
+		}
+		r.inboxArrivals[f.id] = true
 	}
 	return nil
 }
@@ -144,9 +151,21 @@ const ownMail = "(EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.
 // logArrivals publishes imports only after a complete folder round, and clears
 // their durable markers in the same transaction. A stopped round leaves them
 // for the next sync, whose folder discovery precedes receive rules and hooks.
+// Inbox arrivals of a location-identity account may already be logged
+// mid-round, by logFolderArrivals.
 func (r *result) logArrivals(ctx context.Context, db *store.DB, accountID int64) error {
+	return r.logArrivalsIn(ctx, db, accountID, 0)
+}
+
+// logFolderArrivals logs and clears arrival markers for messages already stored
+// in folderID, so inbox arrivals can be announced before later folders finish.
+func (r *result) logFolderArrivals(ctx context.Context, db *store.DB, accountID, folderID int64) error {
+	return r.logArrivalsIn(ctx, db, accountID, folderID)
+}
+
+func (r *result) logArrivalsIn(ctx context.Context, db *store.DB, accountID, folderID int64) error {
 	for {
-		n, err := r.logArrivalBatch(ctx, db, accountID)
+		n, err := r.logArrivalBatch(ctx, db, accountID, folderID)
 		if err != nil || n < arrivalBatch {
 			return err
 		}
@@ -158,9 +177,17 @@ func (r *result) logArrivals(ctx context.Context, db *store.DB, accountID int64)
 // message rows.
 const arrivalBatch = deleteBatch
 
-func (r *result) logArrivalBatch(ctx context.Context, db *store.DB, accountID int64) (int, error) {
-	rows, err := db.Query(ctx, `SELECT m.id, m.thread_id, m.subject, m.from_addr, m.date, i.arrival, i.verdict
-  FROM message_imports i JOIN messages m ON m.id = i.message_id WHERE m.account_id = ? ORDER BY m.id LIMIT ?`, accountID, arrivalBatch)
+func (r *result) logArrivalBatch(ctx context.Context, db *store.DB, accountID, folderID int64) (int, error) {
+	q := `SELECT m.id, m.thread_id, m.subject, m.from_addr, m.date, i.arrival, i.verdict
+  FROM message_imports i JOIN messages m ON m.id = i.message_id WHERE m.account_id = ?`
+	args := []any{accountID}
+	if folderID != 0 {
+		q += ` AND i.arrival != 0 AND EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = m.id AND l.folder_id = ?)`
+		args = append(args, folderID)
+	}
+	q += ` ORDER BY m.id LIMIT ?`
+	args = append(args, arrivalBatch)
+	rows, err := db.Query(ctx, q, args...)
 	if err != nil || len(rows.Values) == 0 {
 		return 0, err
 	}

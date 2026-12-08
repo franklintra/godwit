@@ -451,7 +451,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 					plat.win, plat.makeBody = win, plat.newReaderShell
 					// The Wit page is registered before it loads (loadAfterSetup):
 					// its first call finds its role.
-					if v, err := win.NewWebView(mygo.WebViewOptions{Transparent: true}); err != nil {
+					if v, err := win.NewWebView(pageViewOptions(runtime.GOOS)); err != nil {
 						log.Printf("the Wit page: %v", err) // the Ask page shows no content
 					} else if err := loadAfterSetup(func() {
 						lockPage(v.Page())

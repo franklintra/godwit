@@ -133,7 +133,7 @@ func (p *askPage) Content(c *ui.Context) {
 		return
 	}
 	if v := p.a.witView; v != nil {
-		view := kit.WebView(c, v).Grow(1) // transparent: the page draws its own panels
+		view := kit.WebView(c, v).Grow(1) // the page draws its own panels on the window fill (pageViewOptions)
 		if b := view.Bounds(); b.W > 0 {
 			p.origin.Store(&[2]int{int(b.X), int(b.Y)})
 		}

@@ -111,6 +111,11 @@ func NewEngine(l *slog.Logger, secrets func() []string) (*Engine, error) {
 	}, nil
 }
 
+// SetTransport makes t carry the engine's model requests (the user's proxy,
+// conn.HTTPTransport, in Godwit); the default follows *_PROXY only. Call it
+// before the first Run.
+func (e *Engine) SetTransport(t http.RoundTripper) { e.client.Transport = t }
+
 func (e *Engine) allSecrets() []string {
 	var out []string
 	if e.secrets != nil {

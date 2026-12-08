@@ -31,4 +31,7 @@ type Core interface {
 	// none has one). Which are in effect is 回复状态's to say, and only core
 	// computes that.
 	MergedReplyDate(ctx context.Context, threads []int64) (int64, error)
+	// ArrivalsLogged reports arrivals logged to events_log before the round
+	// ends (inbox mail first), so their consumers start on them at once.
+	ArrivalsLogged()
 }

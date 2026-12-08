@@ -182,7 +182,7 @@ type Service struct {
 	extDirty    atomic.Bool                         // the user changed a service or server: a name an entry was skipped for may be free now
 	extModels   atomic.Pointer[map[string]OwnModel] // managed services' models by base URL + "\n" + ID, for historyBudget
 	modelMu     sync.RWMutex                        // writers: a model service's row and key change together; readers see both or neither (ponytail: global, per-id if contended)
-	modelHTTP   *http.Client                        // model-service HTTP; nil = ai.NoRedirectClient; tests swap it
+	modelHTTP   *http.Client                        // model-service HTTP through the user's proxy (New); tests swap it
 	aiMu        sync.Mutex
 	ai          *ai.Engine         // created on first use; see aiEngine
 	appleClient *http.Client       // cached client for Apple Intelligence on-device model
@@ -313,6 +313,14 @@ var (
 
 func ownerProxy(u *url.URL) *url.URL { return proxyOwner.Load().Proxy(u) }
 
+// modelTransport carries requests to model services (listing models, judges,
+// runs) through the user's proxy, as mail goes (conn.HTTPTransport): a
+// provider reachable only through the system or custom proxy would otherwise
+// fail or answer from the wrong region, e.g. HTTP 451 (#1021).
+// http.DefaultTransport follows *_PROXY only, which an app started from the
+// Dock or Start menu does not have.
+func modelTransport() *http.Transport { return conn.HTTPTransport() }
+
 // New creates DataDir if needed and opens DataDir/godwit.db.
 func New(ctx context.Context, opts Options) (*Service, error) {
 	if opts.GuardCoreML != "" {
@@ -377,6 +385,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	// set once and read the owner atomically, as an earlier Service's dial may still run
 	proxyOwner.Store(s)
 	proxyHooks.Do(func() { conn.SystemProxy, imagefetch.SystemProxy = ownerProxy, ownerProxy })
+	s.modelHTTP = &http.Client{Transport: modelTransport(), CheckRedirect: ai.NoRedirectClient.CheckRedirect}
 	if opts.ImageClient == nil {
 		s.opts.ImageClient = imagefetch.NewClient(false)
 		if opts.LookupTXT == nil {

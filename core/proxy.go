@@ -51,8 +51,8 @@ func ParseProxyURL(s string) (*url.URL, error) {
 
 // Proxy is the proxy for a connection to u (http or https; a mail server is
 // asked as https://host:port), nil to connect direct. Mail, remote images,
-// unsubscribes and the update check all take it from here. Not exposed over
-// RPC: a custom proxy's URL carries its password.
+// unsubscribes, model services and the update check all take it from here.
+// Not exposed over RPC: a custom proxy's URL carries its password.
 func (s *Service) Proxy(u *url.URL) *url.URL {
 	// a server on this computer (a bridge such as Proton's) never goes through a proxy
 	h := u.Hostname()

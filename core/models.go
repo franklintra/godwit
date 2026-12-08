@@ -782,6 +782,7 @@ func (s *Service) testGenRun(ctx context.Context, id int64, in ModelServiceInput
 		return err
 	}
 	defer e.Close()
+	e.SetTransport(modelTransport())
 	if e.Masker, err = s.masker(); err != nil {
 		return err
 	}
@@ -891,6 +892,7 @@ func (s *Service) aiEngine() (*ai.Engine, error) {
 		if err != nil {
 			return nil, err
 		}
+		e.SetTransport(modelTransport())
 		if e.Masker, err = s.masker(); err != nil {
 			return nil, err
 		}

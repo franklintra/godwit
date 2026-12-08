@@ -16,10 +16,15 @@ var soft sync.Map // *ui.Theme → *ui.Theme
 // row from the theme current when it builds it, so the rows' content gets the
 // frame's own theme back. A reordered list that chooses no rows keeps the
 // accent: the line showing where dragged rows go is drawn in it.
+//
+// The chosen rows keep that gray whether or not the list has the keyboard
+// focus (KeepAccent): since mygo 0.11 an unfocused list otherwise paints them
+// in the theme's SurfacePressed, which is Godwit's border color.
 func List(c *ui.Context, s *ui.ListState, n int, row func(i int)) ui.Element {
 	if s.Reorder != nil && s.Selected == nil && s.Selection == nil {
 		return ui.List(c, s, n, row)
 	}
+	s.KeepAccent = true
 	base := c.Theme()
 	q, ok := soft.Load(base)
 	if !ok {

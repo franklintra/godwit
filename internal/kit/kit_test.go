@@ -1014,7 +1014,9 @@ func TestKitResizerPill(t *testing.T) {
 func TestKitResizerOver(t *testing.T) {
 	size := float32(160)
 	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
+		// Stretch gives the panes the window's height: the accessible bounds
+		// are clipped to what shows, so a zero-height grip reads 0 wide.
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 			ResizerOver(c, &size, 4, "Resize", nil,
 				func() { ui.Box(c).Fill().Label("first") },
 				func() { ui.Box(c).Fill().Label("second") })

@@ -507,8 +507,31 @@ func (p *platform) NewSignatureView() (ui.NativeWebView, func(int64), func(func(
 // view shows the window's material, not the panel. In light-dark, it follows
 // the app's theme as it changes.
 func panelBackground() string {
+	return lightDark(theme.Light().Background, theme.Dark().Background)
+}
+
+// windowBackground is the window's own fill (theme Window) without a
+// material, in either appearance, as a web view's BackgroundColor.
+func windowBackground() string {
+	return lightDark(theme.Light().Window, theme.Dark().Window)
+}
+
+// lightDark is light and dark as a CSS light-dark() color.
+func lightDark(light, dark ui.Color) string {
 	hex := func(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
-	return "light-dark(" + hex(theme.Light().Background) + ", " + hex(theme.Dark().Background) + ")"
+	return "light-dark(" + hex(light) + ", " + hex(dark) + ")"
+}
+
+// pageViewOptions is the web view of a page drawn on the window's own fill,
+// the compose and Wit pages, on goos. They are transparent so that the
+// material (macOS, Windows' Mica) shows through. Linux has none, and there
+// a transparent web view blinks blank as the pointer moves over it (#1005):
+// it is opaque in the window's color instead, which looks the same.
+func pageViewOptions(goos string) mygo.WebViewOptions {
+	if goos == "linux" {
+		return mygo.WebViewOptions{BackgroundColor: windowBackground()}
+	}
+	return mygo.WebViewOptions{Transparent: true}
 }
 
 // NewBirdView makes the About page's bird in the main window, kept on its
@@ -963,7 +986,7 @@ func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, fra
 	})
 	w := mygo.NewWindow(opts)
 	cas.place(w)
-	if v, err := w.NewWebView(mygo.WebViewOptions{Transparent: true}); err != nil {
+	if v, err := w.NewWebView(pageViewOptions(runtime.GOOS)); err != nil {
 		log.Printf("the compose page: %v", err) // the window stays blank
 	} else {
 		f := app.NewComposeFrame(v, w.Invalidate)
