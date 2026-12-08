@@ -303,8 +303,12 @@ func (s *Service) inboxHidden(ctx context.Context, acc int64) (string, []any, er
 		return "", nil, err
 	}
 	slMode, domains, err := s.simpleLoginBox(ctx)
-	if err != nil || len(only) == 0 && slMode != MailboxOnly {
-		return "", nil, err // reads no folder for an account with neither
+	if err != nil {
+		return "", nil, err
+	}
+	arMode, err := s.appleRelayMode(ctx)
+	if err != nil || len(only) == 0 && slMode != MailboxOnly && arMode != MailboxOnly {
+		return "", nil, err // reads no folder for an account with none
 	}
 	inboxes, err := s.inboxFolders(ctx, acc)
 	if err != nil {
@@ -321,6 +325,10 @@ func (s *Service) inboxHidden(ctx context.Context, acc int64) (string, []any, er
 		thread, targs := slThreadOf(in, domains)
 		parts, args = append(parts, thread), append(args, targs...)
 	}
+	if arMode == MailboxOnly { // the Apple relay mailbox (ADR 0062)
+		thread, targs := arThreadOf(in)
+		parts, args = append(parts, thread), append(args, targs...)
+	}
 	return "(" + strings.Join(parts, " OR ") + ")", args, nil
 }
 
@@ -330,6 +338,12 @@ func (s *Service) inboxHidden(ctx context.Context, acc int64) (string, []any, er
 func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
 	if acc, alias, ok := simpleLoginViewOf(v); ok {
 		q, err := s.simpleLoginViewCond(ctx, acc, alias)
+		q.cond += " AND " + notPurgedCond
+		q.inThread += " AND " + notPurgedCond
+		return q, err
+	}
+	if acc, alias, ok := appleRelayViewOf(v); ok { // ADR 0062
+		q, err := s.appleRelayViewCond(ctx, acc, alias)
 		q.cond += " AND " + notPurgedCond
 		q.inThread += " AND " + notPurgedCond
 		return q, err
@@ -360,6 +374,9 @@ func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
 type mailboxSL struct {
 	mode    string
 	domains []string
+	// apple is the Apple relay mailbox's mode (ADR 0062); "" and MailboxOff
+	// do not count it.
+	apple string
 }
 
 // mailboxCount is what mailboxCounts reads of an account's unread inbox
@@ -370,6 +387,9 @@ type mailboxCount struct {
 	perID     map[int64]int
 	perFolder map[int64]int
 	perAlias  map[string]int
+	// perRelay is by Apple relay alias, appleRelayUnknown for relayed mail
+	// that names none (ADR 0062).
+	perRelay map[string]int
 }
 
 // mailboxCounts reads, in one pass over the account's unread mail in its
@@ -387,9 +407,10 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 			boxes = append(boxes, i)
 		}
 	}
-	out := mailboxCount{perID: map[int64]int{}, perFolder: map[int64]int{}, perAlias: map[string]int{}}
+	out := mailboxCount{perID: map[int64]int{}, perFolder: map[int64]int{}, perAlias: map[string]int{}, perRelay: map[string]int{}}
 	slOn := sl.mode != MailboxOff && len(sl.domains) > 0
-	if len(boxes) == 0 && !slOn {
+	arOn := sl.apple != "" && sl.apple != MailboxOff
+	if len(boxes) == 0 && !slOn && !arOn {
 		return out, nil
 	}
 	inboxes, err := s.inboxFolders(ctx, accountID)
@@ -402,8 +423,12 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 		trust, targs := slTrusted("f", sl.domains)
 		slCol, slArgs = "(SELECT f.alias FROM simplelogin_mail f WHERE f.message_id = m.id AND "+trust+" LIMIT 1)", targs
 	}
+	arCol := "NULL"
+	if arOn {
+		arCol = arAliasCol
+	}
 	unread, err := s.db.Query(ctx, `SELECT m.id, COALESCE(m.thread_id, 0), m.to_addrs, m.cc_addrs, m.list_id,
-		(SELECT group_concat(l.folder_id) FROM message_locations l WHERE l.message_id = m.id AND l.shown AND l.folder_id IN `+in+`), `+slCol+`
+		(SELECT group_concat(l.folder_id) FROM message_locations l WHERE l.message_id = m.id AND l.shown AND l.folder_id IN `+in+`), `+slCol+`, `+arCol+`
 		FROM messages m WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND `+shownIn(in)+" AND "+notPurgedCond, append(slArgs, accountID)...)
 	if err != nil {
 		return out, err
@@ -422,6 +447,7 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 	}
 	byThread := map[int64]map[int64]bool{}
 	aliasOf := map[int64]string{} // a conversation's SimpleLogin alias, "" none
+	relayOf := map[int64]string{} // its Apple relay alias, "" none
 	var threads []int64
 	for _, r := range unread.Values {
 		if t := store.Int(r[1]); t != 0 && byThread[t] == nil {
@@ -430,7 +456,7 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 		}
 	}
 	if len(threads) > 0 {
-		rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.to_addrs, m.cc_addrs, m.list_id, "+slCol+" FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND "+
+		rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.to_addrs, m.cc_addrs, m.list_id, "+slCol+", "+arCol+" FROM messages m WHERE m.thread_id IN (SELECT value FROM json_each(?)) AND "+
 			shownIn(in), append(slArgs, intList(threads))...)
 		if err != nil {
 			return out, err
@@ -443,6 +469,9 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 			if a := store.Str(r[4]); a != "" && aliasOf[t] == "" {
 				aliasOf[t] = a
 			}
+			if a := store.Str(r[5]); a != "" && relayOf[t] == "" {
+				relayOf[t] = a
+			}
 		}
 	}
 	only := map[int64]bool{}
@@ -452,9 +481,9 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 	for _, r := range unread.Values {
 		t := store.Int(r[1])
 		got := byThread[t]
-		alias := aliasOf[t]
+		alias, relay := aliasOf[t], relayOf[t]
 		if t == 0 {
-			got, alias = matched(store.Str(r[2]), store.Str(r[3]), store.Str(r[4])), store.Str(r[6])
+			got, alias, relay = matched(store.Str(r[2]), store.Str(r[3]), store.Str(r[4])), store.Str(r[6]), store.Str(r[7])
 		}
 		folders := scanFolderIDs(r[5])
 		hidden := false
@@ -465,6 +494,10 @@ func (s *Service) mailboxCounts(ctx context.Context, accountID int64, ids []Iden
 		if alias != "" && slOn {
 			out.perAlias[alias] += len(folders)
 			hidden = hidden || sl.mode == MailboxOnly
+		}
+		if relay != "" && arOn {
+			out.perRelay[relay] += len(folders)
+			hidden = hidden || sl.apple == MailboxOnly
 		}
 		if hidden {
 			for _, f := range folders {
@@ -485,10 +518,14 @@ func (s *Service) hideMailboxUnread(ctx context.Context, accountID int64, fs []F
 		return err
 	}
 	mode, domains, err := s.simpleLoginBox(ctx)
-	if err != nil || mode != MailboxOnly && !slices.ContainsFunc(ids, func(i Identity) bool { return i.Mailbox == MailboxOnly }) {
+	if err != nil {
 		return err
 	}
-	c, err := s.mailboxCounts(ctx, accountID, ids, mailboxSL{mode, domains})
+	apple, err := s.appleRelayMode(ctx)
+	if err != nil || mode != MailboxOnly && apple != MailboxOnly && !slices.ContainsFunc(ids, func(i Identity) bool { return i.Mailbox == MailboxOnly }) {
+		return err
+	}
+	c, err := s.mailboxCounts(ctx, accountID, ids, mailboxSL{mode: mode, domains: domains, apple: apple})
 	if err != nil {
 		return err
 	}
