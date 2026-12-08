@@ -2620,5 +2620,16 @@
   "compose_from_other_alias": "Inny alias…",
   "compose_alias_pick_title": "Wybierz alias",
   "compose_alias_pick_search": "Szukaj aliasów",
-  "compose_alias_pick_none": "Żaden alias nie pasuje"
+  "compose_alias_pick_none": "Żaden alias nie pasuje",
+  "error_apple_relay_account": "Przekaźnik Apple przyjmuje pocztę tylko z adresu, na który alias przekazuje. Wyślij z własnego adresu tego konta. Nic nie wysłano.",
+  "error_apple_relay_recipient": "Odpowiedź przez alias przekaźnika Apple może trafić tylko na adresy przekaźnika Apple, inaczej inni zobaczyliby Twój prawdziwy adres. Nic nie wysłano.",
+  "mail_applerelay_label": "Skrzynka przekaźnika Apple: {arg1}",
+  "mail_applerelay_name": "Przekaźnik Apple",
+  "reader_applerelay_via": "przez Apple",
+  "reader_applerelay_via_help": "Prywatny przekaźnik Apple przekazał tę wiadomość z {arg1}. Odpowiedzi trafiają tam i docierają do nadawcy z Twojego aliasu. Apple nie może wysłać nowej wiadomości z aliasu.",
+  "settings_applerelay": "Prywatny przekaźnik Apple",
+  "settings_applerelay_foot": "Poczta przekazywana przez adresy „Zaloguj się, używając Apple” i „Ukryj mój adres e-mail”. Godwit pokazuje ją tak tylko, gdy podpis Apple jest prawidłowy. Apple przekazuje odpowiedzi, ale nowej wiadomości nie można wysłać z aliasu.",
+  "settings_applerelay_mailbox_help": "Jak pasek boczny pokazuje pocztę przekazaną przez przekaźnik Apple, pod skrzynką odbiorczą każdego konta",
+  "compose_from_apple_relay": "Alias przekaźnika Apple",
+  "compose_from_apple_relay_help": "Odpowiedzi idą przez Twój alias przekaźnika Apple: wychodzą z adresu tego konta, a Apple pokazuje alias. Apple nie może wysłać nowej wiadomości z aliasu."
 }

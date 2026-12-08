@@ -28,6 +28,10 @@ _Avoid_: 别名文件夹、虚拟文件夹
 用户 SimpleLogin 账号里的转发地址。发到别名的信由 SimpleLogin 转给它的邮箱（mailbox，用户的真实地址，通常是某个账户的地址），发件人换成反向别名（reverse alias，代表原发件人的 SimpleLogin 地址）。从别名发信时，信从是该别名邮箱的账户地址发给各收件人的反向别名，SimpleLogin 再把 From 换成别名；草稿里仍显示别名和真实收件人（ADR 0053）。不是发件身份：身份只换 From，别名的信要经 SimpleLogin 中转。
 _Avoid_: 身份（指别名时）、alias（单独用时）
 
+**Apple 私密中继**（`apple_relay_mail`、`RelayApple`）：
+“通过 Apple 登录”和“隐藏邮件地址”给出的转发地址（`privaterelay.appleid.com` 或 `icloud.com` 上的别名）。Apple 转来的信，发件人是一个写明原发件人的中继地址；只有接收服务器的认证结果显示 Apple 的 DKIM 或 DMARC 通过时，Godwit 才相信它。回复只能从别名转发到的账户地址发给中继地址，Apple 再把 From 换成别名；不能从别名写新邮件（ADR 0058）。Apple 没有 API，所有信息都来自邮件本身。
+_Avoid_: SimpleLogin 别名（指 Apple 时）、身份
+
 **服务商**（provider）：
 提供邮箱的公司或服务器配置，如 Gmail、QQ、飞书/Lark；决定登录方式和服务器地址。
 _Avoid_: 账户

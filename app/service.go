@@ -112,6 +112,10 @@ type Service interface {
 	ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]core.SimpleLoginAlias, error)
 	ToggleSimpleLoginAlias(ctx context.Context, aliasID int64, enabled bool) (core.SimpleLoginAlias, error)
 	SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginBox, error)
+	// Apple's private relay (ADR 0058).
+	AppleRelay(ctx context.Context) (core.AppleRelayState, error)
+	SetAppleRelayMailbox(ctx context.Context, mode string) (core.AppleRelayState, error)
+	AppleRelayMailboxes(ctx context.Context) ([]core.AppleRelayBox, error)
 	MarkAllAsRead(ctx context.Context, v core.View) (int, error)
 	MarkViewRead(ctx context.Context, id int64) (int, error)
 	MaskingLog(ctx context.Context) ([]core.MaskRecord, error)

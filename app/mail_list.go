@@ -165,6 +165,7 @@ type mailPage struct {
 	starredUnreadTotal int                   // total unread starred across all accounts
 	mailboxUnread      map[int64]int         // unread of each identity shown as a mailbox, by identity (ADR 0052)
 	simpleLogin        []core.SimpleLoginBox // the SimpleLogin mailbox's rows, by account then alias (ADR 0053)
+	appleRelay         []core.AppleRelayBox  // the Apple relay mailbox's rows, likewise (ADR 0058)
 
 	emptyFolderAsk  bool
 	emptyFolderID   int64
@@ -460,6 +461,7 @@ func (p *mailPage) reloadList(cached bool) {
 		starredTotal int
 		mailboxes    map[int64]int
 		slBoxes      []core.SimpleLoginBox
+		arBoxes      []core.AppleRelayBox
 		outbox       []outboxEntry
 		scheduled    []outboxEntry
 		drafts       []core.Draft
@@ -527,6 +529,9 @@ func (p *mailPage) reloadList(cached bool) {
 			if slBoxes, err = a.svc.SimpleLoginMailboxes(ctx); err != nil {
 				return err
 			}
+			if arBoxes, err = a.svc.AppleRelayMailboxes(ctx); err != nil {
+				return err
+			}
 		}
 		threads = st.ThreadView
 		if readViews {
@@ -591,6 +596,7 @@ func (p *mailPage) reloadList(cached bool) {
 			p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
 			p.mailboxUnread = mailboxes
 			p.simpleLogin = slBoxes
+			p.appleRelay = arBoxes
 			p.countsKnown = true
 		}
 		if viewList && !readViews && !rows {
@@ -1258,6 +1264,9 @@ func (p *mailPage) viewAccount(v core.View) int64 {
 	if acc, _, ok := simpleLoginOf(v); ok {
 		return acc
 	}
+	if acc, _, ok := appleRelayOf(v); ok {
+		return acc
+	}
 	if v.AccountID != 0 {
 		return v.AccountID
 	}
@@ -1316,6 +1325,10 @@ func (p *mailPage) viewUnread(v core.View) (n int, ok bool) {
 	}
 	if acc, alias, ok := simpleLoginOf(v); ok {
 		b, found := p.simpleLoginBox(acc, alias)
+		return b.Unread, found
+	}
+	if acc, alias, ok := appleRelayOf(v); ok {
+		b, found := p.appleRelayBox(acc, alias)
 		return b.Unread, found
 	}
 	switch {
@@ -1379,6 +1392,10 @@ func (p *mailPage) Title() (string, string) {
 	if acc, alias, ok := simpleLoginOf(v); ok {
 		b, _ := p.simpleLoginBox(acc, alias)
 		return simpleLoginName(b), unreadSub(b.Unread)
+	}
+	if acc, alias, ok := appleRelayOf(v); ok {
+		b, _ := p.appleRelayBox(acc, alias)
+		return appleRelayName(b), unreadSub(b.Unread)
 	}
 	switch {
 	case v.Unified == "inbox":
@@ -2766,6 +2783,9 @@ func (p *mailPage) batchView(v core.View, act string, rows []mailItem, anywhere,
 			return ok && acctOf[m.FolderID] == acc && slices.Contains(m.Flags, `\Flagged`)
 		case strings.HasPrefix(v.Unified, "simplelogin:"): // its account's inbox, as for an identity's mailbox
 			acc, _, _ := simpleLoginOf(v)
+			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" && acctOf[f] == acc })
+		case strings.HasPrefix(v.Unified, "applerelay:"): // likewise (ADR 0058)
+			acc, _, _ := appleRelayOf(v)
 			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" && acctOf[f] == acc })
 		case strings.HasPrefix(v.Unified, "identity:"): // its account's inbox, as the conversation shows there
 			id, _ := identityOf(v)

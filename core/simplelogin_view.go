@@ -243,7 +243,7 @@ func (s *Service) SimpleLoginMailboxes(ctx context.Context) ([]SimpleLoginBox, e
 		if len(have.Values) == 0 {
 			continue
 		}
-		c, err := s.mailboxCounts(ctx, acc, nil, mailboxSL{mode, domains}) // ADR 0052's one pass over unread inbox mail
+		c, err := s.mailboxCounts(ctx, acc, nil, mailboxSL{mode: mode, domains: domains}) // ADR 0052's one pass over unread inbox mail
 		if err != nil {
 			return nil, err
 		}
@@ -267,6 +267,9 @@ type SimpleLoginVia struct {
 	Alias       string
 	SenderName  string
 	SenderEmail string
+	// Relay is who forwarded it when not SimpleLogin: RelayApple for Apple's
+	// private relay (ADR 0058), whose Alias may be "" (the mail named none).
+	Relay string `json:",omitempty"`
 }
 
 // slPerson is the real person a reverse alias stands for.
@@ -291,9 +294,13 @@ func (p slPerson) display() string {
 
 // simpleLoginPeople are the people the reverse aliases among addrs stand
 // for, by address: the cached contacts, and the senders believed forwards
-// name. Empty while the integration is off.
+// name, then the Apple relay addresses verified relayed mail came from (ADR
+// 0058). SimpleLogin's part is empty while the integration is off.
 func (s *Service) simpleLoginPeople(ctx context.Context, addrs []string) (map[string]slPerson, error) {
-	out := map[string]slPerson{}
+	out, err := s.appleRelayPeople(ctx, addrs)
+	if err != nil {
+		return nil, err
+	}
 	_, domains, err := s.simpleLoginBox(ctx)
 	if err != nil || len(domains) == 0 {
 		return out, err

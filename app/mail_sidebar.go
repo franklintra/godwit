@@ -138,6 +138,7 @@ func (p *mailPage) Sidebar(c *ui.Context) {
 						p.mailboxRow(c, acc, i, 8)
 					}
 					p.simpleLoginRows(c, acc, 8)
+					p.appleRelayRows(c, acc, 8) // Apple's private relay (ADR 0058)
 				}
 			}
 		}

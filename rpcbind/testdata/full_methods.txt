@@ -15,6 +15,8 @@ AddMCPServer
 AddModelService
 AllAccountLabels
 AnswerQuestion
+AppleRelay
+AppleRelayMailboxes
 ApplyEditedProposal
 ArchiveMessages
 ArchiveSender
@@ -74,6 +76,7 @@ FailQuestion
 FetchModels
 Find
 FirstTimeRecipients
+GetAppleRelayForward
 GetAttachment
 GetConversation
 GetDraft
@@ -214,6 +217,7 @@ SendAcknowledged
 SendAcknowledgedRevision
 SendRevision
 SetAddressBookCollectionEnabled
+SetAppleRelayMailbox
 SetConversationModel
 SetDraftAccount
 SetDraftFrom

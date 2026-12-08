@@ -2620,5 +2620,16 @@
   "compose_from_other_alias": "Autre alias…",
   "compose_alias_pick_title": "Choisir un alias",
   "compose_alias_pick_search": "Rechercher un alias",
-  "compose_alias_pick_none": "Aucun alias ne correspond"
+  "compose_alias_pick_none": "Aucun alias ne correspond",
+  "error_apple_relay_account": "Le relais d'Apple n'accepte que les e-mails envoyés depuis l'adresse vers laquelle l'alias transfère. Envoyez depuis l'adresse propre de ce compte. Rien n'a été envoyé.",
+  "error_apple_relay_recipient": "Une réponse via un alias du relais Apple ne peut aller qu'à des adresses du relais Apple, sinon les autres verraient votre vraie adresse. Rien n'a été envoyé.",
+  "mail_applerelay_label": "Boîte relais Apple de {arg1}",
+  "mail_applerelay_name": "Relais Apple",
+  "reader_applerelay_via": "via Apple",
+  "reader_applerelay_via_help": "Le relais privé d'Apple a transféré cet e-mail depuis {arg1}. Les réponses y vont et parviennent à l'expéditeur depuis votre alias. Apple ne permet pas d'envoyer un nouvel e-mail depuis un alias.",
+  "settings_applerelay": "Relais privé d'Apple",
+  "settings_applerelay_foot": "Les e-mails transférés par les adresses « Se connecter avec Apple » et « Masquer mon adresse e-mail ». Godwit ne les affiche ainsi que si la signature d'Apple est valide. Apple relaie les réponses, mais un nouvel e-mail ne peut pas partir d'un alias.",
+  "settings_applerelay_mailbox_help": "Comment la barre latérale affiche les e-mails transférés par le relais d'Apple, sous la boîte de réception de chaque compte",
+  "compose_from_apple_relay": "Alias du relais Apple",
+  "compose_from_apple_relay_help": "Les réponses passent par votre alias du relais Apple : elles partent de l'adresse de ce compte et Apple affiche l'alias. Apple ne permet pas d'envoyer un nouvel e-mail depuis un alias."
 }

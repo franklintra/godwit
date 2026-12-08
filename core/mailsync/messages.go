@@ -103,6 +103,9 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	if p.SimpleLoginAlias != "" {
 		stmts = append(stmts, simpleLoginMail(f.id, ref, p))
 	}
+	if st, ok := appleRelayMail(f.id, ref, p); ok { // ADR 0058
+		stmts = append(stmts, st)
+	}
 	verdict := ""
 	if _, final := secScanned.(int64); final {
 		verdict = secStatus

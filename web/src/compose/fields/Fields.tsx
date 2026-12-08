@@ -82,23 +82,30 @@ export function fromEntries(
   identity: number,
   alias = 0,
   labels?: AliasLabels,
+  relay?: string,
 ): MenuEntry[] {
   const out: MenuEntry[] = [];
+  // A reply through an Apple relay alias (ADR 0058): the alias first, checked ("ar:0"); picking
+  // another From ends it, and nothing brings it back but a new reply.
+  if (relay !== undefined)
+    out.push({ id: "ar:0", label: relay, radio: true, checked: true }, separator);
+  const own = alias === 0 && relay === undefined;
   for (const a of accounts) {
     const ids = a.identities ?? [];
-    if (ids.length > 0 && out.length > 0) out.push(separator);
+    if (ids.length > 0 && out.length > 0 && !(relay !== undefined && out.length === 2))
+      out.push(separator);
     out.push({
       id: `${a.id}:0`,
       label: a.email,
       radio: true,
-      checked: a.id === from && identity === 0 && alias === 0,
+      checked: own && a.id === from && identity === 0,
     });
     for (const i of ids) {
       out.push({
         id: `${a.id}:${i.id}`,
         label: i.name ? `${i.name} <${i.email}>` : i.email,
         radio: true,
-        checked: a.id === from && i.id === identity && alias === 0,
+        checked: own && a.id === from && i.id === identity,
       });
     }
     if (ids.length > 0) out.push(separator);
@@ -154,6 +161,7 @@ export function Fields({
   signatures,
   onSignature,
   alias = 0,
+  relay,
   onAlias,
   onNewAlias,
   onPickAlias,
@@ -179,6 +187,11 @@ export function Fields({
   onSignature(id: number): void;
   /** The SimpleLogin alias the draft is sent from, 0 for none (ADR 0053). */
   alias?: number;
+  /**
+   * Set, the draft is a reply through an Apple relay alias (ADR 0058): the alias, "" when the mail
+   * it answers named none. Unset for any other draft.
+   */
+  relay?: string;
   /** Sends from alias, through account; set, the From menu has its SimpleLogin section. */
   onAlias?(account: number, alias: number): void;
   /** Asks for a new alias of account to send from. */
@@ -209,7 +222,10 @@ export function Fields({
   const typing = Object.values(pending).some(Boolean);
   if (clash && !typing) setClash(false);
   const lists: Record<AddressKey, string[]> = { to, cc, bcc, replyTo: replyTo ? [replyTo] : [] };
-  const { email: fromEmail, title: fromTitle } = fromAddress(accounts, from, identity, alias);
+  const own = fromAddress(accounts, from, identity, alias);
+  const relayLabel = relay ? `${relay} · Apple` : t("compose.from.apple_relay");
+  const fromEmail = relay === undefined ? own.email : relay || t("compose.from.apple_relay");
+  const fromTitle = relay === undefined ? own.title : t("compose.from.apple_relay_help");
   const aliasLabels = onAlias
     ? {
         header: t("compose.from.alias"),
@@ -345,10 +361,18 @@ export function Fields({
             const chosen = await popupUnder(
               menu,
               e.currentTarget,
-              fromEntries(accounts, from, identity, alias, aliasLabels),
+              fromEntries(
+                accounts,
+                from,
+                identity,
+                alias,
+                aliasLabels,
+                relay === undefined ? undefined : relayLabel,
+              ),
             );
             if (!chosen || frozenNow.current) return;
             const [head, rest] = chosen.split(":");
+            if (head === "ar") return; // the relay alias, already the From
             if (head === "sl") {
               if (rest === "new") onNewAlias?.(newAliasAccount(accounts, from));
               else if (rest === "other") onPickAlias?.();
@@ -360,7 +384,8 @@ export function Fields({
             }
             const account = Number(head);
             const ident = Number(rest);
-            if (account !== from || ident !== identity || alias !== 0) onFrom(account, ident);
+            if (account !== from || ident !== identity || alias !== 0 || relay !== undefined)
+              onFrom(account, ident);
           }}
         >
           <span className="min-w-0 truncate">{fromEmail}</span>

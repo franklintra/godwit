@@ -2620,5 +2620,16 @@
   "compose_from_other_alias": "Başka takma ad…",
   "compose_alias_pick_title": "Takma ad seç",
   "compose_alias_pick_search": "Takma ad ara",
-  "compose_alias_pick_none": "Eşleşen takma ad yok"
+  "compose_alias_pick_none": "Eşleşen takma ad yok",
+  "error_apple_relay_account": "Apple aktarıcısı yalnızca takma adın yönlendirdiği adresten gelen postayı kabul eder. Bu hesabın kendi adresinden gönderin. Hiçbir şey gönderilmedi.",
+  "error_apple_relay_recipient": "Apple aktarıcı takma adı üzerinden bir yanıt yalnızca Apple aktarıcı adreslerine gidebilir; yoksa diğerleri gerçek adresinizi görür. Hiçbir şey gönderilmedi.",
+  "mail_applerelay_label": "{arg1} Apple aktarıcı kutusu",
+  "mail_applerelay_name": "Apple aktarıcısı",
+  "reader_applerelay_via": "Apple üzerinden",
+  "reader_applerelay_via_help": "Apple'ın özel aktarıcısı bu postayı {arg1} adresinden yönlendirdi. Yanıtlar oraya gider ve gönderene takma adınızdan ulaşır. Apple bir takma addan yeni posta gönderemez.",
+  "settings_applerelay": "Apple'ın özel aktarıcısı",
+  "settings_applerelay_foot": "\"Apple ile giriş yap\" ve \"E-postamı gizle\" adreslerinin yönlendirdiği posta. Godwit bunu yalnızca Apple'ın imzası doğrulanırsa böyle gösterir. Apple yanıtları aktarır, ancak bir takma addan yeni posta gönderilemez.",
+  "settings_applerelay_mailbox_help": "Kenar çubuğunun, Apple aktarıcısının yönlendirdiği postayı her hesabın gelen kutusunun altında nasıl gösterdiği",
+  "compose_from_apple_relay": "Apple aktarıcı takma adı",
+  "compose_from_apple_relay_help": "Yanıtlar Apple aktarıcı takma adınızdan geçer: bu hesabın adresinden çıkar ve Apple takma adı gösterir. Apple bir takma addan yeni posta gönderemez."
 }

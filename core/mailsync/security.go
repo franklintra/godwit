@@ -90,6 +90,9 @@ func refreshFolder(ctx context.Context, db *store.DB, recv backend.Receiver, acc
    security_scanned_at=CASE WHEN ` + keep + ` THEN security_scanned_at ELSE 0 END
    WHERE id=? AND EXISTS (SELECT 1 FROM message_locations WHERE message_id=messages.id AND folder_id=? AND server_ref=?) AND auth_results IS NULL`,
 			Args: []any{result, verifyDKIM, status, reason, id, f.id, string(ref)}})
+		if st, ok := appleRelayVerify(id, sender, result); ok { // Apple's signature, now known (ADR 0058)
+			stmts = append(stmts, st)
+		}
 		r.changed = append(r.changed, id)
 	}
 	if len(stmts) > 0 {

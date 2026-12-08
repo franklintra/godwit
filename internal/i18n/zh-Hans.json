@@ -2620,5 +2620,16 @@
   "compose_from_other_alias": "其他别名…",
   "compose_alias_pick_title": "选择别名",
   "compose_alias_pick_search": "搜索别名",
-  "compose_alias_pick_none": "没有匹配的别名"
+  "compose_alias_pick_none": "没有匹配的别名",
+  "error_apple_relay_account": "Apple 中继只接受来自别名转发目标地址的邮件。请从此账户本身的地址发送。未发送任何内容。",
+  "error_apple_relay_recipient": "通过 Apple 中继别名的回复只能发往 Apple 中继地址，否则其他人会看到你的真实地址。未发送任何内容。",
+  "mail_applerelay_label": "{arg1} 的 Apple 中继邮箱",
+  "mail_applerelay_name": "Apple 中继",
+  "reader_applerelay_via": "经由 Apple",
+  "reader_applerelay_via_help": "Apple 私密中继从 {arg1} 转发了这封邮件。回复会发到那里，并以你的别名送达发件人。Apple 无法从别名发送新邮件。",
+  "settings_applerelay": "Apple 私密中继",
+  "settings_applerelay_foot": "“通过 Apple 登录”和“隐藏邮件地址”的地址转发的邮件。只有能证实邮件确实经过 Apple 时，Godwit 才这样显示。Apple 会中继回复，但无法从别名发送新邮件。",
+  "settings_applerelay_mailbox_help": "侧边栏如何在各账户收件箱下显示 Apple 中继转发的邮件",
+  "compose_from_apple_relay": "Apple 中继别名",
+  "compose_from_apple_relay_help": "回复经由你的 Apple 中继别名：从此账户的地址发出，Apple 显示别名。Apple 无法从别名发送新邮件。"
 }

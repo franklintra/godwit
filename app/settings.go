@@ -539,6 +539,7 @@ func (p *settingsPage) privacyView(c *ui.Context, sec string) {
 		p.trustedView(c)
 	case "simplelogin":
 		p.simpleLoginView(c)
+		p.appleRelayView(c) // Apple's private relay (ADR 0058): the other forwarding service
 	default:
 		p.blockedView(c)
 	}

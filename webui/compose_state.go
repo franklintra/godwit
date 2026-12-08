@@ -81,6 +81,11 @@ type ComposeState struct {
 	// Alias is the SimpleLogin alias the draft is sent from, 0 for none: it
 	// then leaves from the account's address to reverse aliases (ADR 0053).
 	Alias int64 `json:"alias,omitempty"`
+	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
+	// 0058), AppleRelayAlias the alias ("" when unknown). It leaves from the
+	// account's address to Apple's relay addresses; another From ends it.
+	AppleRelay      bool   `json:"appleRelay,omitempty"`
+	AppleRelayAlias string `json:"appleRelayAlias,omitempty"`
 	// To, Cc, Bcc, ReplyTo and Subject are the header fields as stored.
 	To      []string `json:"to"`
 	Cc      []string `json:"cc"`

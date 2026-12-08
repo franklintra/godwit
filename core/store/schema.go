@@ -1129,6 +1129,28 @@ var Migrations = [][]string{{
 	// When an alias last sent through Godwit, kept across refreshes: the
 	// From menu lists the aliases used last.
 	`CREATE TABLE simplelogin_sent (alias TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+}, {
+	// Mail Apple's private relay forwarded (ADR 0058), by its From: the
+	// relay address it came from (replies go there), the sender that
+	// address spells out, the sender's display name, the user's alias it
+	// was sent to ('' when no To or Cc names one) and whether the
+	// receiver's authentication results show Apple's signature (1) or
+	// not, or not yet (0). Only verified rows are believed.
+	`CREATE TABLE apple_relay_mail (
+		message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+		relay TEXT NOT NULL,
+		alias TEXT NOT NULL DEFAULT '',
+		sender_name TEXT NOT NULL DEFAULT '',
+		sender_email TEXT NOT NULL DEFAULT '',
+		verified INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE INDEX apple_relay_mail_relay ON apple_relay_mail(relay)`,
+	`CREATE INDEX apple_relay_mail_alias ON apple_relay_mail(alias)`,
+	// A reply sent through a relay alias (its address, lower case; ''
+	// when the mail it answers named none): it leaves from the account's
+	// own address, the one the alias forwards to, to relay addresses only.
+	`CREATE TABLE apple_relay_drafts (
+		draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+		alias TEXT NOT NULL DEFAULT '')`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's
