@@ -224,7 +224,7 @@ type Server struct {
 
 	mu     sync.Mutex
 	cfg    Config
-	http   *http.Server
+	http   *serving
 	status core.MCPHTTPStatus
 	closed bool
 }
@@ -271,7 +271,7 @@ func (s *Server) Apply(c Config) core.MCPHTTPStatus {
 		stop(old)
 	}
 	if st.State == "" {
-		var srv *http.Server
+		var srv *serving
 		srv, st = s.listen(c.Port)
 		s.mu.Lock()
 		if s.closed || s.cfg != c { // a Close or a newer Apply came meanwhile
@@ -292,7 +292,7 @@ func (s *Server) Apply(c Config) core.MCPHTTPStatus {
 }
 
 // listen binds port and serves on it.
-func (s *Server) listen(port int) (*http.Server, core.MCPHTTPStatus) {
+func (s *Server) listen(port int) (*serving, core.MCPHTTPStatus) {
 	addr := net.JoinHostPort(s.host, strconv.Itoa(port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -304,9 +304,9 @@ func (s *Server) listen(port int) (*http.Server, core.MCPHTTPStatus) {
 		return nil, core.MCPHTTPStatus{State: state, Port: port, Error: err.Error()}
 	}
 	port = ln.Addr().(*net.TCPAddr).Port // port 0 (tests) picks one
-	srv := &http.Server{Handler: s.h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := &serving{srv: &http.Server{Handler: s.h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}, ln: ln}
 	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			s.opts.logf("mcp over http: serving: %v", err)
 			s.mu.Lock()
 			mine := s.http == srv
@@ -347,13 +347,23 @@ func (s *Server) Close() {
 	s.h.Close()
 }
 
-// stop shuts srv down, letting requests under way finish for a moment.
-func stop(srv *http.Server) {
+// serving is a listener and the server on it.
+type serving struct {
+	srv *http.Server
+	ln  net.Listener
+}
+
+// stop shuts srv down, letting requests under way finish for a moment. It
+// closes the listener itself too: Shutdown closes only the listeners Serve
+// already tracks, and Serve runs on its own goroutine, so a stop right after
+// listen would otherwise leave the port bound until that goroutine starts.
+func stop(srv *serving) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if srv.Shutdown(ctx) != nil {
-		srv.Close()
+	if srv.srv.Shutdown(ctx) != nil {
+		srv.srv.Close()
 	}
+	srv.ln.Close() // already closed when Serve tracked it
 }
 
 // addrInUse reports whether err is a port another socket holds
