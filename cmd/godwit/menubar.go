@@ -88,6 +88,81 @@ var (
 
 func replies(s app.MenuState) bool { return s.Mail && s.Reply }
 
+// formatCmd is an item of the Format menu: a command of the compose
+// toolbar (webui.FormatCommands), with its editor's key where it has one
+// (Plate's ⌘B, ⌘I, ⌘U and the editor's ⌘K), so the menu and the key do one
+// thing.
+type formatCmd struct {
+	cmd, label, key string
+}
+
+// formatCmds are the Format menu's commands, separators between the groups.
+// ⌘K is Go › Search too, which only the main window takes: the two are
+// never enabled at once.
+var formatCmds = [][]formatCmd{
+	{{"bold", "compose.bold", "CmdOrCtrl+B"},
+		{"italic", "compose.italic", "CmdOrCtrl+I"},
+		{"underline", "compose.underline", "CmdOrCtrl+U"},
+		{"strikethrough", "compose.strikethrough", ""}},
+	{{"link", "compose.link", "CmdOrCtrl+K"}},
+	{{"ul", "compose.list", ""},
+		{"ol", "compose.list_ordered", ""},
+		{"blockquote", "compose.quote", ""}},
+}
+
+func formatID(cmd string) string { return "format:" + cmd }
+
+// composeKeys follows the compose window whose body editor has the keys:
+// the key window, once its page said its editor has the focus. The Format
+// menu acts on it. Its methods run on the main thread.
+type composeKeys struct {
+	key     int          // the compose window that is the key window, 0 for none
+	editing map[int]bool // the compose windows whose body editor has the focus
+	shown   int
+	on      func(win int) // told the target, 0 for none
+}
+
+func (k *composeKeys) focus(win int, key bool) {
+	if key {
+		k.key = win
+	} else if k.key == win {
+		k.key = 0
+	}
+	k.tell()
+}
+
+func (k *composeKeys) edit(win int, on bool) {
+	if k.editing == nil {
+		k.editing = map[int]bool{}
+	}
+	if on {
+		k.editing[win] = true
+	} else {
+		delete(k.editing, win)
+	}
+	k.tell()
+}
+
+func (k *composeKeys) closed(win int) {
+	delete(k.editing, win)
+	k.focus(win, false)
+}
+
+// target is the window the Format menu acts on, 0 for none.
+func (k *composeKeys) target() int {
+	if k.key != 0 && k.editing[k.key] {
+		return k.key
+	}
+	return 0
+}
+
+func (k *composeKeys) tell() {
+	if t := k.target(); t != k.shown && k.on != nil {
+		k.shown = t
+		k.on(t)
+	}
+}
+
 // mailMenus are the menu bar's items that act on the main window.
 type mailMenus struct {
 	menu    *mygo.Menu
@@ -98,6 +173,10 @@ type mailMenus struct {
 	// shown is each item's enabled state and label as the menu has them:
 	// refresh sends only changes, each a trip to the main thread.
 	shown map[app.MenuCommand]shownItem
+	// format is the compose window the Format menu acts on, 0 for none.
+	format int
+	// formatOn is whether the Format items are enabled, as the menu has it.
+	formatOn bool
 }
 
 type shownItem struct {
@@ -138,6 +217,40 @@ func (m *mailMenus) enabled(c menuCmd) bool {
 	return c.on(m.state)
 }
 
+// formatEnabled reports whether the Format items are enabled: only while a
+// compose window's body editor has the keys, never with the main window's
+// (⌘K is Search there).
+func (m *mailMenus) formatEnabled() bool { return m.format != 0 && !m.focused }
+
+// formatItems makes the Format menu, each item running its command on the
+// target window through run.
+func (m *mailMenus) formatItems(run func(win int, cmd string)) []*mygo.MenuItem {
+	var out []*mygo.MenuItem
+	on := m.formatEnabled()
+	m.formatOn = on
+	for i, g := range formatCmds {
+		if i > 0 {
+			out = append(out, mygo.Separator())
+		}
+		for _, c := range g {
+			cmd := c.cmd
+			out = append(out, &mygo.MenuItem{ID: formatID(cmd), Label: i18n.T(c.label), Accelerator: c.key, Disabled: !on,
+				Click: func(*mygo.MenuItem, *mygo.Window) {
+					if m.formatEnabled() {
+						run(m.format, cmd)
+					}
+				}})
+		}
+	}
+	return out
+}
+
+// setFormat makes win the compose window the Format menu acts on, 0 none.
+func (m *mailMenus) setFormat(win int) {
+	m.format = win
+	m.refresh()
+}
+
 // update shows s, and whether the main window is the key window, in the
 // menu bar's items.
 func (m *mailMenus) update(s app.MenuState, focused bool) {
@@ -153,6 +266,21 @@ func (m *mailMenus) focus(focused bool) {
 func (m *mailMenus) refresh() {
 	if m.menu == nil {
 		return
+	}
+	set := func(id string, now, was bool) {
+		if now != was {
+			if it := m.menu.ItemByID(id); it != nil {
+				it.SetEnabled(now)
+			}
+		}
+	}
+	if on := m.formatEnabled(); on != m.formatOn {
+		for _, g := range formatCmds {
+			for _, c := range g {
+				set(formatID(c.cmd), on, m.formatOn)
+			}
+		}
+		m.formatOn = on
 	}
 	for _, c := range m.cmds {
 		now, was := shownItem{m.enabled(c), c.label(m.state)}, m.shown[c.cmd]

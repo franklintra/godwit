@@ -2734,5 +2734,6 @@
   "settings_shortcuts_search_all": "見つかったすべてのメールをリストに表示",
   "settings_shortcuts_search_kind": "結果の種類を切り替える",
   "settings_shortcuts_search_ask": "Wit に聞く",
-  "settings_shortcuts_search_close": "閉じる"
+  "settings_shortcuts_search_close": "閉じる",
+  "menu_format": "フォーマット"
 }

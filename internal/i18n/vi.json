@@ -2734,5 +2734,6 @@
   "settings_shortcuts_search_all": "Hiện mọi thư tìm được trong danh sách",
   "settings_shortcuts_search_kind": "Đổi loại kết quả",
   "settings_shortcuts_search_ask": "Hỏi Wit",
-  "settings_shortcuts_search_close": "Đóng"
+  "settings_shortcuts_search_close": "Đóng",
+  "menu_format": "Định dạng"
 }

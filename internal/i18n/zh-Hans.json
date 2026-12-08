@@ -2734,5 +2734,6 @@
   "settings_shortcuts_search_all": "在列表中显示找到的所有邮件",
   "settings_shortcuts_search_kind": "切换结果类型",
   "settings_shortcuts_search_ask": "问 Wit",
-  "settings_shortcuts_search_close": "关闭搜索"
+  "settings_shortcuts_search_close": "关闭搜索",
+  "menu_format": "格式"
 }
