@@ -22,6 +22,9 @@ const usage = `usage:
   godwit open [--data-dir DIR] TARGET                    show TARGET in Godwit's window: draft:ID, message:ID,
                                                          compose, a mailto: or a godwit: link
   godwit mcp [--data-dir DIR]                            an MCP server on stdio for agents: read mail, write drafts
+  godwit mcp --relay [--data-dir DIR] [--url URL]        the same tools on stdio, through Godwit's MCP over HTTP
+  godwit mcp token [--data-dir DIR] [--header-json] [--rotate]
+                                                         print (or first replace) the MCP over HTTP token
   godwit dev-sync-db                                    replace the dev database from production (stop both first)
   godwit --version
 `
