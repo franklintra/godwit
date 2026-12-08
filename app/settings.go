@@ -611,6 +611,7 @@ func (p *settingsPage) localAPIView(c *ui.Context) {
 	}, func() {
 		p.scopeLink(c, i18n.T("settings.mcp_scope"), i18n.T("settings.mcp_scope.help"), scopeSummary(p.a.mcpScope))
 	}}
+	rows = append(rows, p.mcpHTTPRows(c, copied)...)
 	path := a.localAPIPath()
 	if path != "" {
 		rows = append(rows, func() {
