@@ -2706,5 +2706,17 @@
   "compose_from_other_alias": "Anderer Alias…",
   "compose_alias_pick_title": "Alias wählen",
   "compose_alias_pick_search": "Aliasse durchsuchen",
-  "compose_alias_pick_none": "Kein Alias passt"
+  "compose_alias_pick_none": "Kein Alias passt",
+  "error_apple_relay_account": "Apples Relay nimmt nur Mails von der Adresse an, an die der Alias weiterleitet. Senden Sie von der eigenen Adresse dieses Kontos. Es wurde nichts gesendet.",
+  "error_apple_relay_recipient": "Eine Antwort über einen Apple-Relay-Alias kann nur an Apple-Relay-Adressen gehen, sonst sähen die anderen Ihre echte Adresse. Es wurde nichts gesendet.",
+  "error_apple_relay_openpgp": "Eine Antwort über einen Apple-Relay-Alias kann nicht signiert oder verschlüsselt werden: Der Schlüssel nennt Ihre echte Adresse. Es wurde nichts gesendet.",
+  "mail_applerelay_label": "Apple-Relay-Postfach von {arg1}",
+  "mail_applerelay_name": "Apple-Relay",
+  "reader_applerelay_via": "über Apple",
+  "reader_applerelay_via_help": "Apples privates Relay hat diese Mail von {arg1} weitergeleitet. Antworten gehen dorthin und erreichen den Absender von Ihrem Alias. Apple kann keine neuen Mails von einem Alias senden.",
+  "settings_applerelay": "Apples privates Relay",
+  "settings_applerelay_foot": "Mails, die Adressen von „Mit Apple anmelden“ und „E-Mail-Adresse verbergen“ weiterleiten. Godwit zeigt sie so nur, wenn Apples Signatur gültig ist. Apple leitet Antworten weiter, neue Mails können aber nicht von einem Alias gesendet werden.",
+  "settings_applerelay_mailbox_help": "Wie die Seitenleiste die von Apples Relay weitergeleiteten Mails unter dem Posteingang jedes Kontos zeigt",
+  "compose_from_apple_relay": "Apple-Relay-Alias",
+  "compose_from_apple_relay_help": "Antworten gehen über Ihren Apple-Relay-Alias: Sie verlassen die Adresse dieses Kontos, und Apple zeigt den Alias. Apple kann keine neuen Mails von einem Alias senden."
 }

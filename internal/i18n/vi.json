@@ -2706,5 +2706,17 @@
   "compose_from_other_alias": "Bí danh khác…",
   "compose_alias_pick_title": "Chọn bí danh",
   "compose_alias_pick_search": "Tìm bí danh",
-  "compose_alias_pick_none": "Không có bí danh phù hợp"
+  "compose_alias_pick_none": "Không có bí danh phù hợp",
+  "error_apple_relay_account": "Bộ chuyển tiếp của Apple chỉ nhận thư từ địa chỉ mà bí danh chuyển tiếp tới. Hãy gửi từ địa chỉ riêng của tài khoản này. Chưa gửi gì.",
+  "error_apple_relay_recipient": "Thư trả lời qua bí danh chuyển tiếp của Apple chỉ có thể gửi tới địa chỉ chuyển tiếp của Apple, nếu không người khác sẽ thấy địa chỉ thật của bạn. Chưa gửi gì.",
+  "error_apple_relay_openpgp": "Thư trả lời qua bí danh chuyển tiếp của Apple không thể ký hoặc mã hóa: khóa ghi địa chỉ thật của bạn. Chưa gửi gì.",
+  "mail_applerelay_label": "Hộp chuyển tiếp Apple của {arg1}",
+  "mail_applerelay_name": "Chuyển tiếp Apple",
+  "reader_applerelay_via": "qua Apple",
+  "reader_applerelay_via_help": "Bộ chuyển tiếp riêng của Apple đã chuyển thư này từ {arg1}. Thư trả lời gửi tới đó và đến người gửi từ bí danh của bạn. Apple không thể gửi thư mới từ một bí danh.",
+  "settings_applerelay": "Chuyển tiếp riêng của Apple",
+  "settings_applerelay_foot": "Thư do các địa chỉ \"Đăng nhập bằng Apple\" và \"Ẩn địa chỉ email\" chuyển tiếp. Godwit chỉ hiển thị như vậy khi chữ ký của Apple hợp lệ. Apple chuyển tiếp thư trả lời, nhưng không thể gửi thư mới từ một bí danh.",
+  "settings_applerelay_mailbox_help": "Cách thanh bên hiển thị thư do bộ chuyển tiếp của Apple chuyển, dưới hộp thư đến của mỗi tài khoản",
+  "compose_from_apple_relay": "Bí danh chuyển tiếp Apple",
+  "compose_from_apple_relay_help": "Thư trả lời đi qua bí danh chuyển tiếp Apple của bạn: chúng rời khỏi địa chỉ của tài khoản này và Apple hiển thị bí danh. Apple không thể gửi thư mới từ một bí danh."
 }

@@ -4722,5 +4722,31 @@
   "compose_from_other_alias": "Other alias…",
   "compose_alias_pick_title": "Choose an alias",
   "compose_alias_pick_search": "Search aliases",
-  "compose_alias_pick_none": "No alias matches"
+  "compose_alias_pick_none": "No alias matches",
+  "error_apple_relay_account": "Apple's relay only takes mail from the address the alias forwards to. Send from that account's own address. Nothing was sent.",
+  "error_apple_relay_recipient": "A reply through an Apple relay alias can only go to Apple relay addresses, or the others would see your real address. Nothing was sent.",
+  "error_apple_relay_openpgp": "A reply through an Apple relay alias cannot be signed or encrypted: the key names your real address. Nothing was sent.",
+  "mail_applerelay_label": "{arg1} Apple relay mailbox",
+  "@mail_applerelay_label": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_applerelay_name": "Apple relay",
+  "reader_applerelay_via": "via Apple",
+  "reader_applerelay_via_help": "Apple's private relay forwarded this mail from {arg1}. Replies go there and reach the sender from your alias. Apple cannot send new mail from an alias.",
+  "@reader_applerelay_via_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_applerelay": "Apple private relay",
+  "settings_applerelay_foot": "Mail that \"Sign in with Apple\" and \"Hide My Email\" addresses forward. Godwit shows it only when Apple's signature checks out. Apple relays replies, but new mail cannot be sent from an alias.",
+  "settings_applerelay_mailbox_help": "How the sidebar shows the mail Apple's relay forwards, under each account's inbox",
+  "compose_from_apple_relay": "Apple relay alias",
+  "compose_from_apple_relay_help": "Replies go through your Apple relay alias: they leave from this account's address, and Apple shows the alias. Apple cannot send new mail from an alias."
 }

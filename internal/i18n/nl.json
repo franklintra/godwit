@@ -2706,5 +2706,17 @@
   "compose_from_other_alias": "Andere alias…",
   "compose_alias_pick_title": "Kies een alias",
   "compose_alias_pick_search": "Aliassen zoeken",
-  "compose_alias_pick_none": "Geen alias komt overeen"
+  "compose_alias_pick_none": "Geen alias komt overeen",
+  "error_apple_relay_account": "Apples relay accepteert alleen mail van het adres waarnaar de alias doorstuurt. Verstuur vanaf het eigen adres van dit account. Er is niets verstuurd.",
+  "error_apple_relay_recipient": "Een antwoord via een Apple-relay-alias kan alleen naar Apple-relay-adressen gaan, anders zien de anderen je echte adres. Er is niets verstuurd.",
+  "error_apple_relay_openpgp": "Een antwoord via een Apple-relay-alias kan niet worden ondertekend of versleuteld: de sleutel noemt je echte adres. Er is niets verstuurd.",
+  "mail_applerelay_label": "Apple-relay-postvak van {arg1}",
+  "mail_applerelay_name": "Apple-relay",
+  "reader_applerelay_via": "via Apple",
+  "reader_applerelay_via_help": "Apples privérelay heeft deze mail van {arg1} doorgestuurd. Antwoorden gaan daarheen en bereiken de afzender vanaf je alias. Apple kan geen nieuwe mail vanaf een alias versturen.",
+  "settings_applerelay": "Apples privérelay",
+  "settings_applerelay_foot": "Mail die adressen van 'Log in met Apple' en 'Verberg mijn e-mailadres' doorsturen. Godwit toont die zo alleen als Apples handtekening klopt. Apple stuurt antwoorden door, maar nieuwe mail kan niet vanaf een alias worden verstuurd.",
+  "settings_applerelay_mailbox_help": "Hoe de zijbalk de mail toont die Apples relay doorstuurt, onder de inbox van elk account",
+  "compose_from_apple_relay": "Apple-relay-alias",
+  "compose_from_apple_relay_help": "Antwoorden gaan via je Apple-relay-alias: ze vertrekken vanaf het adres van dit account en Apple toont de alias. Apple kan geen nieuwe mail vanaf een alias versturen."
 }

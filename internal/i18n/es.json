@@ -2706,5 +2706,17 @@
   "compose_from_other_alias": "Otro alias…",
   "compose_alias_pick_title": "Elegir un alias",
   "compose_alias_pick_search": "Buscar alias",
-  "compose_alias_pick_none": "Ningún alias coincide"
+  "compose_alias_pick_none": "Ningún alias coincide",
+  "error_apple_relay_account": "El relé de Apple solo acepta correo desde la dirección a la que reenvía el alias. Envía desde la dirección propia de esta cuenta. No se ha enviado nada.",
+  "error_apple_relay_recipient": "Una respuesta a través de un alias del relé de Apple solo puede ir a direcciones del relé de Apple; si no, los demás verían tu dirección real. No se ha enviado nada.",
+  "error_apple_relay_openpgp": "Una respuesta a través de un alias del relé de Apple no se puede firmar ni cifrar: la clave contiene tu dirección real. No se ha enviado nada.",
+  "mail_applerelay_label": "Buzón del relé de Apple de {arg1}",
+  "mail_applerelay_name": "Relé de Apple",
+  "reader_applerelay_via": "vía Apple",
+  "reader_applerelay_via_help": "El relé privado de Apple reenvió este correo desde {arg1}. Las respuestas van allí y llegan al remitente desde tu alias. Apple no puede enviar correo nuevo desde un alias.",
+  "settings_applerelay": "Relé privado de Apple",
+  "settings_applerelay_foot": "Correo que reenvían las direcciones de «Iniciar sesión con Apple» y «Ocultar mi correo electrónico». Godwit solo lo muestra así si la firma de Apple es válida. Apple reenvía las respuestas, pero no se puede enviar correo nuevo desde un alias.",
+  "settings_applerelay_mailbox_help": "Cómo muestra la barra lateral el correo que reenvía el relé de Apple, bajo la bandeja de entrada de cada cuenta",
+  "compose_from_apple_relay": "Alias del relé de Apple",
+  "compose_from_apple_relay_help": "Las respuestas pasan por tu alias del relé de Apple: salen de la dirección de esta cuenta y Apple muestra el alias. Apple no puede enviar correo nuevo desde un alias."
 }
