@@ -357,6 +357,8 @@ func (p *settingsPage) Content(c *ui.Context) {
 						p.ext.skillsPage(c)
 					case sec == "plugins":
 						p.ext.pluginsPage(c)
+					case sec == "shortcuts":
+						p.shortcutsView(c)
 					case sec == "labs":
 						p.labsView(c)
 					case sec == "about":

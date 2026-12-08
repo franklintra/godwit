@@ -947,9 +947,10 @@ func (fs *composeFrames) set(win int, f *app.ComposeFrame) {
 // closing is always prevented and asked of ws, and the page never leaves
 // its entry nor opens windows. Native draws the window: its title bar, the
 // page's web view under it and the toasts over it (app.ComposeFrame, by view);
-// frames keeps the frame while the window is open. Files dropped on it are
-// told to pages, the only paths its page may attach.
-func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, view func(*app.ComposeFrame) func(*ui.Context)) webui.Window {
+// frames keeps the frame while the window is open, and keys whether it is
+// the key window (the Format menu). Files dropped on it are told to pages,
+// the only paths its page may attach.
+func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, keys *composeKeys, view func(*app.ComposeFrame) func(*ui.Context)) webui.Window {
 	opts := composeWindowOptions(runtime.GOOS, windowsBuild())
 	entry := opts.URL
 	// Set after NewWindow, which called off the main thread returns while the
@@ -977,6 +978,13 @@ func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, fra
 		w.Invalidate()
 	}
 	w.OnFileDrop(func(e *mygo.FileDropEvent) { pages.Dropped(w.ID(), e.Paths) })
+	w.OnFocus(func() { keys.focus(w.ID(), true) })
+	w.OnBlur(func() { keys.focus(w.ID(), false) })
+	mygo.RunOnMain(func() { // it may have the keys already, before OnFocus
+		if w.IsFocused() {
+			keys.focus(w.ID(), true)
+		}
+	})
 	w.OnClose(func(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		ws.RequestClose(w.ID())
@@ -986,6 +994,7 @@ func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, fra
 			f.Close() // a send later still open answers the page 0
 		}
 		frames.set(w.ID(), nil)
+		keys.closed(w.ID())
 		cas.closed(w)
 		ws.Closed(w.ID())
 	})

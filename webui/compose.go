@@ -238,6 +238,9 @@ type PageDeps struct {
 	// to native, which draws them.
 	Toast    func(winID int, kind, text string)
 	TitleBar func(winID int, title, status string)
+	// Editing is told whether window winID's body editor has the focus
+	// (the Format menu); nil tells nothing.
+	Editing func(winID int, on bool)
 }
 
 // ComposePage is what compose pages call (mygo.Bind); every method acts on

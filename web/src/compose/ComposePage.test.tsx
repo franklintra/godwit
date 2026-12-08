@@ -7,6 +7,8 @@ const h = vi.hoisted(() => ({
   closing: undefined as undefined | ((gen: number) => void),
   theme: undefined as undefined | ((t: unknown) => void),
   draftChanged: undefined as undefined | (() => void),
+  format: undefined as undefined | ((key: string) => void),
+  formatted: [] as string[],
 }));
 vi.mock("@/mygo", () => ({
   ComposePage: {
@@ -31,6 +33,7 @@ vi.mock("@/mygo", () => ({
     setModel: vi.fn(),
     titleBar: vi.fn(),
     toast: vi.fn(),
+    editing: vi.fn(),
   },
   events: {
     closing: {
@@ -51,6 +54,12 @@ vi.mock("@/mygo", () => ({
         return () => {};
       },
     },
+    format: {
+      on: (f: (key: string) => void) => {
+        h.format = f;
+        return () => {};
+      },
+    },
   },
 }));
 // Plate has its own tests; here the body is a textarea that, like Plate, reads `initial` at mount
@@ -64,7 +73,12 @@ vi.mock("./editor/Editor", async () => {
       onChange(html: string): void;
       t(k: string): string;
       attach?: React.ReactNode;
-      ref?: React.Ref<{ setValue(html: string): void; insertImages(cids: string[]): void }>;
+      ref?: React.Ref<{
+        setValue(html: string): void;
+        insertImages(cids: string[]): void;
+        format(key: string): void;
+      }>;
+      onFocusChange?(on: boolean): void;
     }) {
       const [v, setV] = useState(p.initial);
       const now = useRef(v);
@@ -79,6 +93,9 @@ vi.mock("./editor/Editor", async () => {
             const next = now.current + cids.map((c) => `<img src="cid:${c}">`).join("");
             setV(next);
             on.current(next);
+          },
+          format(key: string) {
+            h.formatted.push(key);
           },
         }),
         [],
@@ -95,6 +112,8 @@ vi.mock("./editor/Editor", async () => {
               setV(e.target.value);
               p.onChange(e.target.value);
             }}
+            onFocus={() => p.onFocusChange?.(true)}
+            onBlur={() => p.onFocusChange?.(false)}
           />
         </div>
       );
@@ -145,7 +164,8 @@ beforeEach(() => {
   vi.mocked(api.save).mockResolvedValue({ revision: 8, conflict: false });
   vi.mocked(api.closed).mockResolvedValue();
   vi.mocked(api.send).mockResolvedValue({ ...noWarnings, sent: true });
-  for (const f of [api.titleBar, api.toast]) vi.mocked(f).mockResolvedValue();
+  for (const f of [api.titleBar, api.toast, api.editing]) vi.mocked(f).mockResolvedValue();
+  h.formatted = [];
 });
 
 const body = () => screen.findByRole("textbox", { name: "正文" });
@@ -206,6 +226,18 @@ test("a dark page shows a quote with its own colours on a light canvas", async (
     ),
   );
   expect(preview.style.colorScheme).toBe("light");
+});
+
+test("the Format menu acts on the body, which tells native when it has the focus", async () => {
+  render(<ComposePage />);
+  const b = await body();
+  act(() => b.focus());
+  expect(api.editing).toHaveBeenLastCalledWith(true);
+  act(() => h.format?.("bold"));
+  act(() => h.format?.("link"));
+  expect(h.formatted).toEqual(["bold", "link"]);
+  act(() => screen.getByRole("textbox", { name: "主题" }).focus());
+  expect(api.editing).toHaveBeenLastCalledWith(false);
 });
 
 test("loads the draft", async () => {

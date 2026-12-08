@@ -2101,6 +2101,9 @@ func (p *mailPage) listView(c *ui.Context) {
 			act, target = string(cmd), on
 		}
 	}
+	if len(p.a.menu.state.Folders) > 0 && p.a.menuCmd(MenuMove) {
+		p.menuMove(on)
+	}
 	if p.listKeys(c, ls.list) && ls.cur < 0 { // back from the sidebar: no mail chosen yet, so ↓ would do nothing
 		if i := firstMail(es); i >= 0 {
 			ls.list.Choose(i)

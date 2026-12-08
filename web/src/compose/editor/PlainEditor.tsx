@@ -37,10 +37,15 @@ export function PlainEditor(props: {
   const { readOnly, placeholder, onChange, t, attach, toolbarSlot, ref } = props;
   const [text, setText] = useState(() => plainText(props.initial));
   const area = useRef<HTMLTextAreaElement>(null);
-  // No images in a plain body: they go as files (the core attaches an inline one as a file).
+  // No images in a plain body: they go as files (the core attaches an inline one as a file). No
+  // formats either: the Format menu stays off, as the area never reports the focus as editing.
   useImperativeHandle(
     ref,
-    () => ({ setValue: (html) => setText(plainText(html)), insertImages: () => {} }),
+    () => ({
+      setValue: (html) => setText(plainText(html)),
+      insertImages: () => {},
+      format: () => {},
+    }),
     [],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text

@@ -600,6 +600,8 @@ function Compose({
 
   reloadRef.current = reload;
   useEffect(() => events.draftChanged.on(() => void reloadRef.current(true)), []);
+  // The Format menu's commands, sent only while the body has the focus (onFocusChange).
+  useEffect(() => events.format.on((key) => editorRef.current?.format(key)), []);
 
   // The panel follows the draft's conversation again (after ⌘K: the one its edit waits in).
   const refollow = () => {
@@ -1373,6 +1375,7 @@ function Compose({
                         onImageFiles={
                           locked || witLocked ? undefined : (fs) => void onImageFiles(fs)
                         }
+                        onFocusChange={(on) => void api.editing(on).catch(() => {})}
                         popover={
                           cmdk &&
                           !locked &&
