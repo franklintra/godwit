@@ -1,6 +1,9 @@
 package main
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/godwit-email/godwit/app"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -110,7 +113,30 @@ var formatCmds = [][]formatCmd{
 		{"blockquote", "compose.quote", ""}},
 }
 
+// moveAt is where Move to goes in the Message menu made of groups: after
+// Move to Inbox.
+func moveAt(groups menuGroups) int {
+	n := 0
+	for i, g := range groups {
+		if i > 0 {
+			n++ // the separator
+		}
+		for _, c := range g {
+			n++
+			if c.cmd == app.MenuInbox {
+				return n
+			}
+		}
+	}
+	return n
+}
+
 func formatID(cmd string) string { return "format:" + cmd }
+
+// moveToID is the ID of Message › Move to's submenu item.
+const moveToID = "move_to"
+
+func folderID(id int64) string { return "move_to:" + strconv.FormatInt(id, 10) }
 
 // composeKeys follows the compose window whose body editor has the keys:
 // the key window, once its page said its editor has the focus. The Format
@@ -177,6 +203,12 @@ type mailMenus struct {
 	format int
 	// formatOn is whether the Format items are enabled, as the menu has it.
 	formatOn bool
+	// folders are Move to's items as built: a change of the list rebuilds
+	// the menu bar (rebuild), a change of what is offered only updates it.
+	folders   []app.MenuFolder
+	foldersOn []bool // each folder's item enabled, as the menu has it
+	moveOn    bool   // Move to enabled, as the menu has it
+	rebuild   func()
 }
 
 type shownItem struct {
@@ -251,6 +283,68 @@ func (m *mailMenus) setFormat(win int) {
 	m.refresh()
 }
 
+// moveItem makes Message › Move to, a submenu of the folders of the mail
+// chosen (app.MenuState.Folders), each moving it there through move.
+func (m *mailMenus) moveItem(move func(folder int64)) *mygo.MenuItem {
+	if m.state.Folders != nil { // none chosen keeps the last list, disabled
+		m.folders = m.state.Folders
+	}
+	m.foldersOn = make([]bool, len(m.folders))
+	var sub []*mygo.MenuItem
+	for i, f := range m.folders {
+		m.foldersOn[i] = m.folderOn(i)
+		it := &mygo.MenuItem{Label: strings.Repeat("\u2003", max(f.Depth-1, 0)) + f.Label, Disabled: !m.foldersOn[i]}
+		if id := f.ID; id != 0 { // else a parent only named in paths: a heading
+			it.ID = folderID(id)
+			it.Click = func(*mygo.MenuItem, *mygo.Window) {
+				if m.folderOn(i) {
+					move(id)
+				}
+			}
+		}
+		sub = append(sub, it)
+	}
+	if sub == nil {
+		sub = []*mygo.MenuItem{} // a submenu still, empty
+	}
+	m.moveOn = m.moveEnabled()
+	return &mygo.MenuItem{ID: moveToID, Label: i18n.T("mail.action.move"), Submenu: sub, Disabled: !m.moveOn}
+}
+
+// folderOn reports whether the item of the i-th folder built is enabled:
+// the main window has the keys and the mail chosen can move there.
+func (m *mailMenus) folderOn(i int) bool {
+	if !m.ready || !m.focused || !m.state.Mail || !sameFolders(m.folders, m.state.Folders) {
+		return false
+	}
+	f := m.state.Folders[i]
+	return f.ID != 0 && f.On
+}
+
+// moveEnabled reports whether Move to is enabled: some folder is offered.
+func (m *mailMenus) moveEnabled() bool {
+	for i := range m.folders {
+		if m.folderOn(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameFolders reports whether a and b list the same folders, as the
+// submenu shows them, whatever is offered.
+func sameFolders(a, b []app.MenuFolder) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Label != b[i].Label || a[i].Depth != b[i].Depth {
+			return false
+		}
+	}
+	return true
+}
+
 // update shows s, and whether the main window is the key window, in the
 // menu bar's items.
 func (m *mailMenus) update(s app.MenuState, focused bool) {
@@ -267,6 +361,10 @@ func (m *mailMenus) refresh() {
 	if m.menu == nil {
 		return
 	}
+	if m.rebuild != nil && m.state.Folders != nil && !sameFolders(m.folders, m.state.Folders) {
+		m.rebuild() // Move to's folders changed: its submenu is made again
+		return
+	}
 	set := func(id string, now, was bool) {
 		if now != was {
 			if it := m.menu.ItemByID(id); it != nil {
@@ -281,6 +379,16 @@ func (m *mailMenus) refresh() {
 			}
 		}
 		m.formatOn = on
+	}
+	if on := m.moveEnabled(); on != m.moveOn {
+		set(moveToID, on, m.moveOn)
+		m.moveOn = on
+	}
+	for i, f := range m.folders {
+		if now := m.folderOn(i); f.ID != 0 && now != m.foldersOn[i] {
+			set(folderID(f.ID), now, m.foldersOn[i])
+			m.foldersOn[i] = now
+		}
 	}
 	for _, c := range m.cmds {
 		now, was := shownItem{m.enabled(c), c.label(m.state)}, m.shown[c.cmd]

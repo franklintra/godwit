@@ -2735,5 +2735,6 @@
   "settings_shortcuts_search_kind": "Cambia il tipo di risultato",
   "settings_shortcuts_search_ask": "Chiedi a Wit",
   "settings_shortcuts_search_close": "Chiudi",
-  "menu_format": "Formato"
+  "menu_format": "Formato",
+  "mail_action_move": "Sposta in"
 }

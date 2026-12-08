@@ -2735,5 +2735,6 @@
   "settings_shortcuts_search_kind": "Sonuç türünü değiştir",
   "settings_shortcuts_search_ask": "Wit'e sor",
   "settings_shortcuts_search_close": "Kapat",
-  "menu_format": "Biçim"
+  "menu_format": "Biçim",
+  "mail_action_move": "Taşı"
 }

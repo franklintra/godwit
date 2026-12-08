@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/internal/i18n"
 )
 
 // MenuCommand is a command of the menu bar that acts on what the window
@@ -38,7 +39,18 @@ const (
 	MenuGoDrafts    MenuCommand = "go_drafts"
 	MenuNewConvo    MenuCommand = "new_conversation"
 	MenuGoContacts  MenuCommand = "go_contacts"
+	// MenuMove moves the mail chosen to the folder RunMenuMove names.
+	MenuMove MenuCommand = "move"
 )
+
+// MenuFolder is a folder of Message › Move to: the folders of the account
+// of the mail chosen, in the sidebar's order.
+type MenuFolder struct {
+	ID    int64 // 0 for a parent only named in its children's paths
+	Label string
+	Depth int  // 1 at the top, as the sidebar indents it
+	On    bool // the mail chosen can move there, by the sidebar's drop rules
+}
 
 // MenuState is what the menu bar shows of the window: which commands apply
 // now, and the labels that follow the mail chosen. A command that does not
@@ -60,12 +72,15 @@ type MenuState struct {
 	Text          bool
 	Back, Forward bool
 	SidebarHidden bool
+	// Folders are where Move to can take the mail chosen: its account's
+	// folders, none when it spans several accounts.
+	Folders []MenuFolder
 }
 
 func (s MenuState) equal(o MenuState) bool {
 	return s.Ready == o.Ready && s.Mail == o.Mail && s.Reply == o.Reply && s.Document == o.Document && s.Chosen == o.Chosen &&
 		s.Read == o.Read && s.Star == o.Star && s.Text == o.Text && s.Back == o.Back && s.Forward == o.Forward &&
-		s.SidebarHidden == o.SidebarHidden && mapsEqual(s.Can, o.Can)
+		s.SidebarHidden == o.SidebarHidden && mapsEqual(s.Can, o.Can) && slices.Equal(s.Folders, o.Folders)
 }
 
 func mapsEqual(a, b map[MenuCommand]bool) bool {
@@ -88,6 +103,15 @@ type menuBar struct {
 	shown   MenuState   // as last told
 	told    bool
 	onState func(MenuState)
+	moveTo  int64 // MenuMove's folder
+	// rows caches the sidebar's folder rows of an account, which Move to
+	// lists every frame, until its folders change.
+	rows struct {
+		acc  int64
+		fs   []core.Folder
+		lang string // the role folders' names are in it
+		rows []sideFolder
+	}
 }
 
 // OnMenuState sets f to be told the menu state whenever it changes, on the
@@ -129,6 +153,12 @@ func (a *App) RunMenuCommand(cmd MenuCommand) {
 		return
 	}
 	a.menu.pending = cmd
+}
+
+// RunMenuMove moves the mail chosen to folder, as dropping it on the
+// folder in the sidebar does (on the UI thread).
+func (a *App) RunMenuMove(folder int64) {
+	a.menu.pending, a.menu.moveTo = MenuMove, folder
 }
 
 // menuFrameStart moves the command the menu ran into this frame.
@@ -192,14 +222,63 @@ func (p *mailPage) menuListState(on []mailItem) {
 	}
 	s.Can[MenuToggleRead] = p.cannot(on, read) == ""
 	s.Can[MenuToggleStar] = p.cannot(on, star) == ""
+	s.Folders = p.menuFolders(p.menuDrag(on))
+}
+
+// menuDrag is on as if dragged from the list, for the sidebar's drop rules.
+func (p *mailPage) menuDrag(on []mailItem) mailDrag {
+	return mailDrag{rows: on, fromView: p.view, searched: p.searched, saved: p.savedViewID() != 0 && !p.searched}
+}
+
+// menuFolders are the folders Move to lists for d: its account's, as the
+// sidebar shows them, less those no mail can move to (Sent, Drafts,
+// Starred); nil when d spans several accounts.
+func (p *mailPage) menuFolders(d mailDrag) []MenuFolder {
+	var acc int64
+	for _, it := range d.rows {
+		a := p.dragItemAccount(d, it)
+		if a == 0 || acc != 0 && a != acc {
+			return nil
+		}
+		acc = a
+	}
+	if acc == 0 {
+		return nil
+	}
+	c := &p.a.menu.rows
+	if fs, lang := p.folders[acc], i18n.Language(); c.acc != acc || c.lang != lang || len(c.fs) != len(fs) || len(fs) > 0 && &c.fs[0] != &fs[0] {
+		c.acc, c.fs, c.lang, c.rows = acc, fs, lang, sidebarFolders(acc, fs)
+	}
+	var out []MenuFolder
+	for _, f := range c.rows {
+		if f.ID == 0 && f.Role != "" || f.ID != 0 && !folderDroppable(f.Folder) {
+			continue // a role row with no folder (Starred, local Drafts), or one no mail moves to
+		}
+		out = append(out, MenuFolder{ID: f.ID, Label: f.name, Depth: f.depth, On: f.ID != 0 && p.canDropOnFolder(d, f.Folder)})
+	}
+	return out
+}
+
+// menuMove moves on to the folder Move to chose, as a drop on it does.
+func (p *mailPage) menuMove(on []mailItem) {
+	f, ok := p.folder(p.a.menu.moveTo)
+	if d := p.menuDrag(on); ok && p.canDropOnFolder(d, f) {
+		p.dropOnFolder(d, f)
+	}
 }
 
 // menuItems are the reader's items for the menu, a thread's with the
-// unread and starred counts its labels read (Mark as Read, Star).
+// unread and starred counts its labels read (Mark as Read, Star) and its
+// account (Move to), when all its messages are in one.
 func (r *reader) menuItems() []mailItem {
 	items := r.items()
 	if len(items) == 1 && items[0].Thread {
-		for _, m := range r.msgs {
+		for i, m := range r.msgs {
+			if acc := r.p.accountOf(m.FolderID); i == 0 {
+				items[0].AccountID = acc
+			} else if acc != items[0].AccountID {
+				items[0].AccountID = 0
+			}
 			if !slices.Contains(m.Flags, `\Seen`) {
 				items[0].Unread++
 			}

@@ -158,3 +158,43 @@ func TestWindowMenuMainWindow(t *testing.T) {
 		t.Fatalf("Main Window showed the window %d times", shown)
 	}
 }
+
+// Move to lists the folders of the mail chosen after Move to Inbox, offers
+// those the App says it can move to, and asks for the menu again only when
+// the list changes.
+func TestMoveToMenu(t *testing.T) {
+	m := &mailMenus{focused: true}
+	rebuilt := 0
+	folders := []app.MenuFolder{{ID: 1, Label: "Inbox", Depth: 1}, {Label: "Work", Depth: 1}, {ID: 7, Label: "Clients", Depth: 2, On: true}}
+	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders}, true)
+	var moved int64
+	item := m.moveItem(func(f int64) { moved = f })
+	m.menu, m.rebuild = mygo.NewMenu([]*mygo.MenuItem{{Label: "Message", Submenu: []*mygo.MenuItem{item}}}), func() { rebuilt++ }
+	if item.Disabled || len(item.Submenu) != 3 {
+		t.Fatalf("Move to disabled %v, %d items", item.Disabled, len(item.Submenu))
+	}
+	if !item.Submenu[0].Disabled || !item.Submenu[1].Disabled || item.Submenu[2].Disabled || item.Submenu[2].Label != "\u2003Clients" {
+		t.Fatalf("items %+v %+v %+v", item.Submenu[0], item.Submenu[1], item.Submenu[2])
+	}
+	item.Submenu[2].Click(item.Submenu[2], nil)
+	if moved != 7 {
+		t.Fatalf("moved to %d", moved)
+	}
+
+	m.update(app.MenuState{Ready: true, Mail: true}, true) // none chosen: same list, all off
+	if rebuilt != 0 || m.moveEnabled() || m.folderOn(2) {
+		t.Fatalf("none chosen: rebuilt %d, enabled %v", rebuilt, m.moveEnabled())
+	}
+	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders}, false)
+	if rebuilt != 0 || m.moveEnabled() {
+		t.Fatal("enabled while another window has the keys")
+	}
+	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders[:1]}, true)
+	if rebuilt != 1 {
+		t.Fatalf("another account's folders: rebuilt %d times", rebuilt)
+	}
+
+	if at := moveAt(messageCmds); at != 8 { // Reply, Reply All, Forward | Archive, Delete, Junk, Inbox
+		t.Fatalf("Move to at %d", at)
+	}
+}
