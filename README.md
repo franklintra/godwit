@@ -78,7 +78,7 @@ godwit --version
 
 ### MCP over HTTP
 
-For MCP apps that connect to a URL rather than start a command, turn on **Serve MCP over HTTP** under **Settings › Intelligence › AI apps** (with the Local API on). Godwit's background process then serves the same tools as `godwit mcp` at `http://127.0.0.1:47620/mcp` (the port is a setting), to clients that send `Authorization: Bearer <token>` ([ADR 0062](docs/adr/0062-backend-serves-mcp-over-http.md)). `godwit mcp token` prints the token; for Claude Code:
+For MCP apps that connect to a URL rather than start a command, turn on **Serve MCP over HTTP** under **Settings › Intelligence › AI apps** (with the Local API on). Godwit's background process then serves the same tools as `godwit mcp` at `http://127.0.0.1:47620/mcp` (the port is a setting), to clients that send `Authorization: Bearer <token>` ([ADR 0057](docs/adr/0057-backend-serves-mcp-over-http.md)). `godwit mcp token` prints the token; for Claude Code:
 
 ```json
 {"mcpServers": {"godwit": {"type": "http", "url": "http://127.0.0.1:47620/mcp",

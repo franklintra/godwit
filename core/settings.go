@@ -82,7 +82,7 @@ type Settings struct {
 	// MCPSendOff, MCPSendConfirm (the default; "" too) or MCPSendDirect.
 	MCPSend string
 	// MCPHTTP serves godwit mcp's tools over HTTP on 127.0.0.1:MCPHTTPPort
-	// while the backend runs and the Local API is on (ADR 0062); off by
+	// while the backend runs and the Local API is on (ADR 0057); off by
 	// default. MCPHTTPPort 0 is DefaultMCPHTTPPort.
 	MCPHTTP     bool
 	MCPHTTPPort int

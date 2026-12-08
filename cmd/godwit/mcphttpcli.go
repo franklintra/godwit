@@ -15,7 +15,7 @@ import (
 )
 
 // mcpTokenCmd runs `godwit mcp token [--data-dir DIR] [--header-json]
-// [--rotate]`: it prints the bearer token of MCP over HTTP (ADR 0062),
+// [--rotate]`: it prints the bearer token of MCP over HTTP (ADR 0057),
 // creating it if there is none; --rotate replaces it first, and
 // --header-json prints {"Authorization":"Bearer …"} for Claude Code's
 // headersHelper. It reads and writes <dataDir>/mcp-http-token directly,

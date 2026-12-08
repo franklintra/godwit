@@ -1,6 +1,6 @@
 // Package mcprelay is `godwit mcp --relay`: an MCP server on stdio that
 // forwards every JSON-RPC message to Godwit's MCP endpoint over HTTP (ADR
-// 0062), for clients that speak only stdio. It holds no MCP server of its
+// 0057), for clients that speak only stdio. It holds no MCP server of its
 // own, so the client sees exactly the tools, schemas and instructions the
 // backend serves.
 //

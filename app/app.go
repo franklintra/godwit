@@ -238,7 +238,7 @@ type App struct {
 	blockedVer    int                    // counts the blocks and unblocks made here: a load that began before one read the list without it
 	settings      core.Settings          // what the interface shows: the newest edit while one saves
 	mcpScope      core.MCPScope          // the mcp role's access scope (ADR 0045), as the last load read it or the newest edit set it
-	mcpHTTP       mcpHTTPState           // MCP over HTTP (ADR 0062), as the Local API page last read it
+	mcpHTTP       mcpHTTPState           // MCP over HTTP (ADR 0057), as the Local API page last read it
 	scopeVer      uint64                 // bumped per local scope change
 	scopeSavedVer uint64                 // the scopeVer whose save finished
 	taskModels    map[string]bool        // the reader's tasks ("summarize", "translate", "" quick replies) core has a model for, and "labels"

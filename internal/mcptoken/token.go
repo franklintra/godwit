@@ -1,5 +1,5 @@
 // Package mcptoken keeps the bearer token of Godwit's MCP endpoint over HTTP
-// (ADR 0062) in <dataDir>/mcp-http-token: 32 random bytes in unpadded
+// (ADR 0057) in <dataDir>/mcp-http-token: 32 random bytes in unpadded
 // URL-safe base64, 0600. Unlike the Local API's api-token it survives a
 // restart, since HTTP clients keep it in their own configuration.
 //

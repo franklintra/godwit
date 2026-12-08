@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// MCP over HTTP (ADR 0062): turning it on opens a way in for MCP clients,
+// MCP over HTTP (ADR 0057): turning it on opens a way in for MCP clients,
 // so a program of the full role doing it is audited, as widening 通过 MCP
 // 发送 is; turning it off or moving its port is not. The token is the
 // interface's to read and replace, never the mcp role's.

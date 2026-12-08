@@ -1,5 +1,5 @@
 // Package mcphttp serves godwit mcp's tools over stateless streamable HTTP
-// from the backend process (ADR 0062), on 127.0.0.1 only:
+// from the backend process (ADR 0057), on 127.0.0.1 only:
 //
 //	GET  /health       {"ok":true,"version":"…"}, the only request without the token
 //	POST /mcp          the MCP endpoint (also /godwit/mcp, the address older setups use)

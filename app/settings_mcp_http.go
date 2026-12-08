@@ -18,7 +18,7 @@ func init() {
 		"settings.mcp_http.port", "settings.mcp_http.token", "settings.mcp_http.token.help", "settings.mcp_http.status")
 }
 
-// MCP over HTTP (ADR 0062) on the 接入 AI 应用 page, under 通过 MCP 发送:
+// MCP over HTTP (ADR 0057) on the 接入 AI 应用 page, under 通过 MCP 发送:
 // its switch, then while it is on the port, what the backend's listener is
 // doing and the bearer token to copy or replace.
 

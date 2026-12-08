@@ -15,7 +15,7 @@ import (
 	"github.com/godwit-email/godwit/rpcbind"
 )
 
-// backendMCPHTTP is the backend's MCP endpoint over HTTP (ADR 0062): made
+// backendMCPHTTP is the backend's MCP endpoint over HTTP (ADR 0057): made
 // before the Service, whose MCPHTTPStatus reads it, and run once the Local
 // API serves, as the settings say.
 type backendMCPHTTP struct {
