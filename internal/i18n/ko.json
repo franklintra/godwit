@@ -2711,5 +2711,6 @@
   "menu_view": "보기",
   "menu_mailbox": "메일상자",
   "menu_message": "메시지",
-  "menu_go": "이동"
+  "menu_go": "이동",
+  "menu_main_window": "메인 윈도우"
 }

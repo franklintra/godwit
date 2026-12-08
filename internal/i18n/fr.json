@@ -2711,5 +2711,6 @@
   "menu_view": "Présentation",
   "menu_mailbox": "Boîte aux lettres",
   "menu_message": "Message",
-  "menu_go": "Aller"
+  "menu_go": "Aller",
+  "menu_main_window": "Fenêtre principale"
 }

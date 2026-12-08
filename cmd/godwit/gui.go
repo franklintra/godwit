@@ -551,7 +551,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 								{Label: i18n.T("menu.mailbox"), Submenu: mailboxMenu},
 								{Label: i18n.T("menu.message"), Submenu: mail.items(messageCmds, runMenu)},
 								{Label: i18n.T("menu.go"), Submenu: mail.items(goCmds, runMenu)},
-								{Role: mygo.RoleWindowMenu},
+								{Role: mygo.RoleWindowMenu, Submenu: windowMenu(plat.ShowWindow)},
 							})
 							mail.menu = bar
 							mygo.App.SetMenu(bar)

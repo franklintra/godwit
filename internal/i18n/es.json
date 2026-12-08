@@ -2711,5 +2711,6 @@
   "menu_view": "Visualización",
   "menu_mailbox": "Buzón",
   "menu_message": "Mensaje",
-  "menu_go": "Ir"
+  "menu_go": "Ir",
+  "menu_main_window": "Ventana principal"
 }

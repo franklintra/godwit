@@ -2711,5 +2711,6 @@
   "menu_view": "Görüntü",
   "menu_mailbox": "Posta Kutusu",
   "menu_message": "İleti",
-  "menu_go": "Git"
+  "menu_go": "Git",
+  "menu_main_window": "Ana Pencere"
 }

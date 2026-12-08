@@ -4727,5 +4727,6 @@
   "menu_view": "View",
   "menu_mailbox": "Mailbox",
   "menu_message": "Message",
-  "menu_go": "Go"
+  "menu_go": "Go",
+  "menu_main_window": "Main Window"
 }

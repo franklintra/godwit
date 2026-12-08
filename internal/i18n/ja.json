@@ -2711,5 +2711,6 @@
   "menu_view": "表示",
   "menu_mailbox": "メールボックス",
   "menu_message": "メッセージ",
-  "menu_go": "移動"
+  "menu_go": "移動",
+  "menu_main_window": "メインウインドウ"
 }

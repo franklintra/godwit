@@ -172,3 +172,18 @@ func (m *mailMenus) refresh() {
 		m.shown[c.cmd] = now
 	}
 }
+
+// windowMenu is the macOS Window menu: MyGo's role keeps the list of open
+// windows that AppKit adds, and Main Window (⌘0, Mail's Message Viewer)
+// brings the main window back after ⌘W hid it, or to the front of a compose
+// window, as a click on the Dock icon does.
+func windowMenu(showMain func()) []*mygo.MenuItem {
+	return []*mygo.MenuItem{
+		{Role: mygo.RoleMinimize},
+		{Role: mygo.RoleZoom},
+		mygo.Separator(),
+		{Label: i18n.T("menu.main_window"), Accelerator: "CmdOrCtrl+0", Click: func(*mygo.MenuItem, *mygo.Window) { showMain() }},
+		mygo.Separator(),
+		{Role: mygo.RoleFront},
+	}
+}

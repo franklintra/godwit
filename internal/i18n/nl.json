@@ -2711,5 +2711,6 @@
   "menu_view": "Weergave",
   "menu_mailbox": "Postbus",
   "menu_message": "Bericht",
-  "menu_go": "Ga"
+  "menu_go": "Ga",
+  "menu_main_window": "Hoofdvenster"
 }

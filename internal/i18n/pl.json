@@ -2711,5 +2711,6 @@
   "menu_view": "Widok",
   "menu_mailbox": "Skrzynka",
   "menu_message": "Wiadomość",
-  "menu_go": "Idź"
+  "menu_go": "Idź",
+  "menu_main_window": "Okno główne"
 }
