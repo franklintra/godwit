@@ -21,7 +21,8 @@ var codeHints = ci(codeHint)
 
 // Strong and ambiguous hints are found apart: "Votre code de vérification"
 // holds both, and one search would stop at the ambiguous "Votre code".
-var hintSearches = []*regexp.Regexp{ci(strongHints), ci(ambiguousHints)}
+var strongHint = ci(strongHints)
+var hintSearches = []*regexp.Regexp{strongHint, ci(ambiguousHints)}
 var codeAfter = ci(`^\s*(?:` + copulas + `\s*)?[:：=\s"'「【\[—]*` + codeToken)
 
 // Hints that other mail uses too ("Your code is SAVE20", "Booking
@@ -109,15 +110,17 @@ func signInCode(subject, text, htmlBody string) string {
 			candidates = append(candidates, [2]int{hint[1] + m[2], hint[1] + m[3]})
 		}
 	}
-	// A code alone on its line, under one that tells to enter it: "Copy
-	// this code and enter it in your browser." then "118169". OTP-shaped
-	// only, and a coupon ("Use this code at checkout:") does not say enter.
+	// A code alone on its line, under one that tells to enter it ("Copy
+	// this code and enter it in your browser." then "118169") or names a
+	// sign-in code outright ("Votre code de validation Google est :", the
+	// sender's name standing between the hint and the code). OTP-shaped
+	// only, and a coupon ("Use this code at checkout:") does neither.
 	offset, prev := 0, ""
 	for line := range strings.SplitSeq(s, "\n") {
 		if t := strings.TrimSpace(line); t != "" {
 			if aloneCode.MatchString(t) && codeWord.MatchString(prev) {
 				start := offset + strings.Index(line, t)
-				if codeEnter.MatchString(prev) || signInNear(s, start, start+len(t)) {
+				if codeEnter.MatchString(prev) || strongHint.MatchString(prev) || signInNear(s, start, start+len(t)) {
 					candidates = append(candidates, [2]int{start, start + len(t)})
 				}
 			}
