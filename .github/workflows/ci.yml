@@ -324,3 +324,19 @@ jobs:
       - run: mise run web:check
       - name: pi bundle is current
         run: mise run ai:bundle && git diff --exit-code -- core/ai/pi/engine.js
+
+  # The one check main's ruleset requires. A skipped matrix job reports under
+  # its unexpanded name (test (${{ matrix.name }})), so requiring the jobs
+  # themselves would hold site-only PRs forever. needs.*.result can read
+  # success while one matrix leg was cancelled, so read every job's conclusion.
+  ci:
+    needs: [changes, test, race, package, msix, web]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bad=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
+            --jq '.jobs[] | select(.name != "ci" and .conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"')
+          if [[ -n "$bad" ]]; then echo "$bad"; exit 1; fi
