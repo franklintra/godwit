@@ -97,6 +97,11 @@ func TestSignInCodeAloneOnItsLine(t *testing.T) {
 	if got := mail.SignInCode("欢迎来到 ID.me!", "", idme); got != "118169" {
 		t.Fatalf("ID.me code %q", got)
 	}
+	// Google's French mail: its name stands between the hint and the code.
+	google := `<p>Votre code de validation Google est :</p><div style="text-align: center;"><p dir="ltr"><strong style="font-size: 24px;">578152</strong></p></div><p>Ne transférez ce code à aucune autre personne.</p>`
+	if got := mail.SignInCode("Code de validation Google", "", google); got != "578152" {
+		t.Fatalf("Google code %q", got)
+	}
 	for _, tt := range []struct{ name, body string }{
 		{"no code words above", "Order shipped\n\n482913"},
 		{"too short", "Your card code\n\n1234"},
