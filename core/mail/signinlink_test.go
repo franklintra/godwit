@@ -90,6 +90,22 @@ func TestActionLinkBadCases(t *testing.T) {
 		{"reply to a magic link", "Re: Your magic link", "Thanks!\n-- \nSign in: https://me.example/login\nThis link is my site.", "", "", ""},
 		{"reset by its fallback line", "Password reset", "Button does not work, use this link:\nhttps://a.example/reset/2", "", "https://a.example/reset/2", mail.LinkReset},
 		{"no fallback outside a known kind", "Your invoice", "If the button does not work, use this link:\nhttps://x.example/invoice", "", "", ""},
+		{"button with an arrow (ElevenLabs)", "Verify your email for Acme", "", `<a href="https://acme.example/action?mode=verifyEmail&amp;oobCode=1">Verify email →</a>`, "https://acme.example/action?mode=verifyEmail&oobCode=1", mail.LinkConfirm},
+		{"confirm an action", "Confirm Your Action", "", `<a href="https://acme.example/settings?verify=1">Confirm Action →</a><p>For security reasons, this confirmation link will expire in 24 hours.</p>`, "https://acme.example/settings?verify=1", mail.LinkConfirm},
+		{"confirm a mailbox (SimpleLogin)", "Please confirm your mailbox me@example.com", "", `<a href="https://relay.example/mailbox_verify?code=1">Confirm mailbox</a>`, "https://relay.example/mailbox_verify?code=1", mail.LinkConfirm},
+		{"verify my email (Backblaze)", "[Verify email] Complete your account setup", "", `<a href="https://hub.example/e3t/1">Verify My Email Address</a>`, "https://hub.example/e3t/1", mail.LinkConfirm},
+		{"French l'adresse (Slack)", "Confirmer votre adresse e-mail sur Acme", "", `<a href="https://go.example/get-started/1">Confirmer l'adresse e-mail</a>`, "https://go.example/get-started/1", mail.LinkConfirm},
+		{"French link named by its action (INSEE)", "Vérification du courriel", "", `<a href="https://auth.example/action-token?key=1">Lien pour confirmer l'adresse e-mail</a>`, "https://auth.example/action-token?key=1", mail.LinkConfirm},
+		{"French activation link", "User Activation", "", `<p>Veuillez cliquer sur ce lien afin d'activer votre compte - <a href="https://acme.example/signup?k=1">Lien d'activation</a></p>`, "https://acme.example/signup?k=1", mail.LinkConfirm},
+		{"pointer line names the action (Keycloak)", "Vérification du courriel", "Veuillez cliquer sur le lien ci-dessous afin de vérifier votre adresse de courriel\n\nhttps://auth.example/action-token?key=2\n\nCe lien expire dans 5 minutes.", "", "https://auth.example/action-token?key=2", mail.LinkConfirm},
+		{"pointer with a sentence after it (INPI)", "Activation de compte", "Veuillez cliquer sur le lien ci-dessous afin d'activer votre compte. Sinon vous pouvez ignorer cet email.\nhttps://data.example/account/activate/1", "", "https://data.example/account/activate/1", mail.LinkConfirm},
+		{"subject names the action (NBB)", "Please confirm your new Acme account", "To that end, please click on the following link:\nhttps://dev.example/confirm-v2/signup?userid=1", "", "https://dev.example/confirm-v2/signup?userid=1", mail.LinkConfirm},
+		{"image button, clicking below (Oracle)", "Verify your email to create your Acme account", "To create your account, please verify your email address by clicking below.\n (https://signup.example?verify_email=1)\nContact Us (https://acme.example/contact/)", "", "https://signup.example?verify_email=1", mail.LinkConfirm},
+		{"pointer for a reader who did not ask", "Welcome", "If you did not sign up, click the link below to verify your email.\nhttps://acme.example/cancel", "", "", ""},
+		{"pointer in junk that hides the words elsewhere", "ACCOUNT SUSPENDED", "Cliquez sur le bouton rouge ci-dessous pour revérifier votre moyen de paiement\nSAUVER MES FICHIERS (https://evil.example/p)\nconfirm your email thank you!", "", "", ""},
+		{"reactivate is not activate", "Keep your account active", "Reactivate your account and get 100 miles!\nSimply log in using the button below to keep your account active.\nLOG IN (https://promo.example/1)", "", "", ""},
+		{"security alert's reset link (Wise)", "Connexion depuis un nouvel appareil détectée", "", `<a href="https://acme.example/approve">Approuvez le nouvel appareil</a><a href="https://acme.example/pw">Changez votre mot de passe</a>`, "", ""},
+		{"new login alert's reset link (X)", "New login to Acme from Chrome on Mac", "", `<a href="https://acme.example/reset">Reset password</a>`, "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if l, k := mail.ActionLink(tt.subject, tt.text, tt.html); l != tt.want || k != tt.kind {
