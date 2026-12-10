@@ -299,6 +299,8 @@ func TestViewRefreshesWithTime(t *testing.T) {
 	h.savedViewNamed("Acme")
 	h.click("Acme")
 	h.waitMail("the row", func() bool { return !h.app.mail.list.loading && len(h.items()) == 1 })
+	// The sync's counts are owed for countsEvery, and their refresh rereads the list.
+	h.until("the trailing counts", func() bool { h.advance(countsEvery); return idle(h) && !h.app.countsOwed })
 	before := h.app.mail.list.Gen()
 	h.advance(time.Minute)
 	if h.app.mail.list.Gen() != before {

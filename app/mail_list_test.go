@@ -1748,10 +1748,12 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 	// Scroll down slightly (not even a full row): new mail must stay out of frame
 	// above and leave the current viewport anchored.
 	h.tt.Wheel(freshRect.X+freshRect.W/2, freshRect.Y+freshRect.H/2, 0, 20)
-	h.until("wheel glide settled", func() bool {
-		h.advance(50 * time.Millisecond)
-		return h.app.mail.main.scroll.Y >= 19.9
-	})
+	// The glide runs on the frame clock, not the App's: stepping h.advance moved
+	// it 1/60s a step, and those full-frame steps passed 10s under -race.
+	h.tt.Advance(time.Second)
+	if y := h.app.mail.main.scroll.Y; y < 19.9 {
+		t.Fatalf("after the wheel glide: scroll.Y = %v, want 20", y)
+	}
 	scrolledY := h.app.mail.main.scroll.Y
 	freshScrolled, ok := h.tt.Find("Fresh arrival")
 	if !ok {
