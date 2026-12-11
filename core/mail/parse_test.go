@@ -46,6 +46,22 @@ func TestParseAlternative(t *testing.T) {
 	assert.Empty(t, p.Attachments)
 }
 
+// A Message-ID that is not a valid msg-id is kept as written, less its
+// angle brackets, not dropped.
+func TestParseMalformedMessageID(t *testing.T) {
+	for field, want := range map[string]string{
+		"<alt@example.com>":              "alt@example.com",
+		"<4f2a1c$9e3d=7b1c@example.net>": "4f2a1c$9e3d=7b1c@example.net",
+		"000000369":                      "000000369",
+		" <000000369> ":                  "000000369",
+		"<a b@example.com>":              "a b@example.com",
+	} {
+		p, err := mail.Parse([]byte("Message-ID: " + field + "\r\nSubject: x\r\n\r\nbody\r\n"))
+		require.NoError(t, err)
+		assert.Equal(t, want, p.MessageID, "Message-ID: %s", field)
+	}
+}
+
 func TestParseAttachment(t *testing.T) {
 	p := mustParse(t, "attachment.eml")
 	require.Len(t, p.Attachments, 1)

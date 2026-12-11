@@ -138,6 +138,25 @@ func classify(ct, disp, filename, cid string) (body, inline bool) {
 	return
 }
 
+// messageID is the Message-ID field's identifier, without angle brackets. A
+// value that is not a valid msg-id (no @, or a character RFC 5322 does not
+// allow there, as some senders write) is kept as written, less its brackets:
+// it is still the key that finds the message elsewhere (another folder, an
+// archive), and dropping it left the message with none.
+func messageID(h *gomail.Header) string {
+	if id, err := h.MessageID(); err == nil {
+		return id
+	}
+	v := strings.TrimSpace(h.Get("Message-Id"))
+	if i := strings.IndexByte(v, '<'); i >= 0 {
+		v = v[i+1:]
+		if j := strings.IndexByte(v, '>'); j >= 0 {
+			v = v[:j]
+		}
+	}
+	return strings.ToValidUTF8(strings.TrimSpace(v), "\uFFFD")
+}
+
 // Parse parses a full RFC 5322 message.
 func Parse(raw []byte) (*Parsed, error) {
 	e, err := message.Read(bytes.NewReader(validHeader(raw)))
@@ -148,7 +167,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	p := &Parsed{}
 	p.Subject = headerText(&h, "Subject")
 	p.Subject = strings.ToValidUTF8(p.Subject, "\uFFFD") // a utf-8 encoded word is not validated when decoded
-	p.MessageID, _ = h.MessageID()
+	p.MessageID = messageID(&h)
 	p.Date, _ = h.Date()
 	p.To, p.Cc = addrs(&h, "To"), addrs(&h, "Cc")
 	if l := addrs(&h, "From"); len(l) > 0 {
