@@ -178,7 +178,7 @@ func (s *syncer) folder(ctx context.Context, f *folder) error {
 	if err := s.backfill(ctx, f, sel.NumMessages); err != nil {
 		return err
 	}
-	return s.snapshot(f)
+	return s.snapshot(ctx, f)
 }
 
 // put commits changes and, when not nil, the folder's state.
@@ -519,11 +519,12 @@ func (s *syncer) backfillRange(ctx context.Context, f *folder) error {
 
 // snapshot reports the flags of 1:last UID, which local storage diffs for
 // changed flags and expunged locations. Nothing unless the FETCH completed:
-// a missing UID might only mean a dropped connection.
+// a missing UID might only mean a dropped connection. A UID the FETCH
+// returned that local storage lacks is imported (fillGaps).
 // shortcut: refetches every FLAGS each round, a cost that grows with the
 // folder; switch to CONDSTORE/QRESYNC (FlagsChanged, MessageGone) when large
 // folders make rounds slow or the traffic shows up in error reports.
-func (s *syncer) snapshot(f *folder) error {
+func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 	if f.last == 0 {
 		return nil
 	}
@@ -537,7 +538,20 @@ func (s *syncer) snapshot(f *folder) error {
 	for _, b := range bufs {
 		snap.Messages[f.ref(uint32(b.UID))] = flagsOf(b.Flags)
 	}
-	return s.put(f, []backend.Change{snap}, false)
+	if err := s.put(f, []backend.Change{snap}, false); err != nil {
+		return err
+	}
+	held, err := s.held(ctx, f)
+	if err != nil {
+		return err
+	}
+	var on []imap.UID
+	for _, b := range bufs {
+		if !slices.Contains(b.Flags, imap.FlagDeleted) {
+			on = append(on, b.UID)
+		}
+	}
+	return s.fillGaps(ctx, f, on, held, true)
 }
 
 // identify gives Gmail X-GM-MSGIDs to the locations local storage holds
