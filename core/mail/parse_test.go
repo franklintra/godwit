@@ -50,11 +50,11 @@ func TestParseAlternative(t *testing.T) {
 // angle brackets, not dropped.
 func TestParseMalformedMessageID(t *testing.T) {
 	for field, want := range map[string]string{
-		"<alt@example.com>":                            "alt@example.com",
-		"<8b7d83$ac16289=5ef9b431e41ce45e@socgen.com>": "8b7d83$ac16289=5ef9b431e41ce45e@socgen.com",
-		"000000369":         "000000369",
-		" <000000369> ":     "000000369",
-		"<a b@example.com>": "a b@example.com",
+		"<alt@example.com>":              "alt@example.com",
+		"<4f2a1c$9e3d=7b1c@example.net>": "4f2a1c$9e3d=7b1c@example.net",
+		"000000369":                      "000000369",
+		" <000000369> ":                  "000000369",
+		"<a b@example.com>":              "a b@example.com",
 	} {
 		p, err := mail.Parse([]byte("Message-ID: " + field + "\r\nSubject: x\r\n\r\nbody\r\n"))
 		require.NoError(t, err)

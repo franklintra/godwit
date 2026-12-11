@@ -20,8 +20,8 @@ var gapRecent = 24 * time.Hour
 // fillGaps imports the messages at or below f's last UID that the server has
 // (on) and local storage does not (held), within the sync window. fetchNew
 // finds only UIDs above the cursor, so without this a message would never
-// come whose UID the server gave out below it (DavMail does not give UIDs out
-// in arrival order) or that a FETCH left out while the cursor moved past it
+// come whose UID the server gave out below it (some Exchange gateways do not
+// give UIDs out in arrival order) or that a FETCH left out while the cursor moved past it
 // (ADR 0065). undeleted says on already leaves out messages marked \Deleted;
 // when it does not, or when the window has a date, one UID SEARCH over the
 // candidates' span narrows them first. A count window fills only above the

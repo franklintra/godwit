@@ -17,10 +17,10 @@ import (
 )
 
 // gapServer is a scripted IMAP server with one INBOX whose UIDs need not
-// follow arrival order, as DavMail's do. It answers UID SEARCH (UID, SINCE,
+// follow arrival order, as some Exchange gateways' do. It answers UID SEARCH (UID, SINCE,
 // UNDELETED) and UID FETCH of any UID set, whole messages included, and can
-// leave a UID out of the next FETCHes that name it, as DavMail does while it
-// fetches a message again from Graph. With condstore it has CONDSTORE and no
+// leave a UID out of the next FETCHes that name it, as a gateway can while it
+// fetches a message again from its backend. With condstore it has CONDSTORE and no
 // flag ever changes.
 type gapServer struct {
 	mu        sync.Mutex
@@ -282,7 +282,7 @@ func gapReceiver(t *testing.T, s *gapServer) *Receiver {
 }
 
 // A message the server shows at a UID below the cursor, after the cursor
-// moved past it (DavMail gives UIDs out of arrival order), is imported: as
+// moved past it (the server gives UIDs out of arrival order), is imported: as
 // new mail when it is recent, quietly when it is old. One marked \Deleted is
 // not.
 func TestSyncImportsUIDsBelowCursor(t *testing.T) {
@@ -348,7 +348,7 @@ func TestSyncImportsUIDsBelowCursor(t *testing.T) {
 }
 
 // A UID that the new-mail FETCH leaves out while the cursor moves past it
-// (DavMail refetching it from Graph) is imported by the same round once the
+// (a gateway refetching it from its backend) is imported by the same round once the
 // server returns it, or by a later one.
 func TestSyncImportsUIDSkippedByFetch(t *testing.T) {
 	now := time.Now()
