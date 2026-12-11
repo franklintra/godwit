@@ -639,11 +639,26 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 	for _, b := range bufs {
 		snap.Messages[f.ref(uint32(b.UID))] = flagsOf(b.Flags)
 	}
-	whole, err := s.confirmGone(ctx, f, snap.Messages)
-	if err != nil || !whole {
+	held, err := s.held(ctx, f)
+	if err != nil {
 		return err
 	}
-	return s.put(f, []backend.Change{snap}, false)
+	whole, err := s.confirmGone(ctx, f, held, snap.Messages)
+	if err != nil {
+		return err
+	}
+	if whole {
+		if err := s.put(f, []backend.Change{snap}, false); err != nil {
+			return err
+		}
+	}
+	var on []imap.UID
+	for _, b := range bufs {
+		if !slices.Contains(b.Flags, imap.FlagDeleted) {
+			on = append(on, b.UID)
+		}
+	}
+	return s.fillGaps(ctx, f, on, held, true)
 }
 
 // confirmGone asks the server again about the held locations of f that a
@@ -652,15 +667,11 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 // at that moment: DavMail takes a message out of its cached list while it
 // fetches the message again from Microsoft Graph, which can take 40 s when
 // Graph throttles. A location below the cursor that is dropped by mistake
-// never comes back, because sync imports only UIDs above the cursor. A UID
+// comes back only through fillGaps, as a new message. A UID
 // that UID SEARCH still finds is fetched again into msgs. When the FETCH
 // skips it again, whole is false: the folder skips its snapshot this round,
 // and nothing is deleted.
-func (s *syncer) confirmGone(ctx context.Context, f *folder, msgs map[backend.MessageRef]backend.Flags) (whole bool, err error) {
-	held, err := s.held(ctx, f)
-	if err != nil {
-		return false, err
-	}
+func (s *syncer) confirmGone(ctx context.Context, f *folder, held map[backend.MessageRef]string, msgs map[backend.MessageRef]backend.Flags) (whole bool, err error) {
 	var missing imap.UIDSet
 	for ref := range held {
 		if _, ok := msgs[ref]; ok {

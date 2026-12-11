@@ -125,7 +125,8 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 // expunged reports the locations local storage holds in f that the server
 // no longer has. The selected mailbox's message count, kept current by the
 // server's EXISTS and EXPUNGE responses, is compared with what local storage
-// holds; only a difference costs a UID SEARCH.
+// holds; only a difference costs a UID SEARCH, whose UIDs local storage
+// lacks are imported (fillGaps).
 func (s *syncer) expunged(ctx context.Context, f *folder) ([]backend.Change, error) {
 	mb := s.c.Mailbox()
 	if mb == nil {
@@ -159,7 +160,9 @@ func (s *syncer) expunged(ctx context.Context, f *folder) ([]backend.Change, err
 			gone = append(gone, backend.MessageGone{Location: backend.Location{Folder: f.fref(), Ref: ref}})
 		}
 	}
-	return gone, nil
+	// The count also differs when the server has a message local storage
+	// lacks: one whose UID came below the cursor.
+	return gone, s.fillGaps(ctx, f, found.AllUIDs(), held, false)
 }
 
 func (s *syncer) setMod(f *folder, m modFolder) {
