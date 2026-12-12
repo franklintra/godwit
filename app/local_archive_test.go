@@ -46,7 +46,7 @@ func TestLocalArchiveImport(t *testing.T) {
 	require.NoError(t, h.tt.ChooseMenuItem(i18n.T("mail.archive.import_files")))
 	h.see(i18n.Tf("mail.archive.import.done", 2))
 	inbox := h.folderOf(acc, "inbox")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: inbox.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: inbox.ID}}) })
 	h.waitMail("the imported mail", func() bool { return h.tt.HasText("Old invoice") && h.tt.HasText("Trip photos") })
 }
 

@@ -7,12 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -158,7 +160,8 @@ func syncDot(l syncLevel) (s kit.Status, ok bool) {
 // syncAlertCard renders a full-width status card directly above the Settings
 // row when one or more accounts are retrying or need user action, giving the
 // full reason and account name room to read without truncating beside Settings.
-func (a *App) syncAlertCard(c *ui.Context, hs []syncHealth) (ui.Element, bool) {
+func (a *App) syncAlertCard(hs []syncHealth) (ui.Element, bool) {
+	c := ui.Current()
 	if len(hs) == 0 || a.syncBatch != nil {
 		return ui.Element{}, false
 	}
@@ -166,7 +169,7 @@ func (a *App) syncAlertCard(c *ui.Context, hs []syncHealth) (ui.Element, bool) {
 	if w.level != syncAction && w.level != syncRetrying {
 		return ui.Element{}, false
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	tone, fg, dot := kit.ToneWarning, t.WarningText, kit.Attention
 	if w.level == syncAction {
 		tone, fg, dot = kit.ToneDanger, t.DangerText, kit.Error
@@ -185,20 +188,16 @@ func (a *App) syncAlertCard(c *ui.Context, hs []syncHealth) (ui.Element, bool) {
 		}
 	}
 	label := i18n.Tf("shell.sync.account", sub, title)
-	card := kit.Block(c, kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { a.syncOpen = !a.syncOpen }}), tone).
-		Radius(t.Radius.Xl).FillWidth().Padding(th.Space(2), th.Space(2.5)).Gap(th.Space(2)).Margin(0, 0, th.Space(1.5), 0).
-		AlignItems(ui.Center).Expanded(a.syncOpen).Label(label)
-	chevColor := fg.Alpha(0.75)
-	if card.Hovered() {
-		chevColor = fg
-	}
+	card := kit.Block(kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); a.syncOpen = !a.syncOpen }}), tone).
+		Style(style.Radius(t.Radius.Xl)).Style(style.Width(style.Fill)).Style(style.Padding(th.Space(2), th.Space(2.5))).Style(style.Gap(th.Space(2))).Style(style.Margin(0, 0, th.Space(1.5), 0)).
+		Style(style.Align(style.Center)).Expanded(live.F(func() bool { return a.syncOpen })).Label(label).Group()
 	card.Children(func() {
-		kit.StatusDot(c, dot).AlignSelf(ui.Start).Margin(th.Space(1.5), 0, 0, 0)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(0.5)).Children(func() {
-			kit.Text(c, title, t.Text.Xs).FontWeight(500).TextColor(fg).SingleLine().Role(ui.RoleNone)
-			kit.Text(c, sub, t.Text.Xs).TextColor(t.Muted).SingleLine().Role(ui.RoleNone)
+		kit.StatusDot(dot).Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1.5), 0, 0, 0))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(func() {
+			kit.Text(title, t.Text.Xs).Style(style.FontWeight(500)).Style(style.TextColor(fg)).Style(style.SingleLine(true)).Role(ui.RoleNone)
+			kit.Text(sub, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Role(ui.RoleNone)
 		})
-		ui.Icon(c, icons.Get("chevron-right")).Size(theme.IconSm, theme.IconSm).TextColor(chevColor).Shrink(0)
+		ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.TextColor(fg.Alpha(0.75)), style.GroupHover(style.TextColor(fg)), style.NoShrink(true))
 	})
 	return card, true
 }
@@ -206,11 +205,12 @@ func (a *App) syncAlertCard(c *ui.Context, hs []syncHealth) (ui.Element, bool) {
 // syncStatus sits on the right end of the sidebar's footer row beside Settings:
 // syncing or how long ago the last sync finished, or a quiet trigger when
 // syncAlertCard shows above it.
-func (a *App) syncStatus(c *ui.Context, hs []syncHealth, hasAlert bool) (ui.Element, bool) {
+func (a *App) syncStatus(hs []syncHealth, hasAlert bool) (ui.Element, bool) {
+	c := ui.Current()
 	if len(hs) == 0 {
 		return ui.Element{}, false
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	w := hs[0]
 	text := ""
 	dotLevel := w.level
@@ -230,72 +230,84 @@ func (a *App) syncStatus(c *ui.Context, hs []syncHealth, hasAlert bool) (ui.Elem
 	default:
 		text = a.syncedAgo()
 	}
-	chip := kit.SidebarItem(c, kit.SidebarItemOpts{Small: true, OnClick: func() { a.syncOpen = !a.syncOpen }}).
-		Padding(0, th.Space(1.5)).Gap(th.Space(1.5)).TextColor(t.Muted).Expanded(a.syncOpen).Label(text).Shrink(1).MinWidth(0)
+	chip := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.syncOpen = !a.syncOpen }}).
+		Style(style.Padding(0, th.Space(1.5))).Style(style.Gap(th.Space(1.5))).Style(style.TextColor(t.Muted)).Expanded(live.F(func() bool { return a.syncOpen })).Label(text).Style(style.Shrink(1)).Style(style.MinWidth(0))
 	chip.Children(func() {
 		if showDot {
 			if s, ok := syncDot(dotLevel); ok {
-				kit.StatusDot(c, s)
+				kit.StatusDot(s)
 			}
 		}
-		kit.Text(c, text, t.Text.Xs).SingleLine().Shrink(1)
-		ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).Shrink(0)
+		kit.Text(text, t.Text.Xs).Style(style.SingleLine(true)).Style(style.Shrink(1))
+		ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true))
 	})
 	return chip, true
 }
 
 // titleSync is the sync chip at the title bar's end while the sidebar, whose
 // foot holds it, is folded: a failing account stays in sight, its menu below.
-func (a *App) titleSync(c *ui.Context) {
-	if !a.sidebarHidden || a.route.Page == PageSettings {
-		return
-	}
-	hs := a.syncHealths()
-	if chip, ok := a.syncStatus(c, hs, false); ok {
-		kit.PopoverAt(c, chip, &a.syncOpen, ui.AnchorBottomEnd, ui.AnchorTopEnd, theme.PopupOffset, func() { a.syncMenu(c, hs) })
-	}
+func (a *App) titleSync() {
+	tick := minuteTick()
+	live.On(func() string {
+		if !a.sidebarHidden || a.route.Page == PageSettings {
+			return "" // the sidebar's foot shows it
+		}
+		return a.syncKey(tick)
+	}, func(key string) {
+		if key == "" {
+			return
+		}
+		hs := a.syncHealths()
+		if chip, ok := a.syncStatus(hs, false); ok {
+			kit.PopoverAt(chip, live.Sig(&a.syncOpen), kit.Below(style.End), func() { a.syncMenu(hs) })
+		}
+	})
 }
 
 // syncMenu lists each account: its state, why, and what to do about it.
-func (a *App) syncMenu(c *ui.Context, hs []syncHealth) {
-	t, th := theme.Of(c), c.Theme()
+func (a *App) syncMenu(hs []syncHealth) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	small := t.Text.Xs
 	xs := t.Text.Xs
 	indent := float32(theme.MarkSm) + th.Space(2) // under the account name, past its icon
-	act := func(f func()) func() { return func() { a.syncOpen = false; f() } }
+	act := func(f func()) func() { return func() { defer live.Bump(); a.syncOpen = false; f() } }
 	// No taller than the window below the title bar: the popover's offset and padding, and the window's bottom inset.
-	_, winH := c.Size()
-	maxH := winH - c.TitleBar().Height - theme.PopupOffset - 2*th.Space(3) - th.Space(2)
-	ui.Column(c).Width(theme.SyncMenuWidth).MaxHeight(maxH).Gap(th.Space(3)).Children(func() {
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(th.Space(2)).Children(func() {
-			kit.Text(c, i18n.T("shell.sync.title"), small).FontWeight(500).Shrink(0)
-			kit.Button(c, i18n.T("shell.sync.all"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Icon: "refresh-cw"}).
-				FontSize(xs).Height(th.Space(6)).PaddingX(th.Space(2)).Shrink(0).OnClick(act(a.SyncAll))
+	size, bar := c.Size(), c.TitleBar()
+	maxH := func() float32 {
+		return size.Get().Height - bar.Get().Height - theme.PopupOffset - 2*th.Space(3) - th.Space(2)
+	}
+	ui.Column().Style(style.Width(theme.SyncMenuWidth), style.MaxHeight(maxH), style.Gap(th.Space(3))).Children(func() {
+		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(th.Space(2))).Children(func() {
+			kit.Text(i18n.T("shell.sync.title"), small).Style(style.FontWeight(500)).Style(style.NoShrink(true))
+			kit.Button(i18n.T("shell.sync.all"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Icon: "refresh-cw"}).
+				Style(style.FontSize(xs)).Style(style.Height(th.Space(6))).Style(style.PaddingX(th.Space(2))).Style(style.NoShrink(true)).OnClick(act(a.SyncAll))
 		})
 		// Out into the popover's right padding, so the bar runs there rather than over the statuses.
-		ui.Scroll(c).Shrink(1).Margin(0, -th.Space(3), 0, 0).Children(func() {
-			ui.Column(c).Padding(0, th.Space(3), 0, 0).Gap(th.Space(3)).Children(func() { a.syncAccounts(c, hs, indent, act) })
+		ui.ScrollView().Style(style.Shrink(1), style.Margin(0, -th.Space(3), 0, 0)).Children(func() {
+			ui.Column().Style(style.Padding(0, th.Space(3), 0, 0), style.Gap(th.Space(3))).Children(func() { a.syncAccounts(hs, indent, act) })
 		})
 	})
 }
 
 // syncAccounts is syncMenu's scrolling list: each account under a separator.
-func (a *App) syncAccounts(c *ui.Context, hs []syncHealth, indent float32, act func(func()) func()) {
-	t, th := theme.Of(c), c.Theme()
+func (a *App) syncAccounts(hs []syncHealth, indent float32, act func(func()) func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	small, xs := t.Text.Xs, t.Text.Xs
 	for _, h := range hs {
-		kit.Separator(c, false)
-		ui.Column(c.Key(h.acc.ID)).Gap(th.Space(1)).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(th.Space(2)).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2)).Shrink(1).Children(func() {
-					ui.Box(c).Size(theme.MarkSm, theme.MarkSm).Shrink(0).Children(func() {
-						a.accountIcon(c, h.acc, theme.MarkSm)
+		kit.Separator(false)
+		ui.Column().Key(h.acc.ID).Style(style.Gap(th.Space(1))).Children(func() {
+			ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(th.Space(2))).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(2)), style.Shrink(1)).Children(func() {
+					ui.Box().Style(style.Width(theme.MarkSm), style.Height(theme.MarkSm)).Style(style.NoShrink(true)).Children(func() {
+						a.accountIcon(h.acc, theme.MarkSm)
 					})
-					kit.Text(c, accountName(h.acc), small).FontWeight(500).SingleLine().Shrink(1)
+					kit.Text(accountName(h.acc), small).Style(style.FontWeight(500)).Style(style.SingleLine(true)).Style(style.Shrink(1))
 				})
-				ui.Row(c).AlignItems(ui.Center).Gap(th.Space(1.5)).Shrink(0).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(1.5)), style.NoShrink(true)).Children(func() {
 					if s, ok := syncDot(h.level); ok {
-						kit.StatusDot(c, s)
+						kit.StatusDot(s)
 					}
 					color := t.Foreground
 					switch h.level {
@@ -304,23 +316,23 @@ func (a *App) syncAccounts(c *ui.Context, hs []syncHealth, indent float32, act f
 					case syncRetrying:
 						color = t.WarningText
 					}
-					kit.Text(c, h.status, xs).TextColor(color).SingleLine()
+					kit.Text(h.status, xs).Style(style.TextColor(color)).Style(style.SingleLine(true))
 				})
 			})
 			if h.reason != "" {
-				r := kit.Text(c, h.reason, xs).TextColor(t.Muted).Padding(0, 0, 0, indent)
+				r := kit.Text(h.reason, xs).Style(style.TextColor(t.Muted)).Style(style.Padding(0, 0, 0, indent))
 				if h.err != "" {
-					kit.Tooltip(c, r, h.err)
+					kit.Tooltip(r, h.err)
 				}
 			}
 			if len(h.actions) > 0 {
-				ui.Row(c).Gap(th.Space(2)).Padding(th.Space(1), 0, 0, indent).Children(func() {
+				ui.Row().Style(style.Gap(th.Space(2)), style.Padding(th.Space(1), 0, 0, indent)).Children(func() {
 					for _, b := range h.actions {
 						o := kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Disabled: b.disabled}
 						if b.primary {
 							o.Variant = kit.Default
 						}
-						kit.Button(c.Key(b.label), b.label, o).FontSize(xs).OnClick(act(b.do))
+						kit.Button(b.label, o).Style(style.FontSize(xs)).OnClick(act(b.do))
 					}
 				})
 			}
@@ -331,16 +343,16 @@ func (a *App) syncAccounts(c *ui.Context, hs []syncHealth, indent float32, act f
 // accountMark is the account's provider mark or custom icon, with a badge on its corner
 // while its sync needs the user (red) or is retrying (amber), as the top
 // bar's status says.
-func (a *App) accountMark(c *ui.Context, acc core.Account) {
+func (a *App) accountMark(acc core.Account) {
 	level := a.syncHealth(acc).level
-	badgedMark(c, func() { a.accountIcon(c, acc, theme.MarkSm) }, level == syncAction, level == syncRetrying)
+	badgedMark(func() { a.accountIcon(acc, theme.MarkSm) }, level == syncAction, level == syncRetrying)
 }
 
 // badgedMark is a small mark with a badge on its corner: red for action,
 // else amber for retrying.
-func badgedMark(c *ui.Context, mark func(), action, retrying bool) {
-	t := theme.Of(c)
-	ui.Box(c).Size(theme.MarkSm, theme.MarkSm).Shrink(0).Children(func() {
+func badgedMark(mark func(), action, retrying bool) {
+	t := theme.Of()
+	ui.Box().Style(style.Width(theme.MarkSm), style.Height(theme.MarkSm)).Style(style.NoShrink(true)).Children(func() {
 		mark()
 		color, label := t.Danger, "settings.dot.action"
 		switch {
@@ -351,8 +363,8 @@ func badgedMark(c *ui.Context, mark func(), action, retrying bool) {
 			return
 		}
 		at := float32(theme.MarkSm - theme.StatusBadge + theme.StatusBadgeRing) // over the corner by the ring
-		ui.Box(c).Absolute().Left(at).Top(at).Size(theme.StatusBadge, theme.StatusBadge).Radius(t.Radius.Full).
-			Background(color).Border(theme.StatusBadgeRing, t.Background).Label(i18n.T(label))
+		ui.Box().Style(style.Position(style.Absolute), style.Left(at), style.Top(at), style.Radius(t.Radius.Full), style.Background(color), style.BorderWidth(theme.StatusBadgeRing), style.BorderColor(t.Background)).Style(style.Width(theme.StatusBadge), style.Height(theme.StatusBadge)).
+			Label(i18n.T(label))
 	})
 }
 
@@ -404,35 +416,35 @@ func decodeIcon(ct string, data []byte) ui.ImageSource {
 // accountIcon is an account's icon: its uploaded image, the label icon or
 // provider logo it chose, or else its own provider's mark (a local
 // archive's, an archive box).
-func (a *App) accountIcon(c *ui.Context, acc core.Account, size float32) {
+func (a *App) accountIcon(acc core.Account, size float32) {
 	if strings.HasPrefix(acc.Icon, "image:") {
 		if img := a.accountImage(acc); img != nil {
-			markTile(c, img, size)
+			markTile(img, size)
 			return
 		}
 	}
 	if id, ok := strings.CutPrefix(acc.Icon, "brand:"); ok {
 		if b := icons.Brand(id); b != nil {
-			markTile(c, b, size)
+			markTile(b, size)
 			return
 		}
 	}
 	if name, ok := strings.CutPrefix(acc.Icon, "label:"); ok && slices.Contains(core.LabelIcons, name) {
-		t := theme.Of(c)
+		t := theme.Of()
 		iconSize := size * 0.8
 		if size <= theme.MarkSm {
 			iconSize = size
 		}
-		ui.Box(c).Size(size, size).Shrink(0).Center().Children(func() {
-			ui.Icon(c, icons.Get("label-"+name)).Size(iconSize, iconSize).TextColor(t.Foreground)
+		ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(icons.Get("label-"+name)).Style(style.Width(iconSize), style.Height(iconSize)).Style(style.TextColor(t.Foreground))
 		})
 		return
 	}
 	if isArchive(acc) { // a local archive has no mail provider: an archive box
-		iconMark(c, "archive", size)
+		iconMark("archive", size)
 		return
 	}
-	mark(c, accountProvider(a, acc), size)
+	mark(accountProvider(a, acc), size)
 }
 
 // accountName is how the sidebar names an account.

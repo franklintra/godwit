@@ -3,9 +3,11 @@
 package theme
 
 import (
+	"reflect"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	p "github.com/godwit-email/godwit/internal/palette"
@@ -20,63 +22,63 @@ import (
 // of the dot beside unread mail (blue-500).
 type Tokens struct {
 	Dark                                                            bool
-	Window, Sidebar, Background, Foreground, Muted, Border, Primary ui.Color
-	PrimaryText, Hover, Success                                     ui.Color
+	Window, Sidebar, Background, Foreground, Muted, Border, Primary style.Color
+	PrimaryText, Hover, Success                                     style.Color
 	// GlassBg, GlassBorder and GlassHover are the semantic tokens for frosted liquid glass surfaces
 	// (popovers, dropdowns, and floating menus).
-	GlassBg, GlassBorder, GlassHover ui.Color
+	GlassBg, GlassBorder, GlassHover style.Color
 	// MaterialPopover, MaterialDialog and MaterialBar are the tints of the
 	// design's frosted materials over a backdrop blurred by MaterialBlur:
 	// popovers, menus and toasts (macOS's menu gray at 84%, 80% in the
 	// dark); dialogs and the search palette (Raised at 80%); a bar the
 	// content scrolls under (Background at 85%). GlassBorder edges them.
-	MaterialPopover, MaterialDialog, MaterialBar ui.Color
+	MaterialPopover, MaterialDialog, MaterialBar style.Color
 	// HoverTint is a tint of the foreground for what sits on the window's
 	// material (the page switch's track, the top bar's ghost buttons), which
 	// a solid gray would cover; over white it is Hover's gray.
-	HoverTint                                                       ui.Color
-	WarningBg, WarningBorder, WarningText, Danger, DangerBg         ui.Color
-	SuccessBg, SuccessBorder, SuccessText, DangerBorder, DangerText ui.Color
+	HoverTint                                                       style.Color
+	WarningBg, WarningBorder, WarningText, Danger, DangerBg         style.Color
+	SuccessBg, SuccessBorder, SuccessText, DangerBorder, DangerText style.Color
 	// InfoBg, InfoBorder and InfoText are the blue of an informational
 	// notice: blue-100 halfway to Background behind, -200 around, -700 text
 	// (-950 halfway, -800, -300 in the dark).
-	InfoBg, InfoBorder, InfoText   ui.Color
-	InsBg, InsText, DelBg, DelText ui.Color
-	Attention, Unread, Input, Ring ui.Color
+	InfoBg, InfoBorder, InfoText   style.Color
+	InsBg, InsText, DelBg, DelText style.Color
+	Attention, Unread, Input, Ring style.Color
 	// Idle is the grey of a status dot with nothing to report (neutral-400).
-	Idle ui.Color
+	Idle style.Color
 	// Subdued is text a step under Foreground and over Muted, for what has
 	// been seen: a read mail's lines in a list (neutral-700; neutral-300 in
 	// the dark).
-	Subdued ui.Color
+	Subdued style.Color
 	// Outline is the faint edge of a mark's tile: the foreground at 5%,
 	// lighter than Border.
-	Outline ui.Color
+	Outline style.Color
 	// FloatInset is the color of a floating input's inner edge in the dark
 	// appearance: white at 20%, drawn inset with no offset or spread and a
 	// 1 px blur (FloatInsetBlur), rgba(255 255 255 / 0.2) 0 0 1px 0 inset.
-	FloatInset ui.Color
+	FloatInset style.Color
 	// DividerHover is a draggable divider hovered or dragged: a step darker
 	// than Border.
-	DividerHover ui.Color
+	DividerHover style.Color
 	// Raised is a dialog's panel: Background in the light, a step up
 	// (neutral-900) in the dark, so it stands off the window behind.
-	Raised ui.Color
+	Raised style.Color
 	// Scrim is a dialog's backdrop: black at 20% in either appearance, as
 	// macOS dims a window under a sheet. AlertScrim is an alert's: macOS's
 	// gray at 60% (neutral-900 in the dark).
-	Scrim, AlertScrim ui.Color
+	Scrim, AlertScrim style.Color
 	// Card is a settings section's fill: a borderless block of rows a step
 	// off Background (neutral-50; neutral-900 in the dark).
-	Card ui.Color
+	Card style.Color
 	// MarkTile is the tile under a provider's logo: white in either
 	// appearance, as logos are drawn for white.
-	MarkTile ui.Color
+	MarkTile style.Color
 	// OnSolid is text on a solid status fill (the web pages' --destructive-foreground): white in either appearance.
-	OnSolid ui.Color
+	OnSolid style.Color
 	// Highlight marks matched text (search hits) in either appearance, with
 	// HighlightText on it.
-	Highlight, HighlightText ui.Color
+	Highlight, HighlightText style.Color
 	// Labels are the mail labels' colors in LabelNames' order; Label looks
 	// one up by name. An array keeps Tokens comparable.
 	Labels [len(LabelNames)]LabelColor
@@ -279,7 +281,7 @@ func sized(t Tokens) Tokens {
 
 // LabelColor is one label color: Dot on the color picker, Fill under a label
 // set by hand, Edge around one the model set, Text for its name and icon.
-type LabelColor struct{ Dot, Fill, Edge, Text ui.Color }
+type LabelColor struct{ Dot, Fill, Edge, Text style.Color }
 
 // labelSteps are the label colors' Tailwind steps: 500, 100, 200, 700, 950, 800, 300.
 var labelSteps = map[string][7]p.OKLCH{
@@ -306,11 +308,8 @@ var LabelNames = [...]string{"gray", "red", "orange", "amber", "yellow", "lime",
 // ShadowInk is the color of shadows: dark in either appearance, the
 // foreground in the light and the background in the dark. Native (kit.Elevate)
 // and the web (webui's --shadow-*) draw theirs with it.
-func (t Tokens) ShadowInk() ui.Color {
-	if t.Dark {
-		return t.Background
-	}
-	return t.Foreground
+func (t Tokens) ShadowInk() style.Color {
+	return p.Neutral950.Color() // Light's Foreground and Dark's Background alike, so Adaptive tokens need no pair
 }
 
 // Label is the label color of a name; an unknown name is gray.
@@ -369,7 +368,7 @@ func Light() Tokens {
 	return status(Tokens{
 		Window: p.Neutral50.Color(), Sidebar: p.Neutral50.Color(),
 		Background: p.White.Color(), Foreground: p.Neutral950.Color(), Subdued: p.Neutral700.Color(), Muted: p.Neutral500.Color(),
-		Border: p.Neutral200.Color(), Input: p.Neutral200.Color(), Ring: p.Neutral400.Color(), Idle: p.Neutral400.Color(), Outline: p.Neutral950.Color().Alpha(0.05), DividerHover: p.Neutral300.Color(), MarkTile: p.White.Color(), OnSolid: p.White.Color(), Raised: p.White.Color(), Card: p.Neutral50.Color(), Scrim: p.Black.Color().Alpha(0.2), AlertScrim: p.MacAlertGray.Color().Alpha(0.6),
+		Border: p.Neutral200.Color(), Input: p.Neutral200.Color(), Ring: p.Neutral400.Color(), Idle: p.Neutral400.Color(), Outline: p.Neutral950.Color().Alpha(0.05), FloatInset: style.Transparent, DividerHover: p.Neutral300.Color(), MarkTile: p.White.Color(), OnSolid: p.White.Color(), Raised: p.White.Color(), Card: p.Neutral50.Color(), Scrim: p.Black.Color().Alpha(0.2), AlertScrim: p.MacAlertGray.Color().Alpha(0.6),
 		Primary: p.Neutral900.Color(), PrimaryText: p.White.Color(),
 		HoverTint: p.Neutral950.Color().Alpha(0.04),
 		Hover:     p.Neutral100.Color(),
@@ -415,26 +414,86 @@ func FromSettings(st core.Settings, systemDark bool) Tokens {
 
 var (
 	mu     sync.Mutex
-	themes = map[Tokens]*ui.Theme{} // one per Tokens, so a frame's theme leads back to them
+	themes = map[[2]Tokens]*ui.Theme{} // one per Tokens and what Of gives for it, so a window's theme leads back to them
 	tokens = map[*ui.Theme]Tokens{}
 )
 
 // Mono is the font for code-like text: the system's monospace font.
 const Mono = "monospace"
 
-// Apply makes the frame draw with t: mygo's theme for the appearance with
-// t's colors, the system's font and t's font size, and LineUI for every
-// text's lines. Of(c) returns t afterwards.
-func Apply(c *ui.Context, t Tokens) {
+// Apply makes the window draw with t alone: mygo's theme for t's
+// appearance with t's colors, the system's font and t's font size, and
+// LineUI for every text's lines. Of returns t afterwards.
+func Apply(t Tokens) {
+	c := ui.Current()
+	c.SetTheme(themeOf(t, t))
+	c.Root().Style(style.LineHeight(LineUI))
+}
+
+// ApplySettings is Apply for st: the window follows the system's
+// appearance while st.Theme is "system", and Of returns Adaptive tokens,
+// whose colors follow the appearance as they paint.
+func ApplySettings(st core.Settings) {
+	c := ui.Current()
+	l, d := FromSettings(st, false), FromSettings(st, true)
+	both := Adaptive(l, d)
+	switch {
+	case l == d:
+		c.SetTheme(themeOf(l, both))
+	default:
+		c.SetThemes(themeOf(l, both), themeOf(d, both))
+	}
+	c.Root().Style(style.LineHeight(LineUI))
+}
+
+// ApplyEach is ApplySettings for l and d, the light and dark tokens, with
+// Of giving the appearance's own (not Adaptive ones): for a view made anew
+// as the appearance changes, as tests do.
+func ApplyEach(l, d Tokens) {
+	c := ui.Current()
+	c.SetThemes(themeOf(l, l), themeOf(d, d))
+	c.Root().Style(style.LineHeight(LineUI))
+}
+
+// themeOf is mygo's theme of t, which Of turns back into of.
+func themeOf(t, of Tokens) *ui.Theme {
 	mu.Lock()
-	th, ok := themes[t]
+	defer mu.Unlock()
+	k := [2]Tokens{t, of}
+	th, ok := themes[k]
 	if !ok {
 		th = mygoTheme(t)
-		themes[t], tokens[th] = th, t
+		themes[k], tokens[th] = th, of
 	}
-	mu.Unlock()
-	c.SetTheme(th)
-	c.Root().LineHeight(LineUI)
+	return th
+}
+
+// Adaptive is l's tokens with each color a pair of l's and d's
+// (style.LightDark), drawn as the window's appearance is when it paints,
+// so a style made once follows the appearance. Dark is false: a choice
+// between the appearances reads c.Theme().Dark in a binding.
+func Adaptive(l, d Tokens) Tokens {
+	out := l
+	ov, dv := reflect.ValueOf(&out).Elem(), reflect.ValueOf(d)
+	for i := range ov.NumField() {
+		if lc, ok := ov.Field(i).Interface().(style.Color); ok {
+			ov.Field(i).Set(reflect.ValueOf(style.LightDark(lc, dv.Field(i).Interface().(style.Color))))
+		}
+	}
+	for i, lc := range l.Labels {
+		dc := d.Labels[i]
+		out.Labels[i] = LabelColor{style.LightDark(lc.Dot, dc.Dot), style.LightDark(lc.Fill, dc.Fill),
+			style.LightDark(lc.Edge, dc.Edge), style.LightDark(lc.Text, dc.Text)}
+	}
+	out.Dark = false
+	return out
+}
+
+// Tint is HoverTint at n times its opacity, in either appearance. A color
+// of Adaptive scales its opacity only down (Alpha past 1 does nothing), so
+// steps past HoverTint are made from each appearance's own.
+func Tint(n float32) style.Color {
+	return style.LightDark(Light().HoverTint.Alpha(n), Dark().HoverTint.Alpha(n))
 }
 
 func mygoTheme(t Tokens) *ui.Theme {
@@ -454,10 +513,12 @@ func mygoTheme(t Tokens) *ui.Theme {
 	return &th
 }
 
-// Of returns the tokens Apply gave this frame, or, without Apply, the
-// default ones for the window's appearance.
-func Of(c *ui.Context) Tokens {
-	th := c.Theme()
+// Of returns the tokens Apply or ApplySettings gave the window, or,
+// without them, the default ones for the window's appearance. Its sizes are
+// read once: a view that ApplySettings' font size or density changes is
+// made again (the App keys its root on them).
+func Of() Tokens {
+	th := ui.Current().Theme() // followed in a binding: without Apply, the appearance picks the tokens
 	mu.Lock()
 	t, ok := tokens[th]
 	mu.Unlock()

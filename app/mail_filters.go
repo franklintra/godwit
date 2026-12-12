@@ -5,11 +5,13 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -83,22 +85,23 @@ func (f searchFilters) query(now time.Time, acc int64, text string) core.SearchQ
 
 // filterChips is the row of filters under the search box; a change searches
 // again.
-func (p *mailPage) filterChips(c *ui.Context) {
-	th := c.Theme()
-	ui.Row(c).Wrap().Gap(th.Space(1)).Role(ui.RoleGroup).Label(i18n.T("mail.search.filters")).Children(func() {
+func (p *mailPage) filterChips() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	ui.Row().Style(s.Wrap(true), s.Gap(th.Space(1))).Role(ui.RoleGroup).Label(i18n.T("mail.search.filters")).Children(func() {
 		scope := i18n.T("mail.search.all_accounts")
 		if acc := p.searchAccount(); acc != 0 {
 			if a, ok := p.a.accountByID(acc); ok {
 				scope = a.Email
 			}
 		}
-		acc := filterChip(c, scope, false, &p.sf.accOpen, nil)
-		kit.Popover(c, acc, &p.sf.accOpen, func() {
+		acc := filterChip(scope, false, &p.sf.accOpen, nil)
+		kit.Popover(acc, live.Sig(&p.sf.accOpen), func() {
 			cur := p.searchAccount()
-			filterItem(c, i18n.T("mail.search.all_accounts"), cur == 0, func() { p.setFilter(func(f *searchFilters) { f.acc, f.accSet = 0, true }) })
+			filterItem(i18n.T("mail.search.all_accounts"), cur == 0, func() { p.setFilter(func(f *searchFilters) { f.acc, f.accSet = 0, true }) })
 			for _, a := range p.a.accounts {
 				id := a.ID
-				filterItem(c.Key(id), a.Email, cur == id, func() { p.setFilter(func(f *searchFilters) { f.acc, f.accSet = id, true }) })
+				filterItem(a.Email, cur == id, func() { p.setFilter(func(f *searchFilters) { f.acc, f.accSet = id, true }) })
 			}
 		})
 
@@ -106,28 +109,31 @@ func (p *mailPage) filterChips(c *ui.Context) {
 		if p.sf.from != "" {
 			from = p.sf.from
 		}
-		sender := filterChip(c, from, p.sf.from != "", &p.sf.fromOpen, func() { p.sf.fromDraft = p.sf.from })
-		kit.Popover(c, sender, &p.sf.fromOpen, func() {
-			in := kit.Input(c, &p.sf.fromDraft, kit.InputOpts{Placeholder: i18n.T("mail.search.from_placeholder")}).Width(theme.FilterMenuMin).AutoFocus().Label(i18n.T("mail.search.from"))
-			if in.Submitted() {
+		sender := filterChip(from, p.sf.from != "", &p.sf.fromOpen, func() { p.sf.fromDraft = p.sf.from })
+		kit.Popover(sender, live.Sig(&p.sf.fromOpen), func() {
+			in := kit.Input(live.Sig(&p.sf.fromDraft), kit.InputOpts{Placeholder: i18n.T("mail.search.from_placeholder")})
+			in.Style(s.Width(theme.FilterMenuMin)).AutoFocus().Label(i18n.T("mail.search.from"))
+			in.OnSubmit(func() {
+				live.Sync()
+				defer live.Bump()
 				d := strings.TrimSpace(p.sf.fromDraft)
 				p.setFilter(func(f *searchFilters) { f.from, f.fromExact = d, false })
-			}
-			filterItem(c, i18n.T("mail.search.any_sender"), p.sf.from == "", func() { p.setFilter(func(f *searchFilters) { f.from, f.fromExact = "", false }) })
+			})
+			filterItem(i18n.T("mail.search.any_sender"), p.sf.from == "", func() { p.setFilter(func(f *searchFilters) { f.from, f.fromExact = "", false }) })
 		})
 
 		span := i18n.T("mail.search.time")
 		if p.sf.span != 0 {
 			span = i18n.T(searchSpans[p.sf.span])
 		}
-		when := filterChip(c, span, p.sf.span != 0, &p.sf.spanOpen, nil)
-		kit.Popover(c, when, &p.sf.spanOpen, func() {
+		when := filterChip(span, p.sf.span != 0, &p.sf.spanOpen, nil)
+		kit.Popover(when, live.Sig(&p.sf.spanOpen), func() {
 			for i, key := range searchSpans {
-				filterItem(c.Key(key), i18n.T(key), p.sf.span == i, func() { p.setFilter(func(f *searchFilters) { f.span = i }) })
+				filterItem(i18n.T(key), p.sf.span == i, func() { p.setFilter(func(f *searchFilters) { f.span = i }) })
 			}
 		})
 
-		filterChip(c, i18n.T("mail.search.has_attachments"), p.sf.attach, nil, func() {
+		filterChip(i18n.T("mail.search.has_attachments"), p.sf.attach, nil, func() {
 			p.setFilter(func(f *searchFilters) { f.attach = !f.attach })
 		}).Checked(p.sf.attach)
 		// The palette's filters, carried over by 查看全部: shown while set.
@@ -136,42 +142,43 @@ func (p *mailPage) filterChips(c *ui.Context) {
 			label string
 		}{{&p.sf.unread, i18n.T("mail.filter.unread")}, {&p.sf.starred, i18n.T("palette.filter.starred")}} {
 			if *x.on {
-				filterChip(c.Key(x.label), x.label, true, nil, func() { p.setFilter(func(*searchFilters) { *x.on = false }) }).
+				filterChip(x.label, true, nil, func() { p.setFilter(func(*searchFilters) { *x.on = false }) }).
 					Label(i18n.Tf("palette.filter.remove", x.label))
 			}
 		}
-		p.labelFilter(c)
+		p.labelFilter()
 	})
 }
 
 // labelFilter is the label chip and its menu: any label, or one.
-func (p *mailPage) labelFilter(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *mailPage) labelFilter() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	cur, set := p.a.label(p.sf.labelID)
 	set = set && p.sf.labelID != 0
-	b := kit.Pressable(c, kit.PressableOpts{Glass: true, OnClick: func() { p.sf.labelOpen = !p.sf.labelOpen }}).
-		Label(i18n.T("mail.filter.label.name")).Expanded(p.sf.labelOpen).Height(th.Space(6)).PaddingX(th.Space(2)).Gap(th.Space(1)).Radius(t.Radius.Md)
+	b := kit.Pressable(kit.PressableOpts{Glass: true, OnClick: func() { defer live.Bump(); p.sf.labelOpen = !p.sf.labelOpen }}).
+		Label(i18n.T("mail.filter.label.name")).Expanded(p.sf.labelOpen).Style(s.Height(th.Space(6))).Style(s.PaddingX(th.Space(2))).Style(s.Gap(th.Space(1))).Style(s.Radius(t.Radius.Md))
 	if set {
-		b.Background(t.Hover)
+		b.Style(s.Background(t.Hover))
 	}
 	b.Children(func() {
 		if set {
-			ui.Icon(c, icons.Get("label-"+cur.Icon)).Size(theme.IconXs, theme.IconXs).TextColor(t.Label(cur.Color).Text)
-			kit.Text(c, cur.Name, t.Text.Xs).SingleLine()
+			ui.Icon(icons.Get("label-"+cur.Icon)).Style(s.Width(theme.IconXs), s.Height(theme.IconXs)).Style(s.TextColor(t.Label(cur.Color).Text))
+			kit.Text(cur.Name, t.Text.Xs).Style(s.SingleLine(true))
 		} else {
-			kit.Text(c, i18n.T("mail.filter.label"), t.Text.Xs).SingleLine()
+			kit.Text(i18n.T("mail.filter.label"), t.Text.Xs).Style(s.SingleLine(true))
 		}
-		ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).TextColor(t.Muted)
+		ui.Icon(icons.Get("chevron-down")).Style(s.Width(theme.IconXs), s.Height(theme.IconXs)).Style(s.TextColor(t.Muted))
 	})
-	kit.Popover(c, b, &p.sf.labelOpen, func() {
-		filterItem(c, i18n.T("mail.filter.label.any"), !set, func() { p.setFilter(func(f *searchFilters) { f.labelID = 0 }) })
+	kit.Popover(b, live.Sig(&p.sf.labelOpen), func() {
+		filterItem(i18n.T("mail.filter.label.any"), !set, func() { p.setFilter(func(f *searchFilters) { f.labelID = 0 }) })
 		for _, l := range p.a.labels {
 			id, on := l.ID, set && l.ID == cur.ID
-			kit.Pressable(c.Key(id), kit.PressableOpts{Selected: on, OnClick: func() { p.setFilter(func(f *searchFilters) { f.labelID = id }) }}).
-				Label(i18n.Tf("mail.filter.label.item", l.Name)).Checked(on).MinWidth(theme.FilterMenuMin).Padding(th.Space(1.5), th.Space(2)).
-				Gap(th.Space(2)).AlignItems(ui.Center).Radius(t.Radius.Md).Children(func() {
-				ui.Icon(c, icons.Get("label-"+l.Icon)).Size(theme.IconXs, theme.IconXs).TextColor(t.Label(l.Color).Text)
-				kit.Text(c, l.Name, t.Text.Xs).SingleLine()
+			kit.Pressable(kit.PressableOpts{Selected: on, OnClick: func() { defer live.Bump(); p.setFilter(func(f *searchFilters) { f.labelID = id }) }}).
+				Label(i18n.Tf("mail.filter.label.item", l.Name)).Checked(on).Style(s.MinWidth(theme.FilterMenuMin)).Style(s.Padding(th.Space(1.5), th.Space(2))).
+				Style(s.Gap(th.Space(2))).Style(s.Align(s.Center)).Style(s.Radius(t.Radius.Md)).Children(func() {
+				ui.Icon(icons.Get("label-"+l.Icon)).Style(s.Width(theme.IconXs), s.Height(theme.IconXs)).Style(s.TextColor(t.Label(l.Color).Text))
+				kit.Text(l.Name, t.Text.Xs).Style(s.SingleLine(true))
 			})
 		}
 	})
@@ -204,36 +211,39 @@ func (p *mailPage) setFilter(change func(*searchFilters)) {
 
 // filterChip is a chip: a toggle when open is nil, else the button of the
 // menu *open shows, its label the value chosen. on marks a filter set.
-func filterChip(c *ui.Context, label string, on bool, open *bool, click func()) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	b := kit.Pressable(c, kit.PressableOpts{Glass: true, OnClick: func() {
+func filterChip(label string, on bool, open *bool, click func()) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	b := kit.Pressable(kit.PressableOpts{Glass: true, OnClick: func() {
+		defer live.Bump()
 		if open != nil {
 			*open = !*open
 		}
 		if click != nil {
 			click()
 		}
-	}}).Label(label).Height(th.Space(6)).PaddingX(th.Space(2)).Gap(th.Space(1)).Radius(t.Radius.Md)
+	}}).Label(label).Style(s.Height(th.Space(6))).Style(s.PaddingX(th.Space(2))).Style(s.Gap(th.Space(1))).Style(s.Radius(t.Radius.Md))
 	if on {
-		b.Background(t.Hover)
+		b.Style(s.Background(t.Hover))
 	}
 	if open != nil {
 		b.Expanded(*open)
 	}
 	b.Children(func() {
-		kit.Text(c, label, t.Text.Xs).SingleLine()
+		kit.Text(label, t.Text.Xs).Style(s.SingleLine(true))
 		if open != nil {
-			ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).TextColor(t.Muted)
+			ui.Icon(icons.Get("chevron-down")).Style(s.Width(theme.IconXs), s.Height(theme.IconXs)).Style(s.TextColor(t.Muted))
 		}
 	})
 	return b
 }
 
 // filterItem is an option in a chip's menu; the chosen one is marked.
-func filterItem(c *ui.Context, label string, on bool, click func()) {
-	t, th := theme.Of(c), c.Theme()
-	kit.Pressable(c, kit.PressableOpts{Selected: on, OnClick: click}).Label(label).Checked(on).
-		MinWidth(theme.FilterMenuMin).Padding(th.Space(1.5), th.Space(2)).Radius(t.Radius.Md).Children(func() {
-		kit.Text(c, label, t.Text.Xs).SingleLine()
+func filterItem(label string, on bool, click func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	kit.Pressable(kit.PressableOpts{Selected: on, OnClick: live.H(click)}).Label(label).Checked(on).
+		Style(s.MinWidth(theme.FilterMenuMin)).Style(s.Padding(th.Space(1.5), th.Space(2))).Style(s.Radius(t.Radius.Md)).Children(func() {
+		kit.Text(label, t.Text.Xs).Style(s.SingleLine(true))
 	})
 }

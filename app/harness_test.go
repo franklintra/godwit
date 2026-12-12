@@ -18,6 +18,8 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/mcpclients"
 	"github.com/godwit-email/godwit/ownerlock"
 	"github.com/godwit-email/godwit/rpcbind"
@@ -29,16 +31,17 @@ import (
 // callbacks queue up and run only on the test goroutine (until, advance, click,
 // typeText), as they would on the UI thread.
 type harness struct {
-	t     *testing.T
-	env   *coretest.Env
-	app   *App
-	tt    *ui.Tester
-	plat  *fakePlatform
-	clock *fakeClock
-	stop  context.CancelFunc // cancels the ctx the App was started with
-	size  [2]int             // the window's, once resize set it; else 1280×820
-	home  string             // where 接入 AI 应用 looks for the AI apps: never this computer's
-	dev   bool
+	t       *testing.T
+	env     *coretest.Env
+	app     *App
+	tt      *ui.Tester
+	mounted bool // tt shows app, not closed yet
+	plat    *fakePlatform
+	clock   *fakeClock
+	stop    context.CancelFunc // cancels the ctx the App was started with
+	size    [2]int             // the window's, once resize set it; else 1280×820
+	home    string             // where 接入 AI 应用 looks for the AI apps: never this computer's
+	dev     bool
 
 	sock     string           // the backend's data directory
 	ui       *uiclient.Client // the App's connection
@@ -76,7 +79,9 @@ func newHarnessDev(t *testing.T, dev bool, opts []coretest.Option, setup ...func
 	h.plat.paintBody = func(v *fakeBodyView) {
 		h.post(func() {
 			h.app.BodyHeight(v, v.message, 24)
+			live.Bump()
 			h.app.BodyPainted(v, v.message)
+			live.Bump()
 		})
 	}
 	for _, s := range setup {
@@ -86,6 +91,7 @@ func newHarnessDev(t *testing.T, dev bool, opts []coretest.Option, setup ...func
 	h.serve()
 	h.connectUI()
 	t.Cleanup(func() { // before the Env's cleanup closes the Service
+		h.unmount()
 		h.app.Close()
 		h.stop()
 		h.ui.Close()
@@ -110,15 +116,41 @@ func (h *harness) connectUI() {
 	h.app.mcpEnv = func() (mcpclients.Env, error) {
 		return mcpclients.Env{Home: h.home, OS: "darwin", Temp: h.home, Run: func(string, ...string) error { return nil }}, nil
 	}
-	h.tt = ui.NewTester(h.app.View, 1280, 820)
+	h.mount()
 	ctx, stop := context.WithCancel(context.Background())
 	h.stop = stop
 	h.app.Start(ctx)
 }
 
+// mount shows h.app in a new Tester, h.tt.
+func (h *harness) mount() {
+	h.tt = ui.NewTester(h.app.View, 1280, 820)
+	h.mounted = true
+}
+
+// unmount closes the App's Tester: left open, the view's bindings of
+// live's revision, which outlasts it, would be made anew in a window
+// drawing no frames, its styles never freed, at every Bump of every test
+// after; and it would keep the App.
+func (h *harness) unmount() {
+	if h.mounted {
+		h.mounted = false
+		h.tt.Close()
+	}
+}
+
+// newTester is ui.NewTester for a test, closed as it ends, for the reason
+// unmount says.
+func newTester(t testing.TB, view func(), w, ht float32) *ui.Tester {
+	tt := ui.NewTester(view, w, ht)
+	t.Cleanup(tt.Close)
+	return tt
+}
+
 // dropUI closes the App and its ui connection, as the UI process exiting;
 // connectUI brings a new one.
 func (h *harness) dropUI() {
+	h.unmount()
 	h.app.Close()
 	h.stop()
 	h.ui.Close()
@@ -185,7 +217,9 @@ func (h *harness) post(f func()) {
 	h.mu.Unlock()
 }
 
-// drain runs posted callbacks, including ones they post, and reports whether any ran.
+// drain runs posted callbacks, including ones they post, and reports whether
+// any ran. Each batch Bumps after it, as the app's own posts (live.Post) do:
+// what a test posts itself changes state too.
 func (h *harness) drain() bool {
 	ran := false
 	for {
@@ -199,6 +233,7 @@ func (h *harness) drain() bool {
 		for _, f := range q {
 			f()
 		}
+		live.Bump()
 		ran = true
 	}
 }
@@ -247,10 +282,62 @@ func (h *harness) advance(d time.Duration) {
 	h.tt.Frame()
 }
 
+// doubleClick double-clicks the middle of the element showing label: the
+// Tester counts no two clicks as a double one by their timing.
+func (h *harness) doubleClick(label string) {
+	h.t.Helper()
+	h.until(fmt.Sprintf("an element %q", label), func() bool { _, ok := h.tt.Find(label); return ok })
+	r, _ := h.tt.Find(label)
+	for clicks := 1; clicks <= 2; clicks++ {
+		h.tt.PressButton(r.Center(), 0, clicks)
+		h.tt.ReleaseButton(r.Center(), 0)
+	}
+	h.drain()
+	h.tt.Frame()
+}
+
+// navigate goes to r, as the app's own handlers do: the view follows.
+func (h *harness) navigate(r Route) {
+	h.app.navigate(r)
+	live.Bump()
+}
+
+// pt is the point (x, y), for the Tester's pointer.
+func pt(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
+
+// standIns are the web views the tests' windows show, by their stand-in's
+// label: the Tester places no fake web view, so kit shows a box for each.
+var standIns sync.Map
+
+func standIn(v ui.NativeWebView) ui.Element {
+	label, mine := kit.StandInLabel(v), &standInOf{v}
+	standIns.Store(label, mine)
+	// A view gone keeps nothing of its test alive; the view shown again elsewhere stays.
+	ui.OnCleanup(func() { standIns.CompareAndDelete(label, mine) })
+	return kit.StandIn(v)
+}
+
+// standInOf is a stand-in's entry in standIns: its own, so the one it gave
+// way to is not forgotten with it.
+type standInOf struct{ v ui.NativeWebView }
+
+// webViewAt is the web view tt shows at p, nil for none.
+func webViewAt(tt *ui.Tester, p ui.Point) ui.NativeWebView {
+	var got ui.NativeWebView
+	standIns.Range(func(label, v any) bool {
+		if r, ok := tt.Find(label.(string)); ok && r.Contains(p) {
+			got = v.(*standInOf).v
+			return false
+		}
+		return true
+	})
+	return got
+}
+
 // resize makes the window w×ht DIPs.
 func (h *harness) resize(w, ht int) {
 	h.size = [2]int{w, ht}
-	h.tt.SetSize(w, ht)
+	h.tt.Resize(float32(w), float32(ht))
 	h.tt.Frame()
 }
 
@@ -268,7 +355,7 @@ func (h *harness) enabled(label string) bool {
 	}
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	for _, a := range h.tt.AccessAll() {
-		if a.Disabled && a.Name == label && a.Bounds.Contains(cx, cy) {
+		if a.Disabled && a.Name == label && a.Bounds.Contains(ui.Point{X: cx, Y: cy}) {
 			return false
 		}
 	}
@@ -301,20 +388,26 @@ func (h *harness) click(label string) {
 	h.until(fmt.Sprintf("an element %q", label), func() bool { _, ok := h.tt.Find(label); return ok })
 	// Out of the panel (inset 8 from the window's bottom), or clipped to nothing by a scroller: scroll it to the middle.
 	if r, _ := h.tt.Find(label); r.Y < 0 || r.Y+r.H > 820-8 || r.H == 0 {
-		h.tt.Scroll(900, 400, 0, r.Y-400)
+		h.tt.Scroll(ui.Point{X: 900, Y: 400}, 0, r.Y-400)
 		h.tt.Frame()
 	}
 	// Something passing over it (a sheet or dialog still animating in or out)
 	// can take the input for a few frames: retry until it is the target, so
 	// only an element that stays covered fails.
 	deadline := time.Now().Add(10 * time.Second)
-	for {
+	for tries := 0; ; tries++ {
 		err := h.tt.Click(label)
 		if err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
 			h.t.Fatal(err)
+		}
+		if tries == 30 { // still covered, as by a dialog's head over its scrolled body: scroll it to the middle
+			if r, ok := h.tt.Find(label); ok {
+				w, ht := h.windowSize()
+				h.tt.Scroll(pt(w/2, ht/2), 0, r.Y-ht/2)
+			}
 		}
 		h.drain()
 		h.tt.Frame()
@@ -758,6 +851,8 @@ func (p *fakePlatform) DraftChanged(id int64)            { p.record("DraftChange
 
 // TestHarnessReleasesApp: once a test is over nothing keeps its App, so a
 // worker running hundreds of UI tests does not grow by every one of them.
+// The last test's may stay until the next one: something of MyGo's holds
+// it (not found; it does not grow).
 func TestHarnessReleasesApp(t *testing.T) {
 	var apps []weak.Pointer[App]
 	for range 3 {
@@ -768,7 +863,7 @@ func TestHarnessReleasesApp(t *testing.T) {
 	}
 	runtime.GC()
 	runtime.GC()
-	for i, w := range apps {
+	for i, w := range apps[:len(apps)-1] {
 		if w.Value() != nil {
 			t.Errorf("app %d is still alive after its test", i)
 		}

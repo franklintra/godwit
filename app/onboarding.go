@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend/ews"
 	"github.com/godwit-email/godwit/backend/gmailapi"
@@ -23,6 +24,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/sysproxy"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -128,7 +130,7 @@ func (a *App) closeAddAccount() {
 	}
 }
 
-func (o *onboarding) Sidebar(*ui.Context)     {}
+func (o *onboarding) Sidebar()                {}
 func (o *onboarding) Title() (string, string) { return "", "" }
 func (o *onboarding) refresh([]events.Event)  {}
 
@@ -699,38 +701,41 @@ func (o *onboarding) finish(again bool) {
 
 // Content is the first-run window: the privacy promises on the window's
 // material on the left, the steps on a panel on the right.
-func (o *onboarding) Content(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Gap(th.Space(2)).Margin(0, th.Space(2), th.Space(2), th.Space(2)).Children(func() {
-		ui.Column(c).Width(theme.AsideWidth).Shrink(0).Padding(th.Space(12), th.Space(10)).Gap(th.Space(7)).Children(func() {
-			ui.Row(c).Gap(th.Space(2)).Children(func() {
-				ui.Box(c).Size(th.Space(11), th.Space(6.5)).Shrink(0).Center().Children(func() { // the mark's box is square: its bird is the width of this one
-					ui.Icon(c, logo).Size(th.Space(12.5), th.Space(12.5)).Shrink(0)
+func (o *onboarding) Content() { live.Page(o.content) }
+
+func (o *onboarding) content() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Grow(1), style.Align(style.Stretch), style.Gap(th.Space(2)), style.Margin(0, th.Space(2), th.Space(2), th.Space(2))).Children(func() {
+		ui.Column().Style(style.Width(theme.AsideWidth), style.NoShrink(true), style.Padding(th.Space(12), th.Space(10)), style.Gap(th.Space(7))).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(2))).Children(func() {
+				ui.Box().Style(style.Width(th.Space(11)), style.Height(th.Space(6.5))).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() { // the mark's box is square: its bird is the width of this one
+					ui.Icon(logo).Style(style.Width(th.Space(12.5)), style.Height(th.Space(12.5))).Style(style.NoShrink(true))
 				})
-				kit.Text(c, i18n.T("onboarding.brand"), t.Text.Xl).FontWeight(600)
+				kit.Text(i18n.T("onboarding.brand"), t.Text.Xl).Style(style.FontWeight(600))
 			})
-			ui.Column(c).Gap(th.Space(2.5)).Children(func() {
-				kit.Text(c, i18n.T("onboarding.headline"), t.Text.X3l).FontWeight(600)
-				lineText(c, i18n.T("onboarding.lede"), t.Text.Sm).TextColor(t.Muted)
+			ui.Column().Style(style.Gap(th.Space(2.5))).Children(func() {
+				kit.Text(i18n.T("onboarding.headline"), t.Text.X3l).Style(style.FontWeight(600))
+				lineText(i18n.T("onboarding.lede"), t.Text.Sm).Style(style.TextColor(t.Muted))
 			})
-			ui.Column(c).Gap(th.Space(4)).Children(func() {
+			ui.Column().Style(style.Gap(th.Space(4))).Children(func() {
 				for _, p := range []struct{ icon, key string }{{"lock", "keychain"}, {"monitor", "local"}, {"sparkles", "ai"}} {
-					ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Start).Children(func() {
-						ui.Icon(c, icons.Get(p.icon)).Size(theme.IconMd, theme.IconMd).Margin(th.Space(0.5), 0, 0, 0).TextColor(t.Subdued)
-						ui.Column(c).Gap(th.Space(0.5)).Shrink(1).Children(func() {
-							lineText(c, i18n.T("onboarding.promise."+p.key), t.Text.Sm).FontWeight(500)
-							kit.Text(c, i18n.T("onboarding.promise."+p.key+".sub"), t.Text.Xs).TextColor(t.Muted)
+					ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Start)).Children(func() {
+						ui.Icon(icons.Get(p.icon)).Style(style.Width(theme.IconMd), style.Height(theme.IconMd)).Style(style.Margin(th.Space(0.5), 0, 0, 0), style.TextColor(t.Subdued))
+						ui.Column().Style(style.Gap(th.Space(0.5)), style.Shrink(1)).Children(func() {
+							lineText(i18n.T("onboarding.promise."+p.key), t.Text.Sm).Style(style.FontWeight(500))
+							kit.Text(i18n.T("onboarding.promise."+p.key+".sub"), t.Text.Xs).Style(style.TextColor(t.Muted))
 						})
 					})
 				}
 			})
-			ui.Spacer(c)
-			lineText(c, i18n.T("onboarding.license"), t.Text.Xs).TextColor(t.Muted)
+			ui.Spacer()
+			lineText(i18n.T("onboarding.license"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		})
-		kit.Panel(c, panelRadius(c)).Grow(1).Shrink(1).Children(func() { // Windows rounds 8, as the main window
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(theme.FormMaxWidth).Padding(th.Space(12), th.Space(8)).Gap(th.Space(5)).Children(func() { o.body(c) })
+		kit.Panel(panelRadius()).Style(style.Grow(1)).Style(style.Shrink(1)).Children(func() { // Windows rounds 8, as the main window
+			ui.ScrollView().Style(style.Grow(1)).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.MaxWidth(theme.FormMaxWidth), style.Padding(th.Space(12), th.Space(8)), style.Gap(th.Space(5))).Children(func() { o.body() })
 				})
 			})
 		})
@@ -738,20 +743,26 @@ func (o *onboarding) Content(c *ui.Context) {
 }
 
 // sheetView is the add-account dialog; closing it cancels the sign-in.
-func (o *onboarding) sheetView(c *ui.Context) {
-	opts := kit.DialogOpts{Close: i18n.T("common.close")}
-	switch {
-	case o.step == stepPick: // the dialog's header says what the pick step's heading would
-		opts.Desc = i18n.T("onboarding.pick.sub")
-	case o.step == stepPassword && o.hintInDesc():
-		opts.Desc = strings.TrimSpace(o.email) + " · " + o.hintTitle()
-	}
-	kit.Dialog(c, &o.open, i18n.T("onboarding.sheet.title"), opts, func() {
-		ui.Column(c).Gap(c.Theme().Space(4)).Children(func() { o.body(c) })
+func (o *onboarding) sheetView() {
+	c := ui.Current()
+	desc := live.F(func() string {
+		switch {
+		case o.step == stepPick: // the dialog's header says what the pick step's heading would
+			return i18n.T("onboarding.pick.sub")
+		case o.step == stepPassword && o.hintInDesc():
+			return strings.TrimSpace(o.email) + " · " + o.hintTitle()
+		}
+		return ""
+	})
+	kit.Dialog(live.Sig(&o.open), i18n.T("onboarding.sheet.title"), kit.DialogOpts{Close: i18n.T("common.close"), DescText: desc}, func() {
+		ui.Column().Style(style.Gap(ui.Untrack(c.Theme).Space(4))).Children(func() { live.Page(o.body) })
 	}, nil)
-	if !o.open {
-		o.a.closeAddAccount()
-	}
+	ui.Watch(live.F(func() bool { return o.open }), func(open, _ bool) {
+		if !open {
+			o.a.closeAddAccount()
+			live.Bump()
+		}
+	})
 }
 
 // hintTitle is the sign-in hint's headline for the provider, "" when it has none.
@@ -771,67 +782,69 @@ func (o *onboarding) hintInDesc() bool {
 	return o.sheet && !o.askEmail && !o.ownClient() && strings.TrimSpace(o.email) != "" && o.hintTitle() != ""
 }
 
-func (o *onboarding) body(c *ui.Context) {
-	th := c.Theme()
+func (o *onboarding) body() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	gap := th.Space(5) // the window's; the sheet's body is one step tighter
 	if o.sheet {
 		gap = th.Space(4)
 	}
 	switch o.step {
 	case stepPick:
-		o.pickView(c)
+		o.pickView()
 	case stepPassword:
-		ui.Column(c).Gap(gap).Children(func() { o.passwordView(c) })
+		ui.Column().Style(style.Gap(gap)).Children(func() { o.passwordView() })
 	case stepOAuth:
-		ui.Column(c).Gap(gap).Children(func() { o.oauthView(c) })
+		ui.Column().Style(style.Gap(gap)).Children(func() { o.oauthView() })
 	case stepChecking:
-		ui.Column(c).Gap(gap).Children(func() { o.checkView(c) })
+		ui.Column().Style(style.Gap(gap)).Children(func() { o.checkView() })
 	case stepDone:
-		o.doneView(c)
+		o.doneView()
 	}
 }
 
-func heading(c *ui.Context, title, sub string) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).Gap(th.Space(1.5)).Children(func() {
-		lineText(c, title, t.Text.Xl).FontWeight(600)
+func heading(title, sub string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(style.Gap(th.Space(1.5))).Children(func() {
+		lineText(title, t.Text.Xl).Style(style.FontWeight(600))
 		if sub != "" {
-			lineText(c, sub, t.Text.Sm).TextColor(t.Muted)
+			lineText(sub, t.Text.Sm).Style(style.TextColor(t.Muted))
 		}
 	})
 }
 
 // lineText is s at size with the design's normal line: taller with CJK in it.
-func lineText(c *ui.Context, s string, size float32) ui.Element {
-	return kit.Text(c, s, size)
+func lineText(s string, size float32) ui.Element {
+	return kit.Text(s, size)
 }
 
 // mark is a provider's mark: its logo (icons.Brand) on a white tile, else
 // its letters on a transparent square.
-func mark(c *ui.Context, p auth.Provider, size float32) {
+func mark(p auth.Provider, size float32) {
 	if b := icons.Brand(p.ID); b != nil {
-		markTile(c, b, size)
+		markTile(b, size)
 		return
 	}
-	t := theme.Of(c)
+	t := theme.Of()
 	text := providerMark(p)
 	if text == "@" { // no mark of its own (其他邮箱): a mail icon, as the CardDAV tile's
-		iconMark(c, "mail", size)
+		iconMark("mail", size)
 		return
 	}
 	fs := t.Text.Xs
 	if size >= theme.MarkLg {
 		fs = t.Text.Sm
 	}
-	ui.Box(c).Size(size, size).Center().Children(func() {
-		kit.Text(c, text, fs).FontWeight(500).LineHeight(theme.LineTight).TextColor(t.Subdued)
+	ui.Box().Style(style.Width(size), style.Height(size)).Style(style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		kit.Text(text, fs).Style(style.FontWeight(500)).Style(style.LineHeight(theme.LineTight)).Style(style.TextColor(t.Subdued))
 	})
 }
 
 // markTile is img on a mark's white tile: a provider's logo or an account's
 // uploaded icon, which covers the tile.
-func markTile(c *ui.Context, img ui.ImageSource, size float32) {
-	t := theme.Of(c)
+func markTile(img ui.ImageSource, size float32) {
+	t := theme.Of()
 	r := min(t.Radius.Lg, size/4) // a quarter of larger marks
 	if size <= theme.MarkSm {
 		r = t.Radius.Sm
@@ -839,22 +852,25 @@ func markTile(c *ui.Context, img ui.ImageSource, size float32) {
 	if size >= theme.MarkXl {
 		r = t.Radius.Xl
 	}
-	tile := ui.Box(c).Size(size, size).Shrink(0).Radius(r).Clip().Background(t.MarkTile)
+	tile := ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Radius(r), style.Overflow(style.Clip), style.Background(t.MarkTile))
 	if size <= theme.MarkSm {
 		// The logo fills the tile, at a size its levels halve to, sharp, under a one device pixel outline.
-		kit.Elevate(c, tile, theme.ShadowXs).Children(func() {
-			ui.Image(c, img).Size(size, size).Fit(ui.Cover)
-			ui.Box(c).Absolute().Left(0).Top(0).Size(size, size).Radius(r).Border(theme.Hairline, t.Outline)
+		kit.Elevate(tile, theme.ShadowXs).Children(func() {
+			ui.Image(func() ui.ImageSource { return img }).Fit(ui.Cover).Style(style.Width(size), style.Height(size))
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Radius(r), style.BorderWidth(theme.Hairline), style.BorderColor(t.Outline)).Style(style.Width(size), style.Height(size))
 		})
 		return
 	}
-	tile.Border(theme.Stroke, t.Outline)
+	tile.Style(style.BorderWidth(theme.Stroke), style.BorderColor(t.Outline))
 	in := size - 2*theme.Stroke // inside the outline: a full-size logo would sit off centre, clipped
-	kit.Elevate(c, tile, theme.ShadowXs).Children(func() { ui.Image(c, img).Size(in, in).Fit(ui.Cover) })
+	kit.Elevate(tile, theme.ShadowXs).Children(func() {
+		ui.Image(func() ui.ImageSource { return img }).Fit(ui.Cover).Style(style.Width(in), style.Height(in))
+	})
 }
 
-func primary(c *ui.Context, label string, disabled bool) ui.Element {
-	return kit.Button(c, label, kit.ButtonOpts{Size: kit.SizeLg, Disabled: disabled}).FillWidth()
+// disabled is a bool, or a function the button follows (what is typed).
+func primary[D ui.BoolValue](label string, disabled D) ui.Element {
+	return kit.Button(label, kit.ButtonOpts{Size: kit.SizeLg}).Disabled(disabled).Style(style.Width(style.Fill))
 }
 
 func (o *onboarding) emailSuggestions() []string {
@@ -873,64 +889,72 @@ func (o *onboarding) emailSuggestions() []string {
 	return suggestions
 }
 
-func (o *onboarding) pickView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (o *onboarding) pickView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if !o.sheet {
-		heading(c, i18n.T("onboarding.pick.title"), i18n.T("onboarding.pick.sub"))
+		heading(i18n.T("onboarding.pick.title"), i18n.T("onboarding.pick.sub"))
 	}
-	ui.Column(c).Gap(th.Space(1.5)).Children(func() {
-		ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Start).Children(func() {
+	ui.Column().Style(style.Gap(th.Space(1.5))).Children(func() {
+		ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Start)).Children(func() {
 			var box ui.Element
 			var detected func()
 			var leading func()
 			if o.sheet { // the sheet names its field inside it
 				leading = func() { // a click on the name focuses the field
-					kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { o.focusEmail = true }}).Children(func() {
-						kit.Text(c, i18n.T("onboarding.email"), t.Text.Sm).TextColor(t.Muted)
+					kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); o.focusEmail = true }}).Children(func() {
+						kit.Text(i18n.T("onboarding.email"), t.Text.Sm).Style(style.TextColor(t.Muted))
 					})
 				}
 			}
 			if o.detectedFor == o.email && o.email != "" && o.detected.ID != "other" {
 				detected = func() {
-					kit.Badge(c, i18n.Tf("onboarding.detected", providerName(o.detected))).Margin(0, th.Space(2), 0, 0)
+					kit.Badge(i18n.Tf("onboarding.detected", providerName(o.detected))).Style(style.Margin(0, th.Space(2), 0, 0))
 				}
 			}
-			in := kit.Input(c, &o.email, kit.InputOpts{Placeholder: i18n.T("onboarding.email.placeholder"), Size: kit.SizeLg, Invalid: o.emailErr != "",
-				Autocomplete: true, Suggest: o.emailSuggestions(), Leading: leading, Trailing: detected, Box: &box}).Label(i18n.T("onboarding.email"))
-			box.Grow(1).MinWidth(0)
-			if o.focusEmail {
+			in := kit.Input(live.Sig(&o.email), kit.InputOpts{Placeholder: i18n.T("onboarding.email.placeholder"), Size: kit.SizeLg, InvalidIf: live.F(func() bool { return o.emailErr != "" }),
+				Autocomplete: true, Suggest: live.F(o.emailSuggestions), Leading: leading, Trailing: detected, Box: &box})
+			in.Label(i18n.T("onboarding.email"))
+			box.Style(style.Grow(1)).Style(style.MinWidth(0))
+			if o.focusEmail { // the caret before a prefilled domain: not where the platform puts it (the end, on Windows)
 				in.Focus()
+				in.SetTextSelection(0, 0)
 				o.focusEmail = false
 			}
-			if in.Changed() {
+			o.caretBeforeDomain(in)
+			in.OnChange(func() {
+				live.Sync()
+				defer live.Typed() // typing: the page stays, and the field its focus
 				o.emailErr = ""
 				o.scheduleDetect()
-			}
-			if in.Submitted() {
+			})
+			in.OnSubmit(func() {
+				live.Sync()
+				defer live.Bump()
 				o.next()
-			}
+			})
 			if !o.sheet {
-				kit.Button(c, i18n.T("common.continue"), kit.ButtonOpts{Size: kit.SizeLg, Disabled: strings.TrimSpace(o.email) == ""}).Shrink(0).OnClick(o.next)
+				kit.Button(i18n.T("common.continue"), kit.ButtonOpts{Size: kit.SizeLg}).Disabled(live.F(func() bool { return strings.TrimSpace(o.email) == "" })).Style(style.NoShrink(true)).OnClick(live.H(o.next))
 			}
 		})
 		if o.emailErr != "" {
-			kit.Text(c, o.emailErr, t.Text.Xs).TextColor(t.Danger)
+			kit.Text(o.emailErr, t.Text.Xs).Style(style.TextColor(t.Danger))
 		}
 	})
 	sp := o.a.pages[PageSettings].(*settingsPage)
 	if o.sheet { // the sheet: a full-width continue, then the rule the providers hang under
-		primary(c, i18n.T("common.continue"), strings.TrimSpace(o.email) == "").OnClick(o.next)
-		ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-			kit.Separator(c, false).Grow(1)
-			lineText(c, i18n.T("onboarding.or_pick"), t.Text.Xs).TextColor(t.Muted)
-			kit.Separator(c, false).Grow(1)
+		primary(i18n.T("common.continue"), live.F(func() bool { return strings.TrimSpace(o.email) == "" })).OnClick(live.H(o.next))
+		ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+			kit.Separator(false).Style(style.Grow(1))
+			lineText(i18n.T("onboarding.or_pick"), t.Text.Xs).Style(style.TextColor(t.Muted))
+			kit.Separator(false).Style(style.Grow(1))
 		})
 	}
-	ui.Column(c).Gap(th.Space(2)).Children(func() {
+	ui.Column().Style(style.Gap(th.Space(2))).Children(func() {
 		if !o.sheet { // the window's providers hang under their title and the import button
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				lineText(c, i18n.T("onboarding.or_pick"), t.Text.Xs).FontWeight(500).Grow(1)
-				kit.Button(c, i18n.T("settings.import_accounts"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Disabled: sp.importing}).OnClick(sp.importAccounts)
+			ui.Row().Style(style.Align(style.Center)).Children(func() {
+				lineText(i18n.T("onboarding.or_pick"), t.Text.Xs).Style(style.FontWeight(500), style.Grow(1))
+				kit.Button(i18n.T("settings.import_accounts"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Disabled: sp.importing}).OnClick(live.H(sp.importAccounts))
 			})
 		}
 		type tile struct {
@@ -947,28 +971,28 @@ func (o *onboarding) pickView(c *ui.Context) {
 			if p.ID == "other" {
 				how = i18n.T("onboarding.login.manual")
 			}
-			tiles = append(tiles, tile{tileName(p), how, func(size float32) { mark(c, p, size) }, func() { o.choose(p) }})
+			tiles = append(tiles, tile{tileName(p), how, func(size float32) { mark(p, size) }, func() { o.choose(p) }})
 		}
 		if o.sheet { // an address book with no mail account: Nextcloud, Radicale and the like
 			tiles = append(tiles, tile{i18n.T("onboarding.contacts_only"), i18n.T("onboarding.contacts_only.sub"),
-				func(size float32) { presetMark(c, core.PresetCustom, size) }, func() { o.a.openAddressBook(core.PresetCustom, "", "") }})
+				func(size float32) { presetMark(core.PresetCustom, size) }, func() { o.a.openAddressBook(core.PresetCustom, "", "") }})
 		}
 		for i := 0; i < len(tiles); i += 2 {
-			ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Stretch).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Stretch)).Children(func() {
 				for _, tl := range tiles[i:min(i+2, len(tiles))] {
-					card := kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: tl.click}).Label(tl.name).Grow(1).Basis(0).Gap(th.Space(2.5))
+					card := kit.Pressable(kit.PressableOpts{Bare: true, OnClick: live.H(tl.click)}).Label(tl.name).Style(style.Grow(1)).Style(style.Basis(0)).Style(style.Gap(th.Space(2.5)))
 					markSize := float32(theme.MarkMd)
 					if o.sheet { // the sheet's tiles are a fixed 48; the window's grow round a larger mark
-						card.Height(th.Space(12)).PaddingX(th.Space(3))
+						card.Style(style.Height(th.Space(12))).Style(style.PaddingX(th.Space(3)))
 					} else {
-						card.Padding(th.Space(2))
+						card.Style(style.Padding(th.Space(2)))
 						markSize = th.Space(8)
 					}
-					kit.ChoiceCard(c, card, kit.ChoiceCardOpts{}, func() {
+					kit.ChoiceCard(card, kit.ChoiceCardOpts{}, func() {
 						tl.mark(markSize)
-						ui.Column(c).Shrink(1).Children(func() {
-							lineText(c, tl.name, t.Text.Sm).SingleLine()
-							lineText(c, tl.how, t.Text.Xs).TextColor(t.Muted).SingleLine()
+						ui.Column().Style(style.Shrink(1)).Children(func() {
+							lineText(tl.name, t.Text.Sm).Style(style.SingleLine(true))
+							lineText(tl.how, t.Text.Xs).Style(style.TextColor(t.Muted), style.SingleLine(true))
 						})
 					})
 				}
@@ -976,29 +1000,30 @@ func (o *onboarding) pickView(c *ui.Context) {
 		}
 	})
 	if o.sheet {
-		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			kit.Button(c, i18n.T("settings.import_accounts"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm, Disabled: sp.importing}).OnClick(sp.importAccounts)
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
+			kit.Button(i18n.T("settings.import_accounts"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm, Disabled: sp.importing}).OnClick(live.H(sp.importAccounts))
 		})
 	}
 }
 
-func (o *onboarding) backLink(c *ui.Context) {
+func (o *onboarding) backLink() {
 	// The arrow is an icon; the accessible name keeps the catalog's "← …".
-	kit.Button(c, strings.TrimPrefix(i18n.T("onboarding.change"), "← "), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm, Icon: "arrow-left"}).
-		Label(i18n.T("onboarding.change")).AlignSelf(ui.Start).OnClick(o.toPick)
+	kit.Button(strings.TrimPrefix(i18n.T("onboarding.change"), "← "), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm, Icon: "arrow-left"}).
+		Label(i18n.T("onboarding.change")).Style(style.AlignSelf(style.Start)).OnClick(live.H(o.toPick))
 }
 
-func (o *onboarding) providerHeader(c *ui.Context, sub string) { o.titledHeader(c, o.provName(), sub) }
+func (o *onboarding) providerHeader(sub string) { o.titledHeader(o.provName(), sub) }
 
 // titledHeader is the provider's mark beside title and the line under it.
-func (o *onboarding) titledHeader(c *ui.Context, title, sub string) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-		mark(c, o.prov, theme.MarkLg)
-		ui.Column(c).Children(func() {
-			lineText(c, title, t.Text.Xl).FontWeight(600)
+func (o *onboarding) titledHeader(title, sub string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+		mark(o.prov, theme.MarkLg)
+		ui.Column().Children(func() {
+			lineText(title, t.Text.Xl).Style(style.FontWeight(600))
 			if sub != "" {
-				lineText(c, sub, t.Text.Sm).TextColor(t.Muted)
+				lineText(sub, t.Text.Sm).Style(style.TextColor(t.Muted))
 			}
 		})
 	})
@@ -1012,68 +1037,103 @@ func tr(key string) string {
 	return ""
 }
 
-func secretInput(c *ui.Context, secret *string, shown *bool) ui.Element {
-	icon, tip := "eye", i18n.T("onboarding.secret.show")
-	if *shown {
-		icon, tip = "eye-off", i18n.T("onboarding.secret.hide")
-	}
-	return kit.Input(c, secret, kit.InputOpts{Size: kit.SizeLg, Password: !*shown, Trailing: func() {
-		kit.IconButton(c, icon, tip, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(func() { *shown = !*shown })
+func secretInput(secret *string, shown *bool) *ui.TextInputElement {
+	in := kit.Input(live.Sig(secret), kit.InputOpts{Size: kit.SizeLg, Trailing: func() {
+		live.On(func() bool { return *shown }, func(on bool) {
+			icon, tip := "eye", i18n.T("onboarding.secret.show")
+			if on {
+				icon, tip = "eye-off", i18n.T("onboarding.secret.hide")
+			}
+			kit.IconButton(icon, tip, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); *shown = !*shown })
+		})
 	}})
+	in.Password(live.F(func() bool { return !*shown }))
+	return in
 }
 
-func secretWhitespaceHint(c *ui.Context, secret *string) {
-	cleaned := strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || r == '\u200b' || r == '\ufeff' {
-			return -1
-		}
-		return r
-	}, *secret)
-	if cleaned == *secret {
-		return
+func secretWhitespaceHint(secret *string) {
+	cleaned := func() string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) || r == '\u200b' || r == '\ufeff' {
+				return -1
+			}
+			return r
+		}, *secret)
 	}
-	kit.Alert(c, kit.ToneWarning, i18n.T("onboarding.secret.whitespace"), func() {
-		kit.Button(c, i18n.T("onboarding.secret.clean"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Shrink(0).OnClick(func() { *secret = cleaned })
+	// As the secret is typed or pasted.
+	live.Show(func() bool { return cleaned() != *secret }, func() {
+		kit.Alert(kit.ToneWarning, i18n.T("onboarding.secret.whitespace"), func() {
+			kit.Button(i18n.T("onboarding.secret.clean"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Style(style.NoShrink(true)).OnClick(func() {
+				live.Sync()
+				defer live.Bump()
+				*secret = cleaned()
+			})
+		})
 	})
 }
 
-func (o *onboarding) passwordView(c *ui.Context) {
-	o.backLink(c)
+// caretBeforeDomain puts in's caret before the provider's domain while
+// nothing was typed, however the field gets the focus: given back as its
+// page is made anew (a field made anew has it at the end), or late, as the
+// step it is in comes in. Set again once it is mounted.
+func (o *onboarding) caretBeforeDomain(in *ui.TextInputElement) {
+	if len(o.prov.Domains) == 0 || o.email != "@"+o.prov.Domains[0] {
+		return
+	}
+	pre := o.email
+	in.SetTextSelection(0, 0)
+	ui.Current().Post(func() {
+		if o.email == pre {
+			in.SetTextSelection(0, 0)
+		}
+	})
+}
+
+func (o *onboarding) passwordView() {
+	o.backLink()
 	sub := strings.TrimSpace(o.email)
 	if o.askEmail {
 		sub = ""
 	}
 	if !o.hintInDesc() {
-		o.providerHeader(c, sub)
+		o.providerHeader(sub)
 	}
 	if o.askEmail {
-		ui.Field(c, i18n.T("onboarding.email"), func() {
+		ui.Field(i18n.T("onboarding.email"), func() {
 			placeholder := i18n.T("onboarding.email.placeholder")
 			if len(o.prov.Domains) > 0 {
 				placeholder = "you@" + o.prov.Domains[0]
 			}
-			in := kit.Input(c, &o.email, kit.InputOpts{Placeholder: placeholder, Size: kit.SizeLg})
-			if in.Changed() && (feishuOrLark(o.prov) || o.prov.ID == "other") {
-				o.scheduleDetect()
-			}
-			if o.focusEmail {
-				in.Focus().SetTextSelection(0, 0)
-				o.focusEmail = false
-			}
+			in := kit.Input(live.Sig(&o.email), kit.InputOpts{Placeholder: placeholder, Size: kit.SizeLg})
+			in.OnChange(func() {
+				live.Sync()
+				defer live.Typed() // typing: the page stays, and the field its focus
+				if feishuOrLark(o.prov) || o.prov.ID == "other" {
+					o.scheduleDetect()
+				}
+			})
+			ui.Watch(live.F(func() bool { return o.focusEmail }), func(on, _ bool) {
+				if on {
+					o.focusEmail = false
+					in.Focus()
+					in.SetTextSelection(0, 0)
+				}
+			})
+			o.caretBeforeDomain(in)
 		})
 	}
-	if o.syncChoice(c) {
+	if o.syncChoice() {
 		return
 	}
 	if ownClientOffered(o.prov) {
-		tab := o.tab
-		kit.Tabs(c, &o.tab, kit.TabsOpts{Fill: true}, kit.TabLabels(o.secretName(), i18n.T("onboarding.tab.browser")))
-		if o.tab != tab {
-			o.showSecret = false
-		}
+		kit.Tabs(live.SigChoice(&o.tab), kit.TabsOpts{Fill: true}, kit.TabLabels(o.secretName(), i18n.T("onboarding.tab.browser"))).OnChange(func() {
+			live.Sync()
+			defer live.Bump()
+			o.showSecret = false // back on the password tab, it is hidden again
+		})
 	}
 	if o.ownClient() {
-		o.ownClientView(c)
+		o.ownClientView()
 		return
 	}
 	name, login := o.provName(), loginOf(o.prov)
@@ -1083,23 +1143,27 @@ func (o *onboarding) passwordView(c *ui.Context) {
 		if steps == "" {
 			steps = tr("onboarding.steps." + login)
 		}
-		o.hintBox(c, hint, steps, tr("onboarding.note."+o.prov.ID), i18n.Tf("onboarding.open_help", name), o.prov.HelpURL)
+		o.hintBox(hint, steps, tr("onboarding.note."+o.prov.ID), i18n.Tf("onboarding.open_help", name), o.prov.HelpURL)
 	}
-	ui.Field(c, o.secretName(), func() {
-		if secretInput(c, &o.secret, &o.showSecret).Submitted() && o.secret != "" {
-			o.connect()
-		}
+	ui.Field(o.secretName(), func() {
+		secretInput(&o.secret, &o.showSecret).OnSubmit(func() {
+			live.Sync()
+			defer live.Bump()
+			if o.secret != "" {
+				o.connect()
+			}
+		})
 	}).Description(i18n.T("onboarding.secret.help")) // the label's line; the description's is the same
-	secretWhitespaceHint(c, &o.secret)
-	disabled := o.secret == "" || !validEmail(o.email)
+	secretWhitespaceHint(&o.secret)
+	disabled := live.F(func() bool { return o.secret == "" || !validEmail(o.email) }) // typing does not make the page anew: follow it
 	if o.sheet {
-		primary(c, i18n.T("onboarding.connect"), disabled).OnClick(o.connect)
-		o.manualView(c)
+		primary(i18n.T("onboarding.connect"), false).Disabled(disabled).OnClick(live.H(o.connect))
+		o.manualView()
 		return
 	}
-	o.manualView(c)
-	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-		kit.Button(c, i18n.T("onboarding.connect"), kit.ButtonOpts{Size: kit.SizeLg, Disabled: disabled}).OnClick(o.connect)
+	o.manualView()
+	ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+		kit.Button(i18n.T("onboarding.connect"), kit.ButtonOpts{Size: kit.SizeLg}).Disabled(disabled).OnClick(live.H(o.connect))
 	})
 }
 
@@ -1111,33 +1175,37 @@ func (o *onboarding) contactsPreset() string {
 // syncChoice is the sheet's 邮件 and 通讯录 boxes for a provider whose one
 // sign-in reaches both. With 邮件 unticked there is no mail account to sign
 // in for: it shows only the way on to the address book alone (contactsOnly).
-func (o *onboarding) syncChoice(c *ui.Context) (contactsOnly bool) {
+func (o *onboarding) syncChoice() (contactsOnly bool) {
+	c := ui.Current()
 	preset := o.contactsPreset()
 	if !o.sheet || preset == "" {
 		return false
 	}
-	t, th := theme.Of(c), c.Theme()
-	ui.Field(c, i18n.T("onboarding.sync.what"), func() {
-		ui.Column(c).Gap(th.Space(2)).Children(func() {
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Field(i18n.T("onboarding.sync.what"), func() {
+		ui.Column().Style(style.Gap(th.Space(2))).Children(func() {
 			for _, b := range []struct {
 				off        *bool
 				label, sub string
 			}{{&o.noMail, i18n.T("settings.accounts.kind.mail"), i18n.T("onboarding.sync.mail.sub")},
 				{&o.noContacts, i18n.T("settings.addressbooks"), i18n.Tf("onboarding.sync.contacts.sub", presetPlaceholderName(preset))}} {
-				ui.Column(c).Gap(th.Space(0.5)).Children(func() {
+				ui.Column().Style(style.Gap(th.Space(0.5))).Children(func() {
 					on := !*b.off
-					if kit.Checkbox(c, &on, b.label).Changed() {
+					kit.Checkbox(live.Sig(&on), b.label).OnChange(func() {
+						live.Sync()
+						defer live.Bump()
 						*b.off = !on
-					}
-					kit.Text(c, b.sub, t.Text.Xs).TextColor(t.Muted).PaddingX(theme.Control + th.Space(2))
+					})
+					kit.Text(b.sub, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingX(theme.Control + th.Space(2)))
 				})
 			}
 		})
-	}).FontSize(t.Text.Xs).TextColor(t.Muted)
+	}).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted))
 	if !o.noMail {
 		return false
 	}
-	primary(c, i18n.T("common.continue"), o.noContacts).OnClick(func() {
+	primary(i18n.T("common.continue"), o.noContacts).OnClick(func() {
+		defer live.Bump()
 		email := strings.TrimSpace(o.email)
 		if !validEmail(email) {
 			email = ""
@@ -1168,18 +1236,19 @@ func (o *onboarding) ownClient() bool { return ownClientOffered(o.prov) && o.tab
 func (o *onboarding) oauth() bool { return loginOf(o.prov) == "oauth" || o.ownClient() }
 
 // ownClientView asks for the user's own OAuth client in place of the password.
-func (o *onboarding) ownClientView(c *ui.Context) {
-	t := theme.Of(c)
+func (o *onboarding) ownClientView() {
+	t := theme.Of()
 	if o.prov.ID == "gmail" && (o.a.settings.ExperimentalGmailAPI || o.proto == auth.GmailAPI) {
 		protos := []string{"", auth.GmailAPI}
 		labels := []string{"IMAP", i18n.T("onboarding.protocol.gmailapi")}
-		ui.Field(c, i18n.T("onboarding.protocol"), func() {
+		ui.Field(i18n.T("onboarding.protocol"), func() {
 			sel := max(slices.Index(protos, o.proto), 0)
-			kit.Tabs(c, &sel, kit.TabsOpts{Fill: true}, kit.TabLabels(labels...))
-			if protos[sel] != o.proto {
+			kit.Tabs(live.SigChoice(&sel), kit.TabsOpts{Fill: true}, kit.TabLabels(labels...)).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				o.proto = protos[sel]
-			}
-		}).FontSize(t.Text.Xs).TextColor(t.Muted)
+			})
+		}).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted))
 	}
 	pub := publicClient(o.prov)
 	stepsKey := "onboarding.own_client.steps"
@@ -1187,16 +1256,15 @@ func (o *onboarding) ownClientView(c *ui.Context) {
 		pub = nil
 		o.client.public = false
 		stepsKey = "onboarding.own_client.steps.gmailapi"
-		kit.Text(c, i18n.T("onboarding.gmailapi.own_client_only"), t.Text.Xs).TextColor(t.Muted).LineHeight(theme.LineProse)
+		kit.Text(i18n.T("onboarding.gmailapi.own_client_only"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.LineHeight(theme.LineProse))
 	}
-	o.client.choice(c, pub)
+	o.client.choice(pub)
 	if o.client.ownChosen(pub) {
-		o.hintBox(c, i18n.T("onboarding.own_client.title"), i18n.T(stepsKey), i18n.T("onboarding.own_client.note"),
+		o.hintBox(i18n.T("onboarding.own_client.title"), i18n.T(stepsKey), i18n.T("onboarding.own_client.note"),
 			i18n.T("onboarding.own_client.help"), ownClientHelpURL)
 	}
-	o.client.view(c, o.a, i18n.T("onboarding.secret.help"), pub)
-	cl := o.client.client(pub)
-	primary(c, i18n.T("onboarding.own_client.signin"), cl.ID == "" || cl.Secret == "").OnClick(o.startOAuth)
+	o.client.view(o.a, i18n.T("onboarding.secret.help"), pub)
+	primary(i18n.T("onboarding.own_client.signin"), live.F(func() bool { cl := o.client.client(pub); return cl.ID == "" || cl.Secret == "" })).OnClick(live.H(o.startOAuth))
 }
 
 // ownClientHelpURL is Google's guide to creating an OAuth client ID.
@@ -1204,24 +1272,25 @@ const ownClientHelpURL = "https://developers.google.com/workspace/guides/create-
 
 // hintBox is the sign-in hint: a headline, numbered steps (one per line), an
 // optional note under them and a help link.
-func (o *onboarding) hintBox(c *ui.Context, hint, steps, note, help, helpURL string) {
-	t, th := theme.Of(c), c.Theme()
-	box := ui.Column(c)
+func (o *onboarding) hintBox(hint, steps, note, help, helpURL string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	box := ui.Column()
 	if o.sheet { // the window's hint sits bare on its panel
-		box = kit.Block(c, box, kit.ToneTint).Padding(th.Space(3))
+		box = kit.Block(box, kit.ToneTint).Style(style.Padding(th.Space(3)))
 	}
-	box.Gap(th.Space(2.5)).Children(func() {
-		lineText(c, hint, t.Text.Sm).FontWeight(500)
-		ui.Column(c).Gap(th.Space(1)).Padding(0, 0, 0, th.Space(1.5)).Children(func() {
+	box.Style(style.Gap(th.Space(2.5))).Children(func() {
+		lineText(hint, t.Text.Sm).Style(style.FontWeight(500))
+		ui.Column().Style(style.Gap(th.Space(1)), style.Padding(0, 0, 0, th.Space(1.5))).Children(func() {
 			for i, line := range strings.Split(steps, "\n") {
-				lineText(c, strconv.Itoa(i+1)+". "+line, t.Text.Sm).TextColor(t.Subdued)
+				lineText(strconv.Itoa(i+1)+". "+line, t.Text.Sm).Style(style.TextColor(t.Subdued))
 			}
 		})
 		if note != "" {
-			kit.Text(c, note, t.Text.Xs).TextColor(t.Muted).LineHeight(theme.LineProse)
+			kit.Text(note, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.LineHeight(theme.LineProse))
 		}
 		if helpURL != "" {
-			kit.Button(c, help, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).AlignSelf(ui.Start).OnClick(func() { o.openURL(helpURL) })
+			kit.Button(help, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Style(style.AlignSelf(style.Start)).OnClick(func() { defer live.Bump(); o.openURL(helpURL) })
 		}
 	})
 }
@@ -1232,12 +1301,13 @@ var securities = []kit.Option[core.Security]{
 }
 
 // manualView is the collapsible server form: hosts, ports and TLS or STARTTLS.
-func (o *onboarding) manualView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).Gap(th.Space(3)).Children(func() {
+func (o *onboarding) manualView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
 		label := i18n.T("onboarding.manual")
 		// Pulled left by its padding, so the chevron lines up with the fields.
-		kit.Collapsible(c, &o.manual, func() { lineText(c, label, t.Text.Xs) }, func() { o.serversForm(c) }).AlignSelf(ui.Start).Margin(0, 0, 0, -th.Space(2))
+		kit.Collapsible(live.Sig(&o.manual), func() { lineText(label, t.Text.Xs) }, func() { o.serversForm() }).Style(style.AlignSelf(style.Start)).Style(style.Margin(0, 0, 0, -th.Space(2)))
 	})
 }
 
@@ -1262,20 +1332,21 @@ func (o *onboarding) setProto(p string) {
 }
 
 // serversForm is manualView's fields.
-func (o *onboarding) serversForm(c *ui.Context) {
-	th := c.Theme()
+func (o *onboarding) serversForm() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	opts := make([]kit.Option[core.Security], len(securities))
 	for i, s := range securities {
 		opts[i] = kit.Option[core.Security]{Value: s.Value, Label: i18n.T(s.Label)}
 	}
 	server := func(proto string, host, port *string, sec *core.Security) {
-		ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Start).Children(func() {
-			ui.Field(c, i18n.T("onboarding."+proto+".host"), func() { kit.Input(c, host, kit.InputOpts{}) }).Grow(1)
-			ui.Field(c, i18n.T("onboarding.port"), func() { kit.Input(c, port, kit.InputOpts{}).Label(i18n.T("onboarding." + proto + ".port")) }).Width(theme.PortWidth)
-			ui.Field(c, i18n.T("onboarding."+proto+".security"), func() { kit.Select(c, sec, opts) })
+		ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Start)).Children(func() {
+			ui.Field(i18n.T("onboarding."+proto+".host"), func() { kit.Input(live.Sig(host), kit.InputOpts{}) }).Style(style.Grow(1))
+			ui.Field(i18n.T("onboarding.port"), func() { kit.Input(live.Sig(port), kit.InputOpts{}).Label(i18n.T("onboarding." + proto + ".port")) }).Style(style.Width(theme.PortWidth))
+			ui.Field(i18n.T("onboarding."+proto+".security"), func() { kit.Select(live.SigChoice(sec), opts) })
 		})
 	}
-	ui.Column(c).Gap(th.Space(3)).Children(func() {
+	ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
 		protos, labels := []string{""}, []string{"IMAP"}
 		if o.a.settings.ExperimentalJMAP || o.proto == auth.JMAP {
 			protos, labels = append(protos, auth.JMAP), append(labels, i18n.T("onboarding.protocol.jmap"))
@@ -1287,90 +1358,102 @@ func (o *onboarding) serversForm(c *ui.Context) {
 			protos, labels = append(protos, auth.POP3), append(labels, i18n.T("onboarding.protocol.pop3"))
 		}
 		if len(protos) > 1 {
-			ui.Field(c, i18n.T("onboarding.protocol"), func() {
+			ui.Field(i18n.T("onboarding.protocol"), func() {
 				sel := max(slices.Index(protos, o.proto), 0)
-				kit.Tabs(c, &sel, kit.TabsOpts{Fill: true}, kit.TabLabels(labels...))
-				if protos[sel] != o.proto {
-					o.setProto(protos[sel])
-				}
+				kit.Tabs(live.SigChoice(&sel), kit.TabsOpts{Fill: true}, kit.TabLabels(labels...)).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if protos[sel] != o.proto {
+						o.setProto(protos[sel])
+					}
+				})
 			})
 		}
 		if o.ews() { // one server for both, found by Autodiscover unless typed in; a login name that may not be the address
-			ui.Field(c, i18n.T("onboarding.ews.login"), func() {
-				kit.Input(c, &o.username, kit.InputOpts{Placeholder: i18n.T("onboarding.username.placeholder")})
+			ui.Field(i18n.T("onboarding.ews.login"), func() {
+				kit.Input(live.Sig(&o.username), kit.InputOpts{Placeholder: i18n.T("onboarding.username.placeholder")})
 			}).Description(i18n.T("onboarding.ews.login.help"))
 			if !o.ewsAdvanced && o.ewsURL == "" {
-				kit.Button(c, i18n.T("onboarding.ews.advanced"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(func() { o.ewsAdvanced = true })
+				kit.Button(i18n.T("onboarding.ews.advanced"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); o.ewsAdvanced = true })
 				return
 			}
-			ui.Field(c, i18n.T("onboarding.ews.url"), func() {
-				kit.Input(c, &o.ewsURL, kit.InputOpts{Placeholder: "https://mail.example.com/EWS/Exchange.asmx"})
+			ui.Field(i18n.T("onboarding.ews.url"), func() {
+				kit.Input(live.Sig(&o.ewsURL), kit.InputOpts{Placeholder: "https://mail.example.com/EWS/Exchange.asmx"})
 			}).Description(i18n.T("onboarding.ews.url.help"))
 			return
 		}
 		if o.jmap() {
-			ui.Field(c, i18n.T("onboarding.jmap.url"), func() { kit.Input(c, &o.jmapURL, kit.InputOpts{Placeholder: "https://example.com/.well-known/jmap"}) }).
+			ui.Field(i18n.T("onboarding.jmap.url"), func() {
+				kit.Input(live.Sig(&o.jmapURL), kit.InputOpts{Placeholder: "https://example.com/.well-known/jmap"})
+			}).
 				Description(i18n.T("onboarding.jmap.url.help"))
-			ui.Field(c, i18n.T("onboarding.jmap.login"), func() {
-				kit.Tabs(c, &o.jmapAuth, kit.TabsOpts{Fill: true}, kit.TabLabels(i18n.T("onboarding.login.password"), i18n.T("onboarding.login.api_token")))
+			ui.Field(i18n.T("onboarding.jmap.login"), func() {
+				kit.Tabs(live.SigChoice(&o.jmapAuth), kit.TabsOpts{Fill: true}, kit.TabLabels(i18n.T("onboarding.login.password"), i18n.T("onboarding.login.api_token")))
 			})
 		} else {
 			if o.pop3() {
-				sec := o.imapSec
 				server("pop3", &o.imapHost, &o.imapPort, &o.imapSec)
-				if o.imapSec != sec && o.imapPort == pop3Port[sec] { // the port follows the security while it is the default
-					o.imapPort = pop3Port[o.imapSec]
-				}
+				sec := o.imapSec
+				live.Prepare(func() { // the port follows the security while it is the default
+					if o.imapSec != sec {
+						if o.imapPort == pop3Port[sec] {
+							o.imapPort = pop3Port[o.imapSec]
+						}
+						sec = o.imapSec
+					}
+				})
 			} else {
 				server("imap", &o.imapHost, &o.imapPort, &o.imapSec)
 			}
 			server("smtp", &o.smtpHost, &o.smtpPort, &o.smtpSec)
 		}
-		ui.Field(c, i18n.T("onboarding.username"), func() {
-			kit.Input(c, &o.username, kit.InputOpts{Placeholder: i18n.T("onboarding.username.placeholder")})
+		ui.Field(i18n.T("onboarding.username"), func() {
+			kit.Input(live.Sig(&o.username), kit.InputOpts{Placeholder: i18n.T("onboarding.username.placeholder")})
 		})
 	})
 }
 
-func (o *onboarding) oauthView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	o.backLink(c)
+func (o *onboarding) oauthView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	o.backLink()
 	sub := tr("onboarding.oauth.sub." + o.prov.ID)
 	if sub == "" {
 		sub = i18n.T("onboarding.oauth.sub")
 	}
-	o.providerHeader(c, sub)
+	o.providerHeader(sub)
 	if canGraph(o.prov) {
 		protos := []string{auth.Graph, ""}
-		ui.Field(c, i18n.T("onboarding.protocol"), func() {
+		ui.Field(i18n.T("onboarding.protocol"), func() {
 			sel := max(slices.Index(protos, o.proto), 0)
-			kit.Tabs(c, &sel, kit.TabsOpts{Fill: true}, kit.TabLabels(i18n.T("onboarding.protocol.graph"), "IMAP"))
-			if protos[sel] != o.proto {
+			kit.Tabs(live.SigChoice(&sel), kit.TabsOpts{Fill: true}, kit.TabLabels(i18n.T("onboarding.protocol.graph"), "IMAP")).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				o.proto = protos[sel]
-			}
-		}).FontSize(t.Text.Xs).TextColor(t.Muted)
+			})
+		}).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted))
 		if !o.signIn.waiting() && o.oauthErr == nil {
-			primary(c, i18n.T("onboarding.own_client.signin"), false).OnClick(o.startOAuth)
+			primary(i18n.T("onboarding.own_client.signin"), false).OnClick(live.H(o.startOAuth))
 			return
 		}
 	}
-	kit.Card(c, ui.Column(c), kit.ToneOutline).Gap(th.Space(3)).Padding(th.Space(5)).BorderStyle(ui.BorderDashed).AlignItems(ui.Center).Children(func() {
+	kit.Card(ui.Column(), kit.ToneOutline).Style(style.Gap(th.Space(3))).Style(style.Padding(th.Space(5))).Style(style.BorderStyle(style.Dashed)).Style(style.Align(style.Center)).Children(func() {
 		if o.oauthErr != nil {
-			kit.Alert(c, kit.ToneDanger, humanize(o.oauthErr), func() {
-				kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(o.startOAuth)
+			kit.Alert(kit.ToneDanger, humanize(o.oauthErr), func() {
+				kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(live.H(o.startOAuth))
 			})
 			return
 		}
-		kit.Spinner(c).Size(theme.IconMd, theme.IconMd).Label(i18n.T("settings.account.reauth.waiting"))
+		kit.Spinner().Style(style.Width(theme.IconMd), style.Height(theme.IconMd)).Label(i18n.T("settings.account.reauth.waiting"))
 		title := i18n.T("onboarding.oauth.opening")
 		if o.signIn.url != "" {
 			title = i18n.T("onboarding.oauth.opened")
 		}
-		lineText(c, title, t.Text.Sm).FontWeight(500)
-		kit.Text(c, i18n.T("onboarding.oauth.body"), t.Text.Sm).TextColor(t.Muted).TextAlign(ui.Center).LineHeight(theme.LineProse)
+		lineText(title, t.Text.Sm).Style(style.FontWeight(500))
+		kit.Text(i18n.T("onboarding.oauth.body"), t.Text.Sm).Style(style.TextColor(t.Muted)).Style(style.TextAlign(style.Center)).Style(style.LineHeight(theme.LineProse))
 		u := o.signIn.url
-		kit.Button(c, i18n.T("onboarding.oauth.reopen"), kit.ButtonOpts{Variant: kit.Outline, Disabled: u == ""}).
-			OnClick(func() { o.openURL(u) })
+		kit.Button(i18n.T("onboarding.oauth.reopen"), kit.ButtonOpts{Variant: kit.Outline, Disabled: u == ""}).
+			OnClick(func() { defer live.Bump(); o.openURL(u) })
 	})
 }
 
@@ -1504,8 +1587,9 @@ func (o *onboarding) settingsNext() string {
 	return i18n.T("onboarding.next.server")
 }
 
-func (o *onboarding) checkView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (o *onboarding) checkView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	steps := o.report.Steps
 	if o.checking || len(steps) == 0 {
 		steps = o.checkSteps()
@@ -1516,47 +1600,48 @@ func (o *onboarding) checkView(c *ui.Context) {
 		title = i18n.T("onboarding.check.failed")
 		// OAuth's only action signs in again; without this the first-run window,
 		// which has no sidebar or close, could not leave a provider that keeps failing.
-		o.backLink(c)
+		o.backLink()
 	}
-	o.titledHeader(c, title, strings.TrimSpace(o.email))
-	kit.Card(c, ui.Column(c), kit.ToneOutline).Padding(th.Space(4)).Children(func() {
+	o.titledHeader(title, strings.TrimSpace(o.email))
+	kit.Card(ui.Column(), kit.ToneOutline).Style(style.Padding(th.Space(4))).Children(func() {
 		for i, st := range steps {
 			text, detail, status := o.checkRow(st)
-			row := ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Start).Padding(th.Space(3), th.Space(3.5))
+			row := ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Start), style.Padding(th.Space(3), th.Space(3.5)))
 			if i > 0 {
-				row.BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Hover)
+				row.Style(style.BorderWidth(theme.Hairline, 0, 0, 0)).Style(style.BorderColor(t.Hover))
 			}
 			row.Children(func() {
-				dot := ui.Box(c).Size(theme.StepDot, theme.StepDot).Radius(t.Radius.Full).Center().FontSize(t.Text.Xs)
+				dot := ui.Box().Style(style.Width(theme.StepDot), style.Height(theme.StepDot)).Style(style.Radius(t.Radius.Full), style.Align(style.Center), style.Justify(style.Center), style.FontSize(t.Text.Xs))
 				// the design's text glyphs, taller than the check and x icons; "…" sits on the
 				// baseline, so pending is the ellipsis icon, centered
 				switch status {
 				case 1:
-					dot.Background(t.SuccessBg).TextColor(t.SuccessText).Children(func() { ui.Text(c, "✓") })
+					dot.Style(style.Background(t.SuccessBg)).Style(style.TextColor(t.SuccessText)).Children(func() { ui.Text("✓") })
 				case 2:
-					dot.Background(t.DangerBg).TextColor(t.DangerText).Children(func() { ui.Text(c, "✕") })
+					dot.Style(style.Background(t.DangerBg)).Style(style.TextColor(t.DangerText)).Children(func() { ui.Text("✕") })
 				default:
-					dot.Background(t.Hover).TextColor(t.Muted).Children(func() { ui.Icon(c, icons.Get("ellipsis")).Size(theme.IconXs, theme.IconXs) })
+					dot.Style(style.Background(t.Hover)).Style(style.TextColor(t.Muted)).Children(func() { ui.Icon(icons.Get("ellipsis")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)) })
 				}
-				ui.Column(c).Gap(th.Space(0.5)).Grow(1).Shrink(1).Children(func() {
-					title := lineText(c, text, t.Text.Sm)
+				ui.Column().Style(style.Gap(th.Space(0.5)), style.Grow(1), style.Shrink(1)).Children(func() {
+					title := lineText(text, t.Text.Sm)
 					if st.Skipped && !o.checking { // waiting for the step before it
-						title.TextColor(t.Muted)
+						title.Style(style.TextColor(t.Muted))
 					}
 					if detail != "" {
-						lineText(c, detail, t.Text.Xs).TextColor(t.Muted)
+						lineText(detail, t.Text.Xs).Style(style.TextColor(t.Muted))
 					}
 				})
 			})
 		}
 		if failed {
-			o.checkActions(c)
+			o.checkActions()
 		}
 	})
 	if failed && o.report.Confirm != "" {
 		host := o.report.Confirm
-		kit.Button(c, i18n.Tf("onboarding.confirm_host", host), kit.ButtonOpts{Size: kit.SizeLg}).
+		kit.Button(i18n.Tf("onboarding.confirm_host", host), kit.ButtonOpts{Size: kit.SizeLg}).
 			OnClick(func() {
+				defer live.Bump()
 				if o.confirmed == nil {
 					o.confirmed = map[string][]string{}
 				}
@@ -1570,73 +1655,80 @@ func (o *onboarding) checkView(c *ui.Context) {
 // checkActions is the failed check's way on, at the foot of its card: add the
 // account to receive only when just sending failed, change the servers, or
 // sign in again.
-func (o *onboarding) checkActions(c *ui.Context) {
-	th := c.Theme()
-	ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Padding(th.Space(2), th.Space(3.5)).BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(theme.Of(c).Hover).Children(func() {
+func (o *onboarding) checkActions() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center), style.Padding(th.Space(2), th.Space(3.5)), style.BorderColor(theme.Of().Hover), style.BorderWidth(theme.Hairline, 0, 0, 0)).Children(func() {
 		if o.report.OnlySendingFailed() { // mail can still come in: the account just never sends
-			kit.Button(c, i18n.T("onboarding.receive_only"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
-				OnClick(func() { o.receiveOnly = true; o.goTo(stepDone) })
+			kit.Button(i18n.T("onboarding.receive_only"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
+				OnClick(func() { defer live.Bump(); o.receiveOnly = true; o.goTo(stepDone) })
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if o.oauth() {
-			kit.Button(c, i18n.T("onboarding.relogin"), kit.ButtonOpts{Size: kit.SizeSm}).OnClick(func() { o.retry(false) })
+			kit.Button(i18n.T("onboarding.relogin"), kit.ButtonOpts{Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); o.retry(false) })
 			return
 		}
-		kit.Button(c, i18n.T("onboarding.manual"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { o.retry(true) })
-		kit.Button(c, i18n.Tf("onboarding.retype", o.secretName()), kit.ButtonOpts{Size: kit.SizeSm}).OnClick(func() { o.retry(false) })
+		kit.Button(i18n.T("onboarding.manual"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); o.retry(true) })
+		kit.Button(i18n.Tf("onboarding.retype", o.secretName()), kit.ButtonOpts{Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); o.retry(false) })
 	})
 }
 
-func (o *onboarding) doneView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-		badge := ui.Box(c).Size(theme.DoneBadge, theme.DoneBadge).Shrink(0).Radius(t.Radius.Full).Background(t.SuccessBg).TextColor(t.SuccessText).Center().FontSize(t.Text.Xl).FontWeight(600).Children(func() {
-			ui.Text(c, "✓")
+func (o *onboarding) doneView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+		badge := ui.Box().Style(style.Width(theme.DoneBadge), style.Height(theme.DoneBadge)).Style(style.NoShrink(true), style.Radius(t.Radius.Full), style.Background(t.SuccessBg), style.TextColor(t.SuccessText), style.Align(style.Center), style.Justify(style.Center), style.FontSize(t.Text.Xl), style.FontWeight(600)).Children(func() {
+			ui.Text("✓")
 		})
-		if c.Preferences().ReduceMotion {
-			o.confetti = nil
-		}
-		if b := o.confetti; b != nil && badge.Bounds().W > 0 { // from the badge's centre, once it was laid out
-			x, y := badge.LocalToWindow(theme.DoneBadge/2, theme.DoneBadge/2)
-			ui.Overlay(c, func() { b.build(c, x, y) })
-		}
-		ui.Column(c).Children(func() {
-			lineText(c, i18n.T("onboarding.done.title"), t.Text.Xl).FontWeight(600)
+		live.On(func() *burst {
+			if c.Preferences().ReduceMotion {
+				return nil
+			}
+			return o.confetti
+		}, func(b *burst) {
+			if b != nil { // from the badge's centre
+				ui.Overlay(func() { b.build(badge) })
+			}
+		})
+		ui.Column().Children(func() {
+			lineText(i18n.T("onboarding.done.title"), t.Text.Xl).Style(style.FontWeight(600))
 			line := strings.TrimSpace(o.email)
 			if f := o.foldersText(); f != "" {
 				line += " · " + f
 			}
-			lineText(c, line, t.Text.Sm).TextColor(t.Muted)
+			lineText(line, t.Text.Sm).Style(style.TextColor(t.Muted))
 		})
 	})
 	if o.receiveOnly {
-		kit.Alert(c, kit.ToneWarning, i18n.T("onboarding.receive_only.note"), nil)
+		kit.Alert(kit.ToneWarning, i18n.T("onboarding.receive_only.note"), nil)
 	}
-	ui.Field(c, i18n.T("onboarding.name"), func() {
-		kit.Input(c, &o.name, kit.InputOpts{Placeholder: i18n.T("onboarding.name.placeholder"), Size: kit.SizeLg}).Disabled(o.adding || o.addedID != 0) // the name saves with the account
+	ui.Field(i18n.T("onboarding.name"), func() {
+		kit.Input(live.Sig(&o.name), kit.InputOpts{Placeholder: i18n.T("onboarding.name.placeholder"), Size: kit.SizeLg}).Disabled(o.adding || o.addedID != 0) // the name saves with the account
 	}).Description(i18n.T("onboarding.name.help"))
 	opts := rangeOptions()
 	opts[0].Label = i18n.T("onboarding.sync.2000") // （推荐） here only
-	ui.Field(c, i18n.T("onboarding.sync"), func() { kit.SelectWith(c, kit.SelectOpts{Size: kit.SizeLg}, &o.sync, opts).Disabled(o.adding) }).
+	ui.Field(i18n.T("onboarding.sync"), func() {
+		kit.SelectWith(kit.SelectOpts{Size: kit.SizeLg}, live.SigChoice(&o.sync), opts).Disabled(o.adding)
+	}).
 		Description(i18n.T("onboarding.sync.help"))
 	if o.a.mcpScope.Scoped {
-		ui.Column(c).Gap(th.Space(1.5)).Children(func() {
-			kit.Checkbox(c, &o.mcpAllow, i18n.T("onboarding.mcp_allow")).Disabled(o.adding || o.addedID != 0) // saved with the account
-			kit.Text(c, i18n.T("onboarding.mcp_allow.help"), t.Text.Xs).TextColor(t.Muted)
+		ui.Column().Style(style.Gap(th.Space(1.5))).Children(func() {
+			kit.Checkbox(live.Sig(&o.mcpAllow), i18n.T("onboarding.mcp_allow")).Disabled(o.adding || o.addedID != 0) // saved with the account
+			kit.Text(i18n.T("onboarding.mcp_allow.help"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		})
 	}
 	if o.saveErr != nil {
-		kit.Alert(c, kit.ToneDanger, humanize(o.saveErr), func() {
-			kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(func() { o.finish(o.again) })
+		kit.Alert(kit.ToneDanger, humanize(o.saveErr), func() {
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); o.finish(o.again) })
 		})
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		label := i18n.T("onboarding.start")
 		if o.sheet {
 			label = i18n.T("common.done")
 		}
-		kit.Button(c, i18n.T("onboarding.another"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeLg, Disabled: o.adding}).OnClick(func() { o.finish(true) })
-		ui.Spacer(c)
-		kit.Button(c, label, kit.ButtonOpts{Size: kit.SizeLg, Disabled: o.adding}).OnClick(func() { o.finish(false) })
+		kit.Button(i18n.T("onboarding.another"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeLg, Disabled: o.adding}).OnClick(func() { defer live.Bump(); o.finish(true) })
+		ui.Spacer()
+		kit.Button(label, kit.ButtonOpts{Size: kit.SizeLg, Disabled: o.adding}).OnClick(func() { defer live.Bump(); o.finish(false) })
 	})
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
@@ -12,9 +13,9 @@ import (
 // TestMarkLogoCentred: a provider's logo sits centred on its tile, not
 // shifted by the tile's outline.
 func TestMarkLogoCentred(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(core.Settings{Theme: "light", Density: "standard", FontSize: 14, BodyFontSize: 14}, false))
-		ui.Box(c).Padding(20).Children(func() { mark(c, auth.Provider{ID: "qq"}, theme.MarkLg) })
+	tt := newTester(t, func() {
+		theme.Apply(theme.FromSettings(core.Settings{Theme: "light", Density: "standard", FontSize: 14, BodyFontSize: 14}, false))
+		ui.Box().Style(s.Padding(20)).Children(func() { mark(auth.Provider{ID: "qq"}, theme.MarkLg) })
 	}, 100, 100)
 	img := tt.Image()
 	x0, x1 := 100, 0

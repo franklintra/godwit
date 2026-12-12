@@ -460,13 +460,18 @@ func TestHookWakeAndPoll(t *testing.T) {
 	assert.Equal(t, "three", waitLog(t, s, "rec", 3)[2].Subject, "the periodic re-query finds it")
 }
 
-// Cleanup runs on the timer even with no hook plugin (no cursors).
+// Cleanup runs on the timer even with no hook plugin.
 func TestHookCleanupTimer(t *testing.T) {
 	clock := useFakeClock(t)
 	s := newMailContextService(t)
+	// Put the built-in consumers (rules) past every row to come: they never read
+	// these rows, so cleaning after a batch cannot race the first count, and
+	// only the janitor removes the old row, by age as with no cursor.
+	_, err := s.db.Execute(bg, "UPDATE event_cursors SET seq = 9223372036854775807")
+	require.NoError(t, err)
 	old := time.Now().Add(-8 * 24 * time.Hour).Unix()
 	for _, at := range []int64{old, time.Now().Unix()} {
-		_, err := s.db.Execute(bg, `INSERT INTO events_log(type, account_id, message_id, created_at) VALUES ('message.received', 1, 1, ?)`, at)
+		_, err = s.db.Execute(bg, `INSERT INTO events_log(type, account_id, message_id, created_at) VALUES ('message.received', 1, 1, ?)`, at)
 		require.NoError(t, err)
 	}
 	count := func() int64 {

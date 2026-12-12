@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -24,21 +26,21 @@ func (m *modelsView) empty() bool {
 }
 
 // view is the 模型 page, under its heading (modelsPage).
-func (m *modelsView) view(c *ui.Context) {
+func (m *modelsView) view() {
 	if m.empty() {
-		emptyCard(c, kit.EmptyOpts{Icon: "cpu", Title: i18n.T("settings.models.empty.title"), Desc: i18n.T("settings.models.empty.desc"), Actions: func() {
-			kit.EmptyAction(c, i18n.T("settings.models.add"), kit.ButtonOpts{Icon: "plus"}).OnClick(m.add)
-			kit.EmptyAction(c, i18n.T("settings.models.local"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(m.addLocal)
+		emptyCard(kit.EmptyOpts{Icon: "cpu", Title: i18n.T("settings.models.empty.title"), Desc: i18n.T("settings.models.empty.desc"), Actions: func() {
+			kit.EmptyAction(i18n.T("settings.models.add"), kit.ButtonOpts{Icon: "plus"}).OnClick(live.H(m.add))
+			kit.EmptyAction(i18n.T("settings.models.local"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(m.addLocal))
 		}})
 	}
 	if st := m.a.settings; len(m.services) > 0 || len(m.plugins) > 0 || isPluginRef(st.DefaultModel) || isPluginRef(st.SmallModel) || isPluginRef(st.JudgeService) {
 		u := deriveUsage(m.a.settings, m.services, m.plugins, m.pluginStatus)
-		m.usage(c, u)
-		m.list(c)
+		m.usage(u)
+		m.list()
 	}
-	m.localSection(c)
+	m.localSection()
 	if m.form != nil {
-		m.dialog(c)
+		m.dialog()
 	}
 }
 
@@ -51,8 +53,9 @@ func (m *modelsView) close() {
 // svcMark is a service's avatar: its provider's glyph, else the favicon of
 // the site it talks to, else its initial, as a sender's in mail; a gateway on
 // this Mac without a favicon is a router, as the design's 本地网关.
-func (m *modelsView) svcMark(c *ui.Context, s core.ModelService) {
-	t, th := theme.Of(c), c.Theme()
+func (m *modelsView) svcMark(s core.ModelService) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	glyph := icons.BrandIcon(s.Provider)
 	if glyph == nil {
 		m.loadAvatar(s)
@@ -61,12 +64,12 @@ func (m *modelsView) svcMark(c *ui.Context, s core.ModelService) {
 		}
 	}
 	if glyph != nil {
-		kit.Tile(c, th.Space(8), th.Space(8), kit.ToneTint).Label(s.Name).Children(func() {
-			ui.Icon(c, glyph).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
+		kit.Tile(th.Space(8), th.Space(8), kit.ToneTint).Label(s.Name).Children(func() {
+			ui.Icon(glyph).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
 		})
 		return
 	}
-	kit.AvatarImage(c, s.Name, m.avatars[s.BaseURL])
+	kit.AvatarImage(s.Name, m.avatars[s.BaseURL])
 }
 
 // svcLine is a service's second line: where it talks to and what it does.
@@ -86,8 +89,9 @@ func svcLine(s core.ModelService) string {
 
 // list is the services, one card row each: its mark, name and line, how its
 // last test went, and a chevron to its form.
-func (m *modelsView) list(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (m *modelsView) list() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	var rows []func()
 	for _, s := range m.services {
 		rows = append(rows, func() {
@@ -95,28 +99,29 @@ func (m *modelsView) list(c *ui.Context) {
 			if s.ManagedBy != "" { // its gateway's file is where it changes (ADR 0041)
 				edit = nil
 			}
-			listRow(c.Key(s.ID), 0, false, edit, func() {
-				m.svcMark(c, s)
-				ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(1)).Children(func() {
-					ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, s.Name).SingleLine().Shrink(1)
+			listRow(0, false, edit, func() {
+				m.svcMark(s)
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(1))).Children(func() {
+					ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+						ui.Text(s.Name).Style(style.SingleLine(true), style.Shrink(1))
 						if s.ManagedBy != "" {
-							kit.BadgeWith(c, i18n.Tf("settings.managed_by", s.ManagedBy), kit.BadgeOpts{Tone: kit.BadgeSurface, Muted: true}).Shrink(0)
+							kit.BadgeWith(i18n.Tf("settings.managed_by", s.ManagedBy), kit.BadgeOpts{Tone: kit.BadgeSurface, Muted: true}).Style(style.NoShrink(true))
 						}
 					})
-					kit.Text(c, svcLine(s), t.Text.Xs).TextColor(t.Muted).SingleLine()
+					kit.Text(svcLine(s), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 				})
 				l, label := svcLook(s)
-				statusLine(c, line{label, l})
+				statusLine(line{label, l})
 				if edit != nil {
-					ui.Icon(c, icons.Get("chevron-right")).Size(theme.Icon, theme.Icon).TextColor(t.Muted).Shrink(0)
+					ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted), style.NoShrink(true))
 				} else {
-					ui.Box(c).Size(theme.Icon, theme.Icon).Shrink(0)
+					ui.Box().Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true))
 				}
-			}).AlignItems(ui.Center).Padding(th.Space(2), th.Space(4)).ContextMenu(func(menu *ui.Menu) {
-				if menu.Item(i18n.T("settings.models.test")).Chosen() {
+			}).Style(style.Align(style.Center), style.Padding(th.Space(2), th.Space(4))).ContextMenu(func(menu *ui.Menu) {
+				menu.Item(i18n.T("settings.models.test")).OnClick(func() {
+					defer live.Bump()
 					m.testRow(s)
-				}
+				})
 			})
 		})
 	}
@@ -124,73 +129,78 @@ func (m *modelsView) list(c *ui.Context) {
 		p := m.plugins[i]
 		rows = append(rows, func() {
 			// The system runs it, with nothing to edit: no chevron, just its menu's test.
-			iconRowGap(c.Key("apple-intelligence"), 1, func() {
-				ui.Icon(c, icons.BrandIcon("apple")).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
+			iconRowGap(1, func() {
+				ui.Icon(icons.BrandIcon("apple")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
 			}, "Apple Intelligence", strings.Join([]string{i18n.T("settings.models.apple_intelligence.sub"), i18n.T("settings.models.cap.gen"), i18n.T("settings.models.cap.judge")}, " · "), func() {
-				statusLine(c, pluginLook(p, m.pluginStatus))
-				ui.Box(c).Size(theme.Icon, theme.Icon).Shrink(0)
+				statusLine(pluginLook(p, m.pluginStatus))
+				ui.Box().Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true))
 			}).ContextMenu(func(menu *ui.Menu) {
-				if menu.Item(i18n.T("settings.models.test")).Chosen() {
+				menu.Item(i18n.T("settings.models.test")).OnClick(func() {
+					defer live.Bump()
 					m.testPluginRow(p)
-				}
+				})
 			})
 		})
 	}
-	settingsSection(c, i18n.T("settings.models.services"), "", rows...)
+	settingsSection(i18n.T("settings.models.services"), "", rows...)
 }
 
 // statusLine is a dot and a text in the look's colors.
-func statusLine(c *ui.Context, l line) ui.Element {
-	t, th := theme.Of(c), c.Theme()
+func statusLine(l line) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	dot, fg := l.look.status(t)
-	return ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Shrink(0).Children(func() {
-		kit.StatusDot(c, dot)
-		kit.Text(c, l.text, t.Text.Xs).TextColor(fg)
+	return ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		kit.StatusDot(dot)
+		kit.Text(l.text, t.Text.Xs).Style(style.TextColor(fg))
 	})
 }
 
 // usage is the 用途 card: the generate, small-task and judge defaults with
 // their last tests, an alert when the generator is broken, and a hint when
 // generation answers the judge.
-func (m *modelsView) usage(c *ui.Context, u usage) {
+func (m *modelsView) usage(u usage) {
+	c := ui.Current()
 	a := m.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	defer func() {
 		m.defModel, m.smallModel, m.judge = a.settings.DefaultModel, a.settings.SmallModel, a.settings.JudgeService
 	}() // what the next frame shows
 	sel := func(label string, v *string, opts []kit.Option[string], set func(*core.Settings, string), managed bool) {
-		s := kit.SelectWith(c, kit.SelectOpts{Flat: true}, v, opts).Width(theme.SettingsControlWidth).Label(label).Disabled(u.disabled || managed)
-		if s.Changed() {
+		s := kit.SelectWith(kit.SelectOpts{Flat: true}, live.SigChoice(v), opts).Style(style.Width(theme.SettingsControlWidth)).Label(label).Disabled(u.disabled || managed)
+		s.OnChange(func() {
+			live.Sync()
+			defer live.Bump()
 			val := *v
 			m.setModel(func(st *core.Settings) { set(st, val) })
-		}
+		})
 	}
 	gen, small, judge := i18n.T("settings.models.use.gen"), i18n.T("settings.models.use.small"), i18n.T("settings.models.use.judge")
-	ui.Column(c).Gap(theme.SectionGap).Children(func() {
-		sectionTitle(c, i18n.T("settings.models.usage"))
+	ui.Column().Style(style.Gap(theme.SectionGap)).Children(func() {
+		sectionTitle(i18n.T("settings.models.usage"))
 		if u.alert != "" {
 			svc := *u.genSvc
-			kit.Alert(c, kit.ToneDanger, u.alert, func() {
-				kit.Button(c, i18n.T("settings.models.use.fix"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(func() { m.openEdit(svc) })
+			kit.Alert(kit.ToneDanger, u.alert, func() {
+				kit.Button(i18n.T("settings.models.use.fix"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); m.openEdit(svc) })
 			})
 		}
-		settingsCard(c,
+		settingsCard(
 			func() {
 				desc, by := strings.TrimRight(i18n.T("settings.models.use.gen.desc"), "。."), a.settings.DefaultModelBy
 				if by != "" { // its file chooses the default: changed there (ADR 0041)
 					desc += " · " + i18n.Tf("settings.managed_by", by)
 				}
-				usageRow(c, gen, desc, &u.gen, func() {
+				usageRow(gen, desc, &u.gen, func() {
 					sel(gen, &m.defModel, u.genOpts, func(st *core.Settings, v string) { st.DefaultModel = v }, by != "")
 				})
 			},
 			func() {
-				usageRow(c, small, i18n.T("settings.models.use.small.desc"), &u.small, func() {
+				usageRow(small, i18n.T("settings.models.use.small.desc"), &u.small, func() {
 					sel(small, &m.smallModel, u.smallOpts, func(st *core.Settings, v string) { st.SmallModel = v }, false)
 				})
 			},
 			func() {
-				usageRow(c, judge, strings.TrimRight(i18n.T("settings.models.use.judge.desc"), "。."), &u.judge, func() {
+				usageRow(judge, strings.TrimRight(i18n.T("settings.models.use.judge.desc"), "。."), &u.judge, func() {
 					sel(judge, &m.judge, u.judgeOpts, func(st *core.Settings, v string) { st.JudgeService = v }, false)
 				})
 			},
@@ -199,38 +209,42 @@ func (m *modelsView) usage(c *ui.Context, u usage) {
 				if u.judgeSvc == nil && !u.pluginJudge {
 					help += " " + i18n.T("settings.models.threshold.binary")
 				}
-				settingRow(c, i18n.T("settings.models.threshold"), help, func() ui.Element {
+				settingRow(i18n.T("settings.models.threshold"), help, func() ui.Element {
 					threshold := a.settings.JudgeThreshold
 					var slider ui.Element
-					ui.Row(c).Width(theme.SettingsControlWidth).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-						slider = ui.Slider(c, &threshold, core.MinJudgeThreshold, core.MaxJudgeThreshold).Step(0.01).Grow(1).Shrink(1).Label(i18n.T("settings.models.threshold"))
-						if slider.Changed() {
+					ui.Row().Style(style.Width(theme.SettingsControlWidth), style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+						slider = ui.Slider(live.SigTyped(&threshold), core.MinJudgeThreshold, core.MaxJudgeThreshold).Step(0.01).Style(style.Grow(1), style.Shrink(1)).Label(i18n.T("settings.models.threshold"))
+						kit.KeepFocus(slider, "judge threshold") // its saves make the page anew
+						slider.OnChange(func() {
+							live.Sync()
+							defer live.Typed() // the page stays, and the slider its focus for the next key
 							m.setModel(func(st *core.Settings) { st.JudgeThreshold = threshold })
-						}
-						kit.Text(c, fmt.Sprintf("%.0f%%", threshold*100), t.Text.Xs).Width(th.Space(10)).TextAlign(ui.End).TextColor(t.Muted)
+						})
+						kit.Text(live.F(func() string { return fmt.Sprintf("%.0f%%", threshold*100) }), t.Text.Xs).Style(style.Width(th.Space(10))).Style(style.TextAlign(style.End)).Style(style.TextColor(t.Muted))
 					})
 					return slider
 				})
 			})
 	})
 	if u.suggest {
-		ui.Row(c).Wrap().AlignItems(ui.Center).Children(func() {
-			kit.Text(c, i18n.T("settings.models.use.suggest"), t.Text.Xs).TextColor(t.Muted)
-			kit.Button(c, i18n.T("settings.models.add"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(m.add)
+		ui.Row().Style(style.Wrap(true), style.Align(style.Center)).Children(func() {
+			kit.Text(i18n.T("settings.models.use.suggest"), t.Text.Xs).Style(style.TextColor(t.Muted))
+			kit.Button(i18n.T("settings.models.add"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(live.H(m.add))
 		})
 	}
 }
 
 // usageRow is a row of the 用途 card: label, description and, when its last
 // test found something, a status line on the left, the select on the right.
-func usageRow(c *ui.Context, label, desc string, l *line, control func()) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).FillWidth().Gap(th.Space(6)).Padding(th.Space(2), th.Space(4)).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-			kit.Text(c, label, t.Text.Sm)
-			kit.Text(c, desc, t.Text.Xs).TextColor(t.Muted)
+func usageRow(label, desc string, l *line, control func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(6)), style.Padding(th.Space(2), th.Space(4)), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+			kit.Text(label, t.Text.Sm)
+			kit.Text(desc, t.Text.Xs).Style(style.TextColor(t.Muted))
 			if l != nil && l.look != lookOK && l.look != lookNone { // a passed test is the services' row to show
-				statusLine(c, *l).Margin(th.Space(1), 0, 0, 0)
+				statusLine(*l).Style(style.Margin(th.Space(1), 0, 0, 0))
 			}
 		})
 		control()
@@ -238,203 +252,221 @@ func usageRow(c *ui.Context, label, desc string, l *line, control func()) {
 }
 
 // dialog is the add/edit form in a 640-wide dialog; closing it drops the form.
-func (m *modelsView) dialog(c *ui.Context) {
+func (m *modelsView) dialog() {
 	f := m.form
 	if f == nil {
 		m.open = false
 		return
 	}
-	f.follow()
-	f.edited()
+	live.Prepare(func() { // as the fields are typed too
+		if f := m.form; f != nil {
+			f.follow()
+			f.edited()
+		}
+	})
 	title, desc := i18n.T("settings.models.dialog.add"), i18n.T("settings.models.dialog.desc")
 	if f.id != 0 {
 		title, desc = i18n.Tf("settings.models.edit", f.name), svcProvider(f.provider)+" · "+cmp.Or(f.email, f.baseURL)
 	}
 	opts := kit.DialogOpts{Size: kit.DialogLg, Desc: desc, Danger: f.confirmDel, Close: i18n.T("common.close"), Top: true} // grows as a test reports
-	kit.Dialog(c, &m.open, title, opts, func() { m.formView(c, f) }, func() { m.footer(c, f) })
+	kit.Dialog(live.Sig(&m.open), title, opts, func() { m.formView(f) }, func() { m.footer(f) })
 	if !m.open { // closed by Escape or a click outside
 		m.close()
 	}
 }
 
-func (m *modelsView) footer(c *ui.Context, f *modelForm) {
-	t := theme.Of(c)
+func (m *modelsView) footer(f *modelForm) {
+	// Made anew as what it shows changes, typing in the form included.
+	live.On(func() string {
+		return fmt.Sprint(f.confirmDel, f.id, f.busy, f.name, f.hint(), f.testing(), f.cantTest(), f.blocked())
+	}, func(string) { m.footerView(f) })
+}
+
+func (m *modelsView) footerView(f *modelForm) {
+	c := ui.Current()
+	t := theme.Of()
 	if f.confirmDel {
-		ui.Row(c).Grow(1).Gap(c.Theme().Space(2)).AlignItems(ui.Center).Label(i18n.T("settings.models.del_title")).Children(func() {
-			ui.Text(c, i18n.Tf("settings.models.del_confirm", f.name)).TextColor(t.DangerText).Grow(1).Shrink(1)
-			footButton(c, i18n.T("common.cancel"), kit.Outline, false).OnClick(func() { f.confirmDel = false })
-			kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Disabled: f.busy}).OnClick(func() { m.remove(f) })
+		ui.Row().Style(style.Grow(1), style.Gap(ui.Untrack(c.Theme).Space(2)), style.Align(style.Center)).Label(i18n.T("settings.models.del_title")).Children(func() {
+			ui.Text(i18n.Tf("settings.models.del_confirm", f.name)).Style(style.TextColor(t.DangerText), style.Grow(1), style.Shrink(1))
+			footButton(i18n.T("common.cancel"), kit.Outline, false).OnClick(func() { defer live.Bump(); f.confirmDel = false })
+			kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Disabled: f.busy}).OnClick(func() { defer live.Bump(); m.remove(f) })
 		})
 		return
 	}
 	if f.id != 0 {
-		kit.Button(c, i18n.T("settings.models.remove"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Disabled: f.busy}).OnClick(func() { f.confirmDel = true })
+		kit.Button(i18n.T("settings.models.remove"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Disabled: f.busy}).OnClick(func() { defer live.Bump(); f.confirmDel = true })
 	}
-	kit.Text(c, f.hint(), t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
+	kit.Text(f.hint(), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1)).Style(style.Shrink(1))
 	label := i18n.T("settings.models.test")
 	if f.testing() {
 		label = i18n.T("settings.models.test.busy")
 	}
 	// Blocked buttons are disabled in the design's blocked colors, which mygo then paints at half opacity.
-	test := footButton(c, label, kit.Outline, f.cantTest()).OnClick(func() { m.test(f) })
+	test := footButton(label, kit.Outline, f.cantTest()).OnClick(func() { defer live.Bump(); m.test(f) })
 	if f.cantTest() {
-		test.TextColor(t.Idle).Background(t.Background)
+		test.Style(style.TextColor(t.Idle)).Style(style.Background(t.Background))
 	}
-	footButton(c, i18n.T("common.cancel"), kit.Outline, false).OnClick(m.close)
+	footButton(i18n.T("common.cancel"), kit.Outline, false).OnClick(live.H(m.close))
 	save := i18n.T("common.save")
 	if f.id == 0 {
 		save = i18n.T("settings.models.confirm_add")
 	}
-	b := footButton(c, save, kit.Default, f.busy || f.blocked()).PaddingX(c.Theme().Space(4)).Description(f.hint()).OnClick(func() { m.save(f) })
+	b := footButton(save, kit.Default, f.busy || f.blocked()).Style(style.Padding(0, ui.Untrack(c.Theme).Space(4), 0, ui.Untrack(c.Theme).Space(4))).Description(f.hint()).OnClick(func() { defer live.Bump(); m.save(f) })
 	if f.blocked() {
-		b.Background(t.Hover).TextColor(t.Muted)
+		b.Style(style.Background(t.Hover)).Style(style.TextColor(t.Muted))
 	}
 }
 
 // footButton is a dialog footer's button: 12 across, flat.
-func footButton(c *ui.Context, label string, v kit.Variant, disabled bool) ui.Element {
-	return kit.Button(c, label, kit.ButtonOpts{Variant: v, Disabled: disabled, Flat: true})
+func footButton(label string, v kit.Variant, disabled bool) ui.Element {
+	return kit.Button(label, kit.ButtonOpts{Variant: v, Disabled: disabled, Flat: true})
 }
 
 // formRow is a label in its own 96 px column beside the control; the label
 // focuses the control it returns.
-func formRow(c *ui.Context, label string, control func() ui.Element, extra func()) {
-	th := c.Theme()
-	ui.Row(c).AlignItems(ui.Start).Gap(th.Space(4)).Children(func() {
+func formRow(label string, control func() ui.Element, extra func()) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	ui.Row().Style(style.Align(style.Start), style.Gap(th.Space(4))).Children(func() {
 		var in ui.Element
 		// 4 down: where the design's 32 px line box (Geist's metrics) puts the glyphs, a little above center
-		l := ui.Text(c, label).Width(theme.FormLabelWidth).Shrink(0).Margin(th.Space(1), 0, 0, 0)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(1.5)).Children(func() {
+		l := ui.Text(label).Style(style.Width(theme.FormLabelWidth), style.NoShrink(true), style.Margin(th.Space(1), 0, 0, 0))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(1.5))).Children(func() {
 			in = control().Label(label)
 			if extra != nil {
 				extra()
 			}
 		})
-		if l.Clicked() {
+		l.OnClick(func() {
+			defer live.Bump()
 			in.Focus()
-		}
+		})
 	})
 }
 
-func (m *modelsView) formView(c *ui.Context, f *modelForm) {
-	t, th := theme.Of(c), c.Theme()
+func (m *modelsView) formView(f *modelForm) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if f.id == 0 {
 		access := i18n.T("settings.models.access.api")
 		if m.group == 0 {
 			access = i18n.T("settings.models.access.sub")
 		}
-		ui.Column(c).Gap(th.Space(3)).Children(func() {
-			formRow(c, i18n.T("settings.models.access"), func() ui.Element {
-				return ui.Row(c).Children(func() { // a row, so the tabs hug their labels instead of stretching
-					kit.Tabs(c, &m.group, kit.TabsOpts{}, kit.TabLabels(i18n.T("settings.models.group.sub"), i18n.T("settings.models.group.api")))
+		ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
+			formRow(i18n.T("settings.models.access"), func() ui.Element {
+				return ui.Row().Children(func() { // a row, so the tabs hug their labels instead of stretching
+					kit.Tabs(live.SigChoice(&m.group), kit.TabsOpts{}, kit.TabLabels(i18n.T("settings.models.group.sub"), i18n.T("settings.models.group.api"))).OnChange(func() {
+						live.Sync()
+						defer live.Bump()                                               // the dialog made again: its form and footer for the new one
+						if m.form != nil && providerGroup(m.form.provider) != m.group { // another group starts the form over on its first tile
+							m.cancelForm()
+							m.form = newForm(providerGroups[m.group][0])
+						}
+					})
 				})
-			}, func() { kit.Text(c, access, t.Text.Xs).TextColor(t.Muted) })
-			if providerGroup(f.provider) != m.group { // another group starts the form over on its first tile
-				m.cancelForm()
-				f = newForm(providerGroups[m.group][0])
-				m.form = f
-			}
-			formRow(c, i18n.T("settings.models.provider"), func() ui.Element { return m.tiles(c, f) }, nil)
+			}, func() { kit.Text(access, t.Text.Xs).Style(style.TextColor(t.Muted)) })
+			formRow(i18n.T("settings.models.provider"), func() ui.Element { return m.tiles(f) }, nil)
 		})
 	}
-	ui.Column(c).Gap(th.Space(3)).Children(func() {
-		formRow(c, i18n.T("settings.models.name"), func() ui.Element {
-			return kit.Input(c, &f.name, kit.InputOpts{Placeholder: i18n.T("settings.models.name.ph"), Flat: true})
+	ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
+		formRow(i18n.T("settings.models.name"), func() ui.Element {
+			return kit.Input(live.Sig(&f.name), kit.InputOpts{Placeholder: i18n.T("settings.models.name.ph"), Flat: true}).Element
 		}, nil)
 		if f.oauth() {
-			m.accountRow(c, f)
+			m.accountRow(f)
 		} else {
-			var urlErr string
-			if f.urlErr != "" && f.baseURL == f.urlBad {
-				urlErr = f.urlErr
-			}
-			formRow(c, i18n.T("settings.models.base_url"), func() ui.Element {
+			urlErr := live.F(func() string { // the error follows the address as it is typed
+				if f.urlErr != "" && f.baseURL == f.urlBad {
+					return f.urlErr
+				}
+				return ""
+			})
+			formRow(i18n.T("settings.models.base_url"), func() ui.Element {
 				var in ui.Element
-				ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-					in = kit.Input(c, &f.baseURL, kit.InputOpts{Mono: true, Invalid: urlErr != "", Placeholder: i18n.T("settings.models.url.ph"), Flat: true}).Grow(1).Shrink(1)
-					focused := in.Focused()
-					if f.urlFocus && !focused {
-						f.normalize()
-					}
-					f.urlFocus = focused
-					if f.canResetURL() {
-						kit.Button(c, i18n.T("settings.models.reset_url"), kit.ButtonOpts{Variant: kit.Ghost}).TextColor(t.Muted).
-							OnClick(func() { f.baseURL = providerURL[f.provider] })
-					}
+				ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+					in = kit.Input(live.Sig(&f.baseURL), kit.InputOpts{Mono: true, InvalidIf: func() bool { return urlErr() != "" }, Placeholder: i18n.T("settings.models.url.ph"), Flat: true}).Style(style.Grow(1)).Style(style.Shrink(1))
+					// The address typed, made canonical as the focus leaves: the field
+					// follows it, the page stays (the focus is on its way elsewhere).
+					kit.OnBlur(in, &f.baseURL, func() { live.Sync(); defer live.Typed(); f.normalize() })
+					live.Show(f.canResetURL, func() {
+						kit.Button(i18n.T("settings.models.reset_url"), kit.ButtonOpts{Variant: kit.Ghost}).Style(style.TextColor(t.Muted)).
+							OnClick(func() { defer live.Bump(); f.baseURL = providerURL[f.provider] })
+					})
 				})
 				return in
 			}, func() {
 				if f.custom() {
-					m.gatewayChips(c, f)
+					m.gatewayChips(f)
 				}
-				if urlErr != "" {
-					kit.Text(c, urlErr, t.Text.Xs).TextColor(t.Danger)
-				}
+				live.Show(func() bool { return urlErr() != "" }, func() {
+					kit.Text(urlErr, t.Text.Xs).Style(style.TextColor(t.Danger))
+				})
 			})
-			m.keyField(c, f)
+			m.keyField(f)
 		}
 	})
-	kit.Separator(c, false)
-	ui.Column(c).Gap(th.Space(4)).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(th.Space(3)).Children(func() {
+	kit.Separator(false)
+	ui.Column().Style(style.Gap(th.Space(4))).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(3))).Children(func() {
 			caps := i18n.T("settings.models.caps")
 			if core.ModelProviderLogin(f.provider) != "oauth" { // a subscription has no key, and no judge to share it with
 				caps += " · " + i18n.T("settings.models.caps.note")
 			}
-			kit.Text(c, caps, t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
-			m.refreshButton(c, f)
+			kit.Text(caps, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1)).Style(style.Shrink(1))
+			m.refreshButton(f)
 		})
 		genWarn, judgeWarn := offWarns(f, m.a.settings, m.services)
 		gen, judge := core.ProviderFormats(f.provider)
-		capCard(c, i18n.T("settings.models.use.gen"), i18n.T("settings.models.use.gen.desc"), i18n.Tf("settings.models.gen.unsupported", svcProvider(f.provider)),
+		capCard(i18n.T("settings.models.use.gen"), i18n.T("settings.models.use.gen.desc"), i18n.Tf("settings.models.gen.unsupported", svcProvider(f.provider)),
 			i18n.T("settings.models.gen.switch"), len(gen) > 0, &f.genOn, genWarn, func() {
-				formatSegments(c, i18n.T("settings.models.gen.formats"), gen, &f.kind)
-				reqLine(c, gen, f.kind, core.ModelEndpoint(f.kind, f.url()))
-				m.modelPicker(c, f, f.genPicker())
-				m.capStatus(c, f.gen)
+				formatSegments(i18n.T("settings.models.gen.formats"), gen, &f.kind, nil)
+				reqLine(gen, f.kind, func() string { return core.ModelEndpoint(f.kind, f.url()) })
+				m.modelPicker(f, f.genPicker())
+				m.capStatus(f.gen)
 			})
-		capCard(c, i18n.T("settings.models.use.judge"), i18n.T("settings.models.judge.desc"), i18n.Tf("settings.models.judge.unsupported", svcProvider(f.provider)),
+		capCard(i18n.T("settings.models.use.judge"), i18n.T("settings.models.judge.desc"), i18n.Tf("settings.models.judge.unsupported", svcProvider(f.provider)),
 			i18n.T("settings.models.judge.switch"), len(judge) > 0, &f.judgeOn, judgeWarn, func() {
-				if formatSegments(c, i18n.T("settings.models.judge.formats"), judge, &f.judgeFormat) {
+				formatSegments(i18n.T("settings.models.judge.formats"), judge, &f.judgeFormat, func() {
 					f.setJudgeFormat()
 					if f.custom() || f.anyKey() { // the other format's models
 						m.fetch(f)
 					}
-				}
-				reqLine(c, judge, f.judgeFormat, ai.JudgeURL(ai.JudgeFormat(f.judgeFormat), f.url()))
-				m.modelPicker(c, f, f.judgePicker())
-				m.capStatus(c, f.judge)
+				})
+				reqLine(judge, f.judgeFormat, func() string { return ai.JudgeURL(ai.JudgeFormat(f.judgeFormat), f.url()) })
+				m.modelPicker(f, f.judgePicker())
+				m.capStatus(f.judge)
 			})
 	})
 }
 
-func (m *modelsView) accountRow(c *ui.Context, f *modelForm) {
-	t, th := theme.Of(c), c.Theme()
-	formRow(c, i18n.T("settings.models.account"), func() ui.Element {
-		return ui.Row(c).Wrap().Gap(th.Space(2)).AlignItems(ui.Center).MinHeight(th.Space(8)).Children(func() {
+func (m *modelsView) accountRow(f *modelForm) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	formRow(i18n.T("settings.models.account"), func() ui.Element {
+		return ui.Row().Style(style.Wrap(true), style.Gap(th.Space(2)), style.Align(style.Center), style.MinHeight(th.Space(8))).Children(func() {
 			switch {
 			case f.signIn.waiting():
-				kit.Spinner(c)
-				kit.Text(c, i18n.T("settings.models.login.opened"), t.Text.Xs).TextColor(t.Muted)
+				kit.Spinner()
+				kit.Text(i18n.T("settings.models.login.opened"), t.Text.Xs).Style(style.TextColor(t.Muted))
 				if u := f.signIn.url; u != "" {
-					kit.Button(c, i18n.T("settings.models.login.reopen"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-						OnClick(func() { m.openURL(u) })
+					kit.Button(i18n.T("settings.models.login.reopen"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
+						OnClick(func() { defer live.Bump(); m.openURL(u) })
 				}
-				kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
+				kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
 					OnClick(m.cancelForm)
 			case f.email != "":
-				kit.StatusDot(c, kit.OK).Shrink(0)
-				kit.Text(c, f.email, t.Text.Xs).Font(theme.Mono)
-				kit.Button(c, i18n.T("settings.models.login.again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Flat: true}).
-					OnClick(func() { m.login(f) })
+				kit.StatusDot(kit.OK).Style(style.NoShrink(true))
+				kit.Text(f.email, t.Text.Xs).Style(style.Font(theme.Mono))
+				kit.Button(i18n.T("settings.models.login.again"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Flat: true}).
+					OnClick(func() { defer live.Bump(); m.login(f) })
 			default:
-				kit.Button(c, i18n.T("settings.models.login."+f.provider), kit.ButtonOpts{Variant: kit.Outline, Flat: true}).
-					OnClick(func() { m.login(f) })
+				kit.Button(i18n.T("settings.models.login."+f.provider), kit.ButtonOpts{Variant: kit.Outline, Flat: true}).
+					OnClick(func() { defer live.Bump(); m.login(f) })
 			}
 		})
 	}, func() {
 		if f.loginErr != "" {
-			kit.Text(c, f.loginErr, t.Text.Xs).TextColor(t.Danger)
+			kit.Text(f.loginErr, t.Text.Xs).Style(style.TextColor(t.Danger))
 		}
 	})
 }
@@ -442,67 +474,75 @@ func (m *modelsView) accountRow(c *ui.Context, f *modelForm) {
 // capCard is a capability as a form row: its name in the label column, then
 // its switch (or 不支持) beside what it does, and while on, body; warn says
 // what turning it off does to the defaults.
-func capCard(c *ui.Context, title, desc, unsupported, switchLabel string, supported bool, on *bool, warn string, body func()) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).AlignItems(ui.Start).Gap(th.Space(4)).Children(func() {
-		ui.Text(c, title).Width(theme.FormLabelWidth).Shrink(0).Margin(th.Space(1), 0, 0, 0)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(1.5)).Children(func() {
-			ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
+func capCard(title, desc, unsupported, switchLabel string, supported bool, on *bool, warn string, body func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Align(style.Start), style.Gap(th.Space(4))).Children(func() {
+		ui.Text(title).Style(style.Width(theme.FormLabelWidth), style.NoShrink(true), style.Margin(th.Space(1), 0, 0, 0))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(1.5))).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
 				if supported {
-					kit.Switch(c, on).Label(switchLabel).Shrink(0)
+					kit.Switch(live.Sig(on)).Label(switchLabel).Style(style.NoShrink(true))
 				} else {
-					kit.BadgeWith(c, i18n.T("settings.models.unsupported"), kit.BadgeOpts{Muted: true}).Shrink(0)
+					kit.BadgeWith(i18n.T("settings.models.unsupported"), kit.BadgeOpts{Muted: true}).Style(style.NoShrink(true))
 					desc = unsupported
 				}
-				kit.Text(c, desc, t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
+				kit.Text(desc, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1)).Style(style.Shrink(1))
 			})
 			if supported && *on {
 				body()
 			}
 			if warn != "" {
-				kit.Alert(c, kit.ToneWarning, warn, nil)
+				kit.Alert(kit.ToneWarning, warn, nil)
 			}
 		})
 	})
 }
 
-// formatSegments chooses *sel among list, when there is more than one, and
-// reports a choice.
-func formatSegments(c *ui.Context, label string, list []string, sel *string) (changed bool) {
+// formatSegments chooses *sel among list, when there is more than one;
+// changed, if any, hears a choice.
+func formatSegments(label string, list []string, sel *string, changed func()) {
 	if len(list) < 2 {
-		return false
+		return
 	}
 	labels := make([]string, len(list))
 	for i, id := range list {
 		labels[i] = formats[id].label
 	}
 	i := max(0, slices.Index(list, *sel))
-	kit.Tabs(c, &i, kit.TabsOpts{}, kit.TabLabels(labels...)).Label(label).AlignSelf(ui.Start)
-	if list[i] != *sel {
-		*sel, changed = list[i], true
-	}
-	return changed
+	kit.Tabs(live.SigChoice(&i), kit.TabsOpts{}, kit.TabLabels(labels...)).Label(label).Style(style.AlignSelf(style.Start)).OnChange(func() {
+		live.Sync()
+		defer live.Bump()
+		if list[i] != *sel {
+			*sel = list[i]
+			if changed != nil {
+				changed()
+			}
+		}
+	})
 }
 
 // reqLine is where requests go; a single format is named before it.
-func reqLine(c *ui.Context, list []string, format, url string) {
-	t, th := theme.Of(c), c.Theme()
+func reqLine(list []string, format string, url func() string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	text := i18n.T("settings.models.req")
 	if len(list) == 1 {
 		text = formats[format].label + " · " + text
 	}
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(th.Space(1)).Children(func() { // the gap is the design's space before the address
-		kit.Text(c, text, t.Text.Xs).TextColor(t.Muted)
-		kit.Text(c, url, t.Text.Xs).Font(theme.Mono).TextColor(t.Muted)
+	ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(th.Space(1))).Children(func() { // the gap is the design's space before the address
+		kit.Text(text, t.Text.Xs).Style(style.TextColor(t.Muted))
+		kit.Text(live.F(url), t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted)) // as the address is typed
 	})
 }
 
 // capStatus is a capability test's line: testing grey, ok green, failed red.
-func (m *modelsView) capStatus(c *ui.Context, r capTest) {
+func (m *modelsView) capStatus(r capTest) {
+	c := ui.Current()
 	if r.state == "" {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	dot, fg, text := kit.Idle, t.Muted, i18n.T("settings.models.testing")
 	switch r.state {
 	case "ok":
@@ -510,19 +550,20 @@ func (m *modelsView) capStatus(c *ui.Context, r capTest) {
 	case "fail":
 		dot, fg, text = kit.Error, t.DangerText, cmp.Or(r.text, i18n.T("settings.models.fail.error"))
 	}
-	ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-		kit.StatusDot(c, dot)
-		kit.Text(c, text, t.Text.Xs).LineHeight(theme.LineProse).TextColor(fg) // CJK beside Latin digits: the design's line is that tall
+	ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+		kit.StatusDot(dot)
+		kit.Text(text, t.Text.Xs).Style(style.LineHeight(theme.LineProse)).Style(style.TextColor(fg)) // CJK beside Latin digits: the design's line is that tall
 		if r.usage {
-			kit.Button(c, i18n.T("settings.models.manage_usage"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { m.openURL(chatGPTUsageURL) })
+			kit.Button(i18n.T("settings.models.manage_usage"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { defer live.Bump(); m.openURL(chatGPTUsageURL) })
 		}
 	})
 }
 
 // tiles are the providers, with what each can do.
-func (m *modelsView) tiles(c *ui.Context, f *modelForm) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	return ui.RadioGroup(c, func() {
+func (m *modelsView) tiles(f *modelForm) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	return ui.RadioGroup(func() {
 		for _, p := range providerGroups[m.group] {
 			sub := i18n.T("settings.models.tile." + p)
 			if core.ModelProviderLogin(p) != "oauth" {
@@ -537,31 +578,34 @@ func (m *modelsView) tiles(c *ui.Context, f *modelForm) ui.Element {
 				sub = strings.Join(caps, " · ")
 			}
 			name := svcProvider(p)
-			b := kit.ChoiceCard(c, ui.RadioBase(c.Key(p), &f.provider, p).Label(name).Grow(1).Basis(0).MinWidth(0).Radius(t.Radius.Xl).Padding(th.Space(2.5), th.Space(3)), kit.ChoiceCardOpts{Selected: f.provider == p}, func() {
-				ui.Column(c).Gap(th.Space(0.5)).Children(func() {
-					ui.Text(c, name).FontWeight(500).SingleLine() // the row's CJK caption sets its line
-					kit.Text(c, sub, t.Text.Xs).TextColor(t.Muted).SingleLine()
+			b := kit.ChoiceCard(ui.RadioBase(live.SigChoice(&f.provider), p).Key(p).Label(name).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Radius(t.Radius.Xl), style.Padding(th.Space(2.5), th.Space(3))), kit.ChoiceCardOpts{Selected: f.provider == p}, func() {
+				ui.Column().Style(style.Gap(th.Space(0.5))).Children(func() {
+					ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true)) // the row's CJK caption sets its line
+					kit.Text(sub, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 				})
 			})
-			if b.Changed() { // another provider starts the form over
+			b.OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				m.cancelForm()
 				m.form = newForm(p)
-			}
+			})
 		}
-	}).Row().Gap(th.Space(2))
+	}).Style(style.Direction(style.Horizontal), style.Gap(th.Space(2)))
 }
 
 // gatewayChips are the usual compatible services, to fill the address (and
 // while it follows the address, the name) of 其他服务.
-func (m *modelsView) gatewayChips(c *ui.Context, f *modelForm) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Wrap().Gap(th.Space(1)).AlignItems(ui.Center).Children(func() {
-		kit.Text(c, i18n.T("settings.models.common"), t.Text.Xs).TextColor(t.Muted).Margin(0, th.Space(0.5), 0, 0)
+func (m *modelsView) gatewayChips(f *modelForm) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1)), style.Align(style.Center)).Children(func() {
+		kit.Text(i18n.T("settings.models.common"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Margin(0, th.Space(0.5), 0, 0))
 		for _, g := range gateways {
 			name := cmp.Or(g.name, i18n.T("settings.models.local.name"))
 			on := f.baseURL == g.url
-			kit.ToggleChip(c.Key(g.url), name, on, kit.ChoiceDefault).Label(name + " " + i18n.T("settings.models.common")).
-				OnClick(func() { f.pickGateway(name, g.url) })
+			kit.ToggleChip(name, on, kit.ChoiceDefault).Label(name + " " + i18n.T("settings.models.common")).
+				OnClick(func() { defer live.Bump(); f.pickGateway(name, g.url) })
 		}
 	})
 }
@@ -625,38 +669,35 @@ const manyModels = 12
 // modelPicker is p's models as chips in a box that scrolls past six rows,
 // filtered once there are many, an inline field for a model ID by hand, and
 // where the models came from with a way to fetch them again.
-func (m *modelsView) modelPicker(c *ui.Context, f *modelForm, p picker) {
-	t, th := theme.Of(c), c.Theme()
+func (m *modelsView) modelPicker(f *modelForm, p picker) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	many := len(p.offered) > manyModels
-	shown := p.offered
-	if many {
-		shown = p.view.filter(p.offered, f.names, p.on)
-	}
 	manual := func() {
-		ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).Children(func() {
-			kit.Input(c, p.manual, kit.InputOpts{Mono: true, Placeholder: i18n.T("settings.models.manual"), Flat: true, Size: kit.SizeSm}).Label(i18n.T("settings.models.manual")).
-				Width(theme.ModelIDInputWidth).OnSubmit(p.add)
-			kit.IconButton(c, "plus", i18n.T("settings.models.manual.add"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(p.add)
+		ui.Row().Style(style.Gap(th.Space(1)), style.Align(style.Center)).Children(func() {
+			kit.Input(live.Sig(p.manual), kit.InputOpts{Mono: true, Placeholder: i18n.T("settings.models.manual"), Flat: true, Size: kit.SizeSm}).OnSubmit(func() { live.Sync(); defer live.Bump(); p.add() }).
+				Label(i18n.T("settings.models.manual")).Style(style.Width(theme.ModelIDInputWidth))
+			kit.IconButton("plus", i18n.T("settings.models.manual.add"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(live.H(p.add))
 		})
 	}
 	if many { // the filter, its toggle and the hand-typed ID stay above the scrolling chips
-		ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
 			ph := i18n.Tf("settings.models.filter", len(p.offered))
-			kit.Input(c, &p.view.query, kit.InputOpts{Placeholder: ph, Flat: true, Size: kit.SizeSm}).Label(ph).Grow(1).MinWidth(theme.ModelIDInputWidth)
+			kit.Input(live.Sig(&p.view.query), kit.InputOpts{Placeholder: ph, Flat: true, Size: kit.SizeSm}).Label(ph).Style(style.Grow(1)).Style(style.MinWidth(theme.ModelIDInputWidth))
 			label := i18n.T("settings.models.only_on")
-			kit.ToggleChip(c, label, p.view.onlyOn, kit.ChoiceDefault).OnClick(func() { p.view.onlyOn = !p.view.onlyOn })
+			kit.ToggleChip(label, p.view.onlyOn, kit.ChoiceDefault).OnClick(func() { defer live.Bump(); p.view.onlyOn = !p.view.onlyOn })
 			manual()
 		})
 	}
-	chips := func() {
-		ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
+	chips := func(shown []string) {
+		ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
 			for _, name := range shown {
 				on := p.on(name)
 				label, font := name, theme.Mono
 				if n := f.names[name]; n != "" {
 					label, font = n, "" // a display name reads as prose, an ID as code
 				}
-				b := kit.ToggleChipFrame(c.Key(name), on, kit.ChoiceDefault).Label(label) // offered, plain until it is chosen: then tinted in a primary outline
+				b := kit.ToggleChipFrame(on, kit.ChoiceDefault).Label(label) // offered, plain until it is chosen: then tinted in a primary outline
 				r := f.modelTests[p.cap+"\n"+name]
 				b.Children(func() {
 					if r.state != "" { // its test from the menu
@@ -667,21 +708,23 @@ func (m *modelsView) modelPicker(c *ui.Context, f *modelForm, p picker) {
 						case "fail":
 							dot = kit.Error
 						}
-						kit.StatusDot(c, dot)
+						kit.StatusDot(dot)
 					}
-					tx := ui.Text(c, label)
+					tx := ui.Text(label)
 					if font != "" {
-						tx.Font(font)
+						tx.Style(style.Font(font))
 					}
 				})
 				b.ContextMenu(func(menu *ui.Menu) {
-					if menu.Item(i18n.T("settings.models.test_model")).Icon(menuIcon("play")).Disabled(f.cantTest()).Chosen() {
+					menu.Item(i18n.T("settings.models.test_model")).Icon(menuIcon("play")).Disabled(f.cantTest()).OnClick(func() {
+						defer live.Bump()
 						m.testModel(f, p.cap, name)
-					}
+					})
 				})
-				if b.Clicked() {
+				b.OnClick(func() {
+					defer live.Bump()
 					p.pick(name)
-				}
+				})
 			}
 			if !many {
 				manual()
@@ -689,32 +732,37 @@ func (m *modelsView) modelPicker(c *ui.Context, f *modelForm, p picker) {
 		})
 	}
 	if many {
-		ui.Column(c).FillWidth().MaxHeight(th.Space(50)).Clip().Children(func() { // six rows of chips
-			ui.Scroll(c).Shrink(1).Children(func() {
-				if len(shown) == 0 {
-					kit.Text(c, i18n.T("settings.models.filter.none"), t.Text.Xs).TextColor(t.Muted)
-				}
-				chips()
+		ui.Column().Style(style.Width(style.Fill), style.MaxHeight(th.Space(50)), style.Overflow(style.Clip)).Children(func() { // six rows of chips
+			ui.ScrollView().Style(style.Shrink(1)).Children(func() {
+				// The filter's typing only Types, which remakes no Page: the chips follow the query here.
+				shown := func() []string { return p.view.filter(p.offered, f.names, p.on) }
+				live.On(func() string { return strings.Join(shown(), "\n") }, func(string) {
+					shown := shown()
+					if len(shown) == 0 {
+						kit.Text(i18n.T("settings.models.filter.none"), t.Text.Xs).Style(style.TextColor(t.Muted))
+					}
+					chips(shown)
+				})
 			})
 		})
 	} else {
-		chips()
+		chips(p.offered)
 	}
 	if id := f.lastModel[p.cap]; id != "" { // the last chip menu test, named
 		r := f.modelTests[p.cap+"\n"+id]
 		if r.state != "testing" {
 			r.text = cmp.Or(f.names[id], id) + " · " + cmp.Or(r.text, i18n.T("settings.models.fail.error"))
 		}
-		m.capStatus(c, r)
+		m.capStatus(r)
 	}
 	if p.unlisted {
-		kit.Text(c, i18n.T("settings.models.suggested"), t.Text.Xs).TextColor(t.Muted)
+		kit.Text(i18n.T("settings.models.suggested"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		return
 	}
 	if f.probing {
-		ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-			kit.Spinner(c)
-			kit.Text(c, i18n.T("settings.models.fetching"), t.Text.Xs).TextColor(t.Muted)
+		ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+			kit.Spinner()
+			kit.Text(i18n.T("settings.models.fetching"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		})
 		return
 	}
@@ -736,59 +784,61 @@ func (m *modelsView) modelPicker(c *ui.Context, f *modelForm, p picker) {
 		msg = i18n.T("settings.models.hint")
 	}
 	if msg != "" {
-		kit.Text(c, msg, t.Text.Xs).TextColor(fg)
+		kit.Text(msg, t.Text.Xs).Style(style.TextColor(fg))
 	}
 }
 
 // refreshButton lists both capabilities' models again: one fetch serves both.
-func (m *modelsView) refreshButton(c *ui.Context, f *modelForm) {
-	t := theme.Of(c)
+func (m *modelsView) refreshButton(f *modelForm) {
+	t := theme.Of()
 	if !f.anyCap() || !f.custom() && !f.anyKey() {
 		return
 	}
 	label := i18n.T("settings.models.refresh")
-	kit.Button(c, label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeXs, Flat: true}).TextColor(t.Muted).OnClick(func() { m.fetch(f) })
+	kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeXs, Flat: true}).Style(style.TextColor(t.Muted)).OnClick(func() { defer live.Bump(); m.fetch(f) })
 }
 
 // keyField is the API key and the decision a stored key needs once the
 // address or format changes. Entering it, or leaving it, lists the models.
-func (m *modelsView) keyField(c *ui.Context, f *modelForm) {
-	t, th := theme.Of(c), c.Theme()
+func (m *modelsView) keyField(f *modelForm) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	label, ph := i18n.T("settings.models.api_key"), i18n.T("settings.models.key.ph."+f.provider)
 	if f.hasKey {
 		ph = i18n.T("settings.secret_kept")
 	}
-	formRow(c, label, func() ui.Element {
-		var in ui.Element
-		icon, tip := "eye", i18n.T("settings.models.key.show")
-		if f.showKey {
-			icon, tip = "eye-off", i18n.T("settings.models.key.hide")
-		}
-		in = kit.Input(c, &f.key, kit.InputOpts{Invalid: f.keyErr != "", Flat: true, Password: !f.showKey, Placeholder: ph,
+	formRow(label, func() ui.Element {
+		in := kit.Input(live.Sig(&f.key), kit.InputOpts{Flat: true, Placeholder: ph,
 			// only what was typed this session: a stored key is never read into the form
 			Trailing: func() {
-				kit.IconButton(c, icon, tip, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).OnClick(func() { f.showKey = !f.showKey })
+				live.On(func() bool { return f.showKey }, func(shown bool) {
+					icon, tip := "eye", i18n.T("settings.models.key.show")
+					if shown {
+						icon, tip = "eye-off", i18n.T("settings.models.key.hide")
+					}
+					kit.IconButton(icon, tip, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).OnClick(func() { defer live.Bump(); f.showKey = !f.showKey })
+				})
 			},
-		}).OnSubmit(func() { m.fetch(f) })
-		focused := in.Focused()
-		if f.keyFocus && !focused {
-			m.fetch(f)
-		}
-		f.keyFocus = focused
-		return in
+		})
+		in.Password(live.F(func() bool { return !f.showKey }))
+		in.OnSubmit(func() { live.Sync(); defer live.Bump(); m.fetch(f) })
+		kit.OnBlur(in.Element, &f.key, func() { live.Sync(); defer live.Bump(); m.fetch(f) }) // a key typed, then the focus gone: try it
+		// shortcut: the field's red edge for a bad key (InputOpts.Invalid) is not followed yet
+		return in.Element
 	}, func() {
 		if f.keyErr != "" {
-			kit.Text(c, f.keyErr, t.Text.Xs).TextColor(t.Danger)
+			kit.Text(f.keyErr, t.Text.Xs).Style(style.TextColor(t.Danger))
 		} else {
-			kit.Text(c, i18n.T("settings.models.api_key.help"), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(i18n.T("settings.models.api_key.help"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
-		if f.hasKey && f.key == "" && f.moved() {
-			ui.Column(c).Gap(th.Space(2)).Children(func() {
-				if !f.noKey {
-					kit.Alert(c, kit.ToneWarning, i18n.T("settings.models.key_moved"), nil)
-				}
-				kit.Checkbox(c, &f.noKey, i18n.T("settings.models.no_key"))
+		// As the address or the key is typed.
+		live.Show(func() bool { return f.hasKey && f.key == "" && f.moved() }, func() {
+			ui.Column().Style(style.Gap(th.Space(2))).Children(func() {
+				live.Show(func() bool { return !f.noKey }, func() {
+					kit.Alert(kit.ToneWarning, i18n.T("settings.models.key_moved"), nil)
+				})
+				kit.Checkbox(live.Sig(&f.noKey), i18n.T("settings.models.no_key"))
 			})
-		}
+		})
 	})
 }

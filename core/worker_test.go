@@ -134,14 +134,20 @@ func TestWorkerReconnectsAfterServerRestart(t *testing.T) {
 }
 
 func TestCloseStopsWorkers(t *testing.T) {
-	e, ch := newWorkerEnv(t)
+	e, _ := newWorkerEnv(t)
 	// New starts a worker for an account that already exists.
-	require.NoError(t, e.s.Close())
+	require.NoError(t, e.s.Close()) // its worker has exited: what signals below is the new one's
+	synced := make(chan struct{}, 1)
+	setFor(t, &afterWorkerSync, func(int64, []backend.FolderRef) {
+		select {
+		case synced <- struct{}{}:
+		default:
+		}
+	})
+	// The first sync can end before New returns, so wait on the hook, not an event.
 	s, err := New(bg, Options{DataDir: e.dir, AutoSync: true, ImageClient: loopbackImageClient()})
 	require.NoError(t, err)
-	ch, unsub := s.Subscribe()
-	defer unsub()
-	waitEvent(t, ch, events.SyncFinished, 5*time.Second) // now idling
+	waitSignal(t, synced, "first sync", 5*time.Second) // now idling
 
 	done := make(chan error)
 	go func() { done <- s.Close() }()

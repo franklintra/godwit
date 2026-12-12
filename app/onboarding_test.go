@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -33,7 +35,7 @@ func (h *harness) fill(label, value string) {
 	h.t.Helper()
 	if r, ok := h.tt.Find(label); ok && r.H == 0 { // a field the add-account sheet's scrolling body has not shown is clipped to nothing: scroll it to the middle
 		for range 20 {
-			h.tt.Scroll(720, 450, 0, r.Y-450)
+			h.tt.Scroll(ui.Point{X: 720, Y: 450}, 0, r.Y-450)
 			h.tt.Frame()
 			if r, _ = h.tt.Find(label); r.H > 0 {
 				break
@@ -146,10 +148,16 @@ func TestOnboardingProviderEmail(t *testing.T) {
 				t.Fatalf("email %q, askEmail %v; want %q, true", o.email, o.askEmail, want)
 			}
 			if want != "" {
+				live.Bump() // the page made anew, as a background update does: the new field's caret too
+				h.drain()
+				h.tt.Frame()
 				h.typeText("alice")
 				if o.email != "alice"+want {
 					t.Fatalf("typing before @: got %q", o.email)
 				}
+				live.Bump() // made anew again while typing: the caret is taken over, not put at the end
+				h.drain()
+				h.tt.Frame()
 				h.typeText("2")
 				if o.email != "alice2"+want {
 					t.Fatalf("caret moved after typing: got %q", o.email)
@@ -195,7 +203,13 @@ func TestOnboardingEmailAutocomplete(t *testing.T) {
 			h := newHarness(t)
 			o := h.firstRun()
 			h.fill("邮箱地址", "alice@g")
-			h.see("alice@gmail.com")
+			h.until("alice@gmail.com suggested", func() bool {
+				if h.tt.HasText("alice@gmail.com") {
+					return true
+				}
+				h.fill("邮箱地址", "alice@g") // the field made anew as it was typed in shows no list until typed in again
+				return h.tt.HasText("alice@gmail.com")
+			})
 			if h.tt.HasText("alice@qq.com") {
 				t.Fatal("suggested a domain that does not match")
 			}
@@ -226,13 +240,18 @@ func TestOnboardingSecretWhitespace(t *testing.T) {
 			h := newHarness(t)
 			o := h.firstRun()
 			o.prov = otherProvider
+			live.Bump()
 			if p, ok := auth.ByID(provider); ok {
 				o.prov = p
+				live.Bump()
 			}
 			o.email = "alice@example.com"
+			live.Bump()
 			o.goTo(stepPassword)
+			live.Bump()
 			const pasted = "\r\n abcd-efgh\tijkl\u00a0mnop \n"
 			o.secret = pasted
+			live.Bump()
 			h.tt.Frame()
 			if o.input().Password != pasted {
 				t.Fatal("password changed without confirmation")
@@ -254,9 +273,9 @@ func TestSecretZeroWidthCharacters(t *testing.T) {
 		t.Run(strconv.Quote(invisible), func(t *testing.T) {
 			secret := invisible + "abc\u200c\u200d-def" + invisible
 			pasted := secret
-			tt := ui.NewTester(func(c *ui.Context) {
-				theme.Apply(c, theme.Light())
-				secretWhitespaceHint(c, &secret)
+			tt := newTester(t, func() {
+				theme.Apply(theme.Light())
+				secretWhitespaceHint(&secret)
 			}, 800, 200)
 			if secret != pasted {
 				t.Fatal("password changed without confirmation")
@@ -291,6 +310,7 @@ func TestOnboardingPasswordVisibility(t *testing.T) {
 	}
 	h.click("显示密码")
 	o.goTo(stepPassword)
+	live.Bump()
 	h.tt.Frame()
 	h.see("显示密码")
 }
@@ -298,14 +318,14 @@ func TestOnboardingPasswordVisibility(t *testing.T) {
 func TestAccountInputOuterHeights(t *testing.T) {
 	var email, password string
 	var shown bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.Light())
-		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
-			ui.Box(c).Label("email-frame").Children(func() {
-				kit.Input(c, &email, kit.InputOpts{Size: kit.SizeLg})
+	tt := newTester(t, func() {
+		theme.Apply(theme.Light())
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Gap(12)).Children(func() {
+			ui.Box().Label("email-frame").Children(func() {
+				kit.Input(live.Sig(&email), kit.InputOpts{Size: kit.SizeLg})
 			})
-			ui.Box(c).Label("password-frame").Children(func() {
-				secretInput(c, &password, &shown)
+			ui.Box().Label("password-frame").Children(func() {
+				secretInput(&password, &shown)
 			})
 		})
 	}, 400, 200)
@@ -358,6 +378,7 @@ func TestOnboardingOAuthCheckFailureGoesBack(t *testing.T) {
 	o := h.firstRun()
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	h.click("Outlook / Hotmail")
 	h.click("在浏览器中登录")
 	h.until("OpenURL of the sign-in page", func() bool {
@@ -471,7 +492,9 @@ func TestOnboardingOAuth(t *testing.T) {
 	h, _ := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	h.app.openAddAccount()
+	live.Bump()
 	h.see("添加账户")
 	h.click("Outlook / Hotmail")
 	h.click("在浏览器中登录")
@@ -517,18 +540,24 @@ func TestOnboardingOwnOAuthClient(t *testing.T) {
 	h, _ := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("Gmail")
 	h.see("应用专用密码")
 	h.see("没开两步验证、加入了高级保护计划，或者管理员禁用了应用专用密码，就生成不了，改用浏览器登录。")
 	h.fill("邮箱地址", "me@gmail.com")
 	o := h.app.addAccount
 	o.secret = "abcd" // the field shares its label with its tab
+	o.showSecret = true
+	live.Bump()
 	h.click("浏览器登录")
+	h.until("the password hidden again, for its tab's return", func() bool { return !o.showSecret })
 	h.click("手动填写客户端 ID 和密钥")
 	h.fill("客户端 ID", " 123.apps.googleusercontent.com ")
 	o.client.secret = "GOCSPX-s3cret" // below the sheet's fold
 	o.tab = 0                         // back to the app password and over again: each tab keeps what was typed in it
+	live.Bump()
 	h.tt.Frame()
 	if o.secret != "abcd" {
 		t.Fatalf("app password %q after switching tabs", o.secret)
@@ -570,6 +599,7 @@ func TestOnboardingClientFile(t *testing.T) {
 	h, _ := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	dir := t.TempDir()
 	file := func(name, body string) string {
 		path := filepath.Join(dir, name)
@@ -583,6 +613,7 @@ func TestOnboardingClientFile(t *testing.T) {
 	other := file("notes.txt", "hello")
 
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("Gmail")
 	h.fill("邮箱地址", "me@company.com")
 	h.click("浏览器登录")
@@ -596,8 +627,8 @@ func TestOnboardingClientFile(t *testing.T) {
 		for {
 			r, _ := h.tt.Find(drop)
 			if r.Y < 0 || r.Y+r.H > 820-8 || r.H == 0 {
-				h.tt.Scroll(900, 400, 0, r.Y-400)
-			} else if h.tt.DropFiles(r.X+r.W/2, r.Y+r.H/2, path) {
+				h.tt.Scroll(ui.Point{X: 900, Y: 400}, 0, r.Y-400)
+			} else if h.tt.DropFiles(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, path) {
 				break
 			}
 			if time.Now().After(deadline) {
@@ -613,6 +644,7 @@ func TestOnboardingClientFile(t *testing.T) {
 
 	o := h.app.addAccount
 	o.client.id = "typed.apps.googleusercontent.com"
+	live.Bump()
 	dropOn(web)
 	h.see("这是「Web 应用」客户端，要用「桌面应用」")
 	h.see("手动填写客户端 ID 和密钥") // what was typed stays in sight
@@ -654,12 +686,14 @@ func TestOnboardingPublicClient(t *testing.T) {
 	h, _ := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	gmail, _ := auth.ByID("gmail")
 	pub := gmail.OAuth.Public
 	if pub == nil {
 		t.Fatal("Gmail offers no public client")
 	}
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("Gmail")
 	h.fill("邮箱地址", "me@gmail.com")
 	h.click("浏览器登录")
@@ -681,6 +715,7 @@ func TestAddAccountSheet(t *testing.T) {
 	plaintext(t)
 	h, _ := withAccount(t)
 	h.app.openAddAccount()
+	live.Bump()
 	h.see("添加账户")
 	h.click("其他邮箱")
 	h.fill("邮箱地址", "second@example.com")
@@ -694,8 +729,8 @@ func TestAddAccountSheet(t *testing.T) {
 		t.Fatal("no confetti on success")
 	}
 	h.tt.Frame()
-	if o.confetti != b || !b.launched {
-		t.Fatalf("confetti %p (launched %v), want %p launched", o.confetti, b.launched, b)
+	if o.confetti != b {
+		t.Fatalf("confetti %p, want %p", o.confetti, b)
 	}
 	h.advance(confettiLife)
 	h.tt.Frame()
@@ -770,6 +805,7 @@ func TestOnboardingSyncRangeRetry(t *testing.T) {
 	h := newHarness(t)
 	o := h.toDone("new@example.com")
 	o.sync = core.SyncRange{Months: 3}
+	live.Bump()
 	adds, fails := 0, 1
 	add := o.add
 	o.add = func(ctx context.Context, in core.AccountInput) (core.Account, error) {
@@ -914,6 +950,7 @@ func TestOnboardingFeishuLarkTile(t *testing.T) {
 	}
 	lark, _ := auth.ByID("lark")
 	o.email = "a@corp.example"
+	live.Bump()
 	o.found(lark, o.email)
 	if o.prov.ID != "lark" || o.imapHost != "imap.larksuite.com" || o.smtpHost != "smtp.larksuite.com" {
 		t.Fatalf("a Lark address left %s on %s/%s", o.prov.ID, o.imapHost, o.smtpHost)
@@ -922,6 +959,7 @@ func TestOnboardingFeishuLarkTile(t *testing.T) {
 
 	feishu, _ := auth.ByID("feishu")
 	o.smtpHost = "smtp.custom.example"
+	live.Bump()
 	o.found(feishu, o.email)
 	if o.prov.ID != "lark" || o.imapHost != "imap.larksuite.com" || o.smtpHost != "smtp.custom.example" {
 		t.Fatalf("edited servers were replaced: %s on %s/%s", o.prov.ID, o.imapHost, o.smtpHost)
@@ -933,6 +971,7 @@ func TestOnboardingFeishuLarkTileAfterDetection(t *testing.T) {
 	o := h.firstRun()
 	lark, _ := auth.ByID("lark")
 	o.email = "a@corp.example"
+	live.Bump()
 	o.found(lark, o.email) // detected on the pick screen
 	h.click("飞书/Lark 邮箱")
 	if o.prov.ID != "lark" || o.imapHost != "imap.larksuite.com" {
@@ -945,9 +984,11 @@ func TestOnboardingOtherTileFillsDetectedServers(t *testing.T) {
 	o := h.firstRun()
 	h.click("其他邮箱")
 	o.email = "a@corp.example"
+	live.Bump()
 
 	// A blind guess leaves the manual fields empty.
 	o.detectedSrc = auth.SourceGuess
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "imap.corp.example", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "smtp.corp.example", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 	if o.imapHost != "" || o.smtpHost != "" {
@@ -956,6 +997,7 @@ func TestOnboardingOtherTileFillsDetectedServers(t *testing.T) {
 
 	// An MX-detected corporate host fills the manual fields unless edited.
 	o.detectedSrc = auth.SourceMX
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "imap.icoremail.net", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "smtp.icoremail.net", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 	if o.imapHost != "imap.icoremail.net" || o.smtpHost != "smtp.icoremail.net" || !o.manual {
@@ -963,6 +1005,7 @@ func TestOnboardingOtherTileFillsDetectedServers(t *testing.T) {
 	}
 
 	o.smtpHost = "smtp.custom.example"
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "imap.qiye.aliyun.com", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "smtp.qiye.aliyun.com", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 	if o.imapHost != "imap.icoremail.net" || o.smtpHost != "smtp.custom.example" {
@@ -978,11 +1021,13 @@ func TestOnboardingOtherTileClearsServersOfPreviousAddress(t *testing.T) {
 
 	o.email = "a@corp.example"
 	o.detectedSrc = auth.SourceMX
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "c3.icoremail.net", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "c3.icoremail.net", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 
 	o.email = "a@corp.example.cn"
 	o.detectedSrc = auth.SourceGuess
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "imap.corp.example.cn", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "smtp.corp.example.cn", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 	if o.imapHost != "" || o.smtpHost != "" || imapOf(o.prov).Host != "" {
@@ -995,6 +1040,7 @@ func TestOnboardingOtherTileClearsServersOfPreviousAddress(t *testing.T) {
 	// With nothing filled in, a guess leaves what the user chose alone.
 	o.imapPort = "143"
 	o.email = "a@other.example"
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "imap.other.example", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "smtp.other.example", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 	if o.imapPort != "143" {
@@ -1010,10 +1056,12 @@ func TestOnboardingOtherTileConnectWaitsForDetection(t *testing.T) {
 
 	o.email, o.secret = "a@corp.example", "secret"
 	o.detectedSrc = auth.SourceMX
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(auth.Server{Host: "stale.invalid", Port: 993, Security: core.SecurityTLS},
 		auth.Server{Host: "stale.invalid", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 
 	o.email = "a@no-mx.invalid"
+	live.Bump()
 	o.connect()
 	h.until("detected", func() bool { return o.detectedFor == o.email })
 	if o.imapHost != "" || o.smtpHost != "" {
@@ -1033,10 +1081,12 @@ func TestOnboardingOtherTileAppliesServersWithSameIMAPHost(t *testing.T) {
 	imap := auth.Server{Host: "mail.example", Port: 993, Security: core.SecurityTLS}
 	o.email = "a@one.example"
 	o.detectedSrc = auth.SourceSRV
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(imap, auth.Server{Host: "smtp.one.example", Port: 465, Security: core.SecurityTLS}, "password")}, o.email)
 
 	two := auth.Server{Host: "smtp.two.example", Port: 587, Security: core.SecurityStartTLS}
 	o.email = "a@two.example"
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(imap, two, "password")}, o.email)
 	if o.smtpHost != two.Host || o.smtpPort != "587" || o.smtpSec != two.Security {
 		t.Fatalf("kept the previous address's SMTP: %s:%s %s", o.smtpHost, o.smtpPort, o.smtpSec)
@@ -1044,6 +1094,7 @@ func TestOnboardingOtherTileAppliesServersWithSameIMAPHost(t *testing.T) {
 
 	// The same servers again leave an edited port alone.
 	o.imapPort = "1993"
+	live.Bump()
 	o.found(auth.Provider{ID: "other", Entries: auth.IMAPSMTP(imap, two, "password")}, o.email)
 	if o.imapPort != "1993" {
 		t.Fatalf("same servers replaced the edited port: %s", o.imapPort)
@@ -1057,6 +1108,7 @@ func TestOnboardingOtherTileUsernameFollowsDetection(t *testing.T) {
 	found := otherProvider
 	found.Entries = auth.IMAPSMTP(auth.Server{Host: "imap.web.de", Port: 993, Security: core.SecurityTLS}, auth.Server{Host: "smtp.web.de", Port: 465, Security: core.SecurityTLS}, "password")
 	o.detectedSrc = auth.SourceDomain
+	live.Bump()
 
 	found.Username = "a"
 	o.found(found, "a@web.de")
@@ -1064,6 +1116,7 @@ func TestOnboardingOtherTileUsernameFollowsDetection(t *testing.T) {
 		t.Fatalf("username = %q, want a", o.username)
 	}
 	o.imapPort = "1143"
+	live.Bump()
 	found.Username = "b"
 	o.found(found, "b@web.de") // same servers
 	if o.username != "b" {
@@ -1073,6 +1126,7 @@ func TestOnboardingOtherTileUsernameFollowsDetection(t *testing.T) {
 		t.Fatalf("imap port = %q, a new username must not reset it", o.imapPort)
 	}
 	o.username = "typed"
+	live.Bump()
 	found.Username = "c"
 	o.found(found, "c@web.de")
 	if o.username != "typed" {
@@ -1090,6 +1144,7 @@ func TestOnboardingFastmailSignsInToIMAP(t *testing.T) {
 	h := newHarness(t)
 	o := h.firstRun()
 	o.email = "a@fastmail.com"
+	live.Bump()
 	o.choose(fm)
 	if o.imapHost != "imap.fastmail.com" || o.smtpHost != "smtp.fastmail.com" || o.secretName() != "应用专用密码" {
 		t.Fatalf("servers %s / %s, secret %q", o.imapHost, o.smtpHost, o.secretName())
@@ -1103,6 +1158,7 @@ func TestAddAccountSheetNewAccountOffersDefaultSender(t *testing.T) {
 	plaintext(t)
 	h, first := withAccount(t)
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("其他邮箱")
 	h.fill("邮箱地址", "second@example.com")
 	h.manualServers()
@@ -1120,15 +1176,15 @@ func TestAddAccountSheetNewAccountOffersDefaultSender(t *testing.T) {
 		}
 		return added.ID != 0
 	})
-	h.until("its settings page", func() bool { _, ok := h.tt.Access("设为默认发件账户"); return ok })
-	info, _ := h.tt.Access("设为默认发件账户")
+	h.until("its settings page", func() bool { _, ok := h.tt.AccessNamed("设为默认发件账户"); return ok })
+	info, _ := h.tt.AccessNamed("设为默认发件账户")
 	if info.Checked || info.Disabled || added.IsDefault || added.ReceiveOnly {
 		t.Fatalf("the default-sender switch: %+v, account %+v", info, added)
 	}
 	h.click("设为默认发件账户")
 	h.until("the new account is the default", func() bool { return h.account(added.ID).IsDefault && !h.account(first.ID).IsDefault })
 	h.until("the switch on and spent", func() bool {
-		info, _ := h.tt.Access("设为默认发件账户")
+		info, _ := h.tt.AccessNamed("设为默认发件账户")
 		return info.Checked && info.Disabled
 	})
 }

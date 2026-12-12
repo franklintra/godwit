@@ -93,6 +93,8 @@ func TestUndoSendToastOncePerItem(t *testing.T) {
 	h.sendNew(acc, "bob@example.com", "second") // the outbox changes again
 	h.see("second · alice@example.com")
 	h.waitMail("both listed", func() bool { return len(h.app.mail.outbox) == 2 })
+	h.hoverOn("second · alice@example.com") // the stack spreads: the older one shows its own
+	h.settleToast()
 	if n := h.count("撤销"); n != 2 {
 		t.Fatalf("%d undo buttons, want 2: %q", n, h.tt.Texts())
 	}
@@ -140,7 +142,7 @@ func TestOutboxViewStates(t *testing.T) {
 	h.see("重试中")
 	h.see("收件人 dave@example.com 被服务器拒绝（550 5.1.1）")
 	h.see("no such user here")
-	if n := h.count("取消发送"); n != 2*2 { // a button shows as its label and its text
+	if n := h.count("取消发送"); n != 2 { // a button's label its text says is listed once
 		t.Fatalf("%d 取消发送, want 2 (waiting and retrying): %q", n, h.tt.Texts())
 	}
 	h.see("重新发送")

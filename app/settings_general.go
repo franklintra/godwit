@@ -11,10 +11,12 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/sysproxy"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -233,65 +235,57 @@ func sizeOptions(sizes []int, def, cur int) []kit.Option[int] {
 	return opts
 }
 
-func (p *settingsPage) generalView(c *ui.Context) {
-	p.syncSettings()
-	defer p.syncSettings() // what handlers changed while building
+func (p *settingsPage) generalView() {
+	c := ui.Current()
+	live.Prepare(func() { p.syncProxy(); p.syncSettings() }) // what the controls change
 	st := &p.st
 	sel := func(label, desc string, control func() ui.Element) func() {
-		return func() { settingRow(c, label, desc, control) }
+		return func() { settingRow(label, desc, control) }
 	}
 	sw := func(on *bool, label, help string) func() {
-		return func() { kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: on}, label, help, "", nil) }
+		return func() { kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(on)}, label, help, "", nil) }
 	}
-	pageHeading(c, i18n.T("settings.general"), i18n.T("settings.general.sub"))
-	settingsSection(c, i18n.T("settings.appearance"), "",
+	pageHeading(i18n.T("settings.general"), i18n.T("settings.general.sub"))
+	settingsSection(i18n.T("settings.appearance"), "",
 		func() {
-			settingRow(c, i18n.T("settings.theme"), i18n.T("settings.theme.help"), func() ui.Element {
-				return ui.Row(c).Gap(theme.ThemeTileGap).Children(func() {
+			settingRow(i18n.T("settings.theme"), i18n.T("settings.theme.help"), func() ui.Element {
+				return ui.Row().Style(s.Gap(theme.ThemeTileGap)).Children(func() {
 					for _, th := range []string{"system", "light", "dark"} {
-						p.themeTile(c, th)
+						p.themeTile(th)
 					}
 				})
 			})
 		},
 		sel(i18n.T("settings.density"), "", func() ui.Element {
 			l := i18n.T("settings.density")
-			return settingSelect(c, l, &st.Density, []kit.Option[string]{
+			return settingSelect(l, &st.Density, []kit.Option[string]{
 				{Value: "standard", Label: i18n.T("settings.density.standard")},
 				{Value: "comfortable", Label: i18n.T("settings.density.comfortable")},
 			})
 		}),
 		sel(i18n.T("settings.font_size"), "", func() ui.Element {
-			return settingSelect(c, i18n.T("settings.font_size"), &st.FontSize, sizeOptions([]int{13, 14, 15, 16}, 14, st.FontSize))
+			return settingSelect(i18n.T("settings.font_size"), &st.FontSize, sizeOptions([]int{13, 14, 15, 16}, 14, st.FontSize))
 		}),
 		sel(i18n.T("settings.body_font_size"), i18n.T("settings.body_font_size.help"), func() ui.Element {
 			opts := append([]kit.Option[int]{{Value: 0, Label: i18n.T("settings.body_font_size.ui")}}, sizeOptions([]int{16, 18}, 0, cmp.Or(st.BodyFontSize, 16))...)
-			return settingSelect(c, i18n.T("settings.body_font_size"), &st.BodyFontSize, opts)
+			return settingSelect(i18n.T("settings.body_font_size"), &st.BodyFontSize, opts)
 		}),
 		sel(i18n.T("settings.list_order"), i18n.T("settings.list_order.help"), func() ui.Element {
 			cur := cmp.Or(st.ListRowOrder, core.ListRowSender)
-			el := settingSelect(c, i18n.T("settings.list_order"), &cur, []kit.Option[string]{
+			return settingPick(i18n.T("settings.list_order"), &cur, []kit.Option[string]{
 				{Value: core.ListRowSender, Label: i18n.T("settings.list_order.sender")},
 				{Value: core.ListRowSubject, Label: i18n.T("settings.list_order.subject")},
-			})
-			if cur != cmp.Or(st.ListRowOrder, core.ListRowSender) {
-				st.ListRowOrder = cur
-			}
-			return el
+			}, func() { st.ListRowOrder = cur })
 		}),
 		sel(i18n.T("settings.reader_width"), i18n.T("settings.reader_width.help"), func() ui.Element {
 			cur := cmp.Or(st.ReaderWidth, core.ReaderWidthNormal)
-			el := settingSelect(c, i18n.T("settings.reader_width"), &cur, []kit.Option[string]{
+			return settingPick(i18n.T("settings.reader_width"), &cur, []kit.Option[string]{
 				{Value: core.ReaderWidthNormal, Label: i18n.T("settings.reader_width.normal")},
 				{Value: core.ReaderWidthWide, Label: i18n.T("settings.reader_width.wide")},
 				{Value: core.ReaderWidthFull, Label: i18n.T("settings.reader_width.full")},
-			})
-			if cur != cmp.Or(st.ReaderWidth, core.ReaderWidthNormal) {
-				st.ReaderWidth = cur
-			}
-			return el
+			}, func() { st.ReaderWidth = cur })
 		}))
-	settingsSection(c, i18n.T("settings.language"), "",
+	settingsSection(i18n.T("settings.language"), "",
 		sel(i18n.T("settings.ui_language"), "", func() ui.Element {
 			opts := []kit.Option[string]{
 				{Value: "", Label: i18n.Tf("settings.ui_language.system", langName(cmp.Or(p.a.sysLang, i18n.Language())))},
@@ -299,7 +293,7 @@ func (p *settingsPage) generalView(c *ui.Context) {
 			for _, l := range languages {
 				opts = append(opts, kit.Option[string]{Value: l.tag, Label: p.langLabel(l)})
 			}
-			return settingSelect(c, i18n.T("settings.ui_language"), &st.UILanguage, opts)
+			return settingSelect(i18n.T("settings.ui_language"), &st.UILanguage, opts)
 		}))
 	loginHelp := func(key string, wants bool) string { // the system's login item turned off says so where it is asked for
 		if wants && p.a.loginItemOff {
@@ -311,26 +305,18 @@ func (p *settingsPage) generalView(c *ui.Context) {
 		sw(&st.LaunchAtLogin, i18n.T("settings.launch_at_login"), loginHelp("settings.launch_at_login.help", st.LaunchAtLogin)),
 		sel(i18n.T("settings.background_receive"), loginHelp("settings.background_receive.help", st.BackgroundReceive == core.BackgroundReceiveAlways), func() ui.Element {
 			cur := cmp.Or(st.BackgroundReceive, core.BackgroundReceiveUntilQuit)
-			el := settingSelect(c, i18n.T("settings.background_receive"), &cur, []kit.Option[string]{
+			return settingPick(i18n.T("settings.background_receive"), &cur, []kit.Option[string]{
 				{Value: core.BackgroundReceiveStopOnClose, Label: i18n.T("settings.background_receive.stop_on_close")},
 				{Value: core.BackgroundReceiveUntilQuit, Label: i18n.T("settings.background_receive.until_quit")},
 				{Value: core.BackgroundReceiveAlways, Label: i18n.T("settings.background_receive.always")},
-			})
-			if cur != cmp.Or(st.BackgroundReceive, core.BackgroundReceiveUntilQuit) {
-				st.BackgroundReceive = cur
-			}
-			return el
+			}, func() { st.BackgroundReceive = cur })
 		}),
 		sel(i18n.T("settings.background_sync"), i18n.T("settings.background_sync.help"), func() ui.Element {
 			cur := cmp.Or(st.BackgroundSync, core.BackgroundSyncInbox)
-			el := settingSelect(c, i18n.T("settings.background_sync"), &cur, []kit.Option[string]{
+			return settingPick(i18n.T("settings.background_sync"), &cur, []kit.Option[string]{
 				{Value: core.BackgroundSyncInbox, Label: i18n.T("settings.background_sync.inbox")},
 				{Value: core.BackgroundSyncAll, Label: i18n.T("settings.background_sync.all")},
-			})
-			if cur != cmp.Or(st.BackgroundSync, core.BackgroundSyncInbox) {
-				st.BackgroundSync = cur
-			}
-			return el
+			}, func() { st.BackgroundSync = cur })
 		}),
 		sw(&st.UnreadOnAppIcon, i18n.T("settings.unread_on_app_icon"), unreadOnAppIconHelp(st.ShowTrayIcon)),
 		sw(&st.ShowTrayIcon, i18n.T("settings.show_tray_icon"), i18n.T("settings.show_tray_icon.help")),
@@ -338,11 +324,11 @@ func (p *settingsPage) generalView(c *ui.Context) {
 	if st.ShowTrayIcon {
 		startup = append(startup, sw(&st.UnreadInMenuBar, i18n.T("settings.unread_in_menu_bar"), ""))
 	}
-	settingsSection(c, i18n.T("settings.startup"), "", startup...)
-	settingsSection(c, i18n.T("settings.notifications"), "",
+	settingsSection(i18n.T("settings.startup"), "", startup...)
+	settingsSection(i18n.T("settings.notifications"), "",
 		sw(&st.NotifyNewMail, i18n.T("settings.notify_new_mail"), ""),
 		sw(&st.NotifyPreview, i18n.T("settings.notify_preview"), i18n.T("settings.notify_preview.help")))
-	settingsSection(c, i18n.T("settings.mail"), "",
+	settingsSection(i18n.T("settings.mail"), "",
 		sw(&st.ThreadView, i18n.T("settings.thread_view"), i18n.T("settings.thread_view.help")),
 		sw(&st.ThreadCollapse, i18n.T("settings.thread_collapse"), i18n.T("settings.thread_collapse.help")),
 		sw(&st.CollapseQuotes, i18n.T("settings.collapse_quotes"), i18n.T("settings.collapse_quotes.help")),
@@ -350,34 +336,36 @@ func (p *settingsPage) generalView(c *ui.Context) {
 			if !st.ThreadCollapse {
 				return
 			}
-			t, th := theme.Of(c), c.Theme()
-			settingRow(c, i18n.T("settings.thread_collapse_threshold"), i18n.T("settings.thread_collapse_threshold.help"), func() ui.Element {
+			t, th := theme.Of(), ui.Untrack(c.Theme)
+			settingRow(i18n.T("settings.thread_collapse_threshold"), i18n.T("settings.thread_collapse_threshold.help"), func() ui.Element {
 				n := float64(st.ThreadCollapseThreshold)
 				var slider ui.Element
-				ui.Row(c).Width(theme.SettingsControlWidth).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-					slider = ui.Slider(c, &n, core.MinThreadCollapse, core.MaxThreadCollapse).Step(1).Grow(1).Shrink(1).Label(i18n.T("settings.thread_collapse_threshold"))
-					if slider.Changed() {
+				ui.Row().Style(s.Width(theme.SettingsControlWidth), s.Gap(th.Space(3)), s.Align(s.Center)).Children(func() {
+					slider = ui.Slider(live.SigTyped(&n), core.MinThreadCollapse, core.MaxThreadCollapse).Step(1).Style(s.Grow(1), s.Shrink(1)).Label(i18n.T("settings.thread_collapse_threshold"))
+					kit.KeepFocus(slider, "thread collapse threshold") // its saves make the page anew
+					slider.OnChange(func() {
+						live.Sync()
+						defer live.Typed() // the page stays, and the slider its focus for the next key
 						st.ThreadCollapseThreshold = int(math.Round(n))
-					}
-					kit.Text(c, strconv.Itoa(st.ThreadCollapseThreshold), t.Text.Xs).Width(th.Space(10)).TextAlign(ui.End).TextColor(t.Muted)
+					})
+					kit.Text(live.F(func() string { return strconv.Itoa(st.ThreadCollapseThreshold) }), t.Text.Xs).Style(s.Width(th.Space(10))).Style(s.TextAlign(s.End)).Style(s.TextColor(t.Muted))
 				})
 				return slider
 			})
 		})
-	p.proxySection(c)
+	p.proxySection()
 }
 
 // labsView is 实验室: the features still on trial, each a switch.
-func (p *settingsPage) labsView(c *ui.Context) {
-	p.syncSettings()
-	defer p.syncSettings() // what handlers changed while building
+func (p *settingsPage) labsView() {
+	live.Prepare(p.syncSettings) // what the controls change
 	st := &p.st
-	pageHeading(c, i18n.T("settings.labs"), i18n.T("settings.labs.sub"))
-	settingsCard(c, func() {
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.ExperimentalJMAP}, i18n.T("settings.experimental_jmap"), i18n.T("settings.experimental_jmap.help"), "", nil)
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.ExperimentalEWS}, i18n.T("settings.experimental_ews"), i18n.T("settings.experimental_ews.help"), "", nil)
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.ExperimentalPOP3}, i18n.T("settings.experimental_pop3"), i18n.T("settings.experimental_pop3.help"), "", nil)
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.ExperimentalGmailAPI}, i18n.T("settings.experimental_gmailapi"), i18n.T("settings.experimental_gmailapi.help"), "", nil)
+	pageHeading(i18n.T("settings.labs"), i18n.T("settings.labs.sub"))
+	settingsCard(func() {
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.ExperimentalJMAP)}, i18n.T("settings.experimental_jmap"), i18n.T("settings.experimental_jmap.help"), "", nil)
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.ExperimentalEWS)}, i18n.T("settings.experimental_ews"), i18n.T("settings.experimental_ews.help"), "", nil)
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.ExperimentalPOP3)}, i18n.T("settings.experimental_pop3"), i18n.T("settings.experimental_pop3.help"), "", nil)
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.ExperimentalGmailAPI)}, i18n.T("settings.experimental_gmailapi"), i18n.T("settings.experimental_gmailapi.help"), "", nil)
 	})
 }
 
@@ -391,12 +379,9 @@ type proxyDraft struct {
 	pass, sent         string // the password typed, never the stored one; and what of it went to the settings
 }
 
-func (p *settingsPage) proxySection(c *ui.Context) {
+func (p *settingsPage) proxySection() {
+	c := ui.Current()
 	st, d := &p.st, &p.proxy
-	if key := proxyKey(st); key != d.from {
-		d.from, d.mode, d.addr = key, cmp.Or(st.ProxyMode, core.ProxySystem), st.ProxyURL
-		d.bypass = strings.Join(st.ProxyBypass, ", ")
-	}
 	source := "" // where 跟随系统 finds the proxy
 	if d.mode == core.ProxySystem {
 		source = i18n.T("settings.proxy.system.settings")
@@ -404,16 +389,16 @@ func (p *settingsPage) proxySection(c *ui.Context) {
 			source = i18n.T("settings.proxy.system.env")
 		}
 	}
-	input := func(label, msg string, v *string, opts kit.InputOpts) func() {
+	input := func(label, help string, errText *string, v *string, opts kit.InputOpts) func() {
 		return func() {
-			settingRow(c, label, msg, func() ui.Element {
-				return kit.Input(c, v, opts).Width(theme.SettingsControlWidth).Label(label)
+			kit.LabelledRow(label, help, live.F(func() string { return *errText }), func() ui.Element {
+				return kit.Input(live.Sig(v), opts).Style(s.Width(theme.SettingsControlWidth)).Label(label)
 			})
 		}
 	}
 	rows := []func(){func() {
-		settingRow(c, i18n.T("settings.proxy.mode"), source, func() ui.Element {
-			return settingSelect(c, i18n.T("settings.proxy.mode"), &d.mode, []kit.Option[string]{
+		settingRow(i18n.T("settings.proxy.mode"), source, func() ui.Element {
+			return settingSelect(i18n.T("settings.proxy.mode"), &d.mode, []kit.Option[string]{
 				{Value: core.ProxySystem, Label: i18n.T("settings.proxy.system")},
 				{Value: core.ProxyCustom, Label: i18n.T("settings.proxy.custom")},
 				{Value: core.ProxyOff, Label: i18n.T("settings.proxy.off")},
@@ -422,35 +407,43 @@ func (p *settingsPage) proxySection(c *ui.Context) {
 	}}
 	if d.mode == core.ProxyCustom {
 		rows = append(rows,
-			input(i18n.T("settings.proxy.url"), cmp.Or(d.addrErr, i18n.T("settings.proxy.url.help")), &d.addr,
-				kit.InputOpts{Invalid: d.addrErr != "", Placeholder: "socks5://127.0.0.1:1080"}),
-			input(i18n.T("settings.proxy.bypass"), d.bypassErr, &d.bypass,
-				kit.InputOpts{Invalid: d.bypassErr != "", Placeholder: "localhost, 127.0.0.1, *.corp.example"}),
-			input(i18n.T("settings.proxy.user"), "", &st.ProxyUser, kit.InputOpts{Placeholder: i18n.T("settings.proxy.optional")}),
+			input(i18n.T("settings.proxy.url"), i18n.T("settings.proxy.url.help"), &d.addrErr, &d.addr,
+				kit.InputOpts{InvalidIf: live.F(func() bool { return d.addrErr != "" }), Placeholder: "socks5://127.0.0.1:1080"}),
+			input(i18n.T("settings.proxy.bypass"), "", &d.bypassErr, &d.bypass,
+				kit.InputOpts{InvalidIf: live.F(func() bool { return d.bypassErr != "" }), Placeholder: "localhost, 127.0.0.1, *.corp.example"}),
+			input(i18n.T("settings.proxy.user"), "", new(string), &st.ProxyUser, kit.InputOpts{Placeholder: i18n.T("settings.proxy.optional")}),
 			func() {
 				ph := i18n.T("settings.proxy.optional")
 				if st.ProxyPasswordSet {
 					ph = i18n.T("settings.proxy.password.kept")
 				}
-				settingRow(c, i18n.T("settings.proxy.password"), "", func() ui.Element {
+				settingRow(i18n.T("settings.proxy.password"), "", func() ui.Element {
 					var field ui.Element
-					ui.Row(c).Gap(c.Theme().Space(3)).AlignItems(ui.Center).Children(func() {
-						field = kit.Input(c, &d.pass, kit.InputOpts{Password: true, Placeholder: ph}).Width(theme.SettingsControlWidth).Label(i18n.T("settings.proxy.password"))
+					ui.Row().Style(s.Gap(ui.Untrack(c.Theme).Space(3)), s.Align(s.Center)).Children(func() {
+						field = kit.Input(live.Sig(&d.pass), kit.InputOpts{Password: true, Placeholder: ph}).Style(s.Width(theme.SettingsControlWidth)).Label(i18n.T("settings.proxy.password"))
 						if st.ProxyPasswordSet && d.pass == "" { // a saved one shows only as the placeholder, so erasing can't reach it
-							rowButton(c, i18n.T("settings.proxy.password.clear"), kit.Outline, false).OnClick(func() { st.ProxyPasswordSet = false })
+							rowButton(i18n.T("settings.proxy.password.clear"), kit.Outline, false).OnClick(func() { defer live.Bump(); st.ProxyPasswordSet = false })
 						}
 					})
 					return field
 				})
 			})
 	}
+	settingsSection(i18n.T("settings.proxy"), i18n.T("settings.proxy.foot"), rows...)
+}
+
+// syncProxy follows the settings with the draft where they changed, and
+// puts in them what the controls changed, once it can be saved.
+func (p *settingsPage) syncProxy() {
+	st, d := &p.st, &p.proxy
+	if key := proxyKey(st); key != d.from {
+		d.from, d.mode, d.addr = key, cmp.Or(st.ProxyMode, core.ProxySystem), st.ProxyURL
+		d.bypass = strings.Join(st.ProxyBypass, ", ")
+	}
 	// a typed password saves; erasing it removes the stored one
 	if d.pass != d.sent {
 		st.ProxyPassword, st.ProxyPasswordSet, d.sent = d.pass, d.pass != "", d.pass
 	}
-	settingsSection(c, i18n.T("settings.proxy"), i18n.T("settings.proxy.foot"), rows...)
-
-	// what the controls changed goes to the settings once it can be saved
 	d.addrErr, d.bypassErr = "", ""
 	bypass := strings.FieldsFunc(d.bypass, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 	if len(bypass) == 0 {
@@ -481,53 +474,54 @@ func proxyKey(st *core.Settings) string {
 
 // aiFeaturesView is the AI 功能 page: the reader's AI features, and
 // the languages and translation they use.
-func (p *settingsPage) aiFeaturesView(c *ui.Context) {
-	p.syncSettings()
-	defer p.syncSettings() // what handlers changed while building
+func (p *settingsPage) aiFeaturesView() {
+	c := ui.Current()
+	live.Prepare(p.syncSettings) // what the controls change
 	st := &p.st
 	sel := func(label, desc string, control func() ui.Element) func() {
-		return func() { settingRow(c, label, desc, control) }
+		return func() { settingRow(label, desc, control) }
 	}
 	sw := func(on *bool, label, help string) func() {
-		return func() { kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: on}, label, help, "", nil) }
+		return func() { kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(on)}, label, help, "", nil) }
 	}
-	settingsSection(c, "", "",
-		func() { p.summaryLevel(c, st) },
+	settingsSection("", "",
+		func() { p.summaryLevel(st) },
 		sw(&st.QuickReplies, i18n.T("settings.quick_replies"), i18n.T("settings.quick_replies.help")),
 		sw(&st.RuleAI, i18n.T("settings.rule_ai"), i18n.T("settings.rule_ai.help")), func() {
-			settingRow(c, i18n.T("settings.app_deadlines"), i18n.T("settings.app_deadlines.help"), func() ui.Element {
+			settingRow(i18n.T("settings.app_deadlines"), i18n.T("settings.app_deadlines.help"), func() ui.Element {
 				n := "…"
 				if p.appDates >= 0 {
 					n = strconv.Itoa(p.appDates)
 				}
-				ui.Row(c).Gap(c.Theme().Space(3)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, n).TextColor(theme.Of(c).Muted)
-					if rowButton(c, i18n.T("settings.app_deadlines.remove"), kit.Outline, p.appDates <= 0).Clicked() {
+				ui.Row().Style(s.Gap(ui.Untrack(c.Theme).Space(3)), s.Align(s.Center)).Children(func() {
+					ui.Text(n).Style(s.TextColor(theme.Of().Muted))
+					rowButton(i18n.T("settings.app_deadlines.remove"), kit.Outline, p.appDates <= 0).OnClick(func() {
+						defer live.Bump()
 						p.removeAppDates()
-					}
+					})
 				})
 				return ui.Element{}
 			})
 		})
-	settingsSection(c, i18n.T("settings.language"), "",
+	settingsSection(i18n.T("settings.language"), "",
 		sel(i18n.T("settings.reading_language"), i18n.T("settings.reading_language.help"), func() ui.Element {
 			opts := []kit.Option[string]{{Value: "", Label: i18n.T("settings.reading_language.ui")}}
 			for _, l := range languages {
 				opts = append(opts, kit.Option[string]{Value: l.tag, Label: p.langLabel(l)})
 			}
-			return settingSelect(c, i18n.T("settings.reading_language"), &st.ReadingLanguage, opts)
+			return settingSelect(i18n.T("settings.reading_language"), &st.ReadingLanguage, opts)
 		}),
 		sel(i18n.T("settings.reply_language"), i18n.T("settings.reply_language.help"), func() ui.Element {
-			return settingSelect(c, i18n.T("settings.reply_language"), &st.ReplyLanguage, []kit.Option[string]{
+			return settingSelect(i18n.T("settings.reply_language"), &st.ReplyLanguage, []kit.Option[string]{
 				{Value: "match", Label: i18n.T("settings.reply_language.match")},
 				{Value: "reading", Label: i18n.T("settings.reply_language.reading")},
 			})
 		}),
 		sel(i18n.T("settings.translator"), i18n.T("settings.translator.help"), func() ui.Element {
-			return settingSelect(c, i18n.T("settings.translator"), &st.Translator, p.translatorOptions(st.Translator))
+			return settingSelect(i18n.T("settings.translator"), &st.Translator, p.translatorOptions(st.Translator))
 		}),
 		func() {
-			settingRow(c, i18n.T("settings.no_translate"), i18n.T("settings.no_translate.help"), func() ui.Element { return p.noTranslate(c) })
+			settingRow(i18n.T("settings.no_translate"), i18n.T("settings.no_translate.help"), func() ui.Element { return p.noTranslate() })
 		})
 }
 
@@ -543,7 +537,7 @@ func summaryLevels() []kit.Option[string] {
 // summaryLevel is 邮件总结's row, its levels in segments, and, under 收到就
 // 总结, its pause for a new model service and its run over the last 30
 // days' mail.
-func (p *settingsPage) summaryLevel(c *ui.Context, st *core.Settings) {
+func (p *settingsPage) summaryLevel(st *core.Settings) {
 	a := p.a
 	var desc string
 	switch st.SummaryMode {
@@ -557,25 +551,28 @@ func (p *settingsPage) summaryLevel(c *ui.Context, st *core.Settings) {
 	if st.SummaryMode != core.SummaryArrive && a.arrival.Service != "" { // chosen before: what it found stays
 		desc = i18n.Tf("settings.summary.help_stopped", desc, i18n.T("settings.summary.arrive.stopped"))
 	}
-	settingRow(c, i18n.T("settings.summary"), desc, func() ui.Element {
+	settingRow(i18n.T("settings.summary"), desc, func() ui.Element {
 		levels := summaryLevels()
 		var labels []string
 		for _, o := range levels {
 			labels = append(labels, o.Label)
 		}
 		sel := max(0, slices.IndexFunc(levels, func(o kit.Option[string]) bool { return o.Value == st.SummaryMode }))
-		tabs := kit.Tabs(c, &sel, kit.TabsOpts{}, kit.TabLabels(labels...)).Label(i18n.T("settings.summary"))
-		if v := levels[sel].Value; v == core.SummaryArrive && st.SummaryMode != core.SummaryArrive {
-			p.arriveAsk = true // mail leaves unattended from now on: the user agrees to where first (ADR 0003)
-		} else {
-			st.SummaryMode = v
-		}
-		return tabs
+		return kit.Tabs(live.SigChoice(&sel), kit.TabsOpts{}, kit.TabLabels(labels...)).Label(i18n.T("settings.summary")).OnChange(func() {
+			live.Sync()
+			defer live.Bump()
+			if v := levels[sel].Value; v == core.SummaryArrive && st.SummaryMode != core.SummaryArrive {
+				p.arriveAsk = true // mail leaves unattended from now on: the user agrees to where first (ADR 0003)
+			} else {
+				st.SummaryMode = v
+			}
+		})
 	})
-	kit.Dialog(c, &p.arriveAsk, i18n.T("settings.summary.arrive.title"),
+	kit.Dialog(live.Sig(&p.arriveAsk), i18n.T("settings.summary.arrive.title"),
 		kit.DialogOpts{Size: kit.DialogSm, Desc: i18n.Tf("settings.summary.arrive.help", a.arrival.Current), Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.arriveAsk = false })
-			kit.Button(c, i18n.T("settings.summary.arrive.confirm"), kit.ButtonOpts{Disabled: a.arrival.Current == ""}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.arriveAsk = false })
+			kit.Button(i18n.T("settings.summary.arrive.confirm"), kit.ButtonOpts{Disabled: a.arrival.Current == ""}).OnClick(func() {
+				defer live.Bump()
 				p.arriveAsk = false
 				st.SummaryMode = core.SummaryArrive
 			})
@@ -584,20 +581,22 @@ func (p *settingsPage) summaryLevel(c *ui.Context, st *core.Settings) {
 		return
 	}
 	if a.arrival.Paused {
-		settingRow(c, i18n.Tf("settings.summary.paused", a.arrival.Current), "", func() ui.Element {
-			if rowButton(c, i18n.T("settings.summary.paused.go"), kit.Outline, false).Clicked() {
+		settingRow(i18n.Tf("settings.summary.paused", a.arrival.Current), "", func() ui.Element {
+			rowButton(i18n.T("settings.summary.paused.go"), kit.Outline, false).OnClick(func() {
+				defer live.Bump()
 				a.do(a.svc.ConfirmSummaryService, func(err error) {
 					if err != nil {
 						a.toastErr(err)
 					}
 					a.refreshTasks()
 				})
-			}
+			})
 			return ui.Element{}
 		})
 	}
-	settingRow(c, i18n.T("settings.summary.backfill"), i18n.T("settings.summary.backfill.help"), func() ui.Element {
-		if rowButton(c, i18n.T("settings.summary.backfill.go"), kit.Outline, false).Clicked() {
+	settingRow(i18n.T("settings.summary.backfill"), i18n.T("settings.summary.backfill.help"), func() ui.Element {
+		rowButton(i18n.T("settings.summary.backfill.go"), kit.Outline, false).OnClick(func() {
+			defer live.Bump()
 			var n int
 			a.query(func(ctx context.Context) (err error) { n, err = a.svc.CountUnrepliedToSummarize(ctx); return err }, func(err error) {
 				switch {
@@ -609,13 +608,14 @@ func (p *settingsPage) summaryLevel(c *ui.Context, st *core.Settings) {
 					p.backfillN, p.backfillAsk = n, true
 				}
 			})
-		}
+		})
 		return ui.Element{}
 	})
-	kit.Dialog(c, &p.backfillAsk, i18n.T("settings.summary.backfill.title"),
+	kit.Dialog(live.Sig(&p.backfillAsk), i18n.T("settings.summary.backfill.title"),
 		kit.DialogOpts{Size: kit.DialogSm, Desc: i18n.Tf("settings.summary.backfill.ask", p.backfillN, a.arrival.Current), Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.backfillAsk = false })
-			kit.Button(c, i18n.T("settings.summary.backfill.start"), kit.ButtonOpts{}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.backfillAsk = false })
+			kit.Button(i18n.T("settings.summary.backfill.start"), kit.ButtonOpts{}).OnClick(func() {
+				defer live.Bump()
 				p.backfillAsk = false
 				a.do(func(ctx context.Context) error { _, err := a.svc.SummarizeUnreplied(ctx); return err }, func(err error) {
 					if err != nil {
@@ -653,8 +653,9 @@ func (p *settingsPage) removeAppDates() {
 			return
 		}
 		now := a.clock.Now()
-		a.toasts = append(a.toasts, ui.Toast{ID: fmt.Sprintf("app-dates-%d", now.UnixNano()), Title: i18n.Tf("settings.app_deadlines.removed", shown),
-			Action: i18n.T("compose.undo"), Timeout: viewUndoWindow, Data: kit.ToastData{Deadline: now.Add(viewUndoWindow)}, OnAction: func() {
+		a.addToast(ui.Toast{ID: fmt.Sprintf("app-dates-%d", now.UnixNano()), Title: i18n.Tf("settings.app_deadlines.removed", shown),
+			Action: i18n.T("compose.undo"), Timeout: viewUndoWindow, OnAction: func() {
+				defer live.Bump()
 				a.do(func(ctx context.Context) error { return a.svc.UndoRemoveAppAndWitDeadlines(ctx, removed) }, func(err error) {
 					a.mailWritten()
 					if err != nil {
@@ -662,28 +663,29 @@ func (p *settingsPage) removeAppDates() {
 					}
 					p.readAppDates()
 				})
-			}})
+			}}, now.Add(viewUndoWindow))
 	})
 }
 
 // themeTile is a small picture of the window in a theme: rail, sidebar and
 // content; "system" is the light window on its left half and the dark one on
 // its right. Its name sits under it, in the foreground once chosen.
-func (p *settingsPage) themeTile(c *ui.Context, th string) {
-	t := theme.Of(c)
+func (p *settingsPage) themeTile(th string) {
+	c := ui.Current()
+	t := theme.Of()
 	label := i18n.T("settings.theme." + th)
 	color := t.Muted
 	if p.st.Theme == th {
 		color = t.Foreground
 	}
-	ui.Column(c).AlignItems(ui.Center).Gap(c.Theme().Space(1.5)).Children(func() {
-		p.themePicture(c, th, label)
-		kit.Text(c, label, t.Text.Xs).TextColor(color)
+	ui.Column().Style(s.Align(s.Center), s.Gap(ui.Untrack(c.Theme).Space(1.5))).Children(func() {
+		p.themePicture(th, label)
+		kit.Text(label, t.Text.Xs).Style(s.TextColor(color))
 	})
 }
 
-func (p *settingsPage) themePicture(c *ui.Context, th, label string) {
-	t := theme.Of(c)
+func (p *settingsPage) themePicture(th, label string) {
+	t := theme.Of()
 	on := p.st.Theme == th
 	light, dark := theme.Light(), theme.Dark()
 	if th == "dark" {
@@ -691,31 +693,31 @@ func (p *settingsPage) themePicture(c *ui.Context, th, label string) {
 	}
 	// fill paints a part spanning x0 to x0+w of the picture: in "system", light
 	// left of the picture's middle and dark right of it, each part cut where it crosses.
-	fill := func(e ui.Element, x0, w float32, l, d ui.Color) ui.Element {
+	fill := func(e ui.Element, x0, w float32, l, d s.Color) ui.Element {
 		f := (theme.ThemeTileWidth/2 - x0) / w
 		switch {
 		case th != "system" || f >= 1:
-			return e.Background(l)
+			return e.Style(s.Background(l))
 		case f <= 0:
-			return e.Background(d)
+			return e.Style(s.Background(d))
 		}
-		return e.LinearGradient(ui.LinearGradient{From: l, To: d, Angle: 90, Start: f, End: f})
+		return e.Style(ui.GradientFill(ui.LinearGradient{From: l, To: d, Angle: 90, Start: f, End: f}))
 	}
-	b := kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { p.st.Theme = th }}).Label(label).Role(ui.RoleRadio).Checked(on).
-		Size(theme.ThemeTileWidth, theme.ThemeTileHeight).Radius(t.Radius.Md).Clip().Border(theme.Stroke, t.Border)
+	b := kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); p.st.Theme = th }}).Label(label).Role(ui.RoleRadio).Checked(on).
+		Style(s.Width(theme.ThemeTileWidth), s.Height(theme.ThemeTileHeight)).Style(s.Radius(t.Radius.Md)).Style(s.Overflow(s.Clip)).Style(s.BorderWidth(theme.Stroke), s.BorderColor(t.Border))
 	fill(b, 0, theme.ThemeTileWidth, light.Window, dark.Window)
 	if on {
-		b.Border(theme.SelectedBorder, t.Primary)
+		b.Style(s.BorderWidth(theme.SelectedBorder), s.BorderColor(t.Primary))
 	}
 	const content = theme.TileRail + theme.TileSide                  // the content's left edge
 	const inner = theme.ThemeTileWidth - content - 2*theme.TileInset // its lines' full width
-	b.AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(theme.TileRail).Shrink(0)
-		fill(ui.Box(c).Width(theme.TileSide).Shrink(0).Margin(theme.TileInset, 0, 0, 0).Radius(t.Radius.Md, 0, 0, 0), theme.TileRail, theme.TileSide, light.Sidebar, dark.Sidebar)
-		col := ui.Column(c).Grow(1).Margin(theme.TileInset, 0, 0, 0).Padding(theme.TileInset).Gap(theme.TileGap)
+	b.Style(s.Align(s.Stretch)).Children(func() {
+		ui.Box().Style(s.Width(theme.TileRail), s.NoShrink(true))
+		fill(ui.Box().Style(s.Width(theme.TileSide), s.NoShrink(true), s.Margin(theme.TileInset, 0, 0, 0), s.Radius(t.Radius.Md, 0, 0, 0)), theme.TileRail, theme.TileSide, light.Sidebar, dark.Sidebar)
+		col := ui.Column().Style(s.Grow(1), s.Margin(theme.TileInset, 0, 0, 0), s.Padding(theme.TileInset), s.Gap(theme.TileGap))
 		fill(col, content, theme.ThemeTileWidth-content, light.Background, dark.Background).Children(func() {
 			for _, pct := range []float32{70, 45} {
-				fill(ui.Box(c).Height(theme.TileLine).WidthPercent(pct).Radius(t.Radius.Xs), content+theme.TileInset, inner*pct/100, light.Border, dark.Border)
+				fill(ui.Box().Style(s.Height(theme.TileLine), s.Width(s.Percent(pct)), s.Radius(t.Radius.Xs)), content+theme.TileInset, inner*pct/100, light.Border, dark.Border)
 			}
 		})
 	})
@@ -723,8 +725,9 @@ func (p *settingsPage) themePicture(c *ui.Context, th, label string) {
 
 // noTranslate picks the languages that need no translation; it returns the
 // select button.
-func (p *settingsPage) noTranslate(c *ui.Context) ui.Element {
-	th := c.Theme()
+func (p *settingsPage) noTranslate() ui.Element {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	var names []string
 	for _, l := range languages {
 		if slices.Contains(p.st.NoTranslate, l.tag) {
@@ -735,19 +738,21 @@ func (p *settingsPage) noTranslate(c *ui.Context) ui.Element {
 	if label == "" {
 		label = i18n.T("settings.no_translate.none")
 	}
-	anchor := kit.SelectButton(c, label, kit.SelectOpts{Flat: true, MinWidth: theme.SettingsControlWidth, MaxWidth: theme.SettingsSelectMax}).
-		Label(i18n.T("settings.no_translate")).OnClick(func() { p.noTrans = !p.noTrans })
-	kit.Popover(c, anchor, &p.noTrans, func() {
-		ui.Column(c).Gap(th.Space(2)).Children(func() {
+	anchor := kit.SelectButton(label, kit.SelectOpts{Flat: true, MinWidth: theme.SettingsControlWidth, MaxWidth: theme.SettingsSelectMax}).
+		Label(i18n.T("settings.no_translate")).OnClick(func() { defer live.Bump(); p.noTrans = !p.noTrans })
+	kit.Popover(anchor, live.Sig(&p.noTrans), func() {
+		ui.Column().Style(s.Gap(th.Space(2))).Children(func() {
 			for _, l := range languages {
 				on := slices.Contains(p.st.NoTranslate, l.tag)
-				if kit.Checkbox(c.Key(l.tag), &on, p.langLabel(l)).Changed() {
+				kit.Checkbox(live.Sig(&on), p.langLabel(l)).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					if i := slices.Index(p.st.NoTranslate, l.tag); i >= 0 {
 						p.st.NoTranslate = slices.Delete(p.st.NoTranslate, i, i+1)
 					} else {
 						p.st.NoTranslate = append(p.st.NoTranslate, l.tag)
 					}
-				}
+				})
 			}
 		})
 	})

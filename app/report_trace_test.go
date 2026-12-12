@@ -16,6 +16,7 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // The link 报告问题 opens carries an IMAP parse error's masked trace: it keeps
@@ -74,6 +75,7 @@ func TestReportURLCarriesNoBodyDigits(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr); log.SetFlags(log.LstdFlags) })
 	conn.LogTrace(c, err)
 	h.app.toastErr(err)
+	live.Bump()
 	h.click("报告问题")
 	u, err := url.Parse(h.callArg("OpenURL"))
 	if err != nil {

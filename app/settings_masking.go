@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -28,23 +30,23 @@ type maskDraft struct {
 // privacy group's first page: the switch and the categories save as they
 // change; the words, rules and allowlist with their button, once checked;
 // then the way into 脱敏记录.
-func (p *settingsPage) maskingView(c *ui.Context) {
+func (p *settingsPage) maskingView() {
 	st := &p.st
 	rows := []func(){func() {
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.Masking}, i18n.T("settings.masking.on"), i18n.T("settings.masking.on.help"), "", nil)
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.Masking)}, i18n.T("settings.masking.on"), i18n.T("settings.masking.on.help"), "", nil)
 	}}
 	if st.Masking {
-		rows = append(rows, func() { p.recognitionModelRow(c) })
+		rows = append(rows, func() { p.recognitionModelRow() })
 		for name, cat := range st.MaskCategories.All() {
-			rows = append(rows, func() { maskCategoryRow(c, name, cat) })
+			rows = append(rows, func() { maskCategoryRow(name, cat) })
 		}
 	}
-	settingsSection(c, "", i18n.T("settings.masking.foot"), rows...)
+	settingsSection("", i18n.T("settings.masking.foot"), rows...)
 	if st.Masking {
-		p.maskCustom(c)
-		p.maskPreview(c)
+		p.maskCustom()
+		p.maskPreview()
 	}
-	p.maskLogEntry(c)
+	p.maskLogEntry()
 }
 
 // readRecognitionModel reads what reads 识别模型, for its row: none while it is
@@ -90,7 +92,7 @@ type recognitionModelDownload struct {
 // recognitionModelRow is 识别模型's switch. Turned on before its files are here,
 // it downloads them, saying how far it has come, and is on once they all
 // are; failed or canceled, it is off again, saying why it failed.
-func (p *settingsPage) recognitionModelRow(c *ui.Context) {
+func (p *settingsPage) recognitionModelRow() {
 	st, d, label := &p.st, p.recognition.download, i18n.T("settings.masking.recognition_model")
 	help := i18n.T("settings.masking.recognition_model.help")
 	switch {
@@ -111,19 +113,22 @@ func (p *settingsPage) recognitionModelRow(c *ui.Context) {
 		help += "\n" + recognitionBackendText(*b)
 	}
 	if d != nil {
-		settingRow(c, label, help, func() ui.Element {
-			settingButton(c, i18n.T("settings.masking.recognition_model.cancel"), kit.Outline, false).OnClick(d.cancel)
+		settingRow(label, help, func() ui.Element {
+			settingButton(i18n.T("settings.masking.recognition_model.cancel"), kit.Outline, false).OnClick(live.H(d.cancel))
 			return ui.Element{}
 		})
 		return
 	}
 	on := st.RecognitionModel
-	kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on}, label, help, "", nil)
-	if on && !st.RecognitionModel && !p.recognition.installed {
-		p.downloadRecognitionModel()
-	} else {
-		st.RecognitionModel = on
-	}
+	kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, label, help, "", nil).OnChange(func() {
+		live.Sync()
+		defer live.Bump()
+		if on && !st.RecognitionModel && !p.recognition.installed {
+			p.downloadRecognitionModel()
+		} else {
+			st.RecognitionModel = on
+		}
+	})
 }
 
 // downloadRecognitionModel downloads 识别模型's files and, once they are all here,
@@ -188,61 +193,64 @@ func maskCategories(cats []string) string {
 
 // maskCategoryRow is a category's switch and, while it is on, what is done
 // with what it finds.
-func maskCategoryRow(c *ui.Context, name string, cat *core.MaskCategory) {
+func maskCategoryRow(name string, cat *core.MaskCategory) {
+	c := ui.Current()
 	label := i18n.T("settings.masking.cat." + name)
-	settingRow(c, label, i18n.T("settings.masking.cat."+name+".help"), func() ui.Element {
+	settingRow(label, i18n.T("settings.masking.cat."+name+".help"), func() ui.Element {
 		var sw ui.Element
-		ui.Row(c).Gap(c.Theme().Space(3)).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Gap(ui.Untrack(c.Theme).Space(3)), style.Align(style.Center)).Children(func() {
 			if cat.On {
 				action := cmp.Or(cat.Action, core.MaskMask)
-				settingSelect(c, i18n.T("settings.masking.action"), &action, []kit.Option[string]{
+				settingPick(i18n.T("settings.masking.action"), &action, []kit.Option[string]{
 					{Value: core.MaskMask, Label: i18n.T("settings.masking.action.mask")},
 					{Value: core.MaskWarn, Label: i18n.T("settings.masking.action.warn")},
 					{Value: core.MaskBlock, Label: i18n.T("settings.masking.action.block")},
-				})
-				if action != cmp.Or(cat.Action, core.MaskMask) {
-					cat.Action = action
-				}
+				}, func() { cat.Action = action })
 			}
-			sw = kit.Switch(c, &cat.On).Label(label)
+			sw = kit.Switch(live.Sig(&cat.On)).Label(label)
 		})
 		return sw
 	})
 }
 
 // maskCustom is the user's words, rules and allowlist, and their save button.
-func (p *settingsPage) maskCustom(c *ui.Context) {
-	st, d, th := &p.st, &p.mask, c.Theme()
+func (p *settingsPage) maskCustom() {
+	c := ui.Current()
+	st, d, th := &p.st, &p.mask, ui.Untrack(c.Theme)
 	words, rules, allow := strings.Join(st.MaskWords, "\n"), ruleLines(st.MaskRules), strings.Join(st.MaskAllow, "\n")
 	if !d.editing {
 		d.words, d.rules, d.allow = words, rules, allow
 	}
 	area := func(label, help, errText string, s *string, mono bool) func() {
 		return func() {
-			settingBlock(c, func() {
-				kit.Field(c, label, help, errText, func() {
-					if kit.TextArea(c, s, kit.InputOpts{Mono: mono, Invalid: errText != ""}).Height(th.Space(20)).Label(label).Changed() {
+			settingBlock(func() {
+				kit.Field(label, help, errText, func() {
+					kit.TextArea(live.Sig(s), kit.InputOpts{Mono: mono, InvalidIf: live.F(func() bool { return errText != "" })}).Style(style.Height(th.Space(20))).Label(label).OnChange(func() {
+						live.Sync()
+						defer live.Typed() // typing: the page stays, and the field its focus
 						d.editing = true
-					}
+					})
 				})
 			})
 		}
 	}
-	settingsSection(c, i18n.T("settings.masking.custom"), i18n.T("settings.masking.custom.foot"),
+	settingsSection(i18n.T("settings.masking.custom"), i18n.T("settings.masking.custom.foot"),
 		area(i18n.T("settings.masking.words"), i18n.T("settings.masking.words.help"), "", &d.words, false),
 		func() {
-			kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.MaskWordsCase}, i18n.T("settings.masking.words.case"), "", "", nil)
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.MaskWordsCase)}, i18n.T("settings.masking.words.case"), "", "", nil)
 		},
 		func() {
-			kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &st.MaskWordsWhole}, i18n.T("settings.masking.words.whole"), i18n.T("settings.masking.words.whole.help"), "", nil)
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&st.MaskWordsWhole)}, i18n.T("settings.masking.words.whole"), i18n.T("settings.masking.words.whole.help"), "", nil)
 		},
 		area(i18n.T("settings.masking.rules"), i18n.T("settings.masking.rules.help"), d.err, &d.rules, true),
 		area(i18n.T("settings.masking.allow"), i18n.T("settings.masking.allow.help"), "", &d.allow, false),
 		func() {
-			settingBlock(c, func() {
-				if settingButton(c, i18n.T("settings.masking.save"), kit.Default, !d.editing).AlignSelf(ui.End).Clicked() {
+			settingBlock(func() {
+				settingButton(i18n.T("settings.masking.save"), kit.Default, false).Disabled(live.F(func() bool { return !d.editing })).Style(style.AlignSelf(style.End)).OnClick(func() {
+					live.Sync()
+					defer live.Bump()
 					p.saveMasking()
-				}
+				})
 			})
 		})
 }
@@ -270,8 +278,27 @@ func (d *maskDraft) edited(st core.Settings) (core.Settings, []int) {
 // maskPreview masks the pasted text as the page's settings say, the fields
 // being edited too, and saves nothing. It masks off the UI thread: 识别模型
 // may take a while, the first time most.
-func (p *settingsPage) maskPreview(c *ui.Context) {
-	d, t, th := &p.mask, theme.Of(c), c.Theme()
+func (p *settingsPage) maskPreview() {
+	c := ui.Current()
+	d, t, th := &p.mask, theme.Of(), ui.Untrack(c.Theme)
+	live.Prepare(p.maskPreviewRun) // as the fields and the text are typed
+	settingsSection(i18n.T("settings.masking.preview"), i18n.T("settings.masking.preview.help"), func() {
+		settingBlock(func() {
+			kit.Field(i18n.T("settings.masking.preview.source"), "", "", func() {
+				kit.TextArea(live.Sig(&d.preview), kit.InputOpts{}).Style(style.Height(th.Space(20))).Label(i18n.T("settings.masking.preview"))
+			})
+			live.Show(func() bool { return d.preview != "" }, func() {
+				kit.Field(i18n.T("settings.masking.preview.sent"), "", "", func() {
+					kit.Text(live.F(func() string { return d.shown }), t.Text.Xs).Style(style.Font(theme.Mono)).Selectable()
+				})
+			})
+		})
+	})
+}
+
+// maskPreviewRun masks the preview's text again when it or what masks it changed.
+func (p *settingsPage) maskPreviewRun() {
+	d := &p.mask
 	st, lines := d.edited(p.st)
 	if key := fmt.Sprintf("%q %+v %v %v %v %v %v", d.preview, st.MaskCategories, st.MaskWords, st.MaskWordsCase, st.MaskWordsWhole, st.MaskAllow, st.RecognitionModel) + ruleLines(st.MaskRules); key != d.shownFor {
 		d.shownFor = key
@@ -292,18 +319,6 @@ func (p *settingsPage) maskPreview(c *ui.Context) {
 			})
 		}
 	}
-	settingsSection(c, i18n.T("settings.masking.preview"), i18n.T("settings.masking.preview.help"), func() {
-		settingBlock(c, func() {
-			kit.Field(c, i18n.T("settings.masking.preview.source"), "", "", func() {
-				kit.TextArea(c, &d.preview, kit.InputOpts{}).Height(th.Space(20)).Label(i18n.T("settings.masking.preview"))
-			})
-			if d.preview != "" {
-				kit.Field(c, i18n.T("settings.masking.preview.sent"), "", "", func() {
-					kit.Text(c, d.shown, t.Text.Xs).Font(theme.Mono).Selectable()
-				})
-			}
-		})
-	})
 }
 
 // parseLines is s's lines, trimmed, without the empty ones.

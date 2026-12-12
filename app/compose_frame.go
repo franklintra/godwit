@@ -4,9 +4,11 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -14,10 +16,11 @@ import (
 // bar with the draft's subject and save status, which drags the window clear
 // of its controls; the page's web view under it; and, over both, the toasts
 // the page asks for, in the window's corner. Its setters run on any goroutine and
-// ask the window to draw again; App.ComposeView draws it on the UI thread.
+// tell the window through post; App.ComposeView draws it on the UI thread.
 type ComposeFrame struct {
-	view       ui.NativeWebView
-	invalidate func()
+	view ui.NativeWebView
+	post func(func()) // runs a function on the window's UI thread
+	rev  *ui.Signal[uint64]
 
 	mu            sync.Mutex
 	title, status string
@@ -36,16 +39,17 @@ type laterAsk struct {
 	reply           chan int64
 }
 
-// NewComposeFrame is the frame of view, which invalidate draws again.
-func NewComposeFrame(view ui.NativeWebView, invalidate func()) *ComposeFrame {
-	return &ComposeFrame{view: view, invalidate: invalidate}
+// NewComposeFrame is the frame of view; post runs a function on its
+// window's UI thread (mygo's Window.Update).
+func NewComposeFrame(view ui.NativeWebView, post func(func())) *ComposeFrame {
+	return &ComposeFrame{view: view, post: post, rev: ui.NewSignal(uint64(0))}
 }
 
 func (f *ComposeFrame) set(fn func()) {
 	f.mu.Lock()
 	fn()
 	f.mu.Unlock()
-	f.invalidate()
+	f.post(func() { f.rev.Set(f.rev.Peek() + 1) })
 }
 
 // SetTitleBar shows title (the subject, or 新邮件) and status (the save
@@ -105,53 +109,87 @@ func (f *ComposeFrame) Origin() (x, y int) {
 
 // ComposeView draws f: a compose window's title bar on the window's
 // material, its page under it, and its toasts over both.
-func (a *App) ComposeView(f *ComposeFrame) func(*ui.Context) {
-	return func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(a.settings, c.Theme().Dark))
-		kit.NewFrame(c)
-		t, th := theme.Of(c), c.Theme()
-		f.mu.Lock()
-		title, status, toasts, later := f.title, f.status, f.toasts, f.later
-		f.toasts = nil
-		f.mu.Unlock()
-		for _, ts := range toasts {
-			c.AddToast(ts)
+func (a *App) ComposeView(f *ComposeFrame) func() {
+	return func() {
+		c := ui.Current()
+		type look struct {
+			theme, density string
+			font           int
+			bar            ui.TitleBar
 		}
-		barH, _ := chromeMetrics(c.TitleBar().Height, t)
-		ui.Column(c).Fill().Children(func() {
-			ui.Row(c).Height(barH).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(th.Space(2)).Background(a.windowFill(t)).
-				Padding(0, c.TitleBar().Right+th.Space(4), 0, c.TitleBar().Left+th.Space(5)).DragWindow().Children(func() {
-				if splitChrome() {
-					ui.Icon(c, logo).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
-				}
-				kit.Text(c, title, t.Text.Sm).FontWeight(500).SingleLine().Shrink(1)
-				kit.Text(c, status, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
-			})
-			view := kit.WebView(c, f.view).Grow(1).FillWidth()
+		live.On(func() look {
+			return look{a.settings.Theme, a.settings.Density, a.settings.FontSize, c.TitleBar().Get()}
+		}, func(look) {
+			theme.ApplySettings(a.settings)
+			a.composeFrame(f)
+		})
+		// The toasts and the send later ask the page made since the last change.
+		ui.Watch(f.rev.Get, func(uint64, uint64) {
+			f.mu.Lock()
+			toasts := f.toasts
+			f.toasts = nil
+			f.mu.Unlock()
+			for _, ts := range toasts {
+				c.AddToast(ts)
+			}
+		})
+		live.On(func() *laterAsk {
+			f.rev.Get()
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.later
+		}, func(l *laterAsk) {
+			if l != nil {
+				a.sendLater(f, l)
+			}
+		})
+		kit.ToastHost(i18n.T("toast.close"))
+	}
+}
+
+func (a *App) composeFrame(f *ComposeFrame) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	bar := c.TitleBar().Peek()
+	barH, _ := chromeMetrics(bar.Height, t)
+	read := func(fn func()) {
+		f.rev.Get()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		fn()
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Row().Style(s.Height(barH), s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(th.Space(2)), s.Background(a.windowFill(t)), s.Padding(0, bar.Right+th.Space(4), 0, bar.Left+th.Space(5))).DragWindow().Children(func() {
+			if splitChrome() {
+				ui.Icon(logo).Style(s.Width(theme.Icon), s.Height(theme.Icon), s.TextColor(t.Foreground))
+			}
+			kit.Text(func() (v string) { read(func() { v = f.title }); return v }, t.Text.Sm).Style(s.FontWeight(500), s.SingleLine(true), s.Shrink(1))
+			kit.Text(func() (v string) { read(func() { v = f.status }); return v }, t.Text.Xs).Style(s.TextColor(t.Muted), s.SingleLine(true), s.NoShrink(true))
+		})
+		view := kit.WebView(f.view).Style(s.Grow(1), s.Width(s.Fill))
+		size := view.Size()
+		ui.Effect(func() {
+			size.Get()
 			if b := view.Bounds(); b.W > 0 {
 				f.mu.Lock()
 				f.origin = b
 				f.mu.Unlock()
 			}
 		})
-		if later != nil {
-			a.sendLater(c, f, later)
-		}
-		kit.ToastHost(c, i18n.T("toast.close"))
-		root := a.windowFill(t)
-		if a.vibrancy {
-			root = ui.Transparent // the page tints its own part of the material (compose.html?material)
-		}
-		c.Root().Background(root) // last, as View: overlays reset it
+	})
+	root := a.windowFill(t)
+	if a.vibrancy {
+		root = s.Transparent // the page tints its own part of the material (compose.html?material)
 	}
+	c.Root().Style(s.Background(root))
 }
 
 // sendLater draws the send later dialog l over f's page, and answers the
 // page as it closes: the time chosen, or 0. A time not in the future is
 // refused; days before today cannot be chosen.
-func (a *App) sendLater(c *ui.Context, f *ComposeFrame, l *laterAsk) {
+func (a *App) sendLater(f *ComposeFrame, l *laterAsk) {
 	now, loc := a.clock.Now(), i18n.Locale() // the interface language, as the strings
-	kit.DateTimeDialog(c, &l.open, &l.at, kit.DateTimeDialogOpts{
+	kit.DateTimeDialog(live.Sig(&l.open), live.Sig(&l.at), kit.DateTimeDialogOpts{
 		DateTimeOpts: kit.DateTimeOpts{
 			Min: now, Date: i18n.T("compose.send_later.date"), Time: i18n.T("compose.send_later.time"),
 			PrevMonth: i18n.T("common.previous_month"), NextMonth: i18n.T("common.next_month"), Locale: loc,
@@ -165,33 +203,32 @@ func (a *App) sendLater(c *ui.Context, f *ComposeFrame, l *laterAsk) {
 			}
 			return ""
 		},
-	}, func() { l.confirmed = true })
-	if l.open {
-		return
-	}
-	at := int64(0)
-	if l.confirmed {
-		at = l.at.UnixMilli()
-	}
-	select {
-	case l.reply <- at:
-	default: // answered already: a newer ask replaced it
-	}
-	f.mu.Lock()
-	if f.later == l {
-		f.later = nil
-	}
-	f.mu.Unlock()
+	}, func() { live.Sync(); l.confirmed = true })
+	ui.Watch(live.F(func() bool { return l.open }), func(open, _ bool) {
+		if open {
+			return
+		}
+		at := int64(0)
+		if l.confirmed {
+			at = l.at.UnixMilli()
+		}
+		select {
+		case l.reply <- at:
+		default: // answered already: a newer ask replaced it
+		}
+		f.set(func() {
+			if f.later == l {
+				f.later = nil
+			}
+		})
+	})
 }
 
 // windowFill is a window's own color under its pages: clear over the
 // material, and lighter in the light appearance, the blur still showing.
-func (a *App) windowFill(t theme.Tokens) ui.Color {
-	switch {
-	case !a.vibrancy:
+func (a *App) windowFill(t theme.Tokens) s.Color {
+	if !a.vibrancy {
 		return t.Window
-	case t.Dark:
-		return ui.Transparent
 	}
-	return t.Window.Alpha(theme.MaterialTint)
+	return s.LightDark(theme.Light().Window.Alpha(theme.MaterialTint), s.Transparent)
 }

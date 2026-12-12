@@ -18,6 +18,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/mcpclients"
 )
 
@@ -280,11 +281,12 @@ type App struct {
 	// sidebarPull is how far a drag has gone past the sidebar's least width,
 	// and sidebarDragFrom the width the drag started from (0: no drag).
 	sidebarPull, sidebarDragFrom float32
-	sidebarW                     float32 // the sidebars' width as dragged, shared by every page; 0 until the first panel
-	listW                        float32 // the mail list's width as dragged; 0 until the mail page shows
-	sidebarSave                  func()  // stops the pending save of a dragged width
-	latest                       string  // a newer version the update feed offers (watchLatest); "" none
-	latestInstalls               bool    // it installs itself and waits for a relaunch
+	sidebarW                     float32        // the sidebars' width as dragged, shared by every page; 0 until the first panel
+	slide                        func() float32 // how much of the sidebar shows as it folds and opens (slideWidth)
+	listW                        float32        // the mail list's width as dragged; 0 until the mail page shows
+	sidebarSave                  func()         // stops the pending save of a dragged width
+	latest                       string         // a newer version the update feed offers (watchLatest); "" none
+	latestInstalls               bool           // it installs itself and waits for a relaunch
 
 	dirty             []events.Event // events since the last refresh
 	refreshStop       func()         // the pending throttled refresh; nil when none
@@ -351,8 +353,11 @@ type App struct {
 }
 
 // New builds an App; Start brings it up.
+// A text field on a page made anew keeps the focus (live.Page).
+func init() { kit.FieldOf = live.FieldOf }
+
 func New(d Deps) *App {
-	a := &App{settings: d.Settings, settingsOK: d.Settings, setLanguage: d.SetLanguage, svc: d.Svc, plat: d.Platform, post: d.Post, clock: d.Clock, oauth: d.OAuth, sysLang: d.SystemLanguage, vibrancy: d.Vibrancy, externalAlways: d.ExternalAlways, appUnread: -1, mcpEnv: mcpclients.Local}
+	a := &App{settings: d.Settings, settingsOK: d.Settings, setLanguage: d.SetLanguage, svc: d.Svc, plat: d.Platform, post: live.Post(d.Post), clock: d.Clock, oauth: d.OAuth, sysLang: d.SystemLanguage, vibrancy: d.Vibrancy, externalAlways: d.ExternalAlways, appUnread: -1, mcpEnv: mcpclients.Local}
 	kit.Glass = d.Vibrancy // dialogs frost their panels over a window on a material
 	if a.setLanguage == nil {
 		a.setLanguage = func(tag string) { i18n.SetLanguage(cmp.Or(tag, a.sysLang)) }
@@ -715,6 +720,7 @@ var errViewUnsaved = errors.New("the view was not saved")
 // shows and asks whether to close anyway; writes that finish while it asks
 // close after all.
 func (a *App) BeforeClose(proceed func()) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if a.mail.viewUnsaved() {
 		a.closeErr, a.closeAsk = errViewUnsaved, true
 		a.closeAnyway = func() {
@@ -764,6 +770,7 @@ func (a *App) BeforeClose(proceed func()) {
 // SetForeground records whether the window is in front, and tells the
 // backend, which notifies new mail and narrows background syncs by it.
 func (a *App) SetForeground(on bool) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if a.foreground && !on {
 		a.mail.reader.pausePaint()
 	}
@@ -781,6 +788,7 @@ func (a *App) OnUI(f func()) { a.onUI(f) }
 // ComposeWindowsChanged is told a compose window opened or went (on the UI
 // thread): the drafts list is read again, and the pane follows its draft.
 func (a *App) ComposeWindowsChanged() {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if _, ok := draftsOf(a.mail.folders, a.mail.view); ok {
 		a.mail.reload()
 	}
@@ -789,6 +797,7 @@ func (a *App) ComposeWindowsChanged() {
 // onUI posts f to the UI thread unless the App has closed by then.
 func (a *App) onUI(f func()) {
 	a.post(func() {
+		defer live.Bump()
 		if a.ctx.Err() == nil {
 			f()
 		}

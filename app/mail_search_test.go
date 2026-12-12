@@ -9,20 +9,20 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
 func TestHighlightSpans(t *testing.T) {
-	th := theme.Light()
-	count := func(sp []ui.Span) (n int) {
+	count := func(sp []hit) (n int) {
 		for _, s := range sp {
-			if s.Background == th.Highlight {
+			if s.Match {
 				n++
 			}
 		}
 		return n
 	}
-	join := func(sp []ui.Span) (s string) {
+	join := func(sp []hit) (s string) {
 		for _, x := range sp {
 			s += x.Text
 		}
@@ -40,7 +40,7 @@ func TestHighlightSpans(t *testing.T) {
 		{"Kelvin", "k", 1},
 		{"Straße", "ß", 1},
 	} {
-		sp := highlight(th, c.text, c.q)
+		sp := highlight(c.text, c.q)
 		if c.q == "" {
 			if sp != nil {
 				t.Errorf("%q: spans for an empty query", c.text)
@@ -56,16 +56,8 @@ func TestHighlightSpans(t *testing.T) {
 			t.Errorf("highlight(%q, %q): %d hits, text %q", c.text, c.q, got, join(sp))
 		}
 	}
-	if sp := highlight(th, "邮件邮件", "邮件"); len(sp) != 2 {
+	if sp := highlight("邮件邮件", "邮件"); len(sp) != 2 {
 		t.Errorf("邮件邮件: %d spans, want 2", len(sp))
-	}
-}
-
-func TestHighlightDark(t *testing.T) {
-	th := theme.Dark()
-	sp := highlight(th, "a b", "b")
-	if len(sp) != 2 || sp[1].Background != th.Highlight || sp[1].Color != th.HighlightText {
-		t.Fatalf("spans %+v are not the dark tokens", sp)
 	}
 }
 
@@ -102,6 +94,7 @@ func TestSearchResultFolderLine(t *testing.T) {
 		a1: {{ID: 3, AccountID: a1, Role: "", Name: "Receipts"}},
 	}
 	h.app.accounts = []core.Account{{ID: a0, Email: "alice@example.com"}, {ID: a1, Email: "carol@example.com"}}
+	live.Bump()
 	in := messageItem(core.MessageSummary{FolderID: 1, From: "Bob <bob@example.com>"})
 	other := messageItem(core.MessageSummary{FolderID: 3, From: "bob@example.com"})
 	sent := messageItem(core.MessageSummary{FolderID: 2, From: "alice@example.com", To: []string{"Lena Fischer <lena@example.com>"}})
@@ -126,12 +119,14 @@ func TestSearchResultFolderLine(t *testing.T) {
 // the palette); the palette's 查看全部 lands there.
 func openListSearch(h *harness) {
 	h.app.mail.searchOpen = true
+	live.Bump()
 	h.tt.Frame()
 }
 
 func searchEmpty(h *harness) {
 	p := h.app.mail
 	p.searchOpen, p.searched, p.query, p.hlQuery, p.results = true, true, "zzz", "zzz", nil
+	live.Bump()
 	h.tt.Frame()
 }
 
@@ -139,7 +134,7 @@ func TestSearchEmptyHandsToWit(t *testing.T) {
 	h, _, _ := askHarness(t, true)
 	var asks []string
 	h.app.SetWitAsk(func(q string, _ ...core.MessageSummary) { asks = append(asks, q) })
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
 	h.tt.Frame()
 	searchEmpty(h)
 	h.see("没有找到「zzz」")
@@ -154,7 +149,7 @@ func TestSearchEmptyNoModelOnlyNavigates(t *testing.T) {
 	h, _, _ := askHarness(t, false)
 	var asks []string
 	h.app.SetWitAsk(func(q string, _ ...core.MessageSummary) { asks = append(asks, q) })
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
 	h.tt.Frame()
 	searchEmpty(h)
 	h.click("让 Wit 帮你找")
@@ -186,10 +181,11 @@ func TestSearchEmptyUsesSearchedQuery(t *testing.T) {
 	h, _, _ := askHarness(t, true)
 	var asks []string
 	h.app.SetWitAsk(func(q string, _ ...core.MessageSummary) { asks = append(asks, q) })
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
 	h.tt.Frame()
 	searchEmpty(h)
 	h.app.mail.query = "edited"
+	live.Bump()
 	h.tt.Frame()
 	h.see("没有找到「zzz」")
 	h.click("让 Wit 帮你找")
@@ -213,12 +209,12 @@ func TestDateHeadingIsNotARow(t *testing.T) {
 	h.see("今天")
 	before := h.app.route
 	h.click("昨天")
-	if p.main.sel.Len() != 0 || p.main.cur != -1 || h.app.route != before {
-		t.Fatalf("a heading was chosen: sel %d, cur %d, route %+v", p.main.sel.Len(), p.main.cur, h.app.route)
+	if p.main.sel.Len() != 0 || p.main.key.Peek() != "" || h.app.route != before {
+		t.Fatalf("a heading was chosen: sel %d, key %q, route %+v", p.main.sel.Len(), p.main.key.Peek(), h.app.route)
 	}
 	h.click("Invoice March")
-	if p.main.cur != 2 || h.app.route.ThreadID != h.items()[1].ID {
-		t.Fatalf("cur %d, route %+v", p.main.cur, h.app.route)
+	if h.app.route.ThreadID != h.items()[1].ID {
+		t.Fatalf("key %q, route %+v", p.main.key.Peek(), h.app.route)
 	}
 	if got := p.chosen(p.shown()); len(got) != 1 || got[0].Subject != "Invoice March" {
 		t.Fatalf("chosen %+v", got)
@@ -233,7 +229,7 @@ func TestSearchSidebarUnselected(t *testing.T) {
 	h.waitMail("the thread", func() bool { return len(h.items()) == 1 })
 	// A sidebar row has the selected fill: scan the sidebar's middle column.
 	selected := func() bool {
-		h.tt.Move(1000, 700)
+		h.tt.MoveTo(ui.Point{X: 1000, Y: 700})
 		h.tt.Frame()
 		l := theme.Light()
 		img, want := h.tt.Image(), l.HoverTint.Alpha(1.75).Over(l.Sidebar).SRGB()
@@ -283,6 +279,7 @@ func TestSearchFilterChips(t *testing.T) {
 
 	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.sidebarHidden = true // the menu's accounts are then the only ones
+	live.Bump()
 	h.click("全部账户")
 	h.click("alice@example.com")
 	n(2)

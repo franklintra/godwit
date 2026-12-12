@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -96,21 +98,22 @@ func (p *palette) runAct(i int) {
 }
 
 // menuView builds the menu's items below the selected row.
-func (p *palette) menuView(c *ui.Context, row ui.Element) {
-	th := c.Theme()
+func (p *palette) menuView(row ui.Element) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	title := p.rows[p.sel].title
-	kit.MenuAt(c, row, &p.m.open, ui.AnchorBottomRight, ui.AnchorTopRight, theme.PopupOffset, title, func() {
-		ui.Column(c).Width(theme.LabelMenuWidth).Gap(th.Space(0.5)).Children(func() {
-			kit.MenuLabel(c, title)
+	kit.MenuAt(row, live.Sig(&p.m.open), kit.Below(style.End), title, func() {
+		ui.Column().Style(style.Width(theme.LabelMenuWidth), style.Gap(th.Space(0.5))).Children(func() {
+			kit.MenuLabel(title)
 			for i, act := range p.m.acts {
-				kit.MenuItem(c.Key(i), i == p.m.sel).Label(act.title).OnClick(func() { p.runAct(i) }).Children(func() {
+				kit.MenuItem(live.F(func() bool { return i == p.m.sel })).Label(act.title).OnClick(func() { defer live.Bump(); p.runAct(i) }).Children(func() {
 					if act.icon != "" {
-						ui.Icon(c, icons.Get(act.icon)).Size(theme.IconSm, theme.IconSm).Shrink(0)
+						ui.Icon(icons.Get(act.icon)).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.NoShrink(true))
 					}
-					ui.Text(c, act.title).SingleLine().Shrink(1)
+					ui.Text(act.title).Style(style.SingleLine(true), style.Shrink(1))
 					if k := act.kbd(); k != "" {
-						ui.Spacer(c)
-						kit.Kbd(c, k).Shrink(0)
+						ui.Spacer()
+						kit.Kbd(k).Style(style.NoShrink(true))
 					}
 				})
 			}
@@ -118,20 +121,26 @@ func (p *palette) menuView(c *ui.Context, row ui.Element) {
 	})
 }
 
-// menuFrame does what the menu left to the frame: the address to copy,
+// menuFrame does what the menu left to the window: the address to copy,
 // the delete to confirm.
-func (p *palette) menuFrame(c *ui.Context) {
-	if p.m.clip != "" {
-		c.WriteClipboard(p.m.clip)
-		p.m.clip = ""
-	}
-	if !p.m.delAsk {
-		return
-	}
-	kit.Dialog(c, &p.m.delAsk, i18n.T("palette.delete.title"),
+func (p *palette) menuFrame() {
+	c := ui.Current()
+	ui.Watch(live.F(func() string { return p.m.clip }), func(clip, _ string) {
+		if clip != "" {
+			c.WriteClipboard(clip)
+			p.m.clip = ""
+		}
+	})
+	live.Show(func() bool { return p.m.delAsk }, p.deleteDialog)
+}
+
+// deleteDialog asks before deleting the conversation the menu was for.
+func (p *palette) deleteDialog() {
+	kit.Dialog(live.Sig(&p.m.delAsk), i18n.T("palette.delete.title"),
 		kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("palette.delete.desc"), Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.m.delAsk = false })
-			kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.m.delAsk = false })
+			kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+				defer live.Bump()
 				p.m.delAsk = false
 				p.a.deleteConversation(p.m.delID)
 				p.refreshAfterWrites()

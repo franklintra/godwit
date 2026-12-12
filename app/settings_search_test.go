@@ -4,11 +4,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -20,20 +23,21 @@ func TestSettingsSearchFocusRingIsNotClipped(t *testing.T) {
 			if dark {
 				tok = theme.Dark()
 			}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := newTester(t, func() {
+				c := ui.Current()
 				c.DisableAnimations()
-				theme.Apply(c, tok)
-				ui.Column(c).Fill().Padding(10).Background(tok.Window).Children(func() {
-					ui.Column(c).Grow(1).Label("viewport").Children(func() {
-						sidebarScroll(c, func() { p.searchField(c) })
+				theme.Apply(tok)
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Background(tok.Window)).Children(func() {
+					ui.Column().Style(s.Grow(1)).Label("viewport").Children(func() {
+						sidebarScroll(func() { p.searchField() })
 					})
-					ui.Box(c).Size(10, 10).Label("ring reference").Background(c.Theme().Focus)
+					ui.Box().Style(s.Width(10), s.Height(10)).Label("ring reference").Style(s.Background(s.Palette.Focus))
 				})
 			}, 240, 100)
 			if err := tt.Click(i18n.T("settings.search")); err != nil {
 				t.Fatal(err)
 			}
-			tt.Frame()
+			tt.Advance(time.Second) // the ring fades in
 			in, _ := tt.Find(i18n.T("settings.search"))
 			viewport, _ := tt.Find("viewport")
 			ref, _ := tt.Find("ring reference")
@@ -68,6 +72,7 @@ func TestSettingsIndexCoversRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.load()
+	live.Bump()
 	h.until("the address book loaded", func() bool { return len(h.app.addressBooks) == 1 })
 	h.openSettings("none") // no such page: only the sidebar and the shell show
 	chrome := map[string]bool{}
