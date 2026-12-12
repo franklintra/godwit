@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -123,8 +124,11 @@ func TestMCPTokenCommand(t *testing.T) {
 	if len(tok) != 43 || token() != tok {
 		t.Fatalf("token %q: want one 43-character token, the same each time", tok)
 	}
-	if fi, err := os.Stat(mcptoken.Path(dir)); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("token file: %v, %v; want 0600", fi.Mode(), err)
+	// Windows has no Unix mode bits; the profile directory's ACL guards the file there.
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(mcptoken.Path(dir)); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("token file: %v, %v; want 0600", fi.Mode(), err)
+		}
 	}
 	if got, want := token("--header-json"), `{"Authorization":"Bearer `+tok+`"}`; got != want {
 		t.Errorf("--header-json = %s, want %s", got, want)
