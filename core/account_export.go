@@ -23,6 +23,7 @@ type ExportedAccount struct {
 	Name           string             `json:"name,omitempty"`
 	Alias          string             `json:"alias,omitempty"`
 	Username       string             `json:"username"`
+	SendUsername   string             `json:"send_username,omitempty"` // older versions refuse a file with one
 	Provider       string             `json:"provider,omitempty"`
 	OAuthClientID  string             `json:"oauth_client_id,omitempty"`
 	IsDefault      bool               `json:"is_default,omitempty"`
@@ -120,6 +121,7 @@ func (s *Service) ExportAccounts(ctx context.Context) ([]byte, error) {
 			Name:           acc.Name,
 			Alias:          acc.Alias,
 			Username:       acc.Username,
+			SendUsername:   acc.SendUsername,
 			Provider:       acc.Provider,
 			OAuthClientID:  acc.OAuthClientID,
 			IsDefault:      acc.IsDefault,

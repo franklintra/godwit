@@ -195,6 +195,26 @@ func TestSettingsAccountOneServerRow(t *testing.T) {
 	h.see(i18n.T("settings.account.servers.security"))
 }
 
+// The servers dialog sets SMTP's own username.
+func TestSettingsServersSMTPUsername(t *testing.T) {
+	h, acc := withAccount(t)
+	p := h.openSettings(accountRoute(acc.ID))
+	h.click("编辑")
+	h.see(i18n.T("onboarding.smtp.password"))
+	// The row's label shares the field's name: click the field itself.
+	field, ok := h.tt.AccessByRole(ui.RoleTextField, i18n.T("onboarding.smtp.username"))
+	if !ok {
+		t.Fatal("no SMTP username field")
+	}
+	h.tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
+	h.typeText("alice")
+	h.click("保存")
+	h.until("the dialog closes", func() bool { return p.dialog == "" })
+	if got := h.account(acc.ID).SendUsername; got != "alice" {
+		t.Fatalf("send username %q", got)
+	}
+}
+
 // Instructions longer than core takes are not saved: they stay for the user
 // to shorten, and shortened they save.
 func TestSettingsAccountAIInstructions(t *testing.T) {

@@ -71,13 +71,14 @@ func TestPreviewAndImportAccountsRoundTrip(t *testing.T) {
 
 	// 3. Receive-only password IMAP+SMTP account.
 	roAcc, err := src.s.AddAccount(bg, AccountInput{
-		Email:       "ro@example.com",
-		Name:        "RO",
-		Username:    "alice",
-		Password:    "secret",
-		ReceiveOnly: true,
-		Receiving:   Server{Protocol: auth.IMAP, Host: ih, Port: ip, Security: SecurityNone},
-		Sending:     Server{Protocol: auth.SMTP, Host: "127.0.0.1", Port: 1, Security: SecurityNone},
+		Email:        "ro@example.com",
+		Name:         "RO",
+		Username:     "alice",
+		Password:     "secret",
+		SendUsername: "relay",
+		ReceiveOnly:  true,
+		Receiving:    Server{Protocol: auth.IMAP, Host: ih, Port: ip, Security: SecurityNone},
+		Sending:      Server{Protocol: auth.SMTP, Host: "127.0.0.1", Port: 1, Security: SecurityNone},
 	})
 	require.NoError(t, err)
 
@@ -187,6 +188,7 @@ func TestPreviewAndImportAccountsRoundTrip(t *testing.T) {
 
 	assert.Equal(t, "ro@example.com", got[2].Email)
 	assert.True(t, got[2].ReceiveOnly)
+	assert.Equal(t, "relay", got[2].SendUsername)
 	assert.Equal(t, "reauth_required", got[2].Status)
 	assert.Equal(t, "credentials_missing", got[2].StatusDetail)
 
@@ -313,6 +315,18 @@ func TestAccountImportValidationAndAtomicity(t *testing.T) {
 					Email:     "bad@example.com",
 					Receiving: ExportedServer{Protocol: auth.IMAP, Host: "", Port: 993, Security: SecurityTLS, Auth: AuthPassword},
 					Sending:   ExportedServer{Protocol: auth.SMTP, Host: "smtp.example.com", Port: 587, Security: SecurityStartTLS, Auth: AuthPassword},
+				},
+			},
+		})},
+		{"send_username on an oauth account", mustJSON(AccountExport{
+			Version: AccountExportVersion,
+			Accounts: []ExportedAccount{
+				validEntry,
+				{
+					Email:        "oauth@example.com",
+					SendUsername: "relay",
+					Receiving:    ExportedServer{Protocol: auth.IMAP, Host: "127.0.0.1", Port: 993, Security: SecurityNone, Auth: AuthOAuth},
+					Sending:      ExportedServer{Protocol: auth.SMTP, Host: "127.0.0.1", Port: 587, Security: SecurityNone, Auth: AuthOAuth},
 				},
 			},
 		})},

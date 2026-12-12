@@ -47,15 +47,17 @@ func (s *Service) recheckSending(ctx context.Context, acc Account) (CheckReport,
 }
 
 // checkStored checks in with acc's stored credentials, an OAuth account's
-// Graph fallback included. A failing check is a *CheckError; other errors
-// come from reading the credentials.
+// Graph fallback included, and in's SendPassword when it has one. A failing
+// check is a *CheckError; other errors come from reading the credentials.
 func (s *Service) checkStored(ctx context.Context, acc Account, in *AccountInput) (CheckReport, error) {
 	pw, tok, _, err := s.credentials(ctx, acc, "")
 	if err != nil {
 		return CheckReport{}, err
 	}
-	if in.SendPassword, err = s.sendSecret(ctx, acc); err != nil {
-		return CheckReport{}, err
+	if in.SendPassword == "" {
+		if in.SendPassword, err = s.sendSecret(ctx, acc); err != nil {
+			return CheckReport{}, err
+		}
 	}
 	in.Password = pw
 	if tok != "" {
