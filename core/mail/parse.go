@@ -138,6 +138,44 @@ func classify(ct, disp, filename, cid string) (body, inline bool) {
 	return
 }
 
+// msgIDs is the identifiers of a Message-ID, In-Reply-To or References field,
+// without angle brackets. One that is not a valid msg-id (no @, or a character
+// RFC 5322 does not allow there, as some senders write) is kept as written,
+// less its brackets, not dropped with every one after it: it is still the key
+// that finds the message elsewhere (another folder, an archive, a reply to it).
+// A field with no brackets is one bare identifier, never the words of a phrase
+// (an obsolete In-Reply-To: "Your message of ...").
+func msgIDs(h *gomail.Header, key string) []string {
+	l, err := h.MsgIDList(key)
+	if err != nil {
+		l = nil
+		v := strings.TrimSpace(h.Get(key))
+		if !strings.Contains(v, "<") && !strings.ContainsFunc(v, unicode.IsSpace) {
+			l = []string{v}
+		}
+		for _, s := range strings.Split(v, "<")[1:] {
+			s, _, _ = strings.Cut(s, ">")
+			l = append(l, s)
+		}
+	}
+	var ids []string
+	for _, s := range l {
+		// Left out: what a reply could not write back in In-Reply-To and
+		// References. A bare CR fails the header; refs are stored space
+		// separated, and folding inside an identifier only adds space.
+		s = strings.Map(func(r rune) rune {
+			if r == '<' || r == '>' || unicode.IsSpace(r) || unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, s)
+		if s != "" {
+			ids = append(ids, s)
+		}
+	}
+	return ids
+}
+
 // Parse parses a full RFC 5322 message.
 func Parse(raw []byte) (*Parsed, error) {
 	e, err := message.Read(bytes.NewReader(validHeader(raw)))
@@ -148,7 +186,9 @@ func Parse(raw []byte) (*Parsed, error) {
 	p := &Parsed{}
 	p.Subject = headerText(&h, "Subject")
 	p.Subject = strings.ToValidUTF8(p.Subject, "\uFFFD") // a utf-8 encoded word is not validated when decoded
-	p.MessageID, _ = h.MessageID()
+	if l := msgIDs(&h, "Message-Id"); len(l) > 0 {
+		p.MessageID = l[0]
+	}
 	p.Date, _ = h.Date()
 	p.To, p.Cc = addrs(&h, "To"), addrs(&h, "Cc")
 	if l := addrs(&h, "From"); len(l) > 0 {
@@ -157,10 +197,10 @@ func Parse(raw []byte) (*Parsed, error) {
 	if l := addrs(&h, "Reply-To"); len(l) > 0 {
 		p.ReplyTo = l[0]
 	}
-	if l, _ := h.MsgIDList("In-Reply-To"); len(l) > 0 {
+	if l := msgIDs(&h, "In-Reply-To"); len(l) > 0 {
 		p.InReplyTo = l[0]
 	}
-	p.References, _ = h.MsgIDList("References")
+	p.References = msgIDs(&h, "References")
 	p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID = listHeader(&h, "List-Unsubscribe"), listHeader(&h, "List-Unsubscribe-Post"), listHeader(&h, "List-Id")
 	p.AutoSubmitted, p.Precedence = listHeader(&h, "Auto-Submitted"), listHeader(&h, "Precedence")
 	p.AuthenticationTrace = authenticationTrace(&h)

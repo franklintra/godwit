@@ -193,8 +193,12 @@ func (s *Service) check(ctx context.Context, in AccountInput, token string) (Che
 			return conn.Classify(err), err
 		},
 		func() (conn.FailureKind, error) {
+			sendUser := cmp.Or(in.SendUsername, user)
+			if token != "" { // an OAuth sign-in is the grant's own: AddAccount drops SendUsername
+				sendUser = user
+			}
 			c, err := dialStep(ctx, func(ctx context.Context) (interface{ Close() error }, error) {
-				return conn.DialSMTP(ctx, conn.Endpoint{Host: in.Sending.Host, Port: in.Sending.Port, Security: in.Sending.Security, Username: user,
+				return conn.DialSMTP(ctx, conn.Endpoint{Host: in.Sending.Host, Port: in.Sending.Port, Security: in.Sending.Security, Username: sendUser,
 					Password: cmp.Or(in.SendPassword, in.Password), AccessToken: token})
 			})
 			if err == nil {

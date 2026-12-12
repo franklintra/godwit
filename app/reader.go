@@ -3321,10 +3321,30 @@ func (a *App) setBlocked(from string, block bool, done func()) {
 	})
 }
 
-// senderMenu is the sender's actions: view them in contacts, copy the address,
-// block or unblock the sender, edit labels, or adjust security classification.
+// replyItems puts Reply, Reply all and Forward of message msgID at the top of
+// its sender's menu. They answer that message, where the title bar answers the
+// conversation's newest; none in Junk or Trash, as canReply decides.
+func (r *reader) replyItems(m *ui.Menu, msgID int64) {
+	i := slices.IndexFunc(r.msgs, func(s core.MessageSummary) bool { return s.ID == msgID })
+	if i < 0 || !r.p.canReply(messageItem(r.msgs[i])) {
+		return
+	}
+	msg := r.msgs[i]
+	for _, mode := range []string{"reply", "reply_all", "forward"} {
+		m.Item(i18n.T("reader." + mode)).Icon(menuIcon(mailActionIcons[mode])).OnClick(func() {
+			defer live.Bump()
+			r.p.a.draft(msg, r.p.accountOf(msg.FolderID), mode)
+		})
+	}
+	m.Separator()
+}
+
+// senderMenu is the sender's actions: reply to, reply to all of or forward
+// this message, view them in contacts, copy the address, block or unblock the
+// sender, edit labels, or adjust security classification.
 func (r *reader) senderMenu(m *ui.Menu, addr, target string, msgID int64, sec gomail.SecurityReport) {
 	c := ui.Current()
+	r.replyItems(m, msgID)
 	if addr != "" {
 		m.Item(i18n.T("reader.view_contact")).Icon(menuIcon("contacts")).OnClick(func() {
 			defer live.Bump()

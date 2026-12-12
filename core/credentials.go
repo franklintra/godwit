@@ -155,7 +155,7 @@ func (s *Service) credentials(ctx context.Context, acc Account, rejected string)
 // slotCredentials are acc's credentials for its receiving slot or, with send,
 // its sending one, as the slot signs in (Server.Auth): an OAuth access token
 // (rejected as in credentials), an API token sent as Bearer, or a password.
-// A sending slot without a password of its own uses the receiving one's.
+// A sending slot without a username or password of its own uses the receiving one's.
 func (s *Service) slotCredentials(ctx context.Context, acc Account, send bool, rejected string) (backend.Credentials, uint64, error) {
 	cr := backend.Credentials{Username: acc.Username}
 	pw, tok, ver, err := s.credentials(ctx, acc, rejected)
@@ -170,7 +170,7 @@ func (s *Service) slotCredentials(ctx context.Context, acc Account, send bool, r
 		if err != nil {
 			return cr, ver, err
 		}
-		cr.Password = cmp.Or(own, pw)
+		cr.Username, cr.Password = cmp.Or(acc.SendUsername, acc.Username), cmp.Or(own, pw)
 		if own == "" && acc.Receiving.Auth == AuthAPIToken {
 			return cr, ver, fmt.Errorf("no sending password in the keychain, and an API token does not sign in to SMTP: %w", backend.ErrAuthFailed)
 		}

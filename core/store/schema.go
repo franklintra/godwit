@@ -1130,6 +1130,9 @@ var Migrations = [][]string{{
 	// From menu lists the aliases used last.
 	`CREATE TABLE simplelogin_sent (alias TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
 }, {
+	// The sending server's own username; '' signs in with username.
+	`ALTER TABLE accounts ADD COLUMN send_username TEXT NOT NULL DEFAULT ''`,
+}, {
 	// Mail Apple's private relay forwarded (ADR 0058), by its From: the
 	// relay address it came from (replies go there), the sender that
 	// address spells out, the sender's display name, the user's alias it

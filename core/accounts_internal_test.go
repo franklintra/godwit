@@ -68,6 +68,29 @@ func TestAccountPasswordWhitespacePreserved(t *testing.T) {
 	}
 }
 
+func TestAddAccountSendUsername(t *testing.T) {
+	keyring.MockInit()
+	s, err := New(context.Background(), Options{DataDir: t.TempDir()})
+	require.NoError(t, err)
+	defer s.Close()
+	smtpAddr, smtp := testmail.StartSMTP(t)
+	smtp.SetUser("relay")
+	smtp.SetPassword("relay-pass")
+	im := testmail.StartIMAP(t)
+	in := internalInput(t, im.Addr, smtpAddr, "a@example.com", false)
+	in.SendPassword = "relay-pass"
+	_, err = s.AddAccount(context.Background(), in)
+	var ce *CheckError
+	require.ErrorAs(t, err, &ce)
+	assert.True(t, ce.Report.OnlySendingFailed(), "%+v", ce.Report)
+
+	in.SendUsername = "relay"
+	acc, err := s.AddAccount(context.Background(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "relay", acc.SendUsername)
+	assert.Equal(t, "alice", acc.Username)
+}
+
 // failAccountWrites makes saving an account's password fail with "boom" after
 // calling before; the KeychainStatus probe still works.
 func failAccountWrites(t *testing.T, before func()) {

@@ -1235,3 +1235,41 @@ func TestOnboardingCheckFailureActionsFootTheCard(t *testing.T) {
 		t.Errorf("the actions end at %v, the steps at %v", got, want)
 	}
 }
+
+// The server form's SMTP username and password go to the account; a JMAP
+// account sends through its session and gets neither.
+func TestOnboardingSMTPLogin(t *testing.T) {
+	h := newHarness(t, experimentalJMAP)
+	o := h.openServers("new@example.com")
+	h.fill(i18n.T("onboarding.smtp.username"), "relay")
+	h.fill(i18n.T("onboarding.smtp.password"), "relay-pass")
+	if in := o.input(); in.SendUsername != "relay" || in.SendPassword != "relay-pass" || in.Username != "" {
+		t.Fatalf("input %q %q %q", in.Username, in.SendUsername, in.SendPassword)
+	}
+	h.click(i18n.T("onboarding.protocol.jmap"))
+	if h.tt.HasText(i18n.T("onboarding.smtp.username")) {
+		t.Fatal("a JMAP account asks for an SMTP username")
+	}
+	if in := o.input(); in.SendUsername != "" || in.SendPassword != "" {
+		t.Fatalf("JMAP input %q %q", in.SendUsername, in.SendPassword)
+	}
+}
+
+// An SMTP login is for the sending server it was typed for: picking another
+// provider drops it, picking the same one again keeps it.
+func TestOnboardingSMTPLoginFollowsServer(t *testing.T) {
+	fm, _ := auth.ByID("fastmail")
+	h := newHarness(t)
+	o := h.openServers("new@example.com")
+	h.fill(i18n.T("onboarding.smtp.username"), "relay")
+	h.fill(i18n.T("onboarding.smtp.password"), "relay-pass")
+	o.choose(fm)
+	if o.smtpUsername != "" || o.smtpSecret != "" {
+		t.Fatalf("fastmail kept %q %q", o.smtpUsername, o.smtpSecret)
+	}
+	o.smtpUsername, o.smtpSecret = "relay", "relay-pass"
+	o.choose(fm)
+	if o.smtpUsername != "relay" || o.smtpSecret != "relay-pass" {
+		t.Fatalf("fastmail again dropped %q %q", o.smtpUsername, o.smtpSecret)
+	}
+}
