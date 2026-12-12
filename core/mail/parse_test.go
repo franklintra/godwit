@@ -54,12 +54,37 @@ func TestParseMalformedMessageID(t *testing.T) {
 		"<4f2a1c$9e3d=7b1c@example.net>": "4f2a1c$9e3d=7b1c@example.net",
 		"000000369":                      "000000369",
 		" <000000369> ":                  "000000369",
-		"<a b@example.com>":              "a b@example.com",
+		"<a b@example.com>":              "ab@example.com",
+		"<a\rb@example.com>":             "ab@example.com", // a bare CR would fail a reply's header
+		"(note) <a b>":                   "ab",
+		"<>":                             "",
+		"not an id":                      "",
 	} {
 		p, err := mail.Parse([]byte("Message-ID: " + field + "\r\nSubject: x\r\n\r\nbody\r\n"))
 		require.NoError(t, err)
 		assert.Equal(t, want, p.MessageID, "Message-ID: %s", field)
 	}
+}
+
+// In-Reply-To and References keep a malformed identifier too, and the valid
+// ones after it, so a reply to such a message threads with it.
+func TestParseMalformedReferences(t *testing.T) {
+	p, err := mail.Parse([]byte("In-Reply-To: 000000369\r\nReferences: <x@y> <000000369> <z@w>\r\n\r\nbody\r\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "000000369", p.InReplyTo)
+	assert.Equal(t, []string{"x@y", "000000369", "z@w"}, p.References)
+
+	p, err = mail.Parse([]byte("In-Reply-To: Your message of Monday\r\n\r\nbody\r\n"))
+	require.NoError(t, err)
+	assert.Empty(t, p.InReplyTo, "a phrase is not an identifier")
+
+	raw, _, err := mail.Build(mail.Outgoing{From: "me@x.com", To: []string{"a@y.com"},
+		InReplyTo: "000000369", References: []string{"x@y", "000000369"}}, time.Now())
+	require.NoError(t, err)
+	p, err = mail.Parse(raw)
+	require.NoError(t, err)
+	assert.Equal(t, "000000369", p.InReplyTo)
+	assert.Equal(t, []string{"x@y", "000000369"}, p.References)
 }
 
 func TestParseAttachment(t *testing.T) {
