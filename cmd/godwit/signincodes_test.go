@@ -25,13 +25,13 @@ func TestSignInCodeGlassDoesNotCoverBackdrop(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := &platform{}
 		b := &signInBanner{code: core.SignInCode{Code: "aB0012", From: "Godwit Test"}}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
 			tokens := theme.Light()
 			if dark {
 				tokens = theme.Dark()
 			}
-			theme.Apply(c, tokens)
-			p.signInCodeView(c, b)
+			theme.Apply(tokens)
+			p.signInCodeView(b)
 		}, codeBannerWidth, codeBannerHeight)
 		if a := tt.Image().RGBAAt(0, 0).A; a != 0 {
 			t.Errorf("dark=%v: rounded corner covered the desktop, alpha=%d", dark, a)
@@ -181,9 +181,9 @@ func TestSignInCodesForgetIconsOfExpiredCodes(t *testing.T) {
 func TestSignInLinkBannerRenders(t *testing.T) {
 	p := &platform{}
 	b := &signInBanner{code: core.SignInCode{Link: "https://linear.app/auth/x", LinkKind: "signin", From: "Linear <no-reply@linear.app>"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.Light())
-		p.signInCodeView(c, b)
+	tt := ui.NewTester(func() {
+		theme.Apply(theme.Light())
+		p.signInCodeView(b)
 	}, codeBannerWidth, codeBannerHeight)
 	if a := tt.Image().RGBAAt(0, 0).A; a != 0 {
 		t.Errorf("rounded corner covered the desktop, alpha=%d", a)
@@ -202,9 +202,9 @@ func TestSignInBannerShowsLoadedAvatar(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &signInBanner{code: core.SignInCode{Code: "482913", From: "Acme <id@acme.example>"}, avatar: img}
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.Light())
-		(&platform{}).signInCodeView(c, b)
+	tt := ui.NewTester(func() {
+		theme.Apply(theme.Light())
+		(&platform{}).signInCodeView(b)
 	}, codeBannerWidth, codeBannerHeight)
 	// The avatar is the first 32px square after the 8px padding; the initial would be pale.
 	if px := tt.Image().RGBAAt(24, 24); px.R < 200 || px.G > 120 || px.B > 120 {

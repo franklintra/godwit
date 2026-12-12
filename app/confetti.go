@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -21,31 +22,30 @@ const (
 // burst is confetti in the air: the whole burst falls and fades, and in it
 // each piece bursts out, tilted, and spins, every motion a pose.
 type burst struct {
-	fall     ui.Pose
-	ease     ui.Easing // of the pieces' burst
-	pieces   []piece
-	launched bool // a frame showed it where it starts, so it heads off
+	fall   s.Transform
+	ease   ui.Easing // of the pieces' burst
+	pieces []piece
 }
 
 type piece struct {
 	w, h       float32
 	color      int // into confettiColors, picked as it builds to follow the appearance
 	circle     bool
-	to         ui.Pose
+	to         s.Transform
 	spin       float32 // degrees it turns in its plane
 	tilt, turn float32 // how that plane turns from the viewer
 }
 
 // confettiColors are the theme's status hues and Primary, in place of
 // canvas-confetti's own palette.
-func confettiColors(t theme.Tokens) []ui.Color {
-	return append([]ui.Color(nil), t.Success, t.Attention, t.Unread, t.Danger, t.Primary)
+func confettiColors(t theme.Tokens) []s.Color {
+	return append([]s.Color(nil), t.Success, t.Attention, t.Unread, t.Danger, t.Primary)
 }
 
 func newBurst() *burst {
 	const decay, ticks, speed = 0.9, float64(confettiTicks), 25.0
 	b := &burst{
-		fall:   ui.Pose{Y: 3 * confettiTicks, Fade: 1},
+		fall:   s.Transform{Y: 3 * confettiTicks},
 		ease:   decayEase(decay, ticks),
 		pieces: make([]piece, confettiCount),
 	}
@@ -57,7 +57,7 @@ func newBurst() *burst {
 		p := piece{
 			color:  rand.IntN(5),
 			circle: rand.IntN(2) == 0,
-			to:     ui.Pose{X: float32(math.Cos(dir) * v * reach), Y: float32(math.Sin(dir) * v * reach)},
+			to:     s.Transform{X: float32(math.Cos(dir) * v * reach), Y: float32(math.Sin(dir) * v * reach)},
 			tilt:   45 + 40*rand.Float32(),
 			turn:   360 * rand.Float32(),
 		}
@@ -84,51 +84,50 @@ func decayEase(decay, ticks float64) ui.Easing {
 	return func(t float32) float32 { return float32((1 - math.Exp(k*float64(t))) / total) }
 }
 
-// build builds the burst from (x, y) in window DIPs, over everything and
-// letting the pointer through. A pose starts at the first one it gets, so
-// it shows where it starts for a frame, then heads off.
-func (b *burst) build(c *ui.Context, x, y float32) {
-	t := theme.Of(c)
+// build builds the burst from the centre of anchor, over everything and
+// letting the pointer through. It shows where it starts for a frame, then
+// heads off.
+func (b *burst) build(anchor ui.Element) {
+	c := ui.Current()
+	t := theme.Of()
 	colors := confettiColors(t)
-	group := ui.Box(c.Key("confetti")).Absolute().Left(x).Top(y).Size(theme.Stroke, theme.Stroke).PassThrough() // sized to tell it was laid out
-	if !b.launched && group.Bounds().W > 0 {
-		b.launched = true
+	fall := ui.NewAnimated(0, ui.Animation{Duration: confettiLife, Ease: ui.Linear})
+	out := ui.NewAnimated(0, ui.Animation{Duration: confettiLife, Ease: b.ease})
+	c.Post(func() { fall.Set(1); out.Set(1) })
+	anchorSize := anchor.Size()
+	from := func(y bool) func() float32 {
+		return func() float32 {
+			anchorSize.Get() // where it is once laid out
+			x, yy := anchor.LocalToWindow(theme.DoneBadge/2, theme.DoneBadge/2)
+			if y {
+				return yy
+			}
+			return x
+		}
 	}
-	if !b.launched {
-		c.AnimationFrame()
-	}
-	linear := ui.Animation{Duration: confettiLife, Ease: ui.Linear}
-	var fall ui.Pose
-	if b.launched {
-		fall = b.fall
-	}
-	group.AnimatePose(fall, linear).Children(func() {
+	group := ui.Box().Style(s.Position(s.Absolute), s.Left(from(false)), s.Top(from(true)), s.Width(theme.Stroke), s.Height(theme.Stroke),
+		s.Y(func() float32 { return b.fall.Y * fall.Get() }), s.Opacity(func() float32 { return 1 - fall.Get() })).PassThrough(true)
+	group.Children(func() {
 		for i := range b.pieces {
 			p := &b.pieces[i]
-			var to, spin ui.Pose
-			if b.launched {
-				to, spin = p.to, ui.Pose{Rotate: p.spin}
-			}
-			shape := func(c *ui.Context) ui.Element {
-				e := ui.Box(c).Background(colors[p.color])
+			shape := func(e ui.Element) {
+				e.Style(s.Background(colors[p.color]))
 				if p.circle {
-					e.Radius(t.Radius.Full)
+					e.Style(s.Radius(t.Radius.Full))
 				}
-				return e
-			}
-			var e ui.Element
-			if p.spin == 0 {
-				e = shape(c.Key(i))
-			} else {
-				e = ui.Box(c.Key(i))
 			}
 			// Spun in a plane tilted away, a piece tumbles.
-			e.Absolute().Left(-p.w/2).Top(-p.h/2).Size(p.w, p.h).PassThrough().
-				Transform(ui.RotationX(p.tilt).Then(ui.Rotation(p.turn))).
-				AnimatePose(to, ui.Animation{Duration: confettiLife, Ease: b.ease})
-			if p.spin != 0 {
-				e.Children(func() { shape(c).Size(p.w, p.h).PassThrough().AnimatePose(spin, linear) })
+			e := ui.Box().Style(s.Position(s.Absolute), s.Left(-p.w/2), s.Top(-p.h/2), s.Width(p.w), s.Height(p.h),
+				s.X(func() float32 { return p.to.X * out.Get() }), s.Y(func() float32 { return p.to.Y * out.Get() }),
+				s.RotateX(p.tilt), s.Rotate(p.turn)).PassThrough(true)
+			if p.spin == 0 {
+				shape(e)
+				continue
 			}
+			e.Children(func() {
+				in := ui.Box().Style(s.Width(p.w), s.Height(p.h), s.Rotate(func() float32 { return p.spin * fall.Get() })).PassThrough(true)
+				shape(in)
+			})
 		}
 	})
 }

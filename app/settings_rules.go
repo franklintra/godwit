@@ -1,20 +1,22 @@
 package app
 
 import (
-	"cmp"
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -30,11 +32,8 @@ type rulesView struct {
 
 	counts map[int64]int // each rule's hits of the last week
 
-	deleting   *core.Rule        // the rule whose 删除规则 asks to confirm
-	deleteOpen bool              // its dialog's: kit.Dialog times its fade by this address, so it must outlive the frame
-	order      ui.ListState      // the rules' list, its rows dragged to reorder them
-	heights    map[int64]float32 // each rule's row as last laid out, which the list is as tall as
-	shape      [2]int64          // the open rule and its hits' count the rows were built with
+	deleting   *core.Rule // the rule whose 删除规则 asks to confirm
+	deleteOpen bool       // its dialog's: kit.Dialog times its fade by this address, so it must outlive the frame
 
 	editing bool
 	edit    core.Rule // the rule in the editor; ID 0 a new one
@@ -216,116 +215,98 @@ func (v *rulesView) loadHits() {
 		})
 }
 
-func (v *rulesView) view(c *ui.Context) {
+func (v *rulesView) view() {
+	c := ui.Current()
 	if v.editing {
-		v.editor(c)
+		v.editor()
 		return
 	}
 	a := v.a
-	t, th := theme.Of(c), c.Theme()
-	pageHeading(c, i18n.T("settings.rules"), i18n.T("settings.rules.sub"), func() {
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	pageHeading(i18n.T("settings.rules"), i18n.T("settings.rules.sub"), func() {
 		if len(v.rules) > 0 {
-			kit.Button(c, i18n.T("settings.rules.new"), kit.ButtonOpts{Icon: "plus"}).OnClick(v.create)
+			kit.Button(i18n.T("settings.rules.new"), kit.ButtonOpts{Icon: "plus"}).OnClick(live.H(v.create))
 		}
 	})
 	if len(v.rules) == 0 {
-		emptyCard(c, kit.EmptyOpts{Icon: "filter", Title: i18n.T("settings.rules.empty"), Desc: i18n.T("settings.rules.empty.desc"),
+		emptyCard(kit.EmptyOpts{Icon: "filter", Title: i18n.T("settings.rules.empty"), Desc: i18n.T("settings.rules.empty.desc"),
 			Actions: func() {
-				kit.EmptyAction(c, i18n.T("settings.rules.new"), kit.ButtonOpts{}).OnClick(v.create)
-				kit.EmptyAction(c, i18n.T("settings.rules.empty.wit"), kit.ButtonOpts{Variant: kit.Outline, Icon: "sparkles"}).OnClick(a.NewConversation)
+				kit.EmptyAction(i18n.T("settings.rules.new"), kit.ButtonOpts{}).OnClick(live.H(v.create))
+				kit.EmptyAction(i18n.T("settings.rules.empty.wit"), kit.ButtonOpts{Variant: kit.Outline, Icon: "sparkles"}).OnClick(live.H(a.NewConversation))
 			}})
 	} else {
-		settingsSection(c, i18n.T("settings.rules.list"), i18n.T("settings.rules.list.foot"), func() { v.list(c) })
+		settingsSection(i18n.T("settings.rules.list"), i18n.T("settings.rules.list.foot"), func() { v.list() })
 	}
-	ui.Column(c).Gap(theme.SectionGap).Children(func() {
-		sectionTitle(c, i18n.T("settings.rules.templates"))
-		ui.Column(c).FillWidth().Gap(th.Space(2.5)).Children(func() {
+	ui.Column().Style(style.Gap(theme.SectionGap)).Children(func() {
+		sectionTitle(i18n.T("settings.rules.templates"))
+		ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2.5))).Children(func() {
 			for i := 0; i < len(ruleTemplates); i += 2 {
-				ui.Row(c.Key(i)).FillWidth().Gap(th.Space(2.5)).AlignItems(ui.Stretch).Children(func() {
+				ui.Row().Key(i).Style(style.Width(style.Fill), style.Gap(th.Space(2.5)), style.Align(style.Stretch)).Children(func() {
 					for _, tp := range ruleTemplates[i:min(i+2, len(ruleTemplates))] {
-						v.templateCard(c.Key(tp.key), tp.key, tp.doc)
+						v.templateCard(tp.key, tp.doc)
 					}
 				})
 			}
 		})
-		kit.Text(c, i18n.T("settings.rules.templates.foot"), t.Text.Xs).TextColor(t.Muted).PaddingX(th.Space(4))
+		kit.Text(i18n.T("settings.rules.templates.foot"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingX(th.Space(4)))
 		// Emptying Trash and Junk is not a rule: it stays with the account's mailboxes.
 		if len(a.accounts) > 0 {
 			id := a.accounts[0].ID
-			kit.Button(c, i18n.T("settings.rules.empty_trash"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).PaddingX(th.Space(4)).AlignSelf(ui.Start).
-				OnClick(func() { a.navigate(Route{Page: PageSettings, Settings: accountRoute(id)}) })
+			kit.Button(i18n.T("settings.rules.empty_trash"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).Style(style.PaddingX(th.Space(4))).Style(style.AlignSelf(style.Start)).
+				OnClick(func() { defer live.Bump(); a.navigate(Route{Page: PageSettings, Settings: accountRoute(id)}) })
 		}
 	})
-	v.deleteDialog(c)
+	v.deleteDialog()
 }
 
 // templateCard is a template: its name and what it does in a gray card; it opens the editor.
-func (v *rulesView) templateCard(c *ui.Context, key string, d core.RuleDoc) {
-	t, th := theme.Of(c), c.Theme()
+func (v *rulesView) templateCard(key string, d core.RuleDoc) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name := i18n.T("settings.rules.template." + key)
-	kit.ChoiceCard(c, kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { v.fromTemplate(d, name) }}).
-		Label(i18n.Tf("settings.rules.template.use.label", name)).Grow(1).Basis(0).Shrink(1).
-		AlignItems(ui.Center).Gap(th.Space(2.5)).Padding(th.Space(3), th.Space(3.5), th.Space(3), th.Space(4)).MinHeight(th.Space(19)).
-		Radius(t.Radius.Xl), kit.ChoiceCardOpts{Look: kit.ChoiceOnCard}, func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-			kit.Text(c, name, t.Text.Sm).FontWeight(500)
-			kit.Text(c, i18n.T("settings.rules.template."+key+".desc"), t.Text.Xs).TextColor(t.Muted)
+	kit.ChoiceCard(kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); v.fromTemplate(d, name) }}).
+		Label(i18n.Tf("settings.rules.template.use.label", name)).Style(style.Grow(1)).Style(style.Basis(0)).Style(style.Shrink(1)).
+		Style(style.Align(style.Center)).Style(style.Gap(th.Space(2.5))).Style(style.Padding(th.Space(3), th.Space(3.5), th.Space(3), th.Space(4))).Style(style.MinHeight(th.Space(19))).
+		Style(style.Radius(t.Radius.Xl)), kit.ChoiceCardOpts{Look: kit.ChoiceOnCard}, func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+			kit.Text(name, t.Text.Sm).Style(style.FontWeight(500))
+			kit.Text(i18n.T("settings.rules.template."+key+".desc"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		})
-		ui.Icon(c, icons.Get("chevron-right")).Size(theme.Icon, theme.Icon).TextColor(t.Muted).Shrink(0)
+		ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted), style.NoShrink(true))
 	})
 }
 
 // ruleTag is a small tinted label: a rule's or an action's kind, a hit's result.
-func ruleTag(c *ui.Context, text string, fill, fg ui.Color, icon string) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	return ui.Row(c).AlignItems(ui.Center).Gap(th.Space(1)).Padding(th.Space(0.5), th.Space(1.5)).Radius(t.Radius.Sm).
-		Background(fill).TextColor(fg).Shrink(0).Children(func() {
+func ruleTag(text string, fill, fg style.Color, icon string) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), c.Theme()
+	return ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(1)), style.Padding(th.Space(0.5), th.Space(1.5)), style.Radius(t.Radius.Sm), style.Background(fill), style.TextColor(fg), style.NoShrink(true)).Children(func() {
 		if icon != "" {
-			ui.Icon(c, icons.Get(icon)).Size(theme.IconSm, theme.IconSm)
+			ui.Icon(icons.Get(icon)).Style(style.Width(theme.IconSm), style.Height(theme.IconSm))
 		}
-		kit.Text(c, text, t.Text.Xs).SingleLine()
+		kit.Text(text, t.Text.Xs).Style(style.SingleLine(true))
 	})
 }
 
 // list is the rules, one row each, in a List as the labels' is: dragging
-// a row shows where it would go and moves it there (ListState.Reorder).
-// The List is as tall as its rows, an open one's hits included, as they
-// were last laid out: a List left to fit its rows grows with them but does
-// not shrink back as a row closes.
-func (v *rulesView) list(c *ui.Context) {
-	th := c.Theme()
-	v.order.Key = func(i int) any { return v.rules[i].ID }
-	v.order.Label = func(i int) string { return ruleName(v.rules[i].Doc) }
-	v.order.Reorder = func(rows []int, to int) { v.move(rows[0], to) }
-	if v.heights == nil {
-		v.heights = map[int64]float32{}
-	}
-	// A row opened, closed or filled is measured once laid out, in a frame
-	// nothing else may ask for: ask for it.
-	if shape := [2]int64{v.open, int64(len(v.hits))}; shape != v.shape {
-		v.shape = shape
-		c.Invalidate()
-	}
-	n := len(v.rules)
-	var h float32
-	for _, r := range v.rules {
-		h += cmp.Or(v.heights[r.ID], th.Space(14)) // a row not laid out yet: one closed
-	}
-	kit.List(c, &v.order, n, func(i int) {
-		id := v.rules[i].ID
-		row := cardListRow(c, i, n, func() { v.row(c, v.rules[i]) })
-		if b := row.LayoutBounds(); b.H > 0 && b.H != v.heights[id] {
-			v.heights[id] = b.H
-			c.Invalidate() // the list's height follows in the next frame
-		}
-	}).FillWidth().Height(h)
+// a row shows where it would go and moves it there. The List is as tall as
+// its rows, an open one's hits included.
+func (v *rulesView) list() {
+	reorderList(func() []core.Rule { return v.rules }, func(r core.Rule) int64 { return r.ID }, func(r core.Rule) string { return ruleName(r.Doc) }, v.move,
+		func(r core.Rule, i, n int) {
+			// made anew as it opens or closes, or its hits come
+			live.On(func() string { return fmt.Sprint(v.open == r.ID, len(v.hits), v.counts[r.ID]) }, func(string) {
+				cardListRow(i, n, func() { v.row(r) })
+			})
+		}).Style(style.Width(style.Fill))
 }
 
 // row is a rule: grip, switch, name and summary (which expand it), and
 // expanded, its hits, 编辑规则 and 删除规则.
-func (v *rulesView) row(c *ui.Context, r core.Rule) {
+func (v *rulesView) row(r core.Rule) {
+	c := ui.Current()
 	a := v.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name := ruleName(r.Doc)
 	open := v.open == r.ID
 	toggle := func() {
@@ -336,48 +317,48 @@ func (v *rulesView) row(c *ui.Context, r core.Rule) {
 		}
 		v.loadHits()
 	}
-	ui.Column(c).FillWidth().Children(func() {
-		head := ui.Row(c).FillWidth().Gap(th.Space(3)).Padding(th.Space(2), th.Space(4), th.Space(2), th.Space(2)).MinHeight(th.Space(12)).AlignItems(ui.Center)
-		hovered := head.Hovered()
-		head.Children(func() {
-			ui.Icon(c, icons.Get("grip")).Size(theme.Icon, theme.Icon).TextColor(t.Idle).Shrink(0)
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		head := ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2), th.Space(4), th.Space(2), th.Space(2)), style.MinHeight(th.Space(12)), style.Align(style.Center))
+		head.Group().Children(func() {
+			ui.Icon(icons.Get("grip")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Idle), style.NoShrink(true))
 			on := r.Enabled
-			kit.Switch(c, &on).Label(i18n.Tf("settings.rules.enable", name))
-			if on != r.Enabled {
+			kit.Switch(live.Sig(&on)).Label(i18n.Tf("settings.rules.enable", name)).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				id := r.ID
 				v.rules = slices.Clone(v.rules)
 				v.rules[slices.IndexFunc(v.rules, func(x core.Rule) bool { return x.ID == id })].Enabled = on // at once; load reads them again
 				a.writes.Chain("rules", func(ctx context.Context) error { return a.svc.SetRuleEnabled(ctx, id, on) }, v.saved)
-			}
+			})
 			fg := t.Foreground
 			if !r.Enabled {
 				fg = t.Muted
 			}
-			kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: toggle}).Label(name).Grow(1).Shrink(1).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-					ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						kit.Text(c, name, t.Text.Sm).FontWeight(500).TextColor(fg).SingleLine().Shrink(1)
-						v.badges(c, r)
+			kit.Pressable(kit.PressableOpts{Bare: true, OnClick: live.H(toggle)}).Label(name).Style(style.Grow(1)).Style(style.Shrink(1)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+					ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+						kit.Text(name, t.Text.Sm).Style(style.FontWeight(500)).Style(style.TextColor(fg)).Style(style.SingleLine(true)).Style(style.Shrink(1))
+						v.badges(r)
 					})
-					kit.Text(c, v.summary(r.Doc), t.Text.Xs).TextColor(t.Muted).SingleLine()
+					kit.Text(v.summary(r.Doc), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 				})
 			})
-			if !open && hovered {
-				kit.Button(c.Key("edit"), i18n.T("settings.rules.edit"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).Shrink(0).OnClick(func() { v.openEditor(r) })
+			if !open { // shows as the row is hovered, or the button has the keyboard's focus
+				kit.Button(i18n.T("settings.rules.edit"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).Style(style.NoShrink(true), style.Opacity(0), style.GroupHover(style.Opacity(1)), style.FocusVisible(style.Opacity(1))).OnClick(func() { defer live.Bump(); v.openEditor(r) })
 			}
 			hits := i18n.T("settings.rules.off")
 			if r.Enabled {
 				hits = i18n.Tf("settings.rules.hits.count", v.counts[r.ID])
 			}
-			kit.Text(c.Key("hits"), hits, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
+			kit.Text(hits, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 			chev, label := "chevron-right", i18n.T("settings.rules.hits.show")
 			if open {
 				chev, label = "chevron-down", i18n.T("settings.rules.hits.hide")
 			}
-			kit.IconButton(c.Key("toggle"), chev, label, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(toggle)
+			kit.IconButton(chev, label, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(live.H(toggle))
 		})
 		if open {
-			v.hitList(c, r)
+			v.hitList(r)
 		}
 	})
 }
@@ -403,52 +384,53 @@ func (v *rulesView) move(i, to int) {
 }
 
 // badges are a rule's kinds as the list tags them: 后台运行, 外发, AI.
-func (v *rulesView) badges(c *ui.Context, r core.Rule) {
-	t := theme.Of(c)
+func (v *rulesView) badges(r core.Rule) {
+	t := theme.Of()
 	if r.Background {
-		kit.BadgeWith(c, i18n.T("settings.rules.run.background"), kit.BadgeOpts{Tone: kit.BadgeNeutral, Muted: true}).Shrink(0)
+		kit.BadgeWith(i18n.T("settings.rules.run.background"), kit.BadgeOpts{Tone: kit.BadgeNeutral, Muted: true}).Style(style.NoShrink(true))
 	}
 	if forwards(r.Doc) {
-		kit.BadgeWith(c, i18n.T("settings.rules.egress"), kit.BadgeOpts{Tone: kit.BadgeWarning}).Shrink(0)
+		kit.BadgeWith(i18n.T("settings.rules.egress"), kit.BadgeOpts{Tone: kit.BadgeWarning}).Style(style.NoShrink(true))
 	}
 	if usesAI(r.Doc) {
 		violet := t.Label("violet")
-		ruleTag(c, i18n.T("settings.rules.kind.ai"), violet.Fill, violet.Text, "")
+		ruleTag(i18n.T("settings.rules.kind.ai"), violet.Fill, violet.Text, "")
 	}
 }
 
 // hitList is the open rule's hits of the last week, newest first, directly in
 // the rule card under a hairline, then what the hits allow beside 删除规则 and 编辑规则.
-func (v *rulesView) hitList(c *ui.Context, r core.Rule) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).FillWidth().Padding(0, th.Space(4), th.Space(3), th.Space(4)+th.Space(11.5)).Children(func() {
-		kit.Separator(c, false).Shrink(0)
+func (v *rulesView) hitList(r core.Rule) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(style.Width(style.Fill), style.Padding(0, th.Space(4), th.Space(3), th.Space(4)+th.Space(11.5))).Children(func() {
+		kit.Separator(false).Style(style.NoShrink(true))
 		if len(v.hits) == 0 {
-			ui.Row(c).FillWidth().Padding(th.Space(3.5), 0).Justify(ui.Center).Children(func() {
-				kit.Text(c, i18n.T("settings.rules.hits.none"), t.Text.Xs).TextColor(t.Muted)
+			ui.Row().Style(style.Width(style.Fill), style.Padding(th.Space(3.5), 0), style.Justify(style.Center)).Children(func() {
+				kit.Text(i18n.T("settings.rules.hits.none"), t.Text.Xs).Style(style.TextColor(t.Muted))
 			})
 		} else {
-			ui.Column(c).FillWidth().MaxHeight(th.Space(64)).Clip().Children(func() {
-				ui.Scroll(c).Shrink(1).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxHeight(th.Space(64)), style.Overflow(style.Clip)).Children(func() {
+				ui.ScrollView().Style(style.Shrink(1)).Children(func() {
 					now := v.a.clock.Now()
 					for i, h := range v.hits {
 						if i > 0 {
-							kit.Separator(c, false)
+							kit.Separator(false)
 						}
-						v.hit(c.Key(h.RunID), r, h, now)
+						v.hit(r, h, now)
 					}
 				})
 			})
 		}
-		kit.Separator(c, false).Shrink(0)
-		ui.Row(c).FillWidth().Gap(th.Space(2)).Padding(th.Space(2.5), 0, 0, 0).AlignItems(ui.Center).Children(func() {
+		kit.Separator(false).Style(style.NoShrink(true))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(2)), style.Padding(th.Space(2.5), 0, 0, 0), style.Align(style.Center)).Children(func() {
 			if len(v.hits) > 0 {
-				kit.Text(c, i18n.T("settings.rules.hits.note"), t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
+				kit.Text(i18n.T("settings.rules.hits.note"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1)).Style(style.Shrink(1))
 			} else {
-				ui.Spacer(c)
+				ui.Spacer()
 			}
-			kit.Button(c, i18n.T("settings.rules.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Size: kit.SizeSm}).OnClick(func() { v.deleting = &r })
-			kit.Button(c, i18n.T("settings.rules.edit_rule"), kit.ButtonOpts{Variant: kit.Outline, Flat: true, Size: kit.SizeSm}).OnClick(func() { v.openEditor(r) })
+			kit.Button(i18n.T("settings.rules.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); v.deleting = &r })
+			kit.Button(i18n.T("settings.rules.edit_rule"), kit.ButtonOpts{Variant: kit.Outline, Flat: true, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); v.openEditor(r) })
 		})
 	})
 }
@@ -456,46 +438,47 @@ func (v *rulesView) hitList(c *ui.Context, r core.Rule) {
 // hit is a run: the message, each action's result in a line (a failure in red),
 // then right-aligned time and an action slot at least as wide as one action (retry, undo, both, or empty)
 // so every row's time column stays aligned.
-func (v *rulesView) hit(c *ui.Context, r core.Rule, h core.RuleHit, now time.Time) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).FillWidth().Gap(th.Space(3)).Padding(th.Space(2.5), 0).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
+func (v *rulesView) hit(r core.Rule, h core.RuleHit, now time.Time) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2.5), 0), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
 			if h.MessageID == 0 {
-				kit.Text(c, i18n.T("settings.rules.hits.gone"), t.Text.Sm).TextColor(t.Muted)
+				kit.Text(i18n.T("settings.rules.hits.gone"), t.Text.Sm).Style(style.TextColor(t.Muted))
 				return
 			}
-			ui.Row(c).Gap(th.Space(2)).Children(func() {
-				kit.Text(c, displayName(h.From), t.Text.Sm).FontWeight(500).Shrink(0)
-				kit.Text(c, h.Subject, t.Text.Sm).TextColor(t.Muted).SingleLine().Shrink(1)
+			ui.Row().Style(style.Gap(th.Space(2))).Children(func() {
+				kit.Text(displayName(h.From), t.Text.Sm).Style(style.FontWeight(500)).Style(style.NoShrink(true))
+				kit.Text(h.Subject, t.Text.Sm).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1))
 			})
-			ui.Row(c).Gap(th.Space(1.5)).Shrink(1).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(1.5)), style.Shrink(1)).Children(func() {
 				for i, res := range h.Actions {
 					fg := t.Muted
 					if res.State == core.RuleActionFailed {
 						fg = t.DangerText
 					}
 					if i > 0 {
-						kit.Text(c.Key(-i), "·", t.Text.Xs).TextColor(t.Muted).Shrink(0)
+						kit.Text("·", t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 					}
-					kit.Text(c.Key(i), v.result(r, i, res), t.Text.Xs).TextColor(fg).SingleLine().Shrink(0)
+					kit.Text(v.result(r, i, res), t.Text.Xs).Style(style.TextColor(fg)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 				}
 			})
 		})
-		kit.Text(c, listTime(now, h.At), t.Text.Xs).TextColor(t.Muted).TextAlign(ui.End).MinWidth(th.Space(10)).Shrink(0)
+		kit.Text(listTime(now, h.At), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.TextAlign(style.End)).Style(style.MinWidth(th.Space(10))).Style(style.NoShrink(true))
 		// usually one action; a failed run whose earlier actions are done offers both, and the slot widens
-		ui.Row(c).MinWidth(th.Space(11)).Gap(th.Space(1)).Justify(ui.End).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row().Style(style.MinWidth(th.Space(11)), style.Gap(th.Space(1)), style.Justify(style.End), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			if h.State == core.RuleRunUndone {
-				kit.Text(c, i18n.T("settings.rules.hits.undone"), t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
+				kit.Text(i18n.T("settings.rules.hits.undone"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 				return
 			}
 			if h.State == core.RuleRunFailed && h.MessageID != 0 {
-				kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Flat: true, Size: kit.SizeXs}).Shrink(0).OnClick(func() { v.retry(h.RunID) })
+				kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Flat: true, Size: kit.SizeXs}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); v.retry(h.RunID) })
 			}
 			// a done action stays undoable after a later one fails or the message is gone (a block, by sender)
 			if slices.ContainsFunc(h.Actions, func(x core.RuleActionResult) bool {
 				return x.State == core.RuleActionDone && core.RuleUndoable(x.Kind)
 			}) {
-				kit.IconButton(c, "undo-2", i18n.T("settings.rules.hits.undo"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Shrink(0).OnClick(func() { v.undo(h.RunID) })
+				kit.IconButton("undo-2", i18n.T("settings.rules.hits.undo"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); v.undo(h.RunID) })
 			}
 		})
 	})
@@ -545,17 +528,18 @@ func (v *rulesView) retry(runID int64) {
 }
 
 // deleteDialog asks before 删除规则 deletes a rule and its hits.
-func (v *rulesView) deleteDialog(c *ui.Context) {
+func (v *rulesView) deleteDialog() {
 	a, r := v.a, core.Rule{}
 	if v.deleting != nil {
 		r = *v.deleting
 	}
 	name := ruleName(r.Doc)
 	v.deleteOpen = v.deleting != nil
-	kit.Dialog(c, &v.deleteOpen, i18n.Tf("settings.rules.delete.title", name),
+	kit.Dialog(live.Sig(&v.deleteOpen), i18n.Tf("settings.rules.delete.title", name),
 		kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("settings.rules.delete.desc"), Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { v.deleting = nil })
-			kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); v.deleting = nil })
+			kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).OnClick(func() {
+				defer live.Bump()
 				v.deleting = nil
 				if v.open == r.ID {
 					v.open, v.hits = 0, nil

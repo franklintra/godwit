@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
@@ -15,6 +17,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -29,11 +32,9 @@ type contactsPage struct {
 	mail     []core.MessageSummary // the mail between detailOf and the user read so far, newest first
 	cursor   string                // where mail's next page starts; "" once all is read
 	more     bool                  // a next page is being read
-	mailList *ui.ListState
-	detailOf string // the address detail and mail are of: until it is the route's, neither shows
-	cat      int    // contactCats index
+	detailOf string                // the address detail and mail are of: until it is the route's, neither shows
+	cat      int                   // contactCats index
 	query    string
-	list     *ui.ListState
 	cur      int    // the row chosen, as the list keeps it; -1 none
 	read     latest // the contacts and the detail; a load drops the one before and its next page
 	syncing  bool
@@ -109,7 +110,7 @@ var contactCats = []struct {
 var _ pageView = (*contactsPage)(nil)
 
 func newContactsPage(a *App) *contactsPage {
-	return &contactsPage{a: a, list: &ui.ListState{}, mailList: &ui.ListState{}, cur: -1}
+	return &contactsPage{a: a, cur: -1}
 }
 
 // openContact shows addr (a From header or its address) on the contacts page.
@@ -207,9 +208,6 @@ func (p *contactsPage) load() {
 		if a.route.Page == PageContacts && a.route.Contact == asked {
 			a.route.Contact = addr // first contact or secondary address resolved in place
 		}
-		if addr != p.detailOf {
-			p.mailList = &ui.ListState{} // another's mail starts at its top
-		}
 		p.all, p.detail, p.detailOf, p.mail, p.cursor, p.more = all, d, addr, mail, cursor, false
 	})
 }
@@ -277,10 +275,12 @@ func (p *contactsPage) current() (core.Contact, bool) {
 }
 
 // Sidebar: the page switch and search, then the categories with their counts.
-func (p *contactsPage) Sidebar(c *ui.Context) {
-	t := theme.Of(c)
-	p.a.sidebarHead(c)
-	sidebarScroll(c, func() {
+func (p *contactsPage) Sidebar() { live.Page(p.sidebar) }
+
+func (p *contactsPage) sidebar() {
+	t := theme.Of()
+	p.a.sidebarHead()
+	sidebarScroll(func() {
 		for i, cat := range contactCats {
 			n := 0
 			for _, ct := range p.all {
@@ -289,12 +289,12 @@ func (p *contactsPage) Sidebar(c *ui.Context) {
 				}
 			}
 			on := p.cat == i
-			item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, OnClick: func() { p.cat = i }})
+			item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, OnClick: func() { defer live.Bump(); p.cat = i }})
 			item.Children(func() {
-				kit.SidebarIcon(c, item, cat.icon, on)
-				ui.Text(c, i18n.T("contacts.cat."+cat.key)).SingleLine().Grow(1).Shrink(1)
+				kit.SidebarIcon(item, cat.icon, on)
+				ui.Text(i18n.T("contacts.cat."+cat.key)).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 				if n > 0 {
-					kit.Text(c, strconv.Itoa(n), t.Text.Xs).TextColor(t.Muted)
+					kit.Text(strconv.Itoa(n), t.Text.Xs).Style(style.TextColor(t.Muted))
 				}
 			})
 		}
@@ -302,25 +302,33 @@ func (p *contactsPage) Sidebar(c *ui.Context) {
 }
 
 // Content is the list and the chosen contact, each a panel, as the mail page's.
-func (p *contactsPage) Content(c *ui.Context) {
-	a, th, r := p.a, c.Theme(), panelRadius(c)
-	if !a.palette.open && !p.unsubDlg && c.Shortcut(ui.Cmd, ui.KeyR) {
-		p.syncAddressBooks()
-	}
-	a.listW = a.listWidth()
-	changed, _ := kit.Resizer(c, &a.listW, th.Space(2), i18n.T("mail.resize_list"), nil, func() {
-		kit.Panel(c, r).Grow(1).Children(func() { p.listView(c) })
-	}, func() {
-		kit.Panel(c, r).Grow(1).Children(func() { p.detailView(c) })
+func (p *contactsPage) Content() {
+	c := ui.Current()
+	a, th, r := p.a, ui.Untrack(c.Theme), panelRadius()
+	ui.Shortcut(ui.Cmd, ui.KeyR, func() {
+		if !a.palette.open && !p.unsubDlg {
+			defer live.Bump()
+			p.syncAddressBooks()
+		}
 	})
-	a.listW = min(max(a.listW, theme.ListMinWidth), theme.ListMaxWidth)
-	if changed {
-		a.saveWidths()
-	}
-	if p.unsubDlg {
-		id, u := p.unsubID, p.unsub
-		unsubscribeDialog(c, &p.unsubDlg, u, func() { p.sendUnsubscribe(id, u) })
-	}
+	a.listW = a.listWidth()
+	kit.Resizer(live.F(func() float32 { return a.listW }), kit.ResizerOpts{Gap: th.Space(2), Label: i18n.T("mail.resize_list"),
+		OnMove: func(d float32) {
+			a.listW = min(max(a.listW+d, theme.ListMinWidth), theme.ListMaxWidth)
+			live.Bump()
+		},
+		OnEnd: a.saveWidths,
+	}, func() {
+		kit.Panel(r).Style(style.Grow(1)).Children(func() { p.listView() })
+	}, func() {
+		kit.Panel(r).Style(style.Grow(1)).Children(func() { p.detailView() })
+	})
+	live.On(func() bool { return p.unsubDlg }, func(open bool) {
+		if open {
+			id, u := p.unsubID, p.unsub
+			unsubscribeDialog(&p.unsubDlg, u, func() { p.sendUnsubscribe(id, u) })
+		}
+	})
 }
 
 // contactEntry is a line of the contacts list: a day heading (head), or the
@@ -349,91 +357,147 @@ func (p *contactsPage) contactEntries(rows []core.Contact) []contactEntry {
 	return out
 }
 
-// listView is the filter and the sync, then the contacts by day.
-func (p *contactsPage) listView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	rows := p.shown()
-	es := p.contactEntries(rows)
-	ui.Row(c).AlignItems(ui.Center).Padding(th.Space(3), th.Space(3), th.Space(2), th.Space(3)).Gap(th.Space(2)).Children(func() {
-		var box ui.Element
-		kit.Input(c, &p.query, kit.InputOpts{Placeholder: i18n.T("contacts.filter"), Size: kit.SizeSm, Leading: func() { kit.InputIcon(c, "search") }, Box: &box}).Label(i18n.T("contacts.filter"))
-		box.Grow(1)
-		refreshLabel := i18n.T("contacts.refresh")
-		if p.syncing {
-			b := kit.ButtonFrame(c, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Disabled: true}).
-				Width(th.Space(7)).Label(refreshLabel)
-			kit.Tooltip(c, b, refreshLabel)
-			b.Children(func() { kit.Spinner(c) })
-		} else {
-			kit.IconButton(c, "refresh-cw", refreshLabel, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-				OnClick(p.syncAddressBooks)
-		}
-	})
-	_, cur := findContact(rows, p.a.route.Contact)
-	p.cur = slices.IndexFunc(es, func(e contactEntry) bool { return e.head == "" && e.row == cur })
-	p.list.Key = func(i int) any {
-		if es[i].head != "" {
-			return "h:" + es[i].head
-		}
-		return rows[es[i].row].Address
+// contactLine is a line of the contacts list: a day heading, or a contact.
+type contactLine struct {
+	head string
+	ct   core.Contact
+}
+
+func (l contactLine) key() string {
+	if l.head != "" {
+		return "h:" + l.head
 	}
-	p.list.Header = func(i int) bool { return es[i].head != "" }
-	p.list.Selected = &p.cur
-	l := kit.List(c, p.list, len(es), func(i int) {
-		if es[i].head != "" {
-			kit.Text(c, es[i].head, t.Text.Xs).FontWeight(500).TextColor(t.Muted).Background(t.Background).
-				Padding(th.Space(2), th.Space(2.5), th.Space(0.5), th.Space(2))
+	return l.ct.Address
+}
+
+// listView is the filter and the sync, then the contacts by day.
+func (p *contactsPage) listView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Align(style.Center), style.Padding(th.Space(3), th.Space(3), th.Space(2), th.Space(3)), style.Gap(th.Space(2))).Children(func() {
+		var box ui.Element
+		kit.Input(live.Sig(&p.query), kit.InputOpts{Placeholder: i18n.T("contacts.filter"), Size: kit.SizeSm, Leading: func() { kit.InputIcon("search") }, Box: &box}).Label(i18n.T("contacts.filter"))
+		box.Style(style.Grow(1))
+		refreshLabel := i18n.T("contacts.refresh")
+		live.On(func() bool { return p.syncing }, func(syncing bool) {
+			if syncing {
+				b := kit.ButtonFrame(kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Disabled: true}).
+					Style(style.Width(th.Space(7))).Label(refreshLabel)
+				kit.Tooltip(b, refreshLabel)
+				b.Children(func() { kit.Spinner() })
+				return
+			}
+			kit.IconButton("refresh-cw", refreshLabel, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(live.H(p.syncAddressBooks))
+		})
+	})
+	lines := ui.NewMemoFunc(live.F(func() []contactLine {
+		rows := p.shown()
+		var out []contactLine
+		for _, e := range p.contactEntries(rows) {
+			if e.head != "" {
+				out = append(out, contactLine{head: e.head})
+			} else {
+				out = append(out, contactLine{ct: rows[e.row]})
+			}
+		}
+		return out
+	}), nil)
+	// the chosen row follows the route's contact
+	sel := ui.NewSignal("")
+	ui.Watch(live.F(func() string {
+		ct, i := findContact(p.shown(), p.a.route.Contact)
+		if i < 0 {
+			return ""
+		}
+		return ct.Address
+	}), func(addr, _ string) { sel.Set(addr) })
+	byKey := func(ls []contactLine, k string) (contactLine, bool) {
+		for _, l := range ls {
+			if l.key() == k {
+				return l, true
+			}
+		}
+		return contactLine{}, false
+	}
+	l := kit.List(lines.Get, contactLine.key, func(cl contactLine, _ ui.ListRow) {
+		if cl.head != "" {
+			kit.Text(cl.head, t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Background(t.Background),
+				style.Padding(th.Space(2), th.Space(2.5), th.Space(0.5), th.Space(2)))
 			return
 		}
-		p.row(c, rows[es[i].row])
-	}).Grow(1).Padding(0, th.Space(2)).Gap(theme.Stroke)
+		k := cl.key()
+		live.On(func() string {
+			x, _ := byKey(lines.Get(), k)
+			return fmt.Sprint(x.ct, contactAllBlocked(p.a, x.ct), p.avatar(x.ct) != nil)
+		}, func(string) {
+			if x, ok := byKey(lines.Peek(), k); ok { // made anew as the key changes
+				p.row(x.ct)
+			}
+		})
+	}).Header(func(cl contactLine) bool { return cl.head != "" }).Select(sel).
+		Style(style.Grow(1), style.Padding(0, th.Space(2)), style.Gap(theme.Stroke))
 	l.Children(func() {
-		if len(rows) == 0 && !p.read.loading {
+		live.On(func() string {
+			switch {
+			case len(p.shown()) > 0 || p.read.loading:
+				return ""
+			case strings.TrimSpace(p.query) != "":
+				return "no_match"
+			}
+			return "empty"
+		}, func(state string) {
+			if state == "" {
+				return
+			}
 			icon, msg := "contacts", i18n.T("contacts.empty")
-			if strings.TrimSpace(p.query) != "" {
+			if state == "no_match" {
 				icon, msg = "search", i18n.T("contacts.no_match")
 			}
-			ui.Column(c).Absolute().Left(0).Top(0).Right(0).AlignItems(ui.Center).Children(func() { kit.Empty(c, kit.EmptyOpts{Icon: icon, Title: msg}) })
+			ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Align(style.Center)).Children(func() { kit.Empty(kit.EmptyOpts{Icon: icon, Title: msg}) })
+		})
+	})
+	l.OnChange(func() {
+		defer live.Bump()
+		if addr := sel.Peek(); addr != "" && !strings.HasPrefix(addr, "h:") {
+			p.choose(addr)
 		}
 	})
-	if l.Changed() && p.cur >= 0 && p.cur < len(es) && es[p.cur].head == "" {
-		p.choose(rows[es[p.cur].row].Address)
-	}
 }
 
 // row is a contact as the mail list shows a message: who and when, then the
 // address and how much mail, then their subtitle; one with unread mail has
 // the gutter's dot.
-func (p *contactsPage) row(c *ui.Context, ct core.Contact) ui.Element {
-	t := theme.Of(c)
-	th, small := c.Theme(), t.Text.Xs
+func (p *contactsPage) row(ct core.Contact) ui.Element {
+	c := ui.Current()
+	t := theme.Of()
+	th, small := ui.Untrack(c.Theme), t.Text.Xs
 	name := cmp.Or(ct.Name, ct.Address)
-	return ui.Row(c).Gap(th.Space(2.5)).AlignItems(ui.Center).Padding(th.Space(2.5), th.Space(2)).Children(func() {
-		ui.Box(c).Shrink(0).Children(func() {
-			kit.AvatarImage(c, name, p.avatar(ct))
+	return ui.Row().Style(style.Gap(th.Space(2.5)), style.Align(style.Center), style.Padding(th.Space(2.5), th.Space(2))).Children(func() {
+		ui.Box().Style(style.NoShrink(true)).Children(func() {
+			kit.AvatarImage(name, p.avatar(ct))
 			if ct.Unread > 0 {
-				ui.Box(c).Absolute().Left(-th.Space(1.25)).Top(-th.Space(1.25)).Size(th.Space(3), th.Space(3)).Radius(th.Space(1.5)).Background(t.Unread).Border(th.Space(0.5), t.Background).
+				ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(1.25)), style.Top(-th.Space(1.25)), style.Radius(th.Space(1.5)), style.Background(t.Unread), style.BorderWidth(th.Space(0.5)), style.BorderColor(t.Background)).Style(style.Width(th.Space(3)), style.Height(th.Space(3))).
 					Label(i18n.Tf("mail.row.unread", ct.Unread))
 			}
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(0.5)).Children(func() {
-			ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontWeight(500).SingleLine().Shrink(1)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1))
 				if contactAllBlocked(p.a, ct) {
-					kit.Badge(c, i18n.T("reader.blocked_badge"))
+					kit.Badge(i18n.T("reader.blocked_badge"))
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				if !ct.Last.IsZero() {
-					kit.Text(c, listTime(p.a.clock.Now(), ct.Last), small).TextColor(t.Muted).SingleLine().Shrink(0)
+					kit.Text(listTime(p.a.clock.Now(), ct.Last), small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 				}
 			})
-			ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-				kit.Text(c, ct.Address, small).TextColor(t.Muted).SingleLine().Shrink(1)
-				ui.Spacer(c)
-				kit.Text(c, i18n.Tf("palette.contact.mails", ct.Messages), small).TextColor(t.Muted).SingleLine().Shrink(0) // the name and address give way first
+			ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+				kit.Text(ct.Address, small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1))
+				ui.Spacer()
+				kit.Text(i18n.Tf("palette.contact.mails", ct.Messages), small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true)) // the name and address give way first
 			})
 			if ct.Subtitle != "" {
-				kit.Text(c, ct.Subtitle, small).TextColor(t.Muted).SingleLine()
+				kit.Text(ct.Subtitle, small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 			}
 		})
 	})
@@ -450,54 +514,58 @@ func (p *contactsPage) ready(ct core.Contact) bool {
 // titleActions are the chosen contact's actions at the title bar's right
 // end, as the mail page's: write (a menu of the addresses with more than one)
 // and unsubscribe, then archive and block, as icon buttons, all disabled
-// while no contact is chosen.
-func (p *contactsPage) titleActions(c *ui.Context) {
+// while no contact is chosen. They are made anew as the state changes.
+func (p *contactsPage) titleActions() { live.Page(p.titleButtons) }
+
+func (p *contactsPage) titleButtons() {
+	c := ui.Current()
 	ct, ok := p.current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	addrs, blocked := contactAddrs(ct), contactAllBlocked(a, ct)
 	d := p.detail
 	if !p.ready(ct) {
 		d = core.ContactDetail{}
 	}
 	act := func(icon, label string, disabled bool) ui.Element {
-		b := kit.IconButton(c, icon, label, kit.ButtonOpts{Variant: kit.Ghost, Disabled: disabled})
+		b := kit.IconButton(icon, label, kit.ButtonOpts{Variant: kit.Ghost, Disabled: disabled})
 		if !disabled {
-			b.TextColor(t.Foreground)
+			b.Style(style.TextColor(t.Foreground))
 		}
 		return b
 	}
-	ui.Row(c).Shrink(0).Gap(th.Space(0.5)).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(style.NoShrink(true), style.Gap(th.Space(0.5)), style.Align(style.Center)).Children(func() {
 		if ct.ListMessage != 0 {
-			act("mail-forbid", i18n.T("reader.unsubscribe"), false).OnClick(func() { p.unsubscribe(ct) })
+			act("mail-forbid", i18n.T("reader.unsubscribe"), false).OnClick(func() { defer live.Bump(); p.unsubscribe(ct) })
 		}
 		if ct.ListMessage == 0 || ct.FromAddressBook {
 			compose := act("square-pen", i18n.T("palette.action.compose"), !ok)
 			if len(addrs) <= 1 {
-				compose.OnClick(func() { a.composeTo(ct.Address) })
+				compose.OnClick(func() { defer live.Bump(); a.composeTo(ct.Address) })
 			} else {
 				compose.Menu(func(m *ui.Menu) {
 					for _, ea := range addrs {
 						addr := ea.Address
-						if m.Item(addr).Chosen() {
+						m.Item(addr).OnClick(func() {
+							defer live.Bump()
 							a.composeTo(addr)
-						}
+						})
 					}
 				})
 			}
 		}
-		kit.GroupDivider(c).Margin(0, th.Space(1.5))
-		act("archive", archiveLabel(d, p.ready(ct)), !ok || d.Archivable == 0).OnClick(func() { p.archive(ct.Address) })
+		kit.GroupDivider().Style(style.Margin(0, th.Space(1.5)))
+		act("archive", archiveLabel(d, p.ready(ct)), !ok || d.Archivable == 0).OnClick(func() { defer live.Bump(); p.archive(ct.Address) })
 		label := i18n.T("reader.block_sender")
 		if blocked {
 			label = i18n.T("reader.unblock_sender")
 		}
 		block := act("spam", label, !ok || len(addrs) == 0)
 		if ok && len(addrs) > 0 {
-			block.OnClick(func() { p.blockAll(addrs, !blocked) })
+			block.OnClick(func() { defer live.Bump(); p.blockAll(addrs, !blocked) })
 		}
 		if blocked { // on: the tint a pressed toggle keeps
-			block.Background(t.HoverTint)
+			block.Style(style.Background(t.HoverTint))
 		}
 	})
 }
@@ -505,98 +573,159 @@ func (p *contactsPage) titleActions(c *ui.Context) {
 // detailView is the route's contact: who and what they add up to, then all
 // their mail with the user, newest first, read on as it scrolls. The ways to
 // clean up after them are the title bar's (titleActions).
-func (p *contactsPage) detailView(c *ui.Context) {
+func (p *contactsPage) detailView() {
+	c := ui.Current()
+	t := theme.Of()
+	live.On(func() string {
+		if ct, ok := p.current(); ok {
+			return ct.Address
+		}
+		return ""
+	}, func(addr string) {
+		if addr == "" {
+			live.Show(func() bool { return !p.read.loading }, func() {
+				// nothing chosen: the bird, as the reader
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(icons.Bird).Style(style.Width(theme.Watermark), style.Height(theme.Watermark), style.TextColor(t.Border))
+				})
+			})
+			return
+		}
+		live.Page(p.detailHead)
+		p.detailMail()
+	})
+	_ = c
+}
+
+// detailMail is the contact's mail with the user, a card each, read on as
+// the list nears its end.
+func (p *contactsPage) detailMail() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	column := func() ui.Element {
+		return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(theme.ReaderWideMaxWidth), style.AlignSelf(style.Center), style.Padding(0, th.Space(7)))
+	}
+	mail := live.F(func() []core.MessageSummary {
+		if ct, ok := p.current(); ok && p.ready(ct) {
+			return p.mail
+		}
+		return nil
+	})
+	at := func(id int64) (core.MessageSummary, bool) {
+		for _, m := range mail() {
+			if m.ID == id {
+				return m, true
+			}
+		}
+		return core.MessageSummary{}, false
+	}
+	scroll := ui.NewScrollState()
+	l := kit.List(mail, func(m core.MessageSummary) int64 { return m.ID }, func(m core.MessageSummary, _ ui.ListRow) {
+		id := m.ID
+		live.On(func() string { // made anew as its mail changes, or the avatar comes
+			x, _ := at(id)
+			ct, _ := p.current()
+			return fmt.Sprint(x, p.avatar(ct) != nil)
+		}, func(string) {
+			if x, ok := at(id); ok {
+				ct, _ := p.current()
+				column().Children(func() { p.mailRow(ct, x) })
+			}
+		})
+	}).Style(style.Grow(1), style.Padding(th.Space(4), 0), style.Gap(th.Space(2)))
+	l.TrackScroll(scroll)
+	// Judged by the rows the last frame showed, as the scroll changes, and
+	// once the mail changed is laid out.
+	shown := func(_, last int) {
+		if n := len(mail()); n > 0 && last >= n-5 {
+			p.loadMore()
+			live.Bump()
+		}
+	}
+	ui.Watch(func() int {
+		scroll.Y()
+		_, last := l.Visible()
+		return last
+	}, func(last, _ int) { shown(0, last) })
+	afterLayout(func() int { return len(mail()) }, func() { shown(l.Visible()) })
+}
+
+// detailHead is the contact's head: who, on one row: the avatar, then the
+// name and subtitle over the address and the counts.
+func (p *contactsPage) detailHead() {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	ct, ok := p.current()
 	if !ok {
-		if !p.read.loading {
-			// nothing chosen: the bird, as the reader
-			ui.Column(c).Grow(1).Center().Children(func() {
-				ui.Icon(c, icons.Bird).Size(theme.Watermark, theme.Watermark).TextColor(t.Border)
-			})
-		}
 		return
 	}
 	addrs := contactAddrs(ct)
-	mail, name := p.mail, cmp.Or(ct.Name, ct.Address)
-	ready := p.ready(ct)
-	if !ready {
-		mail = nil
-	}
+	name := cmp.Or(ct.Name, ct.Address)
 	blocked := contactAllBlocked(a, ct)
-	// the head, then a card per message, as wide as the reader's folded ones
 	column := func() ui.Element {
-		return ui.Column(c).FillWidth().MaxWidth(theme.ReaderWideMaxWidth).AlignSelf(ui.Center).Padding(0, th.Space(7))
+		return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(theme.ReaderWideMaxWidth), style.AlignSelf(style.Center), style.Padding(0, th.Space(7)))
 	}
-	p.mailList.Key = func(i int) any { return mail[i].ID }
-	// who, on one row: the avatar, then the name and subtitle over the
-	// address and the counts
-	ui.Column(c).FillWidth().Shrink(0).Padding(th.Space(5), 0).BorderWidth(0, 0, theme.Hairline, 0).BorderColor(t.Border).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Padding(th.Space(5), 0), style.BorderColor(t.Border), style.BorderWidth(0, 0, theme.Hairline, 0)).Children(func() {
 		column().Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(4)).Children(func() {
-				p.bigAvatar(c, ct, name)
-				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(1)).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2.5)).Children(func() {
-						kit.Text(c, name, t.Text.Xl).FontWeight(600).SingleLine().Shrink(1)
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(4))).Children(func() {
+				p.bigAvatar(ct, name)
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(1))).Children(func() {
+					ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(2.5))).Children(func() {
+						kit.Text(name, t.Text.Xl).Style(style.FontWeight(600)).Style(style.SingleLine(true)).Style(style.Shrink(1))
 						if ct.Subtitle != "" {
-							kit.Text(c, ct.Subtitle, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+							kit.Text(ct.Subtitle, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1))
 						}
 					})
-					ui.Row(c).AlignItems(ui.Center).Gap(th.Space(4)).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(th.Space(1)).Shrink(0).Children(func() {
-							kit.Text(c, i18n.Tf("contacts.exchanged", ct.Messages), t.Text.Xs).TextColor(t.Muted).SingleLine()
-							kit.Separator(c, true).Height(th.Space(3)).Margin(0, th.Space(1.5))
-							p.addressLine(c, addrs)
+					ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(4))).Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(1)), style.NoShrink(true)).Children(func() {
+							kit.Text(i18n.Tf("contacts.exchanged", ct.Messages), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
+							kit.Separator(true).Style(style.Height(th.Space(3))).Style(style.Margin(0, th.Space(1.5)))
+							p.addressLine(addrs)
 						})
 						if ct.ListMessage != 0 {
-							kit.Badge(c, i18n.T("contacts.subscription"))
+							kit.Badge(i18n.T("contacts.subscription"))
 						}
 						if blocked {
-							kit.Badge(c, i18n.T("reader.blocked_badge"))
+							kit.Badge(i18n.T("reader.blocked_badge"))
 						}
-						ui.Spacer(c)
+						ui.Spacer()
 						lastStat := "—"
 						if !ct.Last.IsZero() {
 							lastStat = listTime(a.clock.Now(), ct.Last)
 						}
-						kit.Text(c, strings.Join([]string{
+						kit.Text(strings.Join([]string{
 							i18n.T("contacts.stat.received") + " " + strconv.Itoa(ct.Received),
 							i18n.T("contacts.stat.sent") + " " + strconv.Itoa(ct.Sent),
 							i18n.T("mail.filter.unread") + " " + strconv.Itoa(ct.Unread),
 							i18n.T("contacts.stat.last") + " " + lastStat,
-						}, " · "), t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+						}, " · "), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1))
 					})
 				})
 			})
 		})
 	})
-	kit.List(c, p.mailList, len(mail), func(i int) {
-		column().Children(func() { p.mailRow(c, ct, mail[i]) })
-	}).Grow(1).Padding(th.Space(4), 0).Gap(th.Space(2))
-	if _, last := p.mailList.Visible(); ready && last >= len(mail)-5 {
-		p.loadMore()
-	}
 }
 
 // addressLine is the contact's first address, a menu of what to do with it,
 // and with more, +N: a native menu of them all, the blocked last, each a
 // submenu of the same actions. One address or thirty, the head keeps one line.
-func (p *contactsPage) addressLine(c *ui.Context, addrs []core.ContactAddress) {
+func (p *contactsPage) addressLine(addrs []core.ContactAddress) {
+	c := ui.Current()
 	if len(addrs) == 0 {
 		return
 	}
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).Children(func() {
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Gap(th.Space(1)), style.Align(style.Center)).Children(func() {
 		first := addrs[0].Address
-		kit.Button(c, first, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Trailing: "chevron-down"}).TextColor(t.Muted).
-			Label(i18n.Tf("contacts.address_menu", first)).Menu(func(m *ui.Menu) { p.addressMenu(c, m, first, slices.Contains(a.blocked, first)) })
+		kit.Button(first, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Trailing: "chevron-down"}).Style(style.TextColor(t.Muted)).
+			Label(i18n.Tf("contacts.address_menu", first)).Menu(func(m *ui.Menu) { p.addressMenu(m, first, slices.Contains(a.blocked, first)) })
 		if len(addrs) < 2 {
 			return
 		}
 		more := len(addrs) - 1
-		kit.BadgeButton(c, "+"+strconv.Itoa(more), kit.BadgeOpts{}).Label(i18n.Tf("contacts.addresses.more", more)).Menu(func(m *ui.Menu) {
+		kit.BadgeButton("+"+strconv.Itoa(more), kit.BadgeOpts{}).Label(i18n.Tf("contacts.addresses.more", more)).Menu(func(m *ui.Menu) {
 			var groups [2][]core.ContactAddress // the others, then the blocked
 			for _, ea := range addrs {
 				i := 0
@@ -617,7 +746,7 @@ func (p *contactsPage) addressLine(c *ui.Context, addrs []core.ContactAddress) {
 				m.Item(title + " · " + strconv.Itoa(len(g))).Disabled(true)
 				for _, ea := range g {
 					addr, blocked := ea.Address, gi == 1
-					it := m.Submenu(addr, func(m *ui.Menu) { p.addressMenu(c, m, addr, blocked) })
+					it := m.Submenu(addr, func(m *ui.Menu) { p.addressMenu(m, addr, blocked) })
 					if ea.Pref {
 						it.Trailing(i18n.T("contacts.preferred"))
 					}
@@ -628,31 +757,36 @@ func (p *contactsPage) addressLine(c *ui.Context, addrs []core.ContactAddress) {
 }
 
 // addressMenu is what can be done with one address: write, copy, block.
-func (p *contactsPage) addressMenu(c *ui.Context, m *ui.Menu, addr string, blocked bool) {
+func (p *contactsPage) addressMenu(m *ui.Menu, addr string, blocked bool) {
+	c := ui.Current()
 	a := p.a
-	if m.Item(i18n.T("palette.action.compose")).Icon(menuIcon("square-pen")).Chosen() {
+	m.Item(i18n.T("palette.action.compose")).Icon(menuIcon("square-pen")).OnClick(func() {
+		defer live.Bump()
 		a.composeTo(addr)
-	}
-	if m.Item(i18n.T("contacts.copy_address")).Icon(menuIcon("copy")).Chosen() {
+	})
+	m.Item(i18n.T("contacts.copy_address")).Icon(menuIcon("copy")).OnClick(func() {
+		defer live.Bump()
 		c.WriteClipboard(addr)
 		a.toast(i18n.T("contacts.address_copied"))
-	}
+	})
 	m.Separator()
 	blk, icon := i18n.T("reader.block_sender"), "spam"
 	if blocked {
 		blk, icon = i18n.T("reader.unblock_sender"), "shield" // as the mail list's menu
 	}
-	if m.Item(blk).Icon(menuIcon(icon)).Danger().Chosen() {
+	m.Item(blk).Icon(menuIcon(icon)).Danger().OnClick(func() {
+		defer live.Bump()
 		p.blockAddrs([]string{addr}, !blocked)
-	}
+	})
 }
 
 // mailRow is a message between the contact and the user, a folded card as
 // the reader's: its avatar (the user's, for mail sent), subject, the start of
 // its text and its time; a click opens it in the reader.
-func (p *contactsPage) mailRow(c *ui.Context, ct core.Contact, m core.MessageSummary) {
+func (p *contactsPage) mailRow(ct core.Contact, m core.MessageSummary) {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	id := m.ID
 	who, avatar := cmp.Or(ct.Name, ct.Address), p.avatar(ct)
 	f, inFolder := findFolder(a.mail.folders, m.FolderID)
@@ -679,26 +813,26 @@ func (p *contactsPage) mailRow(c *ui.Context, ct core.Contact, m core.MessageSum
 	if inFolder {
 		label = append(label, folderName(f))
 	}
-	paperButton(c, func() { a.OpenMessage(id) }).Label(strings.Join(label, " · ")).AlignSelf(ui.Stretch).Gap(th.Space(2.5)).Padding(th.Space(0.5), th.Space(3)).Children(func() {
-		ui.Box(c).Shrink(0).Margin(th.Space(1), 0).Children(func() {
-			kit.AvatarImage(c, who, avatar)
+	paperButton(func() { a.OpenMessage(id) }).Label(strings.Join(label, " · ")).Style(style.AlignSelf(style.Stretch), style.Gap(th.Space(2.5)), style.Padding(th.Space(0.5), th.Space(3))).Children(func() {
+		ui.Box().Style(style.NoShrink(true), style.Margin(th.Space(1), 0)).Children(func() {
+			kit.AvatarImage(who, avatar)
 			if unread { // the mail list's corner dot
-				ui.Box(c).Absolute().Left(-th.Space(1.25)).Top(-th.Space(1.25)).Size(th.Space(3), th.Space(3)).Radius(th.Space(1.5)).Background(t.Unread).Border(th.Space(0.5), t.Background)
+				ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(1.25)), style.Top(-th.Space(1.25)), style.Radius(th.Space(1.5)), style.Background(t.Unread), style.BorderWidth(th.Space(0.5)), style.BorderColor(t.Background)).Style(style.Width(th.Space(3)), style.Height(th.Space(3)))
 			}
 		})
-		subject := ui.Text(c, cmp.Or(m.Subject, i18n.T("mail.no_subject"))).FontWeight(500).SingleLine().Shrink(0)
+		subject := ui.Text(cmp.Or(m.Subject, i18n.T("mail.no_subject"))).Style(style.FontWeight(500), style.SingleLine(true), style.NoShrink(true))
 		if !unread {
-			subject.TextColor(t.Muted)
+			subject.Style(style.TextColor(t.Muted))
 		}
-		ui.Text(c, m.Snippet).TextColor(t.Muted).SingleLine().Grow(1).Shrink(1)
+		ui.Text(m.Snippet).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		if state != "" {
-			kit.Text(c, state, t.Text.Xs).TextColor(t.Muted).Shrink(0)
+			kit.Text(state, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 		}
 		if inFolder {
-			kit.Badge(c, folderName(f)).Shrink(0)
+			kit.Badge(folderName(f)).Style(style.NoShrink(true))
 		}
-		kit.Text(c, listTime(a.clock.Now(), m.Date), t.Text.Xs).TextColor(t.Muted).Shrink(0)
-		foldArrow(c, 0)
+		kit.Text(listTime(a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
+		foldArrow(0)
 	})
 }
 
@@ -779,7 +913,8 @@ func (p *contactsPage) archive(addr string) {
 		}
 		left := start.Add(core.UndoArchiveWindow).Sub(a.clock.Now())
 		if len(res.Moved) > 0 && left > 0 {
-			toast.Timeout, toast.Data = left, kit.ToastData{Deadline: start.Add(core.UndoArchiveWindow)}
+			toast.Timeout = left
+			kit.ToastDeadline(toast.ID, start.Add(core.UndoArchiveWindow))
 			toast.Action, toast.OnAction = i18n.T("compose.undo"), func() {
 				a.do(func(ctx context.Context) error { return a.svc.UndoArchive(ctx, res) }, func(err error) {
 					a.mailWritten()
@@ -925,14 +1060,15 @@ func (p *contactsPage) loadAvatars() {
 }
 
 // bigAvatar is the detail's avatar: ct's image, else their initial, 72 px.
-func (p *contactsPage) bigAvatar(c *ui.Context, ct core.Contact, name string) {
-	t, th := theme.Of(c), c.Theme()
+func (p *contactsPage) bigAvatar(ct core.Contact, name string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	size := th.Space(18)
 	if img := p.avatar(ct); img != nil {
-		ui.Box(c).Size(size, size).Shrink(0).Radius(t.Radius.X2l).Clip().Background(t.MarkTile).Label(name).Children(func() {
-			ui.Image(c, img).Size(size, size).Fit(ui.Cover)
+		ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Radius(t.Radius.X2l), style.Overflow(style.Clip), style.Background(t.MarkTile)).Label(name).Children(func() {
+			ui.Image(func() ui.ImageSource { return img }).Fit(ui.Cover).Style(style.Width(size), style.Height(size))
 		})
 		return
 	}
-	kit.AvatarSized(c, name, size).Radius(t.Radius.X2l)
+	kit.AvatarSized(name, size).Style(style.Radius(t.Radius.X2l))
 }

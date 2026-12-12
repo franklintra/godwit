@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -71,11 +71,11 @@ func TestThemeVars(t *testing.T) {
 	if got := ThemeVars(theme.Dark())["--destructive-foreground"]; got != v["--destructive-foreground"] {
 		t.Errorf("dark --destructive-foreground = %q, want the light's %q", got, v["--destructive-foreground"])
 	}
-	// ui.RGBA takes alpha in 0..1, so the byte alpha is set directly.
-	if got := css(ui.Color{R: 10, G: 20, B: 30, A: 128}); got != "rgb(10 20 30 / 0.502)" {
+	// A byte alpha of 128 reads as 0.502.
+	if got := css(s.RGBA(10, 20, 30, 128.0/255)); got != "rgb(10 20 30 / 0.502)" {
 		t.Errorf("css = %q", got)
 	}
-	if got := css(ui.RGB(1, 2, 3)); got != "rgb(1 2 3 / 1)" {
+	if got := css(s.RGB(1, 2, 3)); got != "rgb(1 2 3 / 1)" {
 		t.Errorf("css opaque = %q", got)
 	}
 }

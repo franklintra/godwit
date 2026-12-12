@@ -11,6 +11,7 @@ import (
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -18,8 +19,9 @@ import (
 func (h *harness) hoverOn(label string) {
 	h.t.Helper()
 	h.see(label)
+	h.settleToast() // where it stays: a toast still coming in moves from under the pointer
 	r, _ := h.tt.Find(label)
-	h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.tt.Frame()
 }
 
@@ -101,6 +103,7 @@ func TestToastInCornerOverReplyBar(t *testing.T) {
 			h.click("first")
 			h.post(func() {
 				h.app.toasts = append(h.app.toasts, ui.Toast{ID: "probe", Title: "probe", Action: "go", Timeout: -1})
+				live.Bump()
 			})
 			h.see("go")
 			h.settleToast()
@@ -121,6 +124,7 @@ func TestImportToastCancel(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	h.post(func() {
 		h.app.mail.imports[acc.ID] = stop
+		live.Bump()
 		h.app.mail.importProgress(events.Event{AccountID: acc.ID, Done: 1, Total: 3})
 	})
 	h.see(i18n.Tf("mail.archive.importing", 1, 3))

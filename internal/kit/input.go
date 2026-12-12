@@ -1,9 +1,11 @@
 package kit
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/theme"
+	"reflect"
 )
 
 // InputOpts style a text input. Size is its height on the control scale:
@@ -15,19 +17,21 @@ type InputOpts struct {
 	Placeholder             string
 	Size                    Size
 	Password, Mono, Invalid bool
-	Flat                    bool     // no shadow
-	Bare                    bool     // unframed text field (no border, fill, shadow or ring), for a floating composer
-	Glass                   bool     // frosted glass appearance with hairline border (no blur)
-	Tint                    bool     // the hover tint for the fill, as on the window material (not with Glass)
-	Autocomplete            bool     // an Autocomplete, framed as a slotted input: Suggest are its options, none at times
-	Suggest                 []string // what an Autocomplete offers as the user types
+	InvalidIf               func() bool     // Invalid that changes, followed
+	Flat                    bool            // no shadow
+	Bare                    bool            // unframed text field (no border, fill, shadow or ring), for a floating composer
+	Glass                   bool            // frosted glass appearance with hairline border (no blur)
+	Tint                    bool            // the hover tint for the fill, as on the window material (not with Glass)
+	Autocomplete            bool            // an Autocomplete, framed as a slotted input: Suggest are its options, none at times
+	Suggest                 func() []string // what an Autocomplete offers as the user types, followed as it changes
 	Leading, Trailing       func()
 	Box                     *ui.Element // set to the frame an input with slots is drawn in
 }
 
 // inputSize is the height and side padding of an input of size s.
-func inputSize(c *ui.Context, s Size) (h, padX float32) {
-	th := c.Theme()
+func inputSize(s Size) (h, padX float32) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	switch s {
 	case SizeSm:
 		return th.Space(7), th.Space(2)
@@ -37,59 +41,57 @@ func inputSize(c *ui.Context, s Size) (h, padX float32) {
 	return th.Space(8), th.Space(2.5)
 }
 
-func inputFrame(c *ui.Context, e ui.Element, o InputOpts) ui.Element {
-	t := theme.Of(c)
+func inputFrame(e ui.Element, o InputOpts) ui.Element {
+	t := theme.Of()
 	borderWidth := float32(theme.Stroke)
-	h, _ := inputSize(c, o.Size)
-	e.Radius(controlRadius(c, h))
+	h, _ := inputSize(o.Size)
+	e.Style(style.Radius(controlRadius(h)))
+	var drop theme.Elevation
+	border := t.Input
 	if o.Glass {
-		borderWidth = theme.Hairline
-		e.Clip().Background(t.GlassBg)
-		Elevate(c, e, theme.ShadowXs)
+		borderWidth, border, drop = theme.Hairline, t.GlassBorder, theme.ShadowXs
+		e.Style(style.Overflow(style.Clip), style.Background(t.GlassBg))
 	} else {
-		e.Border(theme.Stroke, t.Input).Background(t.Background)
+		e.Style(style.Background(t.Background))
 		if o.Tint {
-			e.Background(t.HoverTint)
+			e.Style(style.Background(t.HoverTint))
 		}
 		if !o.Flat {
-			Elevate(c, e, theme.ShadowXs)
+			drop = theme.ShadowXs
 		}
 	}
 	e.FocusRing(false)
-	border, ring := t.Input, c.Theme().Focus.Alpha(0)
-	if o.Glass {
-		border = t.GlassBorder
+	invalid := o.InvalidIf
+	if invalid == nil {
+		invalid = func() bool { return o.Invalid }
 	}
-	if e.FocusWithin() && !e.IsDisabled() {
-		border, ring = t.Ring, c.Theme().Focus
+	ring := func(c style.Color) style.Attr {
+		return Shadow(drop, style.BoxShadow{Spread: theme.RingWidth, Color: c})
 	}
-	if o.Invalid {
-		border = t.Danger
-	}
-	a := ui.Animation{Duration: theme.MotionFast, Ease: ui.EaseOut}
-	e.Border(borderWidth, e.AnimateColor("input-border", border, a)).
-		Shadow(0, 0, 0, theme.RingWidth, e.AnimateColor("input-ring", ring, a))
-	return e
+	// Focus within draws the ring and the stronger border; disabled, it does not.
+	rest := style.Of(style.BorderColor(border), ring(style.Palette.Focus.Alpha(0)))
+	return e.Style(style.BorderWidth(borderWidth), rest,
+		style.FocusWithin(style.BorderColor(t.Ring), ring(style.Palette.Focus)),
+		style.Disabled(rest),
+		style.When(invalid, style.BorderColor(t.Danger), style.FocusWithin(style.BorderColor(t.Danger), ring(style.Palette.Focus))),
+		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Animation: ui.Animation{Duration: theme.MotionFast, Ease: ui.EaseOut}}))
 }
 
 // InputIcon is the icon an Input's Leading slot shows: 16, muted.
-func InputIcon(c *ui.Context, name string) ui.Element {
-	return ui.Icon(c, icons.Get(name)).Size(theme.Icon, theme.Icon).TextColor(theme.Of(c).Muted)
+func InputIcon(name string) ui.Element {
+	return ui.Icon(icons.Get(name)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(theme.Of().Muted))
 }
 
-func input(c *ui.Context, e ui.Element, o InputOpts, framed bool) ui.Element {
-	t := theme.Of(c)
-	e.Placeholder(o.Placeholder).FocusRing(false)
+func input(e *ui.TextInputElement, o InputOpts, framed bool) *ui.TextInputElement {
+	t := theme.Of()
+	e.Placeholder(o.Placeholder).Password(o.Password).FocusRing(false)
 	if framed {
-		_, padX := inputSize(c, o.Size)
-		e.PaddingX(padX)
-		inputFrame(c, e, o)
+		_, padX := inputSize(o.Size)
+		e.Style(style.PaddingX(padX))
+		inputFrame(e.Element, o)
 	}
 	if o.Mono {
-		e.Font(theme.Mono).FontSize(t.Text.Xs)
-	}
-	if o.Password {
-		e.Password()
+		e.Style(style.Font(theme.Mono), style.FontSize(t.Text.Xs))
 	}
 	return e
 }
@@ -98,44 +100,59 @@ func input(c *ui.Context, e ui.Element, o InputOpts, framed bool) ui.Element {
 // field that opens something else (a palette) instead of taking text: it
 // shows what the caller puts in it, left-aligned, as a placeholder and the
 // keys that open it. Give it its Label, Gap and Children.
-func InputButton(c *ui.Context, o InputOpts, onClick func()) ui.Element {
-	h, padX := inputSize(c, o.Size)
-	b := ui.ButtonBase(c).Height(h).PaddingX(padX).Justify(ui.Start).AlignItems(ui.Center).OnClick(onClick)
-	return inputFrame(c, b, o)
+func InputButton(o InputOpts, onClick func()) ui.Element {
+	h, padX := inputSize(o.Size)
+	b := ui.ButtonBase().Style(style.Height(h), style.Padding(0, padX, 0, padX), style.Justify(style.Start), style.Align(style.Center)).OnClick(onClick)
+	return inputFrame(b, o)
 }
 
-// Input is a single-line text input, 32 high unless o.Size says otherwise.
-// With a Leading or Trailing slot it is the text field in a frame of the same
-// height, and what it returns is the text field: its gap is 8, its text is
-// cut where the right padding starts (4 when there is a Trailing slot).
-func Input(c *ui.Context, s *string, o InputOpts) ui.Element {
-	h, padX := inputSize(c, o.Size)
-	field := func() ui.Element {
+// Input is a single-line text input of value, 32 high unless o.Size says
+// otherwise. With a Leading or Trailing slot it is the text field in a frame
+// of the same height, and what it returns is the text field: its gap is 8,
+// its text is cut where the right padding starts (4 when there is a
+// Trailing slot).
+func Input(value *ui.Signal[string], o InputOpts) *ui.TextInputElement {
+	c := ui.Current()
+	h, padX := inputSize(o.Size)
+	field := func() *ui.TextInputElement {
+		var in *ui.TextInputElement
 		if o.Autocomplete {
-			return ui.Autocomplete(c, s, o.Suggest)
+			suggest := o.Suggest
+			if suggest == nil {
+				suggest = func() []string { return nil }
+			}
+			in = ui.Autocomplete(value, suggest)
+		} else {
+			in = ui.TextInputBase(value)
 		}
-		return ui.TextInputBase(c, s)
+		keepText(in.Element, value, caret{in.TextSelection, func(start, end int) { in.SetTextSelection(start, end) }})
+		return in
 	}
 	if o.Bare {
-		return input(c, field().Height(h).Padding(0), o, false)
+		in := input(field(), o, false)
+		in.Style(style.Height(h), style.Padding(0))
+		return in
 	}
 	if o.Leading == nil && o.Trailing == nil && !o.Autocomplete {
-		return input(c, field().Height(h), o, true)
+		in := input(field(), o, true)
+		in.Style(style.Height(h))
+		return in
 	}
-	th := c.Theme()
+	th := ui.Untrack(c.Theme)
 	right := padX
 	if o.Trailing != nil {
 		right = th.Space(1)
 	}
-	box := inputFrame(c, ui.Row(c).Height(h).AlignItems(ui.Center).Gap(th.Space(2)).Padding(0, right, 0, padX), o)
-	var in ui.Element
+	box := inputFrame(ui.Row().Style(style.Height(h), style.Align(style.Center), style.Gap(th.Space(2)), style.Padding(0, right, 0, padX)), o)
+	var in *ui.TextInputElement
 	box.Children(func() {
 		if o.Leading != nil {
 			o.Leading()
 		}
-		in = input(c, field().Grow(1).Shrink(1).MinWidth(0).AlignSelf(ui.Stretch).Padding(0), o, false)
+		in = input(field(), o, false)
+		in.Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.AlignSelf(style.Stretch), style.Padding(0))
 		if o.Autocomplete {
-			in.Border(0, theme.Of(c).Input).Background(ui.Transparent)
+			in.Style(style.BorderWidth(0), style.BorderColor(theme.Of().Input), style.Background(style.Transparent))
 		}
 		if o.Trailing != nil {
 			o.Trailing()
@@ -147,11 +164,21 @@ func Input(c *ui.Context, s *string, o InputOpts) ui.Element {
 	return in
 }
 
-// TextArea is a multi-line text input.
-func TextArea(c *ui.Context, s *string, o InputOpts) ui.Element {
-	e := ui.TextAreaBase(c, s)
-	e.PaddingY(c.Theme().Space(2))
-	return input(c, e, o, true)
+// TextArea is a multi-line text input of value.
+func TextArea(value *ui.Signal[string], o InputOpts) *ui.TextAreaElement {
+	c := ui.Current()
+	t := theme.Of()
+	e := ui.TextAreaBase(value).Placeholder(o.Placeholder)
+	keepText(e.Element, value, caret{e.TextSelection, func(start, end int) { e.SetTextSelection(start, end) }})
+	e.FocusRing(false)
+	e.Style(style.PaddingY(ui.Untrack(c.Theme).Space(2)))
+	_, padX := inputSize(o.Size)
+	e.Style(style.PaddingX(padX))
+	inputFrame(e.Element, o)
+	if o.Mono {
+		e.Style(style.Font(theme.Mono), style.FontSize(t.Text.Xs))
+	}
+	return e
 }
 
 // FieldOpts style a FieldWith. Horizontal with Switch makes it a switch row:
@@ -163,39 +190,56 @@ func TextArea(c *ui.Context, s *string, o InputOpts) ui.Element {
 // the other settings rows.
 type FieldOpts struct {
 	Horizontal, Disabled bool
-	Switch               *bool
+	Switch               *ui.Signal[bool]
 }
 
-// Field is a labelled form control with help text, or an error in its place.
-func Field(c *ui.Context, label, help, errText string, control func()) ui.Element {
-	return FieldWith(c, FieldOpts{}, label, help, errText, control)
+// Field is a labelled form control with help text, or an error in its
+// place. errText is a string, or a function the error follows as it changes
+// (with what is typed).
+func Field[E ErrText](label, help string, errText E, control func()) ui.Element {
+	return FieldWith(FieldOpts{}, label, help, errText, control)
+}
+
+// ErrText is a field's error: a string, or a function giving one.
+type ErrText interface{ ~string | func() string }
+
+// errOf is e as a function.
+func errOf[E ErrText](e E) func() string {
+	if fn, ok := any(e).(func() string); ok {
+		return fn
+	}
+	s := reflect.ValueOf(e).String()
+	return func() string { return s }
 }
 
 // FieldWith is Field laid out as o says: a column, or with a Switch a row.
-func FieldWith(c *ui.Context, o FieldOpts, label, help, errText string, control func()) ui.Element {
-	th := c.Theme()
-	message := fieldMessage(c, help, errText)
+func FieldWith[E ErrText](o FieldOpts, label, help string, errText E, control func()) ui.Element {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	message := fieldMessage(help, errText)
 	if !o.Horizontal || o.Switch == nil {
-		return ui.Column(c).Gap(th.Space(1.5)).Children(func() {
-			ui.Text(c, label).FontWeight(500)
+		return ui.Column().Style(style.Gap(th.Space(1.5))).Children(func() {
+			ui.Text(label).Style(style.FontWeight(500))
 			control()
 			message()
 		})
 	}
-	return horizontalField(c, o, label, message, nil)
+	return horizontalField(o, label, message, nil)
 }
 
 // fieldMessage draws errText in the danger color, or else help in the muted
 // color: what sits under a field's label.
-func fieldMessage(c *ui.Context, help, errText string) func() {
-	t := theme.Of(c)
+func fieldMessage[E ErrText](help string, errText E) func() {
+	t := theme.Of()
+	err := errOf(errText)
 	return func() {
-		switch {
-		case errText != "":
-			Text(c, errText, t.Text.Xs).TextColor(t.Danger)
-		case help != "":
-			Text(c, help, t.Text.Xs).TextColor(t.Muted)
-		}
+		ui.Show(func() bool { return err() != "" }, func() {
+			Text(err, t.Text.Xs).Style(style.TextColor(t.Danger))
+		}, func() {
+			if help != "" {
+				Text(help, t.Text.Xs).Style(style.TextColor(t.Muted))
+			}
+		})
 	}
 }
 
@@ -204,28 +248,117 @@ func fieldMessage(c *ui.Context, help, errText string) func() {
 // on the label focuses, as a Field's label does. control returns ui.Element{}
 // for a row that ends in a button, a link or plain text, which keeps its own
 // label.
-func LabelledRow(c *ui.Context, label, help, errText string, control func() ui.Element) ui.Element {
-	return horizontalField(c, FieldOpts{Horizontal: true}, label, fieldMessage(c, help, errText), control)
+func LabelledRow[E ErrText](label, help string, errText E, control func() ui.Element) ui.Element {
+	return horizontalField(FieldOpts{Horizontal: true}, label, fieldMessage(help, errText), control)
 }
 
-func horizontalField(c *ui.Context, o FieldOpts, label string, message func(), control func() ui.Element) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	row := ui.Row(c)
+func horizontalField(o FieldOpts, label string, message func(), control func() ui.Element) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	row := ui.Row()
 	if o.Switch != nil {
-		row = ui.SwitchBase(c, o.Switch).Label(label).Disabled(o.Disabled).DimDisabled(false)
+		row = ui.SwitchBase(o.Switch).Label(label).Disabled(o.Disabled).DimDisabled(false)
 	}
 	var name, ctrl ui.Element
-	row = row.FillWidth().Gap(th.Space(6)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-			name = Text(c, label, t.Text.Sm)
+	row = row.Style(style.Width(style.Fill), style.Gap(th.Space(6)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12)), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+			name = Text(label, t.Text.Sm)
 			message()
 		})
 		if o.Switch != nil {
-			ui.Box(c).Shrink(0).Disabled(o.Disabled).Children(func() { switchTrack(c, *o.Switch) })
+			ui.Box().Style(style.NoShrink(true)).Disabled(o.Disabled).Children(func() { switchTrack(o.Switch.Get) })
 			return
 		}
 		ctrl = control()
 	})
 	ctrl.LabelledBy(name)
 	return row
+}
+
+// FieldOf names the field a text control's value signal edits, nil for
+// none (the app's: live.FieldOf), so that a control made anew, as a page is
+// made again, takes the focus over from the one it replaces.
+var FieldOf = func(value any) any { return nil }
+
+// focused is the field whose text control has the focus; gen counts the
+// controls that took it, so a blur followed by its successor keeps it.
+// sel reads that control's selection, for a text control made anew in its
+// place to take over (nil for a control with none).
+var focused struct {
+	field any
+	gen   int
+	sel   func() (int, int)
+}
+
+// caret is a text control's selection, to read and to set: the same for
+// a TextInputElement and a TextAreaElement.
+type caret struct {
+	get func() (int, int)
+	set func(start, end int)
+}
+
+// keepFocus is KeepFocus for the field value's signal edits (FieldOf).
+func keepFocus(el ui.Element, value any) { keepFocusAt(el, FieldOf(value), caret{}) }
+
+// keepText is keepFocus for a text control, which takes the selection over
+// with the focus: typing goes on where it was, not at the end.
+func keepText(el ui.Element, value any, c caret) { keepFocusAt(el, FieldOf(value), c) }
+
+// KeepFocus gives el the focus if the control that had it as el was made
+// stood for the same field, and follows the focus from then on: a control
+// made anew, as its page is, takes the focus over. field is any comparable
+// name of what el edits; nil does nothing. UI thread only.
+func KeepFocus(el ui.Element, field any) { keepFocusAt(el, field, caret{}) }
+
+func keepFocusAt(el ui.Element, field any, cr caret) {
+	if field == nil {
+		return
+	}
+	c := ui.Current()
+	if focused.field == field {
+		focused.gen++
+		gen := focused.gen
+		start, end, had := 0, 0, focused.sel != nil && cr.set != nil
+		if had { // the one it replaces, read as this one is made
+			start, end = focused.sel()
+		}
+		c.Post(func() { // once mounted: focusing while made moves the focus mid-build
+			if focused.gen == gen { // no control took the focus meanwhile
+				el.Focus()
+				if had {
+					cr.set(start, end)
+				}
+			}
+		})
+	}
+	el.OnFocus(func(in bool) {
+		if in {
+			focused.field = field
+			focused.gen++
+			focused.sel = cr.get
+			return
+		}
+		// Gone with its page, or left: a successor made meanwhile keeps it.
+		gen := focused.gen
+		c.Post(func() {
+			if focused.gen == gen && focused.field == field {
+				focused.field, focused.sel = nil, nil
+			}
+		})
+	})
+}
+
+// OnBlur runs fn as the focus leaves el for good: not as el goes with its
+// page and the control made for the same field in its place (KeepFocus)
+// takes the focus over. field is what KeepFocus was given; nil runs fn
+// on every leave.
+func OnBlur(el ui.Element, field any, fn func()) {
+	c := ui.Current()
+	el.OnFocusLeave(func() {
+		c.Post(func() { // once the control made anew, if any, took the focus
+			if field == nil || focused.field != field {
+				fn()
+			}
+		})
+	})
 }

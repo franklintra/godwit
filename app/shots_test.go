@@ -23,6 +23,7 @@ import (
 	"github.com/godwit-email/godwit/core/plugins"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -216,6 +217,7 @@ func (s *shotEnv) labelDesignMail() {
 		ids["合同条款已确认"]:  "合同条款已确认",
 	}
 	s.app.mail.reader.gistFn = func(_ context.Context, id int64) (string, error) { return s.gists[id], nil }
+	live.Bump()
 	h.waitMail("the labels", func() bool { return h.tt.HasText("Q4 项目") && h.tt.HasText("航班与出行") })
 }
 
@@ -257,7 +259,7 @@ func (s *shotEnv) shotDrafts() {
 		}
 	}
 	f := h.folderOf(s.you, "drafts")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.see("差旅报销补充材料")
 }
 
@@ -454,11 +456,13 @@ func TestShots(t *testing.T) {
 			s.post(func() {
 				for _, ev := range v.evs(s) {
 					s.app.onEvent(ev)
+					live.Bump()
 				}
 			})
 			s.drain()
 			s.advance(v.wait)
 			s.app.syncOpen = true
+			live.Bump()
 			shot(s.harness, v.name)
 		})
 	}
@@ -481,6 +485,7 @@ func TestShots(t *testing.T) {
 		s := shotDesignMail(t, noQuick)
 		s.resize(960, 600)
 		s.app.sidebarHidden = true
+		live.Bump()
 		openLena(s)
 		shot(s.harness, "MainCompact")
 	})
@@ -501,11 +506,12 @@ func TestShots(t *testing.T) {
 		s.post(func() {
 			if b := r.bodies[last.ID]; b != nil && b.view != nil {
 				s.app.BodyHeight(b.view, last.ID, 1200)
+				live.Bump()
 			}
 		})
 		s.tt.Frame()
 		s.tt.Advance(2 * theme.MotionBase)
-		s.post(func() { r.scroll.Y = r.headerH + 220 })
+		s.post(func() { r.scroll.ScrollTo(0, r.headerH+220) })
 		s.until("sticky header collapsed", func() bool { s.tt.Frame(); return r.barTop <= 45 })
 		shot(s.harness, "MainScrolled")
 	})
@@ -533,6 +539,7 @@ func TestShots(t *testing.T) {
 		s.see("继续编辑")
 		s.plat.setComposeOpen(s.app.mail.draftSel, true) // the design's editing state
 		s.app.ComposeWindowsChanged()
+		live.Bump()
 		s.see("正在撰写窗口里编辑")
 		shot(s.harness, "MainDrafts")
 	})
@@ -568,7 +575,7 @@ func TestShots(t *testing.T) {
 	t.Run("MainOlder", func(t *testing.T) { // the row while older mail loads (no artboard: compared by eye)
 		s := shotDesignMail(t, noAuto)
 		f := s.folderOf(s.you, "inbox")
-		s.post(func() { s.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
+		s.post(func() { s.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 		s.until("the folder", func() bool { return s.app.mail.view.FolderID == f.ID && !s.app.mail.list.loading })
 		s.post(func() { s.app.mail.stopOlder(); s.app.mail.older.read.loading = true })
 		shot(s.harness, "MainOlder")
@@ -652,6 +659,7 @@ func TestShots(t *testing.T) {
 		defer func() { // a load still under way read the sample's settings: the newest applies
 			want := s.app.settings.DefaultModel
 			s.app.load()
+			live.Bump()
 			s.until("the app reads the design's settings", func() bool { return s.app.settings.DefaultModel == want })
 		}()
 		if view == "empty" {
@@ -701,7 +709,7 @@ func TestShots(t *testing.T) {
 	}
 	// scrolled shoots a long settings page as the design's frames do: where its state is (the section titled at), then its header, then its last item.
 	scrolled := func(s *shotEnv, at, name string) {
-		scroll := func(dy float32) { s.tt.Scroll(900, 400, 0, dy); s.tt.Frame() }
+		scroll := func(dy float32) { s.tt.Scroll(ui.Point{X: 900, Y: 400}, 0, dy); s.tt.Frame() }
 		scroll(-100000)
 		r, ok := s.tt.Find(at)
 		if !ok {
@@ -819,6 +827,7 @@ func TestShots(t *testing.T) {
 		s.tt.Frame()
 		scrolled(s, "登录与服务器", "SettingsAccountsJMAP")
 		s.app.fetch = outlook
+		live.Bump()
 		s.openSettings("labels")
 		s.see("回扫已有邮件")
 		s.post(func() { // a rescan under way, as the design has it
@@ -858,6 +867,7 @@ func TestShots(t *testing.T) {
 					"9b": {State: core.ModelErrorState, TotalBytes: 9_000_000_000, Error: &core.ModelError{Code: "insufficient_memory"}},
 				}})
 			s.app.settings.JudgeService = "plugin/startlux/2b" // a long name in the judge's select
+			live.Bump()
 			m.downloads = map[string]*modelDownload{"plugin/startlux/4b": {cancel: func() {},
 				status: core.ModelStatus{State: core.ModelDownloading, DownloadedBytes: 1_220_000_000, TotalBytes: 2_710_000_000}}}
 		})
@@ -1026,6 +1036,7 @@ func TestShots(t *testing.T) {
 		installClaudeExtension(t, e.Home, s.app.mcpServer())
 		s.post(func() { // serving: the rows to connect a client show
 			s.app.settings.LocalAPI = true
+			live.Bump()
 			s.plat.mu.Lock()
 			s.plat.dataDir = "/Users/you/Library/Application Support/Godwit"
 			s.plat.mu.Unlock()
@@ -1077,7 +1088,7 @@ func TestShots(t *testing.T) {
 			s.see("网络代理")
 			for range 3 { // the page's height is only known as it is laid out
 				s.tt.Frame()
-				s.tt.Scroll(900, 400, 0, 100000)
+				s.tt.Scroll(ui.Point{X: 900, Y: 400}, 0, 100000)
 			}
 			s.tt.Frame()
 			shot(s.harness, "SettingsGeneralProxy")
@@ -1198,6 +1209,7 @@ func TestShots(t *testing.T) {
 				}
 			}
 			s.app.load()
+			live.Bump()
 			s.until("the signatures", func() bool { return len(s.app.signatures) == 2 })
 			s.openSettings("signatures")
 			s.see("个人")
@@ -1256,6 +1268,7 @@ func TestShots(t *testing.T) {
 					Models: []string{"claude-sonnet-4.5", "gpt-5", "gemini-2.5"}, JudgeFormat: "decisions", JudgeModel: "magpie-judge",
 					Status: map[string]core.CapStatus{core.CapGen: {State: "ok", LatencyMs: 96}}})
 				s.app.settings.DefaultModel, s.app.settings.DefaultModelBy = "magpie/claude-sonnet-4.5", "magpie"
+				live.Bump()
 			})
 			s.tt.Frame()
 			shotNow(s.harness, "SettingsModelsManaged")
@@ -1349,13 +1362,15 @@ func TestShots(t *testing.T) {
 		s := shotMail(t, noQuick)
 		openLena(s)
 		s.app.toastAs(kit.ToastSuccess, "邮件已发送")
+		live.Bump()
 		s.app.toastAs(kit.ToastWarning, "work@company.example 没有归档文件夹，已跳过")
-		s.app.toasts = append(s.app.toasts, ui.Toast{ID: "archived", Title: "已归档 3 封", Action: "撤销", Data: kit.ToastData{Deadline: s.clock.Now().Add(core.UndoArchiveWindow)}})
+		live.Bump()
+		s.app.addToast(ui.Toast{ID: "archived", Title: "已归档 3 封", Action: "撤销"}, s.clock.Now().Add(core.UndoArchiveWindow))
 		s.see("撤销")
 		s.tt.Advance(2 * theme.MotionBase)
 		shot(s.harness, "Toasts")
 		front, _ := s.tt.Find("撤销")
-		s.tt.Move(front.X+front.W/2, front.Y+front.H/2)
+		s.tt.MoveTo(ui.Point{X: front.X + front.W/2, Y: front.Y + front.H/2})
 		s.tt.Advance(2 * theme.MotionBase)
 		shot(s.harness, "ToastsExpanded")
 	})
@@ -1416,7 +1431,7 @@ func TestShots(t *testing.T) {
 				Collections: []core.AddressBookCollection{{ID: 2, AddressBookID: 9, Href: "/contacts/", Name: "联系人", Enabled: true, CardCount: 248},
 					{ID: 3, AddressBookID: 9, Href: "/colleagues/", Name: "同事", Enabled: true, CardCount: 36}},
 			}}
-			s.app.navigate(Route{Page: PageSettings, Settings: addressBookRoute(9)})
+			s.navigate(Route{Page: PageSettings, Settings: addressBookRoute(9)})
 		})
 		s.tt.Frame()
 		shot(s.harness, "SettingsAddressBook")
@@ -1425,6 +1440,7 @@ func TestShots(t *testing.T) {
 		s := shotMail(t, noAuto)
 		s.openSettings(accountRoute(s.you.ID))
 		s.app.openAddAccount()
+		live.Bump()
 		s.see("添加账户")
 		s.fill("邮箱地址", "12345678@qq.com")
 		s.advance(debounce)
@@ -1436,6 +1452,7 @@ func TestShots(t *testing.T) {
 		s := shotMail(t, noAuto)
 		s.openSettings(accountRoute(s.you.ID))
 		s.app.openAddAccount()
+		live.Bump()
 		s.see("添加账户")
 		s.fill("邮箱地址", "12345678@qq.com")
 		s.advance(debounce)
@@ -1499,6 +1516,7 @@ func TestShots(t *testing.T) {
 	t.Run("OnboardingOAuth", func(t *testing.T) {
 		h := onboarding(t)
 		h.app.oauth = &fakeOAuth{flows: map[string]chan flowResult{}}
+		live.Bump()
 		h.click("Outlook / Hotmail")
 		h.click("在浏览器中登录")
 		h.see("已在浏览器中打开登录页")

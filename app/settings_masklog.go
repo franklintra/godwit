@@ -8,11 +8,13 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -122,17 +124,18 @@ func maskLogSummary(reqs []maskRequest) string {
 }
 
 // maskLogEntry is 隐私脱敏's way into 脱敏记录.
-func (p *settingsPage) maskLogEntry(c *ui.Context) {
-	t, th, a := theme.Of(c), c.Theme(), p.a
-	settingsSection(c, i18n.T("settings.masking.log"), "", func() {
-		b := kit.Pressable(c, kit.PressableOpts{OnClick: func() { a.navigate(Route{Page: PageSettings, Settings: "masklog"}) }}).
-			FillWidth().MinHeight(th.Space(12)).Padding(th.Space(2), th.Space(4)).Gap(th.Space(6)).AlignItems(ui.Center).Radius(0).Label(i18n.T("settings.masking.log.open"))
+func (p *settingsPage) maskLogEntry() {
+	c := ui.Current()
+	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
+	settingsSection(i18n.T("settings.masking.log"), "", func() {
+		b := kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings, Settings: "masklog"}) }}).
+			Style(s.Width(s.Fill)).Style(s.MinHeight(th.Space(12))).Style(s.Padding(th.Space(2), th.Space(4))).Style(s.Gap(th.Space(6))).Style(s.Align(s.Center)).Style(s.Radius(0)).Label(i18n.T("settings.masking.log.open"))
 		b.Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-				kit.Text(c, i18n.T("settings.masking.log.open"), t.Text.Sm)
-				kit.Text(c, maskLogSummary(maskRequests(p.maskLog)), t.Text.Xs).TextColor(t.Muted)
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(th.Space(0.5))).Children(func() {
+				kit.Text(i18n.T("settings.masking.log.open"), t.Text.Sm)
+				kit.Text(maskLogSummary(maskRequests(p.maskLog)), t.Text.Xs).Style(s.TextColor(t.Muted))
 			})
-			ui.Icon(c, icons.Get("chevron-right")).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
+			ui.Icon(icons.Get("chevron-right")).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Muted))
 		})
 	})
 }
@@ -140,12 +143,13 @@ func (p *settingsPage) maskLogEntry(c *ui.Context) {
 // maskLogPage is 脱敏记录, a subpage of 隐私脱敏: tiles that count and
 // pick the requests by what was done, the category and feature filters, and
 // the requests by day, each opening on the values it held.
-func (p *settingsPage) maskLogPage(c *ui.Context) {
-	t, th, a := theme.Of(c), c.Theme(), p.a
+func (p *settingsPage) maskLogPage() {
+	c := ui.Current()
+	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
 	f := &p.logFilter
 	reqs := maskRequests(p.maskLog)
-	pageHeading(c, i18n.T("settings.masking.log"), i18n.T("settings.masking.log.foot"), func() {
-		kit.Button(c, i18n.T("settings.masking.log.clear"), kit.ButtonOpts{Variant: kit.Outline, Icon: "trash-2", Disabled: len(reqs) == 0}).OnClick(func() { f.clearing = true })
+	pageHeading(i18n.T("settings.masking.log"), i18n.T("settings.masking.log.foot"), func() {
+		kit.Button(i18n.T("settings.masking.log.clear"), kit.ButtonOpts{Variant: kit.Outline, Icon: "trash-2", Disabled: len(reqs) == 0}).OnClick(func() { defer live.Bump(); f.clearing = true })
 	})
 
 	blocked, warned, masked := 0, 0, 0
@@ -156,24 +160,24 @@ func (p *settingsPage) maskLogPage(c *ui.Context) {
 		warned += q.sent(core.MaskWarn)
 		masked += q.sent(core.MaskMask)
 	}
-	ui.Column(c).FillWidth().Gap(th.Space(3)).Children(func() { // the tiles and the filters under them, one group
-		ui.Row(c).FillWidth().Gap(th.Space(2)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(th.Space(3))).Children(func() { // the tiles and the filters under them, one group
+		ui.Row().Style(s.Width(s.Fill), s.Gap(th.Space(2))).Children(func() {
 			for _, tile := range []struct {
 				result, key string
 				n           int
-				color       ui.Color
+				color       s.Color
 			}{{maskAll, "all", len(reqs), t.Foreground}, {core.MaskBlock, "blocked", blocked, t.DangerText}, {core.MaskWarn, "warned", warned, t.WarningText}, {core.MaskMask, "masked", masked, t.Foreground}} {
 				label := i18n.T("settings.masking.log." + tile.key)
-				kit.ChoiceCard(c, kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { f.result = tile.result }}).
-					Grow(1).Shrink(1).Basis(0).Padding(th.Space(4)).Radius(t.Radius.Xl).Label(label), kit.ChoiceCardOpts{Selected: f.result == tile.result, Look: kit.ChoiceOnCard}, func() {
-					ui.Column(c).Gap(th.Space(0.5)).Children(func() {
-						kit.Text(c, label, t.Text.Xs).TextColor(t.Muted)
+				kit.ChoiceCard(kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); f.result = tile.result }}).
+					Style(s.Grow(1)).Style(s.Shrink(1)).Style(s.Basis(0)).Style(s.Padding(th.Space(4))).Style(s.Radius(t.Radius.Xl)).Label(label), kit.ChoiceCardOpts{Selected: f.result == tile.result, Look: kit.ChoiceOnCard}, func() {
+					ui.Column().Style(s.Gap(th.Space(0.5))).Children(func() {
+						kit.Text(label, t.Text.Xs).Style(s.TextColor(t.Muted))
 						color := tile.color
 						if tile.n == 0 {
 							color = t.Muted
 						}
-						kit.Text(c, strconv.Itoa(tile.n), t.Text.Xl).FontWeight(600).TextColor(color)
-						kit.Text(c, i18n.T("settings.masking.log."+tile.key+".help"), t.Text.Xs).TextColor(t.Muted)
+						kit.Text(strconv.Itoa(tile.n), t.Text.Xl).Style(s.FontWeight(600)).Style(s.TextColor(color))
+						kit.Text(i18n.T("settings.masking.log."+tile.key+".help"), t.Text.Xs).Style(s.TextColor(t.Muted))
 					})
 				})
 			}
@@ -190,9 +194,9 @@ func (p *settingsPage) maskLogPage(c *ui.Context) {
 				features = append(features, kit.Option[string]{Value: name, Label: maskFeatureName(name)})
 			}
 		}
-		ui.Row(c).Gap(th.Space(2)).Children(func() {
-			settingSelect(c, i18n.T("settings.masking.log.cat.all"), &f.cat, cats)
-			settingSelect(c, i18n.T("settings.masking.log.feature.all"), &f.feature, features)
+		ui.Row().Style(s.Gap(th.Space(2))).Children(func() {
+			settingSelect(i18n.T("settings.masking.log.cat.all"), &f.cat, cats)
+			settingSelect(i18n.T("settings.masking.log.feature.all"), &f.feature, features)
 		})
 	})
 
@@ -204,9 +208,9 @@ func (p *settingsPage) maskLogPage(c *ui.Context) {
 			return
 		}
 		title, rs := day, rows
-		ui.Column(c).Gap(theme.SectionGap).Children(func() {
-			kit.Text(c, title, t.Text.Xs).TextColor(t.Muted).PaddingX(th.Space(4))
-			settingsCard(c, rs...)
+		ui.Column().Style(s.Gap(theme.SectionGap)).Children(func() {
+			kit.Text(title, t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.PaddingX(th.Space(4)))
+			settingsCard(rs...)
 		})
 		rows = nil
 	}
@@ -222,12 +226,14 @@ func (p *settingsPage) maskLogPage(c *ui.Context) {
 			flush()
 			day = d
 		}
-		rows = append(rows, func() { p.maskRequestRow(c.Key(q.key), q) })
+		rows = append(rows, func() {
+			p.maskRequestRow(q)
+		})
 	}
 	flush()
 	if shown > limit {
-		ui.Row(c).Justify(ui.Center).Children(func() {
-			kit.Button(c, i18n.T("settings.masking.log.more"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() { f.pages++ })
+		ui.Row().Style(s.Justify(s.Center)).Children(func() {
+			kit.Button(i18n.T("settings.masking.log.more"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() { defer live.Bump(); f.pages++ })
 		})
 	}
 	if shown == 0 {
@@ -235,15 +241,20 @@ func (p *settingsPage) maskLogPage(c *ui.Context) {
 		if len(reqs) > 0 {
 			msg = i18n.T("settings.masking.log.none")
 		}
-		settingsCard(c, func() { settingBlock(c, func() { ui.Text(c, msg).TextColor(t.Muted) }) })
+		settingsCard(func() {
+			settingBlock(func() {
+				ui.Text(msg).Style(s.TextColor(t.Muted))
+			})
+		})
 	}
-	kit.Text(c, i18n.T("settings.masking.log.short"), t.Text.Xs).TextColor(t.Muted).PaddingX(th.Space(4))
+	kit.Text(i18n.T("settings.masking.log.short"), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.PaddingX(th.Space(4)))
 
 	if f.clearing {
 		dismiss := func() { f.clearing = false }
-		kit.Dialog(c, &f.clearing, i18n.T("settings.masking.log.clear.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("settings.masking.log.clear.body"), Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(dismiss)
-			kit.Button(c, i18n.T("settings.masking.log.clear"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+		kit.Dialog(live.Sig(&f.clearing), i18n.T("settings.masking.log.clear.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("settings.masking.log.clear.body"), Close: i18n.T("common.close")}, nil, func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(dismiss))
+			kit.Button(i18n.T("settings.masking.log.clear"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+				defer live.Bump()
 				dismiss()
 				a.do(func(ctx context.Context) error { return a.svc.ClearMaskingLog(ctx) }, func(err error) {
 					if err != nil {
@@ -259,17 +270,19 @@ func (p *settingsPage) maskLogPage(c *ui.Context) {
 // maskRequestRow is a request: its time, feature and the categories it
 // held, flagged when it was blocked or sent a value as it was; open, the
 // values under it.
-func (p *settingsPage) maskRequestRow(c *ui.Context, q maskRequest) {
-	t, th, f := theme.Of(c), c.Theme(), &p.logFilter
+func (p *settingsPage) maskRequestRow(q maskRequest) {
+	c := ui.Current()
+	t, th, f := theme.Of(), ui.Untrack(c.Theme), &p.logFilter
 	open := f.open[q.key]
-	ui.Column(c).FillWidth().Children(func() {
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
 		feature := maskFeatureName(q.feature)
-		b := kit.Pressable(c, kit.PressableOpts{OnClick: func() {
+		b := kit.Pressable(kit.PressableOpts{OnClick: func() {
+			defer live.Bump()
 			if f.open == nil {
 				f.open = map[string]bool{}
 			}
 			f.open[q.key] = !open
-		}}).FillWidth().MinHeight(th.Space(12)).Padding(th.Space(2), th.Space(4)).Gap(th.Space(3)).AlignItems(ui.Center).Radius(0).Label(feature)
+		}}).Style(s.Width(s.Fill)).Style(s.MinHeight(th.Space(12))).Style(s.Padding(th.Space(2), th.Space(4))).Style(s.Gap(th.Space(3))).Style(s.Align(s.Center)).Style(s.Radius(0)).Label(feature)
 		b.Children(func() {
 			per := map[string]int{}
 			var order []string
@@ -291,28 +304,30 @@ func (p *settingsPage) maskRequestRow(c *ui.Context, q maskRequest) {
 			if icon == "" {
 				icon = "shield"
 			}
-			iconLabel(c, func() { ui.Icon(c, icons.Get(icon)).Size(theme.Icon, theme.Icon).TextColor(t.Foreground) }, feature, strings.Join(sub, " · "))
+			iconLabel(func() {
+				ui.Icon(icons.Get(icon)).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Foreground))
+			}, feature, strings.Join(sub, " · "))
 			switch {
 			case q.blocked():
-				ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Shrink(0).Children(func() {
-					kit.StatusDot(c, kit.Error)
-					kit.Text(c, i18n.T("settings.masking.log.flag.blocked"), t.Text.Xs).TextColor(t.Muted)
+				ui.Row().Style(s.Gap(th.Space(1.5)), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					kit.StatusDot(kit.Error)
+					kit.Text(i18n.T("settings.masking.log.flag.blocked"), t.Text.Xs).Style(s.TextColor(t.Muted))
 				})
 			case q.sent(core.MaskWarn) > 0:
-				statusLine(c, line{i18n.T("settings.masking.log.flag.warned"), lookUntested})
+				statusLine(line{i18n.T("settings.masking.log.flag.warned"), lookUntested})
 			}
 			turn := float32(0)
 			if open {
 				turn = 180
 			}
-			ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconSm, theme.IconSm).Shrink(0).Rotate(turn).TextColor(t.Muted)
+			ui.Icon(icons.Get("chevron-down")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.NoShrink(true), s.TextColor(t.Muted)).Style(s.Rotate(turn))
 		})
 		if !open {
 			return
 		}
-		ui.Column(c).FillWidth().Padding(0, th.Space(4), th.Space(2), th.Space(15)).Children(func() { // under the row's text
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, th.Space(4), th.Space(2), th.Space(15))).Children(func() { // under the row's text
 			for _, r := range q.values {
-				p.maskValueRow(c, r, q.blocked())
+				p.maskValueRow(r, q.blocked())
 			}
 		})
 	})
@@ -322,8 +337,9 @@ func (p *settingsPage) maskRequestRow(c *ui.Context, q maskRequest) {
 // (first character and length; only the length when short), what found it
 // (a rule or 识别模型) and what was done with it. In a blocked request the
 // values not blocked were not sent.
-func (p *settingsPage) maskValueRow(c *ui.Context, r core.MaskRecord, blocked bool) {
-	t, th := theme.Of(c), c.Theme()
+func (p *settingsPage) maskValueRow(r core.MaskRecord, blocked bool) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	shape := i18n.Tf("settings.masking.log.length", r.Len)
 	if r.First != "" {
 		shape = i18n.Tf("settings.masking.log.value", r.First, r.Len)
@@ -337,13 +353,13 @@ func (p *settingsPage) maskValueRow(c *ui.Context, r core.MaskRecord, blocked bo
 	case r.Action == core.MaskWarn:
 		color = t.WarningText
 	}
-	row := ui.Row(c).FillWidth().MinHeight(th.Space(9)).Padding(th.Space(1), 0).Gap(th.Space(2)).AlignItems(ui.Center)
-	row.BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border).Children(func() {
-		kit.Text(c, maskCategoryName(r.Category), t.Text.Sm).Shrink(0)
-		kit.Text(c, r.Kind, t.Text.Xs).Font(theme.Mono).TextColor(t.Muted).Shrink(0)
-		kit.Text(c, shape, t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
-		kit.Text(c, i18n.T("settings.masking.log.source."+r.Source), t.Text.Xs).TextColor(t.Muted).Shrink(0)
-		kit.Text(c, act, t.Text.Xs).TextColor(color).Shrink(0)
+	row := ui.Row().Style(s.Width(s.Fill), s.MinHeight(th.Space(9)), s.Padding(th.Space(1), 0), s.Gap(th.Space(2)), s.Align(s.Center))
+	row.Style(s.BorderWidth(theme.Hairline, 0, 0, 0)).Style(s.BorderColor(t.Border)).Children(func() {
+		kit.Text(maskCategoryName(r.Category), t.Text.Sm).Style(s.NoShrink(true))
+		kit.Text(r.Kind, t.Text.Xs).Style(s.Font(theme.Mono)).Style(s.TextColor(t.Muted)).Style(s.NoShrink(true))
+		kit.Text(shape, t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.Grow(1)).Style(s.Shrink(1))
+		kit.Text(i18n.T("settings.masking.log.source."+r.Source), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.NoShrink(true))
+		kit.Text(act, t.Text.Xs).Style(s.TextColor(color)).Style(s.NoShrink(true))
 	})
 }
 

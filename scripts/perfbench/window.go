@@ -171,9 +171,7 @@ func runWindow(ctx context.Context, o *opener, mail *loopMail, meta fixtureMeta,
 			default:
 			}
 			d.drain()
-			if d.tt.FramePending() {
-				d.frame()
-			}
+			d.frame() // 1.0's Tester has no FramePending: a frame with nothing changed does little
 			time.Sleep(16 * time.Millisecond)
 		}
 	}()
