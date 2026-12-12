@@ -94,7 +94,8 @@ func (s *syncer) fillGaps(ctx context.Context, f *folder, on []imap.UID) error {
 			}
 		}
 		if len(fresh) > 0 {
-			if err := s.appear(f, fresh, false, nil, nil); err != nil {
+			// With f's state, as fetchNew's last page: an inbox announces them now, not at the round's end.
+			if err := s.appear(f, fresh, false, nil, func() {}); err != nil {
 				return err
 			}
 		}

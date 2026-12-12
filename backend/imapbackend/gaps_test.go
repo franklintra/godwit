@@ -305,6 +305,9 @@ func TestSyncImportsUIDsBelowCursor(t *testing.T) {
 	if !g.appeared[3].Backfill || g.appeared[4].Backfill || g.appeared[6].Backfill {
 		t.Fatalf("backfill: 3 %v, 4 %v, 6 %v; want old 3 only", g.appeared[3].Backfill, g.appeared[4].Backfill, g.appeared[6].Backfill)
 	}
+	if !g.stated[4] {
+		t.Fatal("UID 4, new mail, came without INBOX's state: its arrival waits for the round's end")
+	}
 	if _, uid := Decode(string(g.state.Cursor)); uid != 6 {
 		t.Fatalf("cursor at %d, want 6", uid)
 	}
