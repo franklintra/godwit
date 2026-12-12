@@ -5,10 +5,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -28,7 +30,7 @@ type mcpHTTPState struct {
 	status           core.MCPHTTPStatus
 	loaded, loading  bool
 	port             string // the port field's text
-	from             int    // the port setting the text was taken from
+	from             int    // the port setting the text follows (syncMCPHTTPPort)
 	portErr          string
 	rotating         bool
 	reloadAfterApply bool
@@ -50,9 +52,10 @@ func (a *App) loadMCPHTTP() {
 		return err
 	}, func(err error) {
 		m.loading = false
-		if err == nil {
-			m.status, m.loaded = st, true
+		if err != nil { // marked loaded anyway: a rebuild would read again, and fail again, in a loop
+			st = core.MCPHTTPStatus{State: core.MCPHTTPFailed, Error: err.Error()}
 		}
+		m.status, m.loaded = st, true
 		if m.reloadAfterApply {
 			m.reloadAfterApply = false
 			a.loadMCPHTTP()
@@ -97,57 +100,57 @@ func (a *App) rotateMCPHTTPToken() {
 	})
 }
 
+// syncMCPHTTPPort follows the port field with the setting where it changed,
+// and puts in the setting what the field says once it is a port; it runs
+// before syncSettings in the page's Prepare, so typing saves.
+func (p *settingsPage) syncMCPHTTPPort() {
+	m := &p.a.mcpHTTP
+	port := p.st.MCPHTTPPortOrDefault()
+	if m.from != port {
+		m.from, m.port = port, strconv.Itoa(port)
+	}
+	text := strings.TrimSpace(m.port)
+	n, err := strconv.Atoi(text)
+	m.portErr = ""
+	switch {
+	case text == "": // nothing to save yet
+	case err != nil || n < core.MinMCPHTTPPort || n > 65535:
+		m.portErr = i18n.Tf("settings.mcp_http.port.invalid", strconv.Itoa(core.MinMCPHTTPPort))
+	case n != port:
+		p.st.MCPHTTPPort, m.from = n, n
+	}
+}
+
 // mcpHTTPRows are the endpoint's rows of the Local API section.
-func (p *settingsPage) mcpHTTPRows(c *ui.Context, copied func(string)) []func() {
+func (p *settingsPage) mcpHTTPRows(copied func(string)) []func() {
 	a, m := p.a, &p.a.mcpHTTP
 	if !m.loaded && !m.loading {
 		a.loadMCPHTTP()
 	}
-	if m.clip != "" {
+	if m.clip != "" { // the clipboard needs a frame
 		copied(m.clip)
 		m.clip = ""
 	}
 	rows := []func(){func() {
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &p.st.MCPHTTP}, i18n.T("settings.mcp_http.on"), i18n.T("settings.mcp_http.help"), "", nil)
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&p.st.MCPHTTP)}, i18n.T("settings.mcp_http.on"), i18n.T("settings.mcp_http.help"), "", nil)
 	}}
 	if !p.st.MCPHTTP {
 		return rows
 	}
-	port := p.st.MCPHTTPPortOrDefault()
-	if m.from != port || m.port == "" && m.portErr == "" {
-		m.from, m.port, m.portErr = port, strconv.Itoa(port), ""
-	}
 	return append(rows, func() {
-		settingRow(c, i18n.T("settings.mcp_http.port"), m.portErr, func() ui.Element {
-			el := kit.Input(c, &m.port, kit.InputOpts{Invalid: m.portErr != "", Placeholder: strconv.Itoa(core.DefaultMCPHTTPPort)}).
-				Width(theme.SettingsControlWidth).Label(i18n.T("settings.mcp_http.port"))
-			// what the field says goes to the settings once it is a port
-			n, err := strconv.Atoi(strings.TrimSpace(m.port))
-			switch {
-			case strings.TrimSpace(m.port) == "":
-				m.portErr = ""
-			case err != nil || n < core.MinMCPHTTPPort || n > 65535:
-				m.portErr = i18n.Tf("settings.mcp_http.port.invalid", strconv.Itoa(core.MinMCPHTTPPort))
-			default:
-				m.portErr = ""
-				if n != port {
-					p.st.MCPHTTPPort = n
-					m.from = n
-				}
-			}
-			return el
+		label := i18n.T("settings.mcp_http.port")
+		kit.LabelledRow(label, "", live.F(func() string { return m.portErr }), func() ui.Element {
+			return kit.Input(live.Sig(&m.port), kit.InputOpts{InvalidIf: live.F(func() bool { return m.portErr != "" }), Placeholder: strconv.Itoa(core.DefaultMCPHTTPPort)}).
+				Style(style.Width(theme.SettingsControlWidth)).Label(label)
 		})
 	}, func() {
-		p.mcpHTTPStatusRow(c, copied)
+		p.mcpHTTPStatusRow(copied)
 	}, func() {
-		settingRow(c, i18n.T("settings.mcp_http.token"), i18n.T("settings.mcp_http.token.help"), func() ui.Element {
-			ui.Row(c).Gap(c.Theme().Space(2)).AlignItems(ui.Center).Children(func() {
-				if rowButton(c, i18n.T("settings.mcp_http.token.copy"), kit.Outline, false).Clicked() {
-					a.copyMCPHTTPToken()
-				}
-				if rowButton(c, i18n.T("settings.mcp_http.token.rotate"), kit.Outline, m.rotating).Clicked() {
-					a.rotateMCPHTTPToken()
-				}
+		th := ui.Untrack(ui.Current().Theme)
+		settingRow(i18n.T("settings.mcp_http.token"), i18n.T("settings.mcp_http.token.help"), func() ui.Element {
+			ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+				rowButton(i18n.T("settings.mcp_http.token.copy"), kit.Outline, false).OnClick(live.H(a.copyMCPHTTPToken))
+				rowButton(i18n.T("settings.mcp_http.token.rotate"), kit.Outline, m.rotating).OnClick(live.H(a.rotateMCPHTTPToken))
 			})
 			return ui.Element{}
 		})
@@ -156,8 +159,8 @@ func (p *settingsPage) mcpHTTPRows(c *ui.Context, copied func(string)) []func() 
 
 // mcpHTTPStatusRow says what the listener does: a dot and a line, and the
 // endpoint's address to copy while it listens.
-func (p *settingsPage) mcpHTTPStatusRow(c *ui.Context, copied func(string)) {
-	t, th := theme.Of(c), c.Theme()
+func (p *settingsPage) mcpHTTPStatusRow(copied func(string)) {
+	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
 	st := p.a.mcpHTTP.status
 	dot, line := kit.Idle, i18n.T("settings.mcp_http.status.starting")
 	switch {
@@ -173,14 +176,15 @@ func (p *settingsPage) mcpHTTPStatusRow(c *ui.Context, copied func(string)) {
 	case st.State == core.MCPHTTPUnavailable:
 		dot, line = kit.Attention, i18n.T("settings.mcp_http.status.unavailable")
 	}
-	settingRow(c, i18n.T("settings.mcp_http.status"), "", func() ui.Element {
-		ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-			kit.StatusDot(c, dot)
-			kit.Text(c, line, t.Text.Xs).TextColor(t.Muted)
+	settingRow(i18n.T("settings.mcp_http.status"), "", func() ui.Element {
+		ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+			kit.StatusDot(dot)
+			kit.Text(line, t.Text.Xs).Style(style.TextColor(t.Muted))
 			if st.State == core.MCPHTTPListening && st.URL != "" {
-				if rowButton(c, i18n.T("settings.mcp_http.copy_url"), kit.Outline, false).Clicked() {
+				rowButton(i18n.T("settings.mcp_http.copy_url"), kit.Outline, false).OnClick(func() {
+					defer live.Bump()
 					copied(st.URL)
-				}
+				})
 			}
 		})
 		return ui.Element{}
