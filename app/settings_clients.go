@@ -5,10 +5,12 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/mcpclients"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -95,47 +97,52 @@ func (p *settingsPage) toggleClient(id string) {
 
 // clientsSection is 应用: a row per AI app on this computer, its switch on
 // while it runs this Godwit, and the config to copy for any other app.
-func (p *settingsPage) clientsSection(c *ui.Context, copied func(string)) {
-	t, th, a := theme.Of(c), c.Theme(), p.a
+func (p *settingsPage) clientsSection(copied func(string)) {
+	c := ui.Current()
+	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
 	ids := slices.DeleteFunc(slices.Clone(mcpclients.IDs), func(id string) bool { return p.clients[id] == mcpclients.Absent })
 	rows := make([]func(), len(ids))
 	for i, id := range ids {
 		rows[i] = func() {
 			st, name := p.clients[id], clientNames[id]
 			on := st == mcpclients.On
-			row := ui.Row(c.Key(id)).FillWidth().Gap(th.Space(3)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center)
+			row := ui.Row().Key(id).Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12)), style.Align(style.Center))
 			var label ui.Element
 			row.Children(func() {
-				kit.Tile(c, th.Space(8), th.Space(8), kit.ToneTint).Children(func() {
-					ui.Icon(c, icons.BrandIcon(id+"-mono")).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
+				kit.Tile(th.Space(8), th.Space(8), kit.ToneTint).Children(func() {
+					ui.Icon(icons.BrandIcon(id+"-mono")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
 				})
-				ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-					label = kit.Text(c, name, t.Text.Sm)
-					ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+					label = kit.Text(name, t.Text.Sm)
+					ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
 						switch st {
 						case mcpclients.On:
-							kit.Text(c, i18n.T("settings.local_api.client.connected"), t.Text.Xs).TextColor(t.Muted)
+							kit.Text(i18n.T("settings.local_api.client.connected"), t.Text.Xs).Style(style.TextColor(t.Muted))
 						case mcpclients.Other: // another Godwit's, or this one's before it moved
-							kit.StatusDot(c, kit.Attention)
-							kit.Text(c, i18n.T("settings.local_api.client.other"), t.Text.Xs).TextColor(t.Muted)
+							kit.StatusDot(kit.Attention)
+							kit.Text(i18n.T("settings.local_api.client.other"), t.Text.Xs).Style(style.TextColor(t.Muted))
 						default:
-							kit.Text(c, i18n.T("settings.local_api.client.not_connected"), t.Text.Xs).TextColor(t.Muted)
+							kit.Text(i18n.T("settings.local_api.client.not_connected"), t.Text.Xs).Style(style.TextColor(t.Muted))
 						}
 					})
 				})
 				was := on
-				if kit.Switch(c, &on).Label(name).LabelledBy(label).Changed() && on != was {
-					p.toggleClient(id)
-				}
+				kit.Switch(live.Sig(&on)).Label(name).LabelledBy(label).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if on != was {
+						p.toggleClient(id)
+					}
+				})
 			})
 		}
 	}
-	ui.Column(c).Gap(theme.SectionGap).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			sectionTitle(c, i18n.T("settings.local_api.connect")).Grow(1)
-			kit.Button(c, i18n.T("settings.local_api.copy"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "copy"}).OnClick(func() { copied(a.mcpConfig()) })
+	ui.Column().Style(style.Gap(theme.SectionGap)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+			sectionTitle(i18n.T("settings.local_api.connect")).Style(style.Grow(1))
+			kit.Button(i18n.T("settings.local_api.copy"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "copy"}).OnClick(func() { defer live.Bump(); copied(a.mcpConfig()) })
 		})
-		settingsCard(c, rows...)
-		kit.Text(c, i18n.T("settings.local_api.connect.help"), t.Text.Xs).TextColor(t.Muted).PaddingX(th.Space(4))
+		settingsCard(rows...)
+		kit.Text(i18n.T("settings.local_api.connect.help"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingX(th.Space(4)))
 	})
 }

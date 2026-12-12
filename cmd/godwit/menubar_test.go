@@ -34,7 +34,7 @@ func TestMailMenusEnabled(t *testing.T) {
 	if m.enabled(inbox) {
 		t.Fatal("enabled before the App told its state")
 	}
-	m.update(s, false)
+	m.update(s)
 	if m.enabled(archive) || m.enabled(inbox) {
 		t.Fatal("enabled while another window has the keys")
 	}
@@ -43,11 +43,11 @@ func TestMailMenusEnabled(t *testing.T) {
 		t.Fatal("disabled with the main window focused")
 	}
 	s.Text = true
-	m.update(s, true)
+	m.update(s)
 	if m.enabled(del) || !m.enabled(archive) {
 		t.Fatal("⌘⌫ Delete enabled in a text input")
 	}
-	m.update(app.MenuState{}, true) // onboarding
+	m.update(app.MenuState{}) // onboarding
 	if m.enabled(inbox) || m.enabled(archive) {
 		t.Fatal("enabled before the window shows mail")
 	}

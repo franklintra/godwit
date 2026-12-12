@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.45.1](https://github.com/godwit-email/godwit/compare/v1.45.0...v1.45.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ai:** send model service requests through the user's proxy ([#1022](https://github.com/godwit-email/godwit/issues/1022)) ([74a18fd](https://github.com/godwit-email/godwit/commit/74a18fd948687c597305a13047449696ec2bbcf0))
+* **linux:** draw the compose and wit pages in an opaque web view ([#1025](https://github.com/godwit-email/godwit/issues/1025)) ([70d05cd](https://github.com/godwit-email/godwit/commit/70d05cd03056f2ab0dc1c0a0cafdcdd364c96dcb))
+* **reader:** keep a laid-out body's opening text off the top corner ([#1028](https://github.com/godwit-email/godwit/issues/1028)) ([ecd1aec](https://github.com/godwit-email/godwit/commit/ecd1aeca948d1efc27082b1855c4b7e6386696f7)), closes [#1026](https://github.com/godwit-email/godwit/issues/1026)
+
+
+### Performance Improvements
+
+* **sync:** sync inbox first and publish inbox arrivals progressively ([#1024](https://github.com/godwit-email/godwit/issues/1024)) ([3e9582b](https://github.com/godwit-email/godwit/commit/3e9582ba231a44d46b24bbbb3b3726c63c03fe54))
+
 ## [1.45.0](https://github.com/godwit-email/godwit/compare/v1.44.0...v1.45.0) (2026-12-07)
 
 

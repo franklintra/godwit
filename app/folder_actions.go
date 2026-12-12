@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // confirmEmptyFolder opens the confirmation dialog to permanently empty a trash or spam folder.
@@ -20,7 +20,7 @@ func (p *mailPage) confirmEmptyFolder(folderID int64, role string, accID int64) 
 }
 
 // emptyFolderDialog shows the confirmation dialog for permanently emptying Trash or Spam.
-func (p *mailPage) emptyFolderDialog(c *ui.Context) {
+func (p *mailPage) emptyFolderDialog() {
 	if !p.emptyFolderAsk {
 		return
 	}
@@ -35,12 +35,14 @@ func (p *mailPage) emptyFolderDialog(c *ui.Context) {
 	if p.a.isArchiveID(p.emptyFolderAcc) { // no server copy, no undo
 		desc = i18n.T("mail.archive.empty_trash.desc")
 	}
-	kit.Dialog(c, &p.emptyFolderAsk, title,
+	kit.Dialog(live.Sig(&p.emptyFolderAsk), title,
 		kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: desc, Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+				defer live.Bump()
 				p.emptyFolderAsk = false
 			})
-			kit.Button(c, btn, kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			kit.Button(btn, kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+				defer live.Bump()
 				p.emptyFolderAsk = false
 				p.doEmptyFolder(p.emptyFolderID, p.emptyFolderRole, p.emptyFolderAcc)
 			})

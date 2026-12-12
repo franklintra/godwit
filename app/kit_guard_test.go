@@ -134,7 +134,7 @@ func TestNoGeist(t *testing.T) {
 
 var (
 	roundedBox   = regexp.MustCompile(`Radius\(t\.Radius\.\w+\)`)
-	filledBox    = regexp.MustCompile(`Background\(|Border\(`)
+	filledBox    = regexp.MustCompile(`Background\(|BorderWidth\(|BorderColor\(`)
 	kitControl   = regexp.MustCompile(`kit\.(Input|InputGroup|Select|SelectWith|Button|IconButton|ButtonFrame)\(`)
 	kitField     = regexp.MustCompile(`kit\.(Input|InputGroup|Select|SelectWith|SelectButton)\(`)
 	fieldResized = regexp.MustCompile(`\.(Height|Radius)\(`)

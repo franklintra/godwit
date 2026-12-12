@@ -5,13 +5,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // MenuCommand is a command of the menu bar that acts on what the window
 // shows: the open message, the mail chosen in the list, the history. The
-// menu bar runs it with RunMenuCommand; the next frame gives it to the
-// place that handles the same key in the window, so the menu and the key
-// do one thing. A command nothing takes in that frame is dropped.
+// menu bar runs it with RunMenuCommand, which does what the same key or
+// button does in the window. A command that does not apply then is dropped.
 type MenuCommand string
 
 const (
@@ -82,24 +82,83 @@ func mapsEqual(a, b map[MenuCommand]bool) bool {
 
 // menuBar is the App's side of the menu bar.
 type menuBar struct {
-	pending MenuCommand // run by the menu, for the next frame
-	frame   MenuCommand // this frame's, until a handler takes it
-	state   MenuState   // as this frame builds it
-	shown   MenuState   // as last told
-	told    bool
+	c       *ui.Context // the main window's, for its focus
+	told    bool        // onState has the state shown
 	onState func(MenuState)
 }
 
 // OnMenuState sets f to be told the menu state whenever it changes, on the
-// UI thread, and tells it the current one at the next frame.
+// UI thread, and tells it the current one at the next change (Bump).
 func (a *App) OnMenuState(f func(MenuState)) {
 	a.menu.onState, a.menu.told = f, false
+	live.Bump()
 }
 
-// RunMenuCommand runs cmd as the menu bar chose it (on the UI thread): the
-// window's next frame handles it.
+// watchMenu tells the menu bar the state as the window changes: every Bump,
+// and the list's choice, which a click changes without one.
+func (a *App) watchMenu(c *ui.Context) {
+	a.menu.c = c
+	ui.WatchFunc(func() MenuState {
+		live.Rev()
+		ls := a.mail.ls()
+		ls.key.Get()
+		ls.sel.Keys()
+		if a.menu.onState == nil {
+			return MenuState{}
+		}
+		return a.menuState()
+	}, func(s, _ MenuState) {
+		if a.menu.onState != nil {
+			a.menu.told = true
+			a.menu.onState(s)
+		}
+	}, func(x, y MenuState) bool { return a.menu.told && x.equal(y) })
+}
+
+// menuState is what the menu bar shows of the window now.
+func (a *App) menuState() MenuState {
+	ready := a.loaded && a.route.Page != PageOnboarding
+	s := MenuState{
+		Ready:         ready,
+		Mail:          ready && a.route.Page == PageMail,
+		Text:          a.menu.c != nil && a.menu.c.FocusTakesText(),
+		Back:          len(a.history) > 0 || a.route.Page == PageSettings,
+		Forward:       len(a.ahead) > 0,
+		SidebarHidden: a.sidebarHidden,
+	}
+	if !s.Mail || a.palette.open { // the menu's commands act on the window, not under the palette
+		return s
+	}
+	p := a.mail
+	if _, ok := p.menuReader(); ok {
+		s.Reply, s.Document = true, true
+	}
+	p.menuListState(&s, p.menuTargets())
+	return s
+}
+
+// menuReader is the reader the Message commands act on: the one open, past
+// a switch (as the title bar's buttons and ⌘R, ⌘S, ⌘P).
+func (p *mailPage) menuReader() (*reader, bool) {
+	r, ok := p.openReader()
+	return r, ok && p.reader.prev == nil
+}
+
+// menuTargets are the mail the menu's Message commands act on: the list's
+// as its keys or, with none chosen (a mail opened from a link), the
+// reader's, as the title bar's buttons.
+func (p *mailPage) menuTargets() []mailItem {
+	on := p.chosen(p.shown())
+	if r, ok := p.menuReader(); ok && len(on) == 0 {
+		on = r.menuItems()
+	}
+	return on
+}
+
+// RunMenuCommand runs cmd as the menu bar chose it, on the UI thread.
 func (a *App) RunMenuCommand(cmd MenuCommand) {
-	switch cmd { // commands that need no frame
+	defer live.Bump()
+	switch cmd { // commands that need no state
 	case MenuSidebar:
 		a.ToggleSidebar()
 		return
@@ -128,48 +187,44 @@ func (a *App) RunMenuCommand(cmd MenuCommand) {
 		a.navigate(Route{Page: PageContacts})
 		return
 	}
-	a.menu.pending = cmd
-}
-
-// menuFrameStart moves the command the menu ran into this frame.
-func (a *App) menuFrameStart(c *ui.Context) {
-	a.menu.frame, a.menu.pending = a.menu.pending, ""
-	ready := a.loaded && a.route.Page != PageOnboarding
-	a.menu.state = MenuState{
-		Ready:         ready,
-		Mail:          ready && a.route.Page == PageMail,
-		Text:          c.FocusTakesText(),
-		Back:          len(a.history) > 0 || a.route.Page == PageSettings,
-		Forward:       len(a.ahead) > 0,
-		SidebarHidden: a.sidebarHidden,
+	s := a.menuState() // as now: the menu may show a state a moment old
+	switch cmd {
+	case MenuBack:
+		if s.Ready {
+			a.back()
+		}
+	case MenuForwardNav:
+		if s.Ready {
+			a.forward()
+		}
+	case MenuSearch:
+		if s.Ready {
+			a.openPalette()
+		}
+	case MenuReply, MenuReplyAll, MenuForward, MenuSave, MenuPrint:
+		r, ok := a.mail.menuReader()
+		if !s.Reply || !ok {
+			return
+		}
+		switch cmd {
+		case MenuSave:
+			r.saveMail()
+		case MenuPrint:
+			r.printMail()
+		default:
+			r.draft(string(cmd))
+		}
+	default: // the list's actions
+		if !s.Can[cmd] || cmd == MenuDelete && s.Text { // ⌘⌫ there was the text's, before the menu knew
+			return
+		}
+		p := a.mail
+		p.doAct(string(cmd), p.menuTargets())
 	}
 }
 
-// menuCmd reports whether the menu ran cmd for this frame, and takes it.
-func (a *App) menuCmd(cmd MenuCommand) bool {
-	if a.menu.frame != cmd || cmd == "" {
-		return false
-	}
-	a.menu.frame = ""
-	return true
-}
-
-// menuFrameEnd drops a command nothing took and tells a changed state.
-func (a *App) menuFrameEnd() {
-	a.menu.frame = ""
-	if a.menu.onState == nil || (a.menu.told && a.menu.state.equal(a.menu.shown)) {
-		return
-	}
-	a.menu.shown, a.menu.told = a.menu.state, true
-	a.menu.onState(a.menu.state)
-}
-
-// menuListState records on, the mail the list's actions act on, for the menu.
-func (p *mailPage) menuListState(on []mailItem) {
-	if p.a.palette.open { // the menu's commands act on the window, not under the palette
-		return
-	}
-	s := &p.a.menu.state
+// menuListState records in s on, the mail the list's actions act on.
+func (p *mailPage) menuListState(s *MenuState, on []mailItem) {
 	s.Chosen = len(on)
 	if len(on) == 0 {
 		return

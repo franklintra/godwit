@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -76,9 +78,10 @@ func (a *App) simpleLoginRun(fn func(ctx context.Context) error) {
 // simpleLoginView is the SimpleLogin page of Settings: the key and the
 // instance, the switch, how its mailbox shows, the mailboxes and the
 // aliases with their switches.
-func (p *settingsPage) simpleLoginView(c *ui.Context) {
+func (p *settingsPage) simpleLoginView() {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	sl := &a.sl
 	if !sl.formSet {
 		sl.baseURL, sl.formSet = sl.state.BaseURL, true
@@ -86,20 +89,27 @@ func (p *settingsPage) simpleLoginView(c *ui.Context) {
 	on := sl.state.Enabled
 	rows := []func(){
 		func() {
-			kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on}, i18n.T("settings.simplelogin.enabled"), i18n.T("settings.simplelogin.enabled.help"), "", nil)
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, i18n.T("settings.simplelogin.enabled"), i18n.T("settings.simplelogin.enabled.help"), "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				if on != sl.state.Enabled && !sl.busy {
+					in := core.SimpleLoginSetup{Enabled: on, BaseURL: sl.baseURL, APIKey: sl.key}
+					a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.SetSimpleLogin(ctx, in); return err })
+				}
+			})
 		},
 		func() {
-			settingRow(c, i18n.T("settings.simplelogin.key"), i18n.T("settings.simplelogin.key.help"), func() ui.Element {
+			settingRow(i18n.T("settings.simplelogin.key"), i18n.T("settings.simplelogin.key.help"), func() ui.Element {
 				ph := ""
 				if sl.state.KeySet {
 					ph = i18n.T("settings.simplelogin.key.kept")
 				}
-				return kit.Input(c, &sl.key, kit.InputOpts{Password: true, Placeholder: ph}).Width(theme.SettingsControlWidth).Label(i18n.T("settings.simplelogin.key"))
+				return kit.Input(live.Sig(&sl.key), kit.InputOpts{Password: true, Placeholder: ph}).Style(s.Width(theme.SettingsControlWidth)).Label(i18n.T("settings.simplelogin.key"))
 			})
 		},
 		func() {
-			settingRow(c, i18n.T("settings.simplelogin.base_url"), i18n.T("settings.simplelogin.base_url.help"), func() ui.Element {
-				return kit.Input(c, &sl.baseURL, kit.InputOpts{Placeholder: "https://app.simplelogin.io"}).Width(theme.SettingsControlWidth).Label(i18n.T("settings.simplelogin.base_url"))
+			settingRow(i18n.T("settings.simplelogin.base_url"), i18n.T("settings.simplelogin.base_url.help"), func() ui.Element {
+				return kit.Input(live.Sig(&sl.baseURL), kit.InputOpts{Placeholder: "https://app.simplelogin.io"}).Style(s.Width(theme.SettingsControlWidth)).Label(i18n.T("settings.simplelogin.base_url"))
 			})
 		},
 		func() {
@@ -113,51 +123,54 @@ func (p *settingsPage) simpleLoginView(c *ui.Context) {
 			if sl.err != nil {
 				status = humanize(sl.err)
 			}
-			settingRow(c, i18n.T("settings.simplelogin.status"), status, func() ui.Element {
-				ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-					if rowButton(c, i18n.T("settings.simplelogin.refresh"), kit.Outline, sl.busy || !sl.state.Enabled).Clicked() {
+			settingRow(i18n.T("settings.simplelogin.status"), status, func() ui.Element {
+				ui.Row().Style(s.Gap(th.Space(2)), s.Align(s.Center)).Children(func() {
+					rowButton(i18n.T("settings.simplelogin.refresh"), kit.Outline, sl.busy || !sl.state.Enabled).OnClick(func() {
+						defer live.Bump()
 						a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.RefreshSimpleLogin(ctx); return err })
-					}
-					if rowButton(c, i18n.T("settings.simplelogin.save"), kit.Default, sl.busy || sl.key == "" && (sl.baseURL == sl.state.BaseURL || sl.state.KeySet)).Clicked() { // a new address needs its key: the stored one stays with its host
+					})
+					// a new address needs its key: the stored one stays with its host
+					rowButton(i18n.T("settings.simplelogin.save"), kit.Default, live.F(func() bool {
+						return sl.busy || sl.key == "" && (sl.baseURL == sl.state.BaseURL || sl.state.KeySet)
+					})).OnClick(func() {
+						live.Sync()
+						defer live.Bump()
 						in := core.SimpleLoginSetup{Enabled: sl.state.Enabled || sl.key != "", BaseURL: sl.baseURL, APIKey: sl.key}
 						a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.SetSimpleLogin(ctx, in); return err })
-					}
+					})
 				})
 				return ui.Element{}
 			})
 		},
 	}
-	settingsSection(c, "", i18n.T("settings.simplelogin.foot"), rows...)
-	if on != sl.state.Enabled && !sl.busy {
-		in := core.SimpleLoginSetup{Enabled: on, BaseURL: sl.baseURL, APIKey: sl.key}
-		a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.SetSimpleLogin(ctx, in); return err })
-	}
+	settingsSection("", i18n.T("settings.simplelogin.foot"), rows...)
 	if !sl.state.Enabled {
 		return
 	}
 	mode := sl.state.Mailbox
-	settingsSection(c, i18n.T("settings.simplelogin.mailbox"), "", func() {
-		settingRow(c, i18n.T("settings.simplelogin.mailbox.row"), i18n.T("settings.simplelogin.mailbox.help"), func() ui.Element {
-			return settingSelect(c, i18n.T("settings.simplelogin.mailbox.row"), &mode, []kit.Option[string]{
+	settingsSection(i18n.T("settings.simplelogin.mailbox"), "", func() {
+		settingRow(i18n.T("settings.simplelogin.mailbox.row"), i18n.T("settings.simplelogin.mailbox.help"), func() ui.Element {
+			return settingPick(i18n.T("settings.simplelogin.mailbox.row"), &mode, []kit.Option[string]{
 				{Value: core.MailboxAlso, Label: i18n.T("settings.simplelogin.mailbox.also")},
 				{Value: core.MailboxOnly, Label: i18n.T("settings.simplelogin.mailbox.only")},
 				{Value: core.MailboxOff, Label: i18n.T("settings.simplelogin.mailbox.off")},
+			}, func() {
+				if mode != sl.state.Mailbox {
+					sl.state.Mailbox = mode
+					a.setSimpleLoginMailbox(mode)
+				}
 			})
 		})
 	})
-	if mode != sl.state.Mailbox {
-		sl.state.Mailbox = mode
-		a.setSimpleLoginMailbox(mode)
-	}
 	var mbs []func()
 	for _, m := range sl.state.Mailboxes {
 		desc := i18n.T("settings.simplelogin.mailbox.no_account")
 		if acc, ok := a.accountByID(m.AccountID); ok {
 			desc = i18n.Tf("settings.simplelogin.mailbox.account", accountName(acc))
 		}
-		mbs = append(mbs, func() { settingRow(c, m.Email, desc, func() ui.Element { return ui.Element{} }) })
+		mbs = append(mbs, func() { settingRow(m.Email, desc, func() ui.Element { return ui.Element{} }) })
 	}
-	settingsSection(c, i18n.T("settings.simplelogin.mailboxes"), "", mbs...)
+	settingsSection(i18n.T("settings.simplelogin.mailboxes"), "", mbs...)
 	var rows2 []func()
 	for _, al := range sl.aliases {
 		var desc []string
@@ -169,21 +182,25 @@ func (p *settingsPage) simpleLoginView(c *ui.Context) {
 		}
 		desc = append(desc, i18n.Tf("settings.simplelogin.alias.counts", fmt.Sprint(al.Forwards), fmt.Sprint(al.Replies)))
 		rows2 = append(rows2, func() {
-			settingRow(c, al.Email, strings.Join(desc, " · "), func() ui.Element {
+			settingRow(al.Email, strings.Join(desc, " · "), func() ui.Element {
 				enabled := al.Enabled
-				sw := kit.Switch(c, &enabled).Label(i18n.Tf("settings.simplelogin.alias.switch", al.Email))
-				if enabled != al.Enabled && !sl.busy {
-					id := al.ID
-					a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.ToggleSimpleLoginAlias(ctx, id, enabled); return err })
-				}
-				return sw
+				return kit.Switch(live.Sig(&enabled)).Label(i18n.Tf("settings.simplelogin.alias.switch", al.Email)).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if enabled != al.Enabled && !sl.busy {
+						id := al.ID
+						a.simpleLoginRun(func(ctx context.Context) error { _, err := a.svc.ToggleSimpleLoginAlias(ctx, id, enabled); return err })
+					}
+				})
 			})
 		})
 	}
 	if len(rows2) == 0 {
 		rows2 = append(rows2, func() {
-			settingBlock(c, func() { ui.Text(c, i18n.T("settings.simplelogin.aliases.none")).TextColor(t.Muted) })
+			settingBlock(func() {
+				ui.Text(i18n.T("settings.simplelogin.aliases.none")).Style(s.TextColor(t.Muted))
+			})
 		})
 	}
-	settingsSection(c, i18n.T("settings.simplelogin.aliases"), "", rows2...)
+	settingsSection(i18n.T("settings.simplelogin.aliases"), "", rows2...)
 }

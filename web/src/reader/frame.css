@@ -39,6 +39,12 @@ html {
   padding-block: 6px;
 }
 
+/* A laid-out body that opens with text (above an image signature or a table) keeps that first line
+   off the top corner too; not the bottom, where its layout may paint up to the edge. */
+#godwit-body.godwit-lead {
+  padding-top: 6px;
+}
+
 /* Quoted lines ("> …") step back from the message's own. */
 #godwit-body.godwit-plain .godwit-quote {
   opacity: 0.6;

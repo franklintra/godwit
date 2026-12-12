@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -132,67 +134,73 @@ func (p *settingsPage) BreadcrumbUp() {
 
 // pageIcon is a page row's icon: muted in the line style; selected, in the
 // foreground's fill style (the line style where the icon has none).
-func pageIcon(c *ui.Context, icon string, selected bool) {
-	t := theme.Of(c)
+func pageIcon(icon string, selected bool) {
+	t := theme.Of()
 	svg, color := icons.Get(icon), t.Muted
 	if selected {
 		svg, color = icons.FillOr(icon), t.Foreground
 	}
-	ui.Icon(c, svg).Size(theme.Icon, theme.Icon).TextColor(color)
+	ui.Icon(svg).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(color))
 }
 
 // Sidebar: the accounts group (mail accounts and address books with no mail
 // account, each with its mark, a status dot and what it syncs, and 添加账户
 // in its title), then the pages, a group each. A search keeps the pages that
 // match.
-func (p *settingsPage) Sidebar(c *ui.Context) {
+func (p *settingsPage) Sidebar() { live.Page(p.sidebar) }
+
+func (p *settingsPage) sidebar() {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	cur, _ := p.section()
 	cur = settingsParent(cur)
-	sidebarScroll(c, func() {
+	sidebarScroll(func() {
 		if !splitChrome() {
-			p.searchField(c)
+			p.searchField()
 		}
-		hit := p.matching(p.query)
-		if hit.accounts {
-			p.accountsGroup(c, hit, cur)
-		}
-		for _, g := range settingsNav {
-			pages := slices.DeleteFunc(slices.Clone(g.pages), func(sec string) bool { return !slices.Contains(hit.apps, sec) })
-			if len(pages) == 0 {
-				continue
+		live.On(func() string { return p.query }, func(query string) { // as typed, the field keeping its focus
+			hit := p.matching(query)
+			if hit.accounts {
+				p.accountsGroup(hit, cur)
 			}
-			column := ui.Column(c).FillWidth().Gap(th.Space(0.5))
-			if g.title == "" {
-				column.Padding(th.Space(2), 0, 0, 0)
+			for _, g := range settingsNav {
+				pages := slices.DeleteFunc(slices.Clone(g.pages), func(sec string) bool { return !slices.Contains(hit.apps, sec) })
+				if len(pages) == 0 {
+					continue
+				}
+				column := ui.Column().Style(s.Width(s.Fill), s.Gap(th.Space(0.5)))
+				if g.title == "" {
+					column.Style(s.Padding(th.Space(2), 0, 0, 0))
+				}
+				column.Children(func() {
+					if g.title != "" {
+						kit.Text(i18n.T(g.title), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.Padding(th.Space(3), th.Space(2), th.Space(1), th.Space(2)))
+					}
+					for _, sec := range pages {
+						b := kit.SidebarItem(kit.SidebarItemOpts{Selected: sec == cur, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings, Settings: sec}) }})
+						b.Children(func() {
+							pageIcon(settingsPages[sec].icon, sec == cur)
+							ui.Text(pageName(sec))
+						})
+					}
+				})
 			}
-			column.Children(func() {
-				if g.title != "" {
-					kit.Text(c, i18n.T(g.title), t.Text.Xs).TextColor(t.Muted).Padding(th.Space(3), th.Space(2), th.Space(1), th.Space(2))
-				}
-				for _, sec := range pages {
-					b := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: sec == cur, OnClick: func() { a.navigate(Route{Page: PageSettings, Settings: sec}) }})
-					b.Children(func() {
-						pageIcon(c, settingsPages[sec].icon, sec == cur)
-						ui.Text(c, pageName(sec))
-					})
-				}
-			})
-		}
+		})
 	})
 }
 
 // accountsGroup is the sidebar's accounts: a title with 添加账户 at its end,
 // then a row per account or address book, dragged to reorder.
-func (p *settingsPage) accountsGroup(c *ui.Context, hit searchHit, cur string) {
+func (p *settingsPage) accountsGroup(hit searchHit, cur string) {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	gap := th.Space(0.5) // the sidebar column's
-	ui.Column(c).FillWidth().Gap(gap).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(gap, 0, gap, th.Space(2)).Children(func() { // the button's height makes the title's
-			kit.Text(c, i18n.T("settings.accounts"), t.Text.Xs).TextColor(t.Muted).Grow(1)
-			kit.IconButton(c, "plus", i18n.T("settings.add_account"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).OnClick(a.openAddAccount)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(gap, 0, gap, th.Space(2))).Children(func() { // the button's height makes the title's
+			kit.Text(i18n.T("settings.accounts"), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.Grow(1))
+			kit.IconButton("plus", i18n.T("settings.add_account"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).OnClick(live.H(a.openAddAccount))
 		})
 		entries := a.accountEntries()
 		entry := func(e accountEntry) {
@@ -200,18 +208,16 @@ func (p *settingsPage) accountsGroup(c *ui.Context, hit searchHit, cur string) {
 			if e.ab != nil {
 				route = addressBookRoute(e.ab.ID)
 			}
-			p.entryRow(c, e, route == cur, route)
+			p.entryRow(e, route == cur, route)
 		}
 		if n := len(entries); hit.email == "" && n > 1 { // dragged to reorder; not while a search hides some
-			p.accountOrder.Key = func(i int) any { return entries[i].key() }
-			p.accountOrder.Reorder = func(rows []int, to int) { p.moveEntry(rows[0], to) }
-			kit.List(c, &p.accountOrder, n, func(i int) {
+			reorderList(a.accountEntries, accountEntry.key, accountEntry.name, p.moveEntry, func(e accountEntry, i, _ int) {
 				var top float32
 				if i > 0 {
 					top = gap
 				}
-				ui.Column(c).FillWidth().Padding(top, 0, 0, 0).Children(func() { entry(entries[i]) })
-			}).FillWidth().Height(float32(n)*(th.Space(11)+gap) - gap)
+				ui.Column().Style(s.Width(s.Fill), s.Padding(top, 0, 0, 0)).Children(func() { entry(e) })
+			}).Style(s.Width(s.Fill))
 			return
 		}
 		for _, e := range entries {

@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -32,7 +34,7 @@ var settingsIndex = map[string][]string{
 	"images":      {"settings.remote_images", "settings.remote_images.page.sub", "settings.remote_images.sub", "settings.remote_images.avatars", "settings.remote_images.mode", "settings.remote_images.mode.help", "settings.remote_images.auto", "settings.remote_images.trusted", "settings.remote_images.ask", "settings.remote_images.cache", "settings.remote_images.cache.help", "settings.remote_images.clear", "settings.remote_images.keep", "settings.remote_images.keep.help", "settings.remote_images.keep.forever", "settings.remote_images.keep.days", "settings.trusted", "settings.trusted.sub", "settings.trusted.none"},
 	"simplelogin": {"settings.simplelogin", "settings.simplelogin.sub", "settings.simplelogin.enabled", "settings.simplelogin.enabled.help", "settings.simplelogin.key", "settings.simplelogin.key.help", "settings.simplelogin.key.kept", "settings.simplelogin.base_url", "settings.simplelogin.base_url.help", "settings.simplelogin.status", "settings.simplelogin.never", "settings.simplelogin.refreshed", "settings.simplelogin.refresh", "settings.simplelogin.foot", "settings.simplelogin.mailbox", "settings.simplelogin.mailbox.row", "settings.simplelogin.mailbox.help", "settings.simplelogin.mailbox.also", "settings.simplelogin.mailbox.only", "settings.simplelogin.mailbox.off", "settings.simplelogin.mailboxes", "settings.simplelogin.mailbox.account", "settings.simplelogin.mailbox.no_account", "settings.simplelogin.aliases", "settings.simplelogin.aliases.none", "settings.simplelogin.alias.counts", "settings.simplelogin.alias.switch", "settings.simplelogin.save"},
 	"blocked":     {"settings.blocked", "settings.blocked.sub", "settings.blocked.foot", "settings.blocked.none", "settings.blocked.remove"},
-	"shortcuts":   {"settings.shortcuts", "settings.shortcuts.sub", "settings.shortcuts.list", "mail.action.archive", "settings.rules.action.archive", "mail.action.delete", "settings.shortcuts.toggle_read", "settings.shortcuts.toggle_star", "settings.shortcuts.move", "settings.shortcuts.extend", "settings.shortcuts.to_sidebar", "settings.shortcuts.sidebar", "settings.shortcuts.mailbox", "settings.shortcuts.to_list", "settings.shortcuts.message", "reader.reply", "reader.reply_all", "reader.save", "reader.print", "settings.shortcuts.window", "mail.compose", "mail.search", "shell.back", "shell.forward", "shell.nav.settings", "settings.shortcuts.contacts_sync", "settings.shortcuts.search", "settings.shortcuts.search.move", "settings.shortcuts.search.open", "settings.shortcuts.search.actions", "settings.shortcuts.search.all", "settings.shortcuts.search.kind", "settings.shortcuts.search.ask", "settings.shortcuts.search.close"},
+	"shortcuts":   {"settings.shortcuts", "settings.shortcuts.sub", "settings.shortcuts.list", "mail.action.archive", "settings.rules.action.archive", "mail.action.delete", "settings.shortcuts.toggle_read", "settings.shortcuts.toggle_star", "settings.shortcuts.move", "settings.shortcuts.extend", "settings.shortcuts.to_sidebar", "settings.shortcuts.sidebar", "settings.shortcuts.mailbox", "settings.shortcuts.to_list", "settings.shortcuts.message", "reader.reply", "reader.reply_all", "reader.save", "reader.print", "settings.shortcuts.window", "mail.compose", "mail.search", "shell.back", "shell.forward", "shell.nav.settings", "settings.heading", "settings.shortcuts.contacts_sync", "settings.shortcuts.search", "settings.shortcuts.search.move", "settings.shortcuts.search.open", "settings.shortcuts.search.actions", "settings.shortcuts.search.all", "settings.shortcuts.search.kind", "settings.shortcuts.search.ask", "settings.shortcuts.search.close"},
 	"labs":        {"settings.labs", "settings.labs.sub", "settings.experimental_jmap", "settings.experimental_jmap.help", "settings.experimental_ews", "settings.experimental_ews.help", "settings.experimental_pop3", "settings.experimental_pop3.help", "settings.experimental_gmailapi", "settings.experimental_gmailapi.help"},
 	"about":       {"settings.about", "settings.about.version", "settings.about.updates.check", "settings.about.upgrade", "settings.about.site", "settings.about.source", "settings.about.star", "settings.about.changelog", "settings.about.feedback", "settings.about.diagnostics", "settings.about.diagnostics.desc", "settings.about.diagnostics.copy", "settings.about.license"},
 }
@@ -101,16 +103,20 @@ func accountMatches(acc core.Account, q string) bool {
 }
 
 // searchField is the sidebar's 搜索设置 field; Enter opens the first match.
-func (p *settingsPage) searchField(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *settingsPage) searchField() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	var box ui.Element
-	in := kit.Input(c, &p.query, kit.InputOpts{Placeholder: i18n.T("settings.search"), Flat: true, Leading: func() { kit.InputIcon(c, "search") }, Box: &box}).Label(i18n.T("settings.search"))
+	in := kit.Input(live.Sig(&p.query), kit.InputOpts{Placeholder: i18n.T("settings.search"), Flat: true, Leading: func() { kit.InputIcon("search") }, Box: &box})
+	in.Label(i18n.T("settings.search"))
 	bottom := th.Space(1.5)
 	if splitChrome() {
 		bottom = 0
 	}
-	box.FillWidth().Margin(0, 0, bottom, theme.RingWidth).Background(t.HoverTint)
-	if in.Submitted() {
+	box.Style(s.Width(s.Fill)).Style(s.Margin(0, 0, bottom, theme.RingWidth)).Style(s.Background(t.HoverTint))
+	in.OnSubmit(func() {
+		live.Sync()
+		defer live.Bump()
 		m := p.matching(p.query)
 		switch {
 		case m.accounts && len(p.a.accounts) > 0:
@@ -122,5 +128,5 @@ func (p *settingsPage) searchField(c *ui.Context) {
 		case len(m.apps) > 0:
 			p.a.navigate(Route{Page: PageSettings, Settings: m.apps[0]})
 		}
-	}
+	})
 }

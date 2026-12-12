@@ -2,7 +2,9 @@ package kit
 
 import (
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -16,21 +18,22 @@ func TestChoiceCardStates(t *testing.T) {
 		if dark {
 			tok = theme.Dark()
 		}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
 			c.DisableAnimations()
-			theme.Apply(c, tok)
-			ui.Column(c).Fill().Padding(20).Gap(20).Background(tok.Window).Children(func() {
+			theme.Apply(tok)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(20), s.Background(tok.Window)).Children(func() {
 				for _, k := range []struct {
 					label string
 					o     ChoiceCardOpts
 				}{{"plain", ChoiceCardOpts{}}, {"chosen", ChoiceCardOpts{Selected: true}}, {"card", ChoiceCardOpts{Look: ChoiceOnCard}}} {
-					ChoiceCard(c, Pressable(c, PressableOpts{Bare: true}).Label(k.label).Height(40), k.o, func() { ui.Text(c, k.label).Role(ui.RoleNone) })
+					ChoiceCard(Pressable(PressableOpts{Bare: true}).Label(k.label).Style(s.Height(40)), k.o, func() { ui.Text(k.label).Role(ui.RoleNone) })
 				}
 			})
 		}, 300, 300)
 		for _, k := range []struct {
 			label      string
-			edge, fill ui.Color
+			edge, fill s.Color
 		}{{"plain", tok.Border, tok.Background}, {"chosen", tok.Primary, tint(tok, 1)}, {"card", tok.Card, tok.Card}} {
 			k.fill = k.fill.Over(tok.Window)
 			k.edge = k.edge.Over(k.fill)
@@ -52,9 +55,9 @@ func TestChoiceCardStates(t *testing.T) {
 // A card that acts on a click does so, and a dashed one is not chosen by it.
 func TestChoiceCardClicks(t *testing.T) {
 	clicks := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			ChoiceCard(c, Pressable(c, PressableOpts{Bare: true, OnClick: func() { clicks++ }}).Label("tile"), ChoiceCardOpts{Look: ChoiceDashed}, func() { ui.Text(c, "Tile") })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			ChoiceCard(Pressable(PressableOpts{Bare: true, OnClick: func() { clicks++ }}).Label("tile"), ChoiceCardOpts{Look: ChoiceDashed}, func() { ui.Text("Tile") })
 		})
 	}), 200, 100)
 	if err := tt.Click("tile"); err != nil || clicks != 1 {
@@ -65,15 +68,14 @@ func TestChoiceCardClicks(t *testing.T) {
 // A radio card is chosen by a click anywhere on it, its help included, and
 // its dot follows the choice.
 func TestChoiceCardRadioClicks(t *testing.T) {
-	bg := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		c.DisableAnimations()
-		ui.Column(c).Fill().Padding(10).Gap(8).Children(func() {
+	bg := ui.NewSignal(false)
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Gap(8)).Children(func() {
 			for _, k := range []struct {
 				on          bool
 				label, help string
 			}{{false, "Window", "Only while the window is open."}, {true, "Background", "Keeps running after the window closes."}} {
-				ChoiceCard(c, ui.RadioBase(c.Key(k.label), &bg, k.on).Label(k.label+" card"), ChoiceCardOpts{Selected: bg == k.on, Look: ChoiceOnCard, Radio: true}, func() { ChoiceText(c, k.label, k.help) })
+				ChoiceCard(ui.RadioBase(bg, k.on).Label(k.label+" card"), ChoiceCardOpts{Chosen: func() bool { return bg.Get() == k.on }, Look: ChoiceOnCard, Radio: true}, func() { ChoiceText(k.label, k.help) })
 			}
 		})
 	}), 320, 200)
@@ -81,11 +83,11 @@ func TestChoiceCardRadioClicks(t *testing.T) {
 	if !ok {
 		t.Fatalf("no help text: %q", tt.Texts())
 	}
-	tt.Move(r.X+r.W-4, r.Y+r.H/2)
-	tt.Press(r.X+r.W-4, r.Y+r.H/2)
-	tt.Release(r.X+r.W-4, r.Y+r.H/2)
-	tt.Frame()
-	if !bg {
+	tt.MoveTo(ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2})
+	tt.Press(ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2}, 0)
+	tt.Release(ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2})
+	tt.Advance(time.Second)
+	if !bg.Peek() {
 		t.Fatal("a click on the help did not choose the card")
 	}
 	if card, _ := tt.Find("Background card"); !near(tt.Image().RGBAAt(int(card.X), int(card.Y+card.H/2)), theme.Light().Primary) {

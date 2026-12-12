@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/kit"
@@ -11,12 +12,12 @@ import (
 
 func settingRowBoxes(t *testing.T, font int, label, desc string, w int) (row, lab, ctl ui.Rect) {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(core.Settings{Theme: "light", Density: "standard", FontSize: font, BodyFontSize: font}, false))
-		ui.Column(c).FillWidth().Children(func() {
-			settingRow(c, label, desc, func() ui.Element { kit.Button(c, "Control", kit.ButtonOpts{Variant: kit.Outline}); return ui.Element{} }).Label("the row")
+	tt := newTester(t, func() {
+		theme.Apply(theme.FromSettings(core.Settings{Theme: "light", Density: "standard", FontSize: font, BodyFontSize: font}, false))
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			settingRow(label, desc, func() ui.Element { kit.Button("Control", kit.ButtonOpts{Variant: kit.Outline}); return ui.Element{} }).Label("the row")
 		})
-	}, w, 300)
+	}, float32(w), 300)
 	var ok [3]bool
 	row, ok[0] = tt.Find("the row")
 	lab, ok[1] = tt.Find(label)
@@ -60,12 +61,13 @@ func TestSettingsNoClip(t *testing.T) {
 // chip, a key cap) fits it at font 16 under the app's root line height.
 func TestFixedHeightTextFits(t *testing.T) {
 	var box float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(core.Settings{Theme: "light", Density: "standard", FontSize: 16, BodyFontSize: 16}, false))
-		box = c.Theme().Space(5)
-		ui.Column(c).Children(func() {
-			kit.Badge(c, "chip")
-			kit.Kbd(c, "Tab")
+	tt := newTester(t, func() {
+		c := ui.Current()
+		theme.Apply(theme.FromSettings(core.Settings{Theme: "light", Density: "standard", FontSize: 16, BodyFontSize: 16}, false))
+		box = ui.Untrack(c.Theme).Space(5)
+		ui.Column().Children(func() {
+			kit.Badge("chip")
+			kit.Kbd("Tab")
 		})
 		c.Root()
 	}, 400, 200)
