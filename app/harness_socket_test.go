@@ -120,6 +120,14 @@ func TestSocketUIQuitsFromBackendTray(t *testing.T) {
 	h.until("the App to quit", func() bool { return h.quits.Load() == 1 })
 }
 
+// The backend going on purpose (a quit sent to it, the session ending:
+// BackendStopping) quits the App as its own Quit does, saving what it can.
+func TestSocketUIQuitsWhenBackendStops(t *testing.T) {
+	h := newHarness(t)
+	h.env.Svc.Publish(events.Event{Type: events.BackendStopping})
+	h.until("the App to quit", func() bool { return h.quits.Load() == 1 })
+}
+
 // An interface the tray starts with --open compose opens the compose window
 // once its accounts have loaded, not drop it for having none yet.
 func TestAppOpenComposeBeforeLoad(t *testing.T) {

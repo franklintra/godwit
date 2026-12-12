@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/godwit-email/godwit/app"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/ownerlock"
 	"github.com/godwit-email/godwit/uiclient"
@@ -140,15 +141,42 @@ func startupFailure(err error) (msg string, code int) {
 }
 
 // watchBackend calls lost once c's connection drops while the interface is
-// not quitting: the backend went away under it.
+// not quitting: the backend went away under it, a crash or a kill. After the
+// backend said it was stopping (events.BackendStopping, which the App quits
+// on) the interface gets lostGrace past the drop to begin its quit; one that
+// still has not (its quit's prompt kept it open) is lost too, not left
+// running on no backend. Its own subscription is read to the end, so a
+// notice sent before the drop is always seen before the drop is judged.
 func watchBackend(c *uiclient.Client, quitting *atomic.Bool, lost func()) {
 	go func() {
-		<-c.Done()
-		if !quitting.Load() {
-			lost()
+		stopping := false
+		for {
+			evs, stop := c.Subscribe()
+			for ev := range evs {
+				if ev.Type == events.BackendStopping {
+					stopping = true
+				}
+			}
+			stop()
+			select {
+			case <-c.Done(): // the stream ended with the connection
+				for deadline := time.Now().Add(lostGrace); stopping && !quitting.Load() && time.Now().Before(deadline); {
+					time.Sleep(50 * time.Millisecond)
+				}
+				if !quitting.Load() {
+					lost()
+				}
+				return
+			case <-time.After(time.Second): // it ended alone (fell behind): again
+			}
 		}
 	}()
 }
+
+// lostGrace is how long an interface told the backend is stopping has, past
+// the connection's end, to begin the quit it was asked for (a save that
+// outlasted stopNoticeWait failing, its prompt answered).
+const lostGrace = stopNoticeWait
 
 // stopBackend asks c's backend to stop as the interface quits, and waits a
 // little for it to go so a relaunch finds it gone. A backend the user started,

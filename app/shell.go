@@ -178,7 +178,7 @@ func (a *App) onEvent(ev events.Event) {
 	case events.ComposeRequested: // the backend's tray
 		a.Open(OpenCompose)
 		return
-	case events.QuitRequested: // the backend's tray
+	case events.QuitRequested, events.BackendStopping: // the backend's tray, or the backend going (a quit sent to it, the session ending)
 		if a.quit != nil {
 			a.quit()
 		}
