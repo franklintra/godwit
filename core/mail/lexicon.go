@@ -21,6 +21,7 @@ type lexicon struct {
 	// Codes.
 	codeHints  string // right before a code, and only used for codes: "verification code", "验证码"
 	ambiguous  string // right before a code, but other mail uses them too: "your code", "security code"
+	receipt    string // right before a code, but card receipts print them over six digits: "authorization code"
 	copulas    string // between a hint and its code: "is", "为", "lautet"
 	codeBefore string // between a code and its hint: "is your" ("482913 is your verification code")
 	signIn     string // words that make a mail about signing in, near an ambiguous hint
@@ -58,8 +59,9 @@ const byLink = ` (?:by clicking|by tapping|using|with|via)(?: on)? (?:this|the)(
 var lexicons = []lexicon{
 	{
 		lang:           "en",
-		codeHints:      `\b(?:verification|authentication|authorization|login|sign[ -]?in|one[ -]time|single[ -]use)\s+(?:verification\s+)?code\b|\bOTP\b|\bpasscode\b`,
+		codeHints:      `\b(?:verification|authentication|login|sign[ -]?in|one[ -]time|single[ -]use)\s+(?:verification\s+)?code\b|\bOTP\b|\bpasscode\b`,
 		ambiguous:      `\b(?:your|confirmation|security|activation)\s+code\b`,
+		receipt:        `\bauthorization\s+code\b`,
 		copulas:        `\bis\b`,
 		codeBefore:     `\bis (?:your|the)\b`,
 		signIn:         `\b(?:verif(?:y|ying|ication)|sign[ -]?in|log[ -]?in|authenticat\w*|two[ -]factor|2fa|password|passcode)\b|\bconfirm (?:your )?(?:email|account|identity)\b|\baccount needs activation\b|\bactivate (?:your )?account\b`,
