@@ -415,6 +415,7 @@ func (a *App) View() {
 		theme.ApplySettings(a.settings)
 		a.view()
 	})
+	a.watchMenu(c)
 	// Toasts asked for since the last change, added on the UI thread.
 	ui.Watch(live.Rev, func(uint64, uint64) {
 		for _, ts := range a.toasts {
