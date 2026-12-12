@@ -6,10 +6,12 @@ import (
 	netmail "net/mail"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // identityForm is the identity dialog's fields: a new identity (id 0) or
@@ -39,9 +41,10 @@ func identityLabel(acc core.Account, i core.Identity) string {
 // identitiesSection is an account's 发件身份 (ADR 0045): the other names
 // and addresses it sends as, each with its edit and remove buttons, and
 // the button that adds one.
-func (p *settingsPage) identitiesSection(c *ui.Context, acc core.Account) {
+func (p *settingsPage) identitiesSection(acc core.Account) {
+	c := ui.Current()
 	a := p.a
-	th := c.Theme()
+	th := ui.Untrack(c.Theme)
 	var rows []func()
 	for _, i := range a.accountIdentities(acc.ID) {
 		var desc []string
@@ -62,11 +65,12 @@ func (p *settingsPage) identitiesSection(c *ui.Context, acc core.Account) {
 			}
 		}
 		rows = append(rows, func() {
-			settingRow(c, identityLabel(acc, i), strings.Join(desc, " · "), func() ui.Element {
-				ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-					rowButton(c, i18n.T("settings.identity.edit"), kit.Outline, false).OnClick(func() { p.openIdentity(acc, i) })
-					kit.Button(c, i18n.T("settings.identity.remove"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Tone: kit.ToneDanger}).
+			settingRow(identityLabel(acc, i), strings.Join(desc, " · "), func() ui.Element {
+				ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+					rowButton(i18n.T("settings.identity.edit"), kit.Outline, false).OnClick(func() { defer live.Bump(); p.openIdentity(acc, i) })
+					kit.Button(i18n.T("settings.identity.remove"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Tone: kit.ToneDanger}).
 						Label(i18n.Tf("settings.identity.remove.aria", identityLabel(acc, i))).OnClick(func() {
+						defer live.Bump()
 						p.openDialog("identity_remove", acc)
 						p.identity = identityForm{id: i.ID, name: i.Name, email: i.Email}
 					})
@@ -76,12 +80,12 @@ func (p *settingsPage) identitiesSection(c *ui.Context, acc core.Account) {
 		})
 	}
 	rows = append(rows, func() {
-		settingRow(c, i18n.T("settings.identity.add.row"), i18n.T("settings.identity.add.help"), func() ui.Element {
-			rowButton(c, i18n.T("settings.identity.add"), kit.Outline, false).OnClick(func() { p.openIdentity(acc, core.Identity{}) })
+		settingRow(i18n.T("settings.identity.add.row"), i18n.T("settings.identity.add.help"), func() ui.Element {
+			rowButton(i18n.T("settings.identity.add"), kit.Outline, false).OnClick(func() { defer live.Bump(); p.openIdentity(acc, core.Identity{}) })
 			return ui.Element{}
 		})
 	})
-	settingsSection(c, i18n.T("settings.identity"), i18n.T("settings.identity.foot"), rows...)
+	settingsSection(i18n.T("settings.identity"), i18n.T("settings.identity.foot"), rows...)
 }
 
 // openIdentity opens the identity dialog on i (ID 0: a new one).
@@ -93,7 +97,8 @@ func (p *settingsPage) openIdentity(acc core.Account, i core.Identity) {
 
 // identityDialog is the identity dialogs' title, body and confirm action:
 // "identity" adds or edits one, "identity_remove" asks before removing it.
-func (p *settingsPage) identityDialog(c *ui.Context, acc core.Account) (title, desc, label string, opts kit.ButtonOpts, body, confirm func(), incomplete bool) {
+func (p *settingsPage) identityDialog(acc core.Account) (title, desc, label string, opts kit.ButtonOpts, body, confirm func(), incomplete bool) {
+	c := ui.Current()
 	a, f, id := p.a, &p.identity, acc.ID
 	label = i18n.T("common.save")
 	if p.dialog == "identity_remove" {
@@ -118,23 +123,23 @@ func (p *settingsPage) identityDialog(c *ui.Context, acc core.Account) (title, d
 	}
 	body = func() {
 		th := c.Theme()
-		ui.Column(c).Gap(th.Space(3)).Children(func() {
-			formRow(c, i18n.T("settings.identity.email"), func() ui.Element {
-				return kit.Input(c, &f.email, kit.InputOpts{Placeholder: "name@example.com"}).Grow(1)
+		ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
+			formRow(i18n.T("settings.identity.email"), func() ui.Element {
+				return kit.Input(live.Sig(&f.email), kit.InputOpts{Placeholder: "name@example.com"}).Style(style.Grow(1))
 			}, nil)
-			formRow(c, i18n.T("settings.identity.name"), func() ui.Element {
-				return kit.Input(c, &f.name, kit.InputOpts{Placeholder: acc.Name}).Grow(1) // empty: the account's name
+			formRow(i18n.T("settings.identity.name"), func() ui.Element {
+				return kit.Input(live.Sig(&f.name), kit.InputOpts{Placeholder: acc.Name}).Style(style.Grow(1)) // empty: the account's name
 			}, nil)
-			formRow(c, i18n.T("settings.identity.reply_to"), func() ui.Element {
-				return kit.Input(c, &f.replyTo, kit.InputOpts{}).Grow(1)
+			formRow(i18n.T("settings.identity.reply_to"), func() ui.Element {
+				return kit.Input(live.Sig(&f.replyTo), kit.InputOpts{}).Style(style.Grow(1))
 			}, nil)
-			formRow(c, i18n.T("settings.identity.signature"), func() ui.Element {
-				return kit.Select(c, &f.signature, sigs).Grow(1)
+			formRow(i18n.T("settings.identity.signature"), func() ui.Element {
+				return kit.Select(live.SigChoice(&f.signature), sigs).Style(style.Grow(1))
 			}, nil)
-			formRow(c, i18n.T("settings.identity.mailbox"), func() ui.Element {
-				return kit.Select(c, &f.mailbox, mailboxOptions()).Grow(1)
+			formRow(i18n.T("settings.identity.mailbox"), func() ui.Element {
+				return kit.Select(live.SigChoice(&f.mailbox), mailboxOptions()).Style(style.Grow(1))
 			}, nil)
-			kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &f.isDefault}, i18n.T("settings.identity.make_default"), i18n.T("settings.identity.make_default.help"), "", nil)
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&f.isDefault)}, i18n.T("settings.identity.make_default"), i18n.T("settings.identity.make_default.help"), "", nil)
 		})
 	}
 	incomplete = !strings.Contains(f.email, "@")

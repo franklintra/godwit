@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // heldFetch holds each FetchAttachments until release closes or its context
@@ -28,6 +30,7 @@ type heldFetch struct {
 func holdFetches(h *harness, err error) heldFetch {
 	s := heldFetch{h.app.svc, make(chan []int64, 10), make(chan error, 10), make(chan struct{}), err}
 	h.app.svc = s
+	live.Bump()
 	return s
 }
 
@@ -113,10 +116,12 @@ func TestDownloadStateAndCancel(t *testing.T) {
 		t.Fatalf("states %v, want running, queued", got)
 	}
 	h.app.cancelDownload(atts[1].ID)
+	live.Bump()
 	if s := h.app.downloadState(atts[1].ID); s != downloadNone {
 		t.Fatalf("cancelled b.pdf is %v", s)
 	}
 	h.app.cancelDownload(atts[0].ID)
+	live.Bump()
 	if err := recv(t, held.ended, "a.pdf's fetch to stop"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the fetch ended with %v", err)
 	}
@@ -161,7 +166,7 @@ func TestDownloadChipBusyAndCancel(t *testing.T) {
 	held := holdFetches(h, nil)
 	h.click("report.pdf")
 	recv(t, held.started, "the fetch")
-	h.tt.Move(1, 410) // off the chip: its spinner shows
+	h.tt.MoveTo(ui.Point{X: 1, Y: 410}) // off the chip: its spinner shows
 	busy := i18n.Tf("reader.attachments.downloading", "report.pdf")
 	h.until("the chip busy", func() bool { _, ok := h.tt.Find(busy); return ok })
 	if _, ok := h.tt.Find(i18n.T("reader.save_as")); ok {
@@ -191,6 +196,7 @@ func TestDownloadSaveToTwoPathsWritesBoth(t *testing.T) {
 		h.plat.savePath = p
 		h.plat.mu.Unlock()
 		h.app.saveAttachment(atts[0])
+		live.Bump()
 		h.until("the save queued", func() bool { return len(h.app.downloads) == i+1 })
 	}
 	close(held.release)
@@ -208,9 +214,12 @@ func TestDownloadAgainAfterCancelRuns(t *testing.T) {
 	h, atts := openWithAttachments(t, "report.pdf")
 	held := holdFetches(h, nil)
 	h.app.openAttachment(atts[0])
+	live.Bump()
 	recv(t, held.started, "the fetch")
 	h.app.cancelDownload(atts[0].ID)
+	live.Bump()
 	h.app.openAttachment(atts[0])
+	live.Bump()
 	recv(t, held.ended, "the cancelled fetch to stop")
 	close(held.release)
 	h.until("the queue empties", func() bool { return !h.app.Busy() })
@@ -227,6 +236,7 @@ func TestDownloadFailedWriteStillStages(t *testing.T) {
 	h.plat.savePath = filepath.Join(t.TempDir(), "gone", "report.pdf")
 	h.plat.mu.Unlock()
 	h.app.saveAttachment(atts[0])
+	live.Bump()
 	h.until("the cached attachment staged", func() bool { return h.app.staged[atts[0].ID] != "" })
 }
 
@@ -251,6 +261,7 @@ func TestSaveAllWritesNothingAfterCancel(t *testing.T) {
 	h, atts := openWithAttachments(t, "a.pdf", "b.pdf")
 	ctx, cancel := context.WithCancel(context.Background())
 	h.app.svc = drainFetch{h.app.svc, cancel}
+	live.Bump()
 	dir := t.TempDir()
 	saved, err := h.app.writeAttachmentsToDir(ctx, dir, atts, attConflictKeepBoth, nil)
 	if !errors.Is(err, context.Canceled) || saved != 1 {

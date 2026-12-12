@@ -9,10 +9,12 @@ import (
 	"errors"
 	"sort"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -42,30 +44,33 @@ func (m *modelsView) localModels() []localModel {
 	return out
 }
 
-func (m *modelsView) localSection(c *ui.Context) {
+func (m *modelsView) localSection() {
 	models := m.localModels()
 	if len(models) == 0 {
 		return
 	}
 	var rows []func()
 	for _, lm := range models {
-		rows = append(rows, func() { m.localRow(c.Key(lm.ref), lm) })
+		rows = append(rows, func() {
+			m.localRow(lm)
+		})
 	}
-	settingsSection(c, i18n.T("settings.models.files"), i18n.T("settings.models.files.foot"), rows...)
+	settingsSection(i18n.T("settings.models.files"), i18n.T("settings.models.files.foot"), rows...)
 }
 
 // localRow is a settingRow with the plugin's note on the model under its state.
-func (m *modelsView) localRow(c *ui.Context, lm localModel) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).FillWidth().Gap(th.Space(6)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-			kit.Text(c, lm.name, t.Text.Sm)
-			kit.Text(c, m.localLine(lm), t.Text.Xs).TextColor(t.Muted)
+func (m *modelsView) localRow(lm localModel) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(th.Space(6)), s.Padding(th.Space(2), th.Space(4)), s.MinHeight(th.Space(12)), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(th.Space(0.5))).Children(func() {
+			kit.Text(lm.name, t.Text.Sm)
+			kit.Text(m.localLine(lm), t.Text.Xs).Style(s.TextColor(t.Muted))
 			if lm.note != "" { // the plugin's text, untrusted length: one line, all of it in the tooltip
-				kit.Tooltip(c, kit.Text(c, lm.note, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1), lm.note)
+				kit.Tooltip(kit.Text(lm.note, t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.SingleLine(true)).Style(s.Shrink(1)), lm.note)
 			}
 		})
-		m.localButton(c, lm)
+		m.localButton(lm)
 	})
 }
 
@@ -99,17 +104,17 @@ func (m *modelsView) localLine(lm localModel) string {
 }
 
 // localButton is what the user can do with the model's files now.
-func (m *modelsView) localButton(c *ui.Context, lm localModel) {
+func (m *modelsView) localButton(lm localModel) {
 	st := lm.status
 	switch {
 	case m.downloads[lm.ref] != nil:
-		rowButton(c, i18n.T("settings.models.files.cancel"), kit.Outline, false).OnClick(func() { m.downloads[lm.ref].cancel() })
+		rowButton(i18n.T("settings.models.files.cancel"), kit.Outline, false).OnClick(func() { defer live.Bump(); m.downloads[lm.ref].cancel() })
 	case st.State == core.ModelNotDownloaded:
-		rowButton(c, i18n.T("settings.models.files.download"), kit.Default, false).OnClick(func() { m.download(lm.ref) })
+		rowButton(i18n.T("settings.models.files.download"), kit.Default, false).OnClick(func() { defer live.Bump(); m.download(lm.ref) })
 	case st.Error != nil && st.Error.Code == "verification_failed":
-		rowButton(c, i18n.T("settings.models.files.redownload"), kit.Default, false).OnClick(func() { m.download(lm.ref) })
+		rowButton(i18n.T("settings.models.files.redownload"), kit.Default, false).OnClick(func() { defer live.Bump(); m.download(lm.ref) })
 	case st.State == core.ModelDownloaded || st.State == core.ModelReady:
-		rowButton(c, i18n.T("settings.models.files.remove"), kit.Outline, false).OnClick(func() { m.removeFiles(lm.ref) })
+		rowButton(i18n.T("settings.models.files.remove"), kit.Outline, false).OnClick(func() { defer live.Bump(); m.removeFiles(lm.ref) })
 	} // otherwise nothing to do: insufficient memory, unsupported, update required
 }
 

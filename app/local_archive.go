@@ -11,6 +11,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // Local archives (ADR 0036): accounts with no server, filled by importing
@@ -38,7 +39,7 @@ func (p *mailPage) askName(title, desc, button, name string, save func(ctx conte
 	p.nameDlg = nameDialog{open: true, title: title, desc: desc, button: button, name: name, save: save}
 }
 
-func (p *mailPage) nameDialogView(c *ui.Context) {
+func (p *mailPage) nameDialogView() {
 	d := &p.nameDlg
 	if !d.open {
 		return
@@ -57,13 +58,13 @@ func (p *mailPage) nameDialogView(c *ui.Context) {
 			a.refresh(nil)
 		})
 	}
-	kit.Dialog(c, &d.open, d.title, kit.DialogOpts{Size: kit.DialogSm, Desc: d.desc, Close: i18n.T("common.close")}, func() {
-		kit.Field(c, i18n.T("mail.archive.name"), "", "", func() {
-			kit.Input(c, &d.name, kit.InputOpts{}).AutoFocus().Label(i18n.T("mail.archive.name"))
+	kit.Dialog(live.Sig(&d.open), d.title, kit.DialogOpts{Size: kit.DialogSm, Desc: d.desc, Close: i18n.T("common.close")}, func() {
+		kit.Field(i18n.T("mail.archive.name"), "", "", func() {
+			kit.Input(live.Sig(&d.name), kit.InputOpts{}).AutoFocus().Label(i18n.T("mail.archive.name"))
 		})
 	}, func() {
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { d.open = false })
-		kit.Button(c, d.button, kit.ButtonOpts{Disabled: d.busy || strings.TrimSpace(d.name) == ""}).OnClick(submit)
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); d.open = false })
+		kit.Button(d.button, kit.ButtonOpts{}).Disabled(live.F(func() bool { return d.busy || strings.TrimSpace(d.name) == "" })).OnClick(live.H(submit))
 	})
 }
 
@@ -80,30 +81,35 @@ func (p *mailPage) newArchive() {
 // archiveItems are an archive's menu entries: import into folderID (its
 // inbox when 0), and a new folder.
 func (p *mailPage) archiveItems(m *ui.Menu, acc core.Account, folderID int64) {
-	if m.Item(i18n.T("mail.archive.import_files")).Chosen() {
+	m.Item(i18n.T("mail.archive.import_files")).OnClick(func() {
+		defer live.Bump()
 		p.importEML(acc.ID, folderID, false)
-	}
-	if m.Item(i18n.T("mail.archive.import_folder")).Chosen() {
+	})
+	m.Item(i18n.T("mail.archive.import_folder")).OnClick(func() {
+		defer live.Bump()
 		p.importEML(acc.ID, folderID, true)
-	}
-	if m.Item(i18n.T("mail.folder.new")).Chosen() {
+	})
+	m.Item(i18n.T("mail.folder.new")).OnClick(func() {
+		defer live.Bump()
 		a := p.a
 		p.askName(i18n.T("mail.folder.new.title"), "", i18n.T("mail.archive.create"), "", func(ctx context.Context, name string) error {
 			_, err := a.svc.CreateLocalFolder(ctx, acc.ID, name)
 			return err
 		})
-	}
+	})
 }
 
 // localFolderItems rename or delete an archive's own folder.
 func (p *mailPage) localFolderItems(m *ui.Menu, f sideFolder) {
 	a := p.a
-	if m.Item(i18n.T("mail.folder.rename")).Chosen() {
+	m.Item(i18n.T("mail.folder.rename")).OnClick(func() {
+		defer live.Bump()
 		p.askName(i18n.T("mail.folder.rename.title"), "", i18n.T("common.save"), f.Name, func(ctx context.Context, name string) error {
 			return a.svc.RenameLocalFolder(ctx, f.ID, name)
 		})
-	}
-	if m.Item(i18n.T("mail.folder.delete")).Disabled(f.Total > 0).Chosen() {
+	})
+	m.Item(i18n.T("mail.folder.delete")).Disabled(f.Total > 0).OnClick(func() {
+		defer live.Bump()
 		a.do(func(ctx context.Context) error { return a.svc.DeleteLocalFolder(ctx, f.ID) }, func(err error) {
 			if err != nil {
 				a.toastErr(err)
@@ -114,7 +120,7 @@ func (p *mailPage) localFolderItems(m *ui.Menu, f sideFolder) {
 			}
 			a.refresh(nil)
 		})
-	}
+	})
 }
 
 func importToastID(acc int64) string { return fmt.Sprintf("import:%d", acc) }
@@ -212,5 +218,5 @@ func (p *mailPage) importProgress(ev events.Event) {
 		return
 	}
 	p.a.toasts = append(p.a.toasts, ui.Toast{ID: importToastID(ev.AccountID), Title: i18n.Tf("mail.archive.importing", ev.Done, ev.Total),
-		Timeout: -1, Action: i18n.T("mail.archive.import.cancel"), OnAction: stop})
+		Timeout: -1, Action: i18n.T("mail.archive.import.cancel"), OnAction: live.H(stop)})
 }

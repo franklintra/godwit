@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // pageDescs is what each page's heading says under its title.
@@ -136,6 +137,7 @@ func TestSettingsBreadcrumbPluginDirectory(t *testing.T) {
 		t.Errorf("breadcrumb %q, %q, %v", parent, current, ok)
 	}
 	p.BreadcrumbUp()
+	live.Bump()
 	h.tt.Frame()
 	if _, _, ok := p.Breadcrumb(); ok || p.ext.onDirectory {
 		t.Error("up stays in the plugin directory")

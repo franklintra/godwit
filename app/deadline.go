@@ -7,11 +7,13 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -126,25 +128,27 @@ func weekdayDay(day time.Time) string {
 // deadlineLine is the 回复日期 sentence, the sender's quote in it in a chip
 // (which opens the message that asks), and under it status ("" for none)
 // and who set it, both small.
-func (r *reader) deadlineLine(c *ui.Context, status string) {
+func (r *reader) deadlineLine(status string) {
+	c := ui.Current()
 	d := *r.deadline
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	lead, quote, source := deadlineSentence(r.p.a.clock.Now(), d)
-	ui.Column(c).FillWidth().Gap(th.Space(0.5)).Children(func() {
-		ui.RichText(c).LineHeight(theme.LineReading).TextColor(t.Foreground).Shrink(1).Children(func() {
-			ui.RichText(c, ui.Span{Text: lead})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(th.Space(0.5))).Children(func() {
+		ui.RichText(func() {
+			ui.RichText(func() { ui.Text(lead) })
 			if quote == "" {
 				return
 			}
-			chip := ui.RichText(c, ui.Span{Text: quote, Color: t.Subdued, Background: t.HoverTint, Radius: t.Radius.Sm, PaddingX: th.Space(1)})
-			if slices.ContainsFunc(r.msgs, func(m core.MessageSummary) bool { return m.ID == d.MessageID }) &&
-				chip.Role(ui.RoleLink).Label(quote).Focusable().Cursor(ui.CursorPointer).Clicked() {
-				r.reveal(d.MessageID)
+			chip := ui.RichText(func() {
+				ui.Text(quote).Style(s.TextColor(t.Subdued), s.Background(t.HoverTint), s.Radius(t.Radius.Sm), s.Padding(0, th.Space(1)))
+			})
+			if slices.ContainsFunc(r.msgs, func(m core.MessageSummary) bool { return m.ID == d.MessageID }) {
+				chip.Role(ui.RoleLink).Label(quote).Focusable().Style(s.Cursor(s.CursorPointer)).OnClick(func() { defer live.Bump(); r.reveal(d.MessageID) })
 			}
-		})
+		}).Style(s.LineHeight(theme.LineReading), s.TextColor(t.Foreground), s.Shrink(1))
 		for _, small := range []string{status, source} {
 			if small != "" {
-				kit.Text(c, small, t.Text.Xs).TextColor(t.Muted)
+				kit.Text(small, t.Text.Xs).Style(s.TextColor(t.Muted))
 			}
 		}
 	})
@@ -164,48 +168,49 @@ func (r *reader) todoShown() bool { return r.dated() || r.unreplied }
 // replyDate is the 等你处理 line's 回复日期 and, on a conversation waiting on
 // the user, its 回复状态 (unless todo, the summary's to-do, says what waits):
 // under the date, or alone where there is none.
-func (r *reader) replyDate(c *ui.Context, todo bool) {
+func (r *reader) replyDate(todo bool) {
 	status := ""
 	if r.unreplied && !todo {
 		status = r.unrepliedText()
 	}
 	if r.dated() {
-		r.deadlineLine(c, status)
+		r.deadlineLine(status)
 		return
 	}
 	if status != "" {
-		ui.Text(c, status).LineHeight(theme.LineReading).TextColor(theme.Of(c).Foreground).Shrink(1)
+		ui.Text(status).Style(s.LineHeight(theme.LineReading), s.TextColor(theme.Of().Foreground), s.Shrink(1))
 	}
 }
 
 // dateButton is 改日期 at the 等你处理 line's right end, 设回复日期 with no
 // date on a conversation waiting on the user: replyDateMenu.
-func (r *reader) dateButton(c *ui.Context) {
+func (r *reader) dateButton() {
 	if r.todoShown() {
-		r.dateMenuButton(c)
+		r.dateMenuButton()
 	}
 }
 
 // dateMenuButton is 改日期, or 设回复日期 with no date, opening replyDateMenu.
-func (r *reader) dateMenuButton(c *ui.Context) {
+func (r *reader) dateMenuButton() {
 	a, tid, d := r.p.a, r.key[0], r.deadline
 	label := i18n.T("reader.deadline.set")
 	if d != nil {
 		label = i18n.T("reader.deadline.change")
 	}
-	kit.Button(c, label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeXs}).Shrink(0).Menu(func(m *ui.Menu) { a.replyDateMenu(m, tid, d) })
+	kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeXs}).Style(s.NoShrink(true)).Menu(func(m *ui.Menu) { a.replyDateMenu(m, tid, d) })
 }
 
 // deadlineCard is the 等你处理 line where no summary shows: the summary's
 // card with only that line, its text inset 12 as the title is from the
 // column's edge.
-func (r *reader) deadlineCard(c *ui.Context) {
+func (r *reader) deadlineCard() {
+	c := ui.Current()
 	if !r.todoShown() {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	kit.Block(c, ui.Column(c), kit.ToneCard).Radius(t.Radius.Xl).FillWidth().Padding(th.Space(3)).Children(func() {
-		r.todoRow(c, false, func() { r.replyDate(c, false) })
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	kit.Block(ui.Column(), kit.ToneCard).Style(s.Radius(t.Radius.Xl)).Style(s.Width(s.Fill)).Style(s.Padding(th.Space(3))).Children(func() {
+		r.todoRow(false, func() { r.replyDate(false) })
 	})
 }
 
@@ -248,19 +253,22 @@ func replyDatePresets(now time.Time) []replyDatePreset {
 func (a *App) replyDateMenu(m *ui.Menu, threadID int64, d *core.Deadline) {
 	for _, p := range replyDatePresets(a.clock.Now()) {
 		// the day in the label: the system's menus show no Trailing
-		if m.Item(p.label + " · " + monthDay(p.day)).Checked(p.is(d)).Chosen() {
+		m.Item(p.label + " · " + monthDay(p.day)).Checked(p.is(d)).OnClick(func() {
+			defer live.Bump()
 			a.setReplyDate(threadID, core.Deadline{Date: p.day.Format(time.DateOnly)})
-		}
+		})
 	}
 	m.Separator()
-	if m.Item(i18n.T("reader.deadline.pick")).Chosen() {
+	m.Item(i18n.T("reader.deadline.pick")).OnClick(func() {
+		defer live.Bump()
 		a.pickReplyDate(threadID, d)
-	}
+	})
 	if d != nil {
 		m.Separator()
-		if m.Item(i18n.T("reader.deadline.remove")).Chosen() {
+		m.Item(i18n.T("reader.deadline.remove")).OnClick(func() {
+			defer live.Bump()
 			a.setReplyDate(threadID, core.Deadline{})
-		}
+		})
 	}
 }
 
@@ -273,10 +281,13 @@ type replyDateAsk struct {
 }
 
 // deadline is the 回复日期 the dialog has chosen.
-func (q *replyDateAsk) deadline() core.Deadline {
-	d := core.Deadline{Date: q.at.Format(time.DateOnly)}
-	if !q.untimed {
-		d.Time = q.at.Format("15:04")
+func (q *replyDateAsk) deadline() core.Deadline { return deadlineAt(q.at, q.untimed) }
+
+// deadlineAt is the date of at, and its time unless untimed.
+func deadlineAt(at time.Time, untimed bool) core.Deadline {
+	d := core.Deadline{Date: at.Format(time.DateOnly)}
+	if !untimed {
+		d.Time = at.Format("15:04")
 	}
 	return d
 }
@@ -301,21 +312,24 @@ func (a *App) pickReplyDate(threadID int64, d *core.Deadline) {
 // replyDateDialog is 选日期…'s dialog over the window: a day from today, any
 // time of it unless one is put in (then not one gone by), read out as the
 // reader's line says it, with the note about 收到就总结.
-func (a *App) replyDateDialog(c *ui.Context) {
+func (a *App) replyDateDialog() {
 	q := &a.dateAsk
 	if !q.open {
 		return
 	}
-	kit.DateTimeDialog(c, &q.open, &q.at, kit.DateTimeDialogOpts{
+	untimed := live.Sig(&q.untimed)
+	kit.DateTimeDialog(live.Sig(&q.open), live.Sig(&q.at), kit.DateTimeDialogOpts{
 		DateTimeOpts: kit.DateTimeOpts{
 			Min: a.clock.Now(), Date: i18n.T("reader.deadline.date_field"), Time: i18n.T("reader.deadline.time_field"),
 			PrevMonth: i18n.T("common.previous_month"), NextMonth: i18n.T("common.next_month"),
-			Untimed: &q.untimed, AnyTime: i18n.T("reader.deadline.any_time"),
+			Untimed: untimed, AnyTime: i18n.T("reader.deadline.any_time"),
 			Locale: i18n.Locale(), // the interface language, as the strings and the readout
 		},
 		Title: i18n.T("reader.deadline.title"), Note: arrivalNote(a),
 		Confirm: i18n.T("reader.deadline.apply"), Cancel: i18n.T("common.cancel"), Close: i18n.T("common.close"),
-		Readout: func(time.Time) string { return replyDateReadout(q.deadline(), a.clock.Now().Location()) },
+		Readout: func(at time.Time) string { // follows 不限时间 as it is switched, not only the date
+			return replyDateReadout(deadlineAt(at, untimed.Get()), a.clock.Now().Location())
+		},
 		Check: func(at time.Time) string {
 			if !q.untimed && !at.After(a.clock.Now()) {
 				return i18n.T("compose.send_later.past")
@@ -369,14 +383,15 @@ func (a *App) setReplyDate(threadID int64, d core.Deadline) {
 			title = i18n.T("reader.deadline.set_done")
 		}
 		now := a.clock.Now()
-		a.toasts = append(a.toasts, ui.Toast{ID: fmt.Sprintf("reply-date-%d", now.UnixNano()), Title: title, Action: i18n.T("compose.undo"),
-			Timeout: viewUndoWindow, Data: kit.ToastData{Deadline: now.Add(viewUndoWindow)}, OnAction: func() {
+		a.addToast(ui.Toast{ID: fmt.Sprintf("reply-date-%d", now.UnixNano()), Title: title, Action: i18n.T("compose.undo"),
+			Timeout: viewUndoWindow, OnAction: func() {
+				defer live.Bump()
 				a.do(func(ctx context.Context) error { return a.svc.UndoSetThreadDeadline(ctx, before) }, func(err error) {
 					a.mailWritten()
 					if err != nil {
 						a.toastErr(err)
 					}
 				})
-			}})
+			}}, now.Add(viewUndoWindow))
 	})
 }

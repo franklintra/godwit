@@ -15,12 +15,14 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	gomail "github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -136,10 +138,11 @@ func codeAge(d time.Duration) string {
 // codeIconPNG draws a sender's avatar, or its initial without an image, as a
 // menu item takes it: 32 pixels, for its 16 points on a high-resolution display.
 func codeIconPNG(sender string, image ui.ImageSource) ([]byte, error) {
-	img := ui.Render(func(c *ui.Context) {
-		theme.Apply(c, theme.Light()) // the initial's fill and ink are a pair, legible on a menu of either appearance
-		c.Root().Background(ui.Transparent)
-		kit.MenuAvatar(c, sender, image)
+	img := ui.Render(func() {
+		c := ui.Current()
+		theme.Apply(theme.Light()) // the initial's fill and ink are a pair, legible on a menu of either appearance
+		c.Root().Style(style.Background(style.Transparent))
+		kit.MenuAvatar(sender, image)
 	}, 32, 32, 1)
 	var b bytes.Buffer
 	err := png.Encode(&b, img)
@@ -255,66 +258,90 @@ type signInBanner struct {
 
 func (p *platform) SignInCodeBannerSupported() bool { return p.tray != nil }
 
-func (p *platform) signInCodeView(c *ui.Context, b *signInBanner) {
-	t, th := theme.Of(c), c.Theme()
-	c.Root().Background(ui.Transparent)
-	ui.Box(c).Fill().Children(func() {
-		if !c.Vibrancy() {
+func (p *platform) signInCodeView(b *signInBanner) {
+	c := ui.Current()
+	t, th := theme.Of(), c.Theme()
+	c.Root().Style(style.Background(style.Transparent))
+	ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		vibrancy := c.Vibrancy()
+		live.Show(func() bool { return !vibrancy.Get() }, func() {
 			// shortcut: MyGo's glass cannot blur other windows; use translucency where native backdrop blur is unavailable.
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(t.Radius.X2l).
-				Material(glass.Glass{Style: glass.Clear, Tint: t.Background}).Opacity(0.28).PassThrough()
-		}
-		row := ui.Row(c).Fill().Padding(th.Space(2)).Gap(th.Space(3)).AlignItems(ui.Center)
-		p.dragSignInCode(c, b, row.Pressed())
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(t.Radius.X2l), style.Opacity(0.28)).Material(glass.Glass{Style: glass.Clear, Tint: t.Background}).PassThrough(true)
+		})
+		row := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(th.Space(2)), style.Gap(th.Space(3)), style.Align(style.Center))
+		// The pointer moves without telling the view: while it is down, follow it every frame.
+		drag := ui.OnFrame(func(ui.Frame) bool {
+			p.dragSignInCode(b, b.pressing)
+			return b.pressing
+		})
+		row.OnPointer(func(ev ui.PointerEvent) {
+			switch ev.Kind {
+			case ui.PointerPress:
+				b.pressing = false
+				p.dragSignInCode(b, true)
+				drag.Start()
+			case ui.PointerRelease, ui.PointerCancel:
+				b.pressing = false
+				p.dragSignInCode(b, false)
+			}
+		})
 		// The countdown waits while the pointer rests on the banner.
-		if h := row.Hovered(); h != b.hovered && !b.copied && b.timer != nil {
-			b.hovered = h
-			if h {
-				b.timer.Stop()
-			} else {
-				b.timer.Reset(12 * time.Second)
-			}
-		}
-		row.Children(func() {
-			sender := codeSender(b.code.From)
-			kit.AvatarImage(c, sender, b.avatar)
-			action, icon := i18n.T("codes.copy_button"), "copy"
-			if b.code.Code != "" {
-				ui.Text(c, gomail.GroupCode(b.code.Code)).Font(theme.Mono).FontSize(t.Text.Xl).FontWeight(500).Shrink(0)
-				note, noteColor := sender, t.Muted
-				switch {
-				case b.copied:
-					action, icon = i18n.T("codes.copied"), "check"
-				case b.failed:
-					note, noteColor, action = i18n.T("codes.copy_failed"), t.DangerText, i18n.T("codes.retry")
+		row.OnHover(func(h bool) {
+			if h != b.hovered && !b.copied && b.timer != nil {
+				b.hovered = h
+				if h {
+					b.timer.Stop()
+				} else {
+					b.timer.Reset(12 * time.Second)
 				}
-				kit.Text(c, note, t.Text.Xs).TextColor(noteColor).Grow(1).Shrink(1).SingleLine()
-			} else {
-				ui.Column(c).Grow(1).Shrink(1).Children(func() {
-					kit.Text(c, i18n.T("codes.card."+b.code.LinkKind), t.Text.Sm).FontWeight(500).SingleLine()
-					kit.Text(c, sender+" · "+gomail.LinkHost(b.code.Link), t.Text.Xs).TextColor(t.Muted).SingleLine()
-				})
-				action, icon = i18n.T("codes.open"), "external-link"
 			}
-			// An icon alone: a square that never changes size; its words are its label and tooltip.
-			btn := kit.IconButton(c, icon, action, kit.ButtonOpts{Variant: kit.Ghost}).Shrink(0)
-			b.onButton = btn.Hovered()
-			switch {
-			case b.copied:
-				btn.Background(t.Foreground.Alpha(0.06)).TextColor(t.SuccessText)
-			case btn.Hovered():
-				btn.Background(t.Foreground.Alpha(0.1)).TextColor(t.Foreground)
-			default:
-				btn.Background(t.Foreground.Alpha(0.06)).TextColor(t.Foreground)
-			}
-			btn.OnClick(func() { p.useSignInCode(b.code) })
+		})
+		row.Children(func() {
+			live.Page(func() { p.signInCodeRow(b) })
 		})
 	})
 }
 
+// signInCodeRow is the banner's content: who, the code or the link, and the
+// button that copies or opens it.
+func (p *platform) signInCodeRow(b *signInBanner) {
+	c := ui.Current()
+	t := theme.Of()
+	sender := codeSender(b.code.From)
+	kit.AvatarImage(sender, b.avatar)
+	action, icon := i18n.T("codes.copy_button"), "copy"
+	if b.code.Code != "" {
+		ui.Text(gomail.GroupCode(b.code.Code)).Style(style.Font(theme.Mono), style.FontSize(t.Text.Xl), style.FontWeight(500), style.NoShrink(true))
+		note, noteColor := sender, t.Muted
+		switch {
+		case b.copied:
+			action, icon = i18n.T("codes.copied"), "check"
+		case b.failed:
+			note, noteColor, action = i18n.T("codes.copy_failed"), t.DangerText, i18n.T("codes.retry")
+		}
+		kit.Text(note, t.Text.Xs).Style(style.TextColor(noteColor), style.Grow(1), style.Shrink(1), style.SingleLine(true))
+	} else {
+		ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+			kit.Text(i18n.T("codes.card."+b.code.LinkKind), t.Text.Sm).Style(style.FontWeight(500), style.SingleLine(true))
+			kit.Text(sender+" · "+gomail.LinkHost(b.code.Link), t.Text.Xs).Style(style.TextColor(t.Muted), style.SingleLine(true))
+		})
+		action, icon = i18n.T("codes.open"), "external-link"
+	}
+	// An icon alone: a square that never changes size; its words are its label and tooltip.
+	btn := kit.IconButton(icon, action, kit.ButtonOpts{Variant: kit.Ghost}).Style(style.NoShrink(true))
+	btn.OnHover(func(in bool) { b.onButton = in })
+	if b.copied {
+		btn.Style(style.Background(t.Foreground.Alpha(0.06)), style.TextColor(t.SuccessText))
+	} else {
+		btn.Style(style.Background(t.Foreground.Alpha(0.06)), style.TextColor(t.Foreground), style.Hover(style.Background(t.Foreground.Alpha(0.1))))
+	}
+	btn.OnClick(func() { defer live.Bump(); p.useSignInCode(b.code) })
+	_ = c
+}
+
 // dragSignInCode moves the banner with the pointer, as DragWindow would,
 // but snaps it (snapSignInCode) on the way, which a system drag cannot.
-func (p *platform) dragSignInCode(c *ui.Context, b *signInBanner, pressed bool) {
+func (p *platform) dragSignInCode(b *signInBanner, pressed bool) {
 	if !pressed {
 		if b.dragging {
 			b.snapped, b.atHome = false, false
@@ -329,7 +356,6 @@ func (p *platform) dragSignInCode(c *ui.Context, b *signInBanner, pressed bool) 
 	}
 	// A press on Copy or Open is a click, and a hand's jitter is not a drag.
 	if !b.dragging && (b.pressOnButton || abs(cursor.X-b.dragFrom.X) < codeBannerDeadzone && abs(cursor.Y-b.dragFrom.Y) < codeBannerDeadzone) {
-		c.Invalidate()
 		return
 	}
 	b.dragging = true
@@ -346,7 +372,6 @@ func (p *platform) dragSignInCode(c *ui.Context, b *signInBanner, pressed bool) 
 	}
 	b.snapped, b.atHome = onLine, atHome
 	p.showSnapGuide(b, onLine, pos, area)
-	c.Invalidate() // the pointer moves without telling the view; follow it every frame
 }
 
 const codeGuideGap = 8  // between the banner and the guide's two halves
@@ -364,28 +389,31 @@ func (p *platform) showSnapGuide(b *signInBanner, on bool, pos mygo.Point, area 
 	}
 	if b.guide == nil {
 		b.guide = mygo.NewFlyout(mygo.FlyoutOptions{Tray: p.tray, Width: area.Width, Height: 1, Hidden: true,
-			Content: ui.View(func(c *ui.Context) {
-				t := theme.Of(c)
-				c.Root().Background(ui.Transparent)
+			Content: ui.View(func() {
+				c := ui.Current()
+				t := theme.Of()
+				c.Root().Style(style.Background(style.Transparent))
 				// MyGo draws no dashed strokes: each half is a run of short boxes,
 				// laid from the banner outward so both halves match.
-				half := func(from ui.Align) {
-					ui.Row(c).FillHeight().Grow(1).Clip().Justify(from).Gap(codeGuideDash).Children(func() {
+				half := func(from style.Alignment) {
+					ui.Row().Style(style.Height(style.Fill), style.Grow(1), style.Overflow(style.Clip), style.Justify(from), style.Gap(codeGuideDash)).Children(func() {
 						for range b.guideDashes {
-							ui.Box(c).Size(codeGuideDash, 1).Shrink(0).Background(t.Unread)
+							ui.Box().Style(style.Width(codeGuideDash), style.Height(1)).Style(style.NoShrink(true), style.Background(t.Unread))
 						}
 					})
 				}
-				ui.Row(c).Fill().Gap(codeBannerWidth + 2*codeGuideGap).Children(func() {
-					half(ui.End)
-					half(ui.Start)
+				ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(codeBannerWidth+2*codeGuideGap)).Children(func() {
+					live.On(func() int { return b.guideDashes }, func(int) { // as many as the display is wide
+						half(style.End)
+						half(style.Start)
+					})
 				})
 			})})
 		b.guide.SetIgnoreMouseEvents(true)
 	}
 	b.guideDashes = (area.Width-codeBannerWidth)/2/(2*codeGuideDash) + 1
 	b.guide.SetSize(area.Width, 1) // the display may have changed
-	b.guide.Invalidate()
+	b.guide.Update(live.Bump)
 	b.guide.SetPosition(area.X, pos.Y+codeBannerHeight/2)
 	if !b.guide.IsVisible() {
 		b.guide.ShowInactive()
@@ -459,8 +487,8 @@ func (p *platform) ShowSignInCode(code *core.SignInCode) {
 	}
 	b := &signInBanner{code: *code}
 	b.win = mygo.NewFlyout(mygo.FlyoutOptions{Tray: p.tray, Placement: mygo.PlacementBottomEnd,
-		Width: codeBannerWidth, Height: codeBannerHeight, Hidden: true, Shadow: true, Content: ui.View(func(c *ui.Context) {
-			p.signInCodeView(c, b)
+		Width: codeBannerWidth, Height: codeBannerHeight, Hidden: true, Shadow: true, Content: ui.View(func() {
+			p.signInCodeView(b)
 		})})
 	signInCodeMaterial(b.win)
 	path := filepath.Join(p.dataDir, "code-banner-position.json")
@@ -480,7 +508,7 @@ func (p *platform) ShowSignInCode(code *core.SignInCode) {
 					if ctx.Err() != nil || p.codeBanner != b || b.win == nil || b.win.IsDestroyed() {
 						return
 					}
-					b.win.Update(func() { b.avatar = img })
+					b.win.Update(func() { b.avatar = img; live.Bump() })
 				})
 			}
 		}()

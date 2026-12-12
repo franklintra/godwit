@@ -303,10 +303,10 @@ func gui(ctx context.Context, dataDir, open string) int {
 	}
 	mygo.Bind(webui.NewSignaturePage(sig))
 	var cas cascade
-	composeView := func(f *app.ComposeFrame) func(*ui.Context) {
-		return func(c *ui.Context) {
+	composeView := func(f *app.ComposeFrame) func() {
+		return func() {
 			if a != nil { // a compose window opens from the App, which is there by then
-				a.ComposeView(f)(c)
+				a.ComposeView(f)()
 			}
 		}
 	}

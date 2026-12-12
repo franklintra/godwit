@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -21,6 +21,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/richtext"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -342,10 +343,22 @@ func (r *reader) streamOn(t core.Target, skill string) *aiRun {
 			case "text":
 				s := ev.Text
 				translations := ev.Translations
-				a.onUI(func() {
+				a.post(func() {
+					if a.ctx.Err() != nil {
+						return
+					}
+					// The first text changes the panel's shape (a Page remakes it); the
+					// rest only reaches the bindings, or each chunk would remake the
+					// message's head and the body under it would jump.
+					first := run.text == ""
 					run.text += s
 					if translations != nil {
 						run.translations = translations
+					}
+					if first {
+						live.Bump()
+					} else {
+						live.Typed()
 					}
 				})
 			case "error":
@@ -471,33 +484,33 @@ func (r *reader) quickReply(msgID int64, q core.QuickReply) {
 
 // aiTools are the header's Summary, Translate and skill menu, for the newest
 // message.
-func (r *reader) aiTools(c *ui.Context) {
+func (r *reader) aiTools() {
 	out := kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}
 	m, _ := r.last()
 	st := r.state(m.ID)
-	t := theme.Of(c)
+	t := theme.Of()
 	// aiButton is a small ghost; on, it keeps the hover fill. It shows icon
 	// before label; a menu's shows a chevron after it.
 	aiButton := func(icon, label string, on, menu bool) ui.Element {
-		b := kit.ButtonFrame(c, out).Label(label)
+		b := kit.ButtonFrame(out).Label(label)
 		if on {
-			b.Background(t.HoverTint)
+			b.Style(style.Background(t.HoverTint))
 		}
 		return b.Children(func() {
 			if icon != "" {
-				ui.Icon(c, icons.Get(icon)).Size(theme.IconSm, theme.IconSm)
+				ui.Icon(icons.Get(icon)).Style(style.Width(theme.IconSm), style.Height(theme.IconSm))
 			}
-			ui.Text(c, label)
+			ui.Text(label)
 			if menu {
-				ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
+				ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.TextColor(t.Muted))
 			}
 		})
 	}
 	if r.taskReady("summarize") {
-		aiButton("file-text", i18n.T("reader.ai.summarize"), r.summaryShown(st) && st.summary != nil, false).OnClick(r.toggleSummary)
+		aiButton("file-text", i18n.T("reader.ai.summarize"), r.summaryShown(st) && st.summary != nil, false).OnClick(live.H(r.toggleSummary))
 	}
 	if r.taskReady("translate") {
-		aiButton("languages", i18n.T("reader.ai.translate"), r.trShown(st), false).OnClick(func() { r.toggleTranslate(m.ID) })
+		aiButton("languages", i18n.T("reader.ai.translate"), r.trShown(st), false).OnClick(func() { defer live.Bump(); r.toggleTranslate(m.ID) })
 	}
 	var skills []core.SkillInfo
 	if r.aiReady() {
@@ -509,45 +522,48 @@ func (r *reader) aiTools(c *ui.Context) {
 	}
 	aiButton("", i18n.T("reader.ai.more_skills"), false, true).Menu(func(menu *ui.Menu) {
 		for _, sk := range skills {
-			if menu.Item(sk.Label()).Icon(menuIcon(cmp.Or(sk.Icon, "sparkles"))).Chosen() {
+			menu.Item(sk.Label()).Icon(menuIcon(cmp.Or(sk.Icon, "sparkles"))).OnClick(func() {
+				defer live.Bump()
 				r.runMenuSkill(sk)
-			}
+			})
 		}
 		if len(skills) > 0 && len(actions) > 0 {
 			menu.Separator()
 		}
 		for _, act := range actions {
 			label := cmp.Or(act.Label.For(i18n.Language()), act.ID)
-			if menu.Item(label).Chosen() {
+			menu.Item(label).OnClick(func() {
+				defer live.Bump()
 				r.runAction(act.ID, label, m.ID, false)
-			}
+			})
 		}
 	})
 }
 
 // aiArea shows above a message's body: its summary, the menu's result and
 // the translation's notice.
-func (r *reader) aiArea(c *ui.Context, m core.MessageSummary) {
+func (r *reader) aiArea(m core.MessageSummary) {
+	c := ui.Current()
 	st := r.ai[m.ID]
 	if st == nil {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if len(r.msgs) == 1 { // a thread's shows under its subject (summaryPanel)
-		r.summaryPanel(c, m)
+		r.summaryPanel(m)
 	}
 	if res := st.result; res != nil {
 		hasContent := strings.TrimSpace(res.run.text) != "" || (res.run.done && len(res.run.doc.Blocks) > 0)
-		r.panel(c, res.title, res.run, hasContent, func() { st.result = nil }, func() {
-			r.output(c, res.run)
-			r.aiBodyState(c, res.run, hasContent, nil)
+		r.panel(res.title, res.run, hasContent, func() { st.result = nil }, func() {
+			r.output(res.run)
+			r.aiBodyState(res.run, hasContent, nil)
 		})
 	}
 	if tr := st.translation; r.trShown(st) && !(tr.done && strings.TrimSpace(tr.text) == "") {
-		ui.Row(c).Wrap().Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Get("languages")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
-			kit.Text(c, modelLabel(i18n.Tf("reader.ai.translated", shortLang(tr.lang), tr.model)), t.Text.Xs).TextColor(t.Muted)
-			kit.Button(c, i18n.T("reader.ai.show_original"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { r.toggleTranslate(m.ID) })
+		ui.Row().Style(style.Wrap(true), style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+			ui.Icon(icons.Get("languages")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.TextColor(t.Muted))
+			kit.Text(modelLabel(i18n.Tf("reader.ai.translated", shortLang(tr.lang), tr.model)), t.Text.Xs).Style(style.TextColor(t.Muted))
+			kit.Button(i18n.T("reader.ai.show_original"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { defer live.Bump(); r.toggleTranslate(m.ID) })
 		})
 	}
 }
@@ -559,45 +575,46 @@ func (r *reader) summaryOn(st *msgAI) bool {
 
 // summaryPanel is m's summary while shown: under the sender of a message
 // read alone, under the subject of a thread (which summarizes its newest).
-func (r *reader) summaryPanel(c *ui.Context, m core.MessageSummary) {
+func (r *reader) summaryPanel(m core.MessageSummary) {
+	c := ui.Current()
 	st := r.ai[m.ID]
 	if st == nil {
 		return
 	}
 	if sum := st.summary; r.summaryOn(st) {
-		t, th := theme.Of(c), c.Theme()
+		t, th := theme.Of(), ui.Untrack(c.Theme)
 		meta := sum.model
 		if len(r.msgs) > 1 {
 			meta = strings.Join(slices.DeleteFunc([]string{meta, i18n.Tf("reader.ai.based_on", i18n.Tf("reader.thread.count", len(r.msgs)))},
 				func(s string) bool { return s == "" }), " · ")
 		}
 		hasContent := len(r.msgs) < 2 && (strings.TrimSpace(sum.text) != "" || (sum.done && len(sum.doc.Blocks) > 0))
-		kit.Block(c, ui.Column(c), kit.ToneCard).Radius(t.Radius.Xl).FillWidth().
-			Padding(th.Space(3), th.Space(4)).Gap(th.Space(1.5)).Children(func() {
-			ui.Row(c).FillWidth().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				r.aiIcon(c, sum.running)
-				kit.Text(c, cmp.Or(meta, i18n.T("reader.ai.summary")), t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+		kit.Block(ui.Column(), kit.ToneCard).Style(style.Radius(t.Radius.Xl)).Style(style.Width(style.Fill)).
+			Style(style.Padding(th.Space(3), th.Space(4))).Style(style.Gap(th.Space(1.5))).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				r.aiIcon(sum.running)
+				kit.Text(cmp.Or(meta, i18n.T("reader.ai.summary")), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1))
 				if status := r.aiStatus(sum, hasContent); status != "" {
-					kit.Text(c, "·", t.Text.Xs).TextColor(t.Muted).Shrink(0)
-					kit.Text(c, status, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
+					kit.Text("·", t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
+					kit.Text(status, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 				}
 			})
-			ui.Column(c).FillWidth().Gap(th.Space(2)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2))).Children(func() {
 				digested := false // a digest carries the 回复日期 in its own 等你处理 line
 				switch {
 				case len(r.msgs) < 2:
-					r.output(c, sum)
+					r.output(sum)
 				case sum.done: // a digest, else (unreadable) its text as written
 					var d core.ThreadDigest
 					if d, digested = core.ParseThreadDigest(sum.text, r.threadIDs); digested {
-						r.digest(c, d)
+						r.digest(d)
 					} else {
-						r.output(c, sum)
+						r.output(sum)
 					}
 				}
-				r.aiBodyState(c, sum, hasContent, func() { st.summary = r.summarize(m.ID) })
+				r.aiBodyState(sum, hasContent, func() { st.summary = r.summarize(m.ID) })
 				if r.todoShown() && !digested {
-					r.todoRow(c, true, func() { r.replyDate(c, false) })
+					r.todoRow(true, func() { r.replyDate(false) })
 				}
 			})
 		})
@@ -606,43 +623,45 @@ func (r *reader) summaryPanel(c *ui.Context, m core.MessageSummary) {
 
 // digest is a thread's summary: its steps, numbered, citing their messages,
 // and below a hairline what waits on the user.
-func (r *reader) digest(c *ui.Context, d core.ThreadDigest) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) digest(d core.ThreadDigest) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if len(d.Progress) > 0 {
-		ui.Column(c).FillWidth().Gap(th.Space(1.5)).Role(ui.RoleList).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(1.5))).Role(ui.RoleList).Children(func() {
 			for i, step := range d.Progress {
-				ui.Row(c.Key(i)).Gap(th.Space(2)).AlignItems(ui.Start).Role(ui.RoleListItem).Children(func() {
+				ui.Row().Key(i).Style(style.Gap(th.Space(2)), style.Align(style.Start)).Role(ui.RoleListItem).Children(func() {
 					// the step's own size and line, and one width for every number: steps start in line
-					ui.Text(c, strconv.Itoa(i+1)+".").LineHeight(theme.LineReading).TextColor(t.Muted).MinWidth(th.Space(4)).Shrink(0)
-					r.digestLine(c, step)
+					ui.Text(strconv.Itoa(i+1)+".").Style(style.LineHeight(theme.LineReading), style.TextColor(t.Muted), style.MinWidth(th.Space(4)), style.NoShrink(true))
+					r.digestLine(step)
 				})
 			}
 		})
 	}
 	if d.Todo != nil || r.todoShown() {
 		todo := d.Todo != nil && !r.dated() // a 回复日期 says what waits in the to-do's place
-		r.todoRow(c, len(d.Progress) > 0, func() {
+		r.todoRow(len(d.Progress) > 0, func() {
 			if todo {
-				r.digestLine(c, d.Todo)
+				r.digestLine(d.Todo)
 			}
-			r.replyDate(c, todo)
+			r.replyDate(todo)
 		})
 	}
 }
 
 // todoRow is the 等你处理 line: what waits on the user, under a hairline when
 // rule (something is above it), and at its right end the dateButton.
-func (r *reader) todoRow(c *ui.Context, rule bool, body func()) {
-	t, th := theme.Of(c), c.Theme()
-	row := ui.Row(c).FillWidth().Gap(th.Space(3)).AlignItems(ui.Start)
+func (r *reader) todoRow(rule bool, body func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	row := ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Align(style.Start))
 	if rule {
-		row.Margin(th.Space(0.5), 0, 0, 0).Padding(th.Space(3), 0, 0, 0).
-			BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border)
+		row.Style(style.Margin(th.Space(0.5), 0, 0, 0)).Style(style.Padding(th.Space(3), 0, 0, 0)).
+			Style(style.BorderWidth(theme.Hairline, 0, 0, 0)).Style(style.BorderColor(t.Border))
 	}
 	row.Children(func() {
-		kit.Badge(c, i18n.T("reader.ai.todo")).Shrink(0).Margin(th.Space(0.5), 0, 0, 0)
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(1)).Children(body)
-		r.dateButton(c)
+		kit.Badge(i18n.T("reader.ai.todo")).Style(style.NoShrink(true)).Style(style.Margin(th.Space(0.5), 0, 0, 0))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(1))).Children(body)
+		r.dateButton()
 	})
 }
 
@@ -650,95 +669,70 @@ func (r *reader) todoRow(c *ui.Context, rule bool, body func()) {
 // theirs: a chip with the message's place in the thread, which shows the
 // message's card on hover and opens it.
 //
-// A chip is an inline object it paints itself, centred on the text's middle
-// with even room around its number: a span's tint hugs its glyphs and hangs
-// below a small number's middle.
-func (r *reader) digestLine(c *ui.Context, l core.DigestLine) {
-	t, th := theme.Of(c), c.Theme()
-	type chip struct {
-		num    *ui.TextLayout
-		fg, bg ui.Color
-	}
-	chips := map[int]chip{} // by its object's rune in the line
-	font := ui.Font{Size: t.Text.Xs, Weight: 500, Features: "tnum"}
-	mid := textMiddle * t.FontSize // the chip's middle above the baseline, the text's
-	up, down := theme.CiteChip/2+mid, theme.CiteChip/2-mid
-	ui.RichText(c).LineHeight(theme.LineReading).TextColor(t.Foreground).Shrink(1).DrawObjects(func(p *ui.Painter, at int, box ui.Rect) {
-		ch, ok := chips[at]
-		if !ok {
-			return // a gap
-		}
-		p.Fill(box, ch.bg, t.Radius.Sm)
-		w, _ := ch.num.Size()
-		base := ch.num.Lines()[0].Baseline
-		p.TextLayout(ch.num, box.X+(box.W-w)/2, box.Y+box.H/2+textMiddle*font.Size-base, ch.fg)
-	}).Children(func() {
-		runes, cited := 0, false // runes so far; the run before was a cite
-		inline := func(spans ...ui.Span) {
-			for _, sp := range spans {
-				runes += utf8.RuneCountInString(sp.Text)
-			}
-			ui.RichText(c, spans...)
-		}
+// A chip is an element standing in the line among the words, its number on
+// the text's baseline.
+func (r *reader) digestLine(l core.DigestLine) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.RichText(func() {
+		cited := false // the run before was a cite
 		for _, run := range l {
 			n := slices.IndexFunc(r.msgs, func(m core.MessageSummary) bool { return m.ID == run.Message })
 			if run.Message == 0 || n < 0 {
-				inline(ui.Span{Text: run.Text})
+				ui.Text(run.Text)
 				cited = false
 				continue
 			}
 			m := r.msgs[n]
-			// a token from the text, half from a cite before it; word joiners keep the line from
-			// breaking around the gap: a cite stays with what it cites
+			// a gap, half after a cite; word joiners keep the line from breaking
+			// around it: a cite stays with what it cites
 			gap := th.Space(1)
 			if cited {
 				gap = th.Space(0.5)
 			}
-			inline(ui.Span{Text: "\u2060"}, ui.Span{Text: "\ufffc", ObjectWidth: gap, ObjectHeight: theme.Stroke}, ui.Span{Text: "\u2060"})
+			ui.Text("\u2060")
+			ui.Box().Style(style.Width(gap), style.Height(theme.Stroke))
+			ui.Text("\u2060")
 			cited = true
-			// a link without Link's hover underline, which would run under the chip
-			ch := chip{num: ui.ShapeText(strconv.Itoa(n+1), font, 0), fg: t.Muted, bg: t.Border} // a step darker than the summary's Card fill
-			w, _ := ch.num.Size()
-			at := runes
-			runes++
-			link := ui.RichText(c, ui.Span{Text: "\ufffc", ObjectWidth: max(theme.CiteChip, w+2*th.Space(1)), ObjectHeight: up, ObjectDescent: down}).
-				Role(ui.RoleLink).Label(r.sourceLabel(m)).Focusable().Cursor(ui.CursorPointer)
-			if link.Hovered() {
-				ch.fg, ch.bg = t.Foreground, t.DividerHover
-			}
-			chips[at] = ch
-			r.citeCard(c, link, m)
-			if link.Clicked() {
+			// a link without Link's hover underline, which would run under the chip;
+			// a step darker than the summary's Card fill
+			link := ui.Row().Style(style.MinWidth(theme.CiteChip), style.Height(theme.CiteChip), style.PaddingX(th.Space(1)), style.Radius(t.Radius.Sm),
+				style.Align(style.Center), style.Justify(style.Center), style.Background(t.Border), style.TextColor(t.Muted),
+				style.FontSize(t.Text.Xs), style.FontWeight(500), style.FontFeatures("tnum"), style.LineHeight(theme.LineTight), style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(t.DividerHover), style.TextColor(t.Foreground))).
+				Role(ui.RoleLink).Label(r.sourceLabel(m)).Focusable().Children(func() {
+				ui.Text(strconv.Itoa(n + 1)).Role(ui.RoleNone)
+			})
+			r.citeCard(link, m)
+			link.OnClick(func() {
+				defer live.Bump()
 				r.reveal(m.ID)
-			}
+			})
 		}
-	})
+	}).Style(style.LineHeight(theme.LineReading), style.TextColor(t.Foreground), style.Shrink(1))
 }
-
-// textMiddle is how far above the baseline the middle of capitals and
-// ideographs is, in ems: where a chip in a line centres.
-const textMiddle = 0.36
 
 // citeCard shows message m by anchor on hover, as Wit's cites show theirs:
 // its sender, when, and the start of its text.
-func (r *reader) citeCard(c *ui.Context, anchor ui.Element, m core.MessageSummary) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) citeCard(anchor ui.Element, m core.MessageSummary) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name, addr := senderOf(m)
-	kit.HoverCard(c, anchor, theme.CiteCardWidth, func() {
-		ui.Row(c).Gap(th.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			kit.AvatarImage(c, name, r.shownAvatar(m))
-			ui.Column(c).Grow(1).Shrink(1).Children(func() {
-				ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() { // when, on the name's line
-					ui.Text(c, name).FontWeight(500).SingleLine().Grow(1).Shrink(1)
-					kit.Text(c, senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).TextColor(t.Muted).Shrink(0)
+	kit.HoverCard(anchor, r.sourceLabel(m), theme.CiteCardWidth, func() {
+		ui.Row().Style(style.Gap(th.Space(2.5)), style.Align(style.Center)).Children(func() {
+			kit.AvatarImage(name, r.shownAvatar(m))
+			ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+				ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() { // when, on the name's line
+					ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+					kit.Text(senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 				})
 				if addr != "" && addr != name {
-					kit.Text(c, addr, t.Text.Xs).TextColor(t.Muted).SingleLine()
+					kit.Text(addr, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 				}
 			})
 		})
 		if m.Snippet != "" {
-			kit.Text(c, m.Snippet, t.Text.Xs).TextColor(t.Muted).MaxLines(3)
+			kit.Text(m.Snippet, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.MaxLines(3))
 		}
 	})
 }
@@ -783,7 +777,7 @@ func (r *reader) reveal(id int64) {
 }
 
 // translationState keeps the original body visible while translating or on failure.
-func (r *reader) translationState(c *ui.Context, m core.MessageSummary) {
+func (r *reader) translationState(m core.MessageSummary) {
 	st := r.ai[m.ID]
 	b := r.bodies[m.ID]
 	var shown *aiRun
@@ -803,31 +797,98 @@ func (r *reader) translationState(c *ui.Context, m core.MessageSummary) {
 	}
 	tr := st.translation
 	if tr.done && strings.TrimSpace(tr.text) == "" { // it is in the reading language already
-		kit.Text(c, i18n.Tf("reader.ai.no_translation", shortLang(tr.lang)), theme.Of(c).Text.Xs).TextColor(theme.Of(c).Muted)
+		kit.Text(i18n.Tf("reader.ai.no_translation", shortLang(tr.lang)), theme.Of().Text.Xs).Style(style.TextColor(theme.Of().Muted))
 		return
 	}
-	r.runState(c, tr, func() { st.translation = r.stream(m.ID, "translate") })
+	r.runState(tr, func() { st.translation = r.stream(m.ID, "translate") })
 }
 
 // output renders skills as Markdown and keeps plugin action HTML and text.
-func (r *reader) output(c *ui.Context, run *aiRun) {
-	if run.done && len(run.doc.Blocks) > 0 {
-		richtext.Render(c, run.doc, richtext.RenderOptions{OnLink: r.p.a.openLink})
-	} else if run.markdown != nil && run.text != "" {
-		run.markdown.Theme = &markdown.Theme{FontSize: theme.Of(c).BodyFontSize, CodeFont: theme.Mono, LineHeight: theme.LineReading}
-		if run.running {
-			run.markdown.Block = r.streamCursorBlock
-			markdown.Stream(c, run.text, run.markdown)
-		} else {
-			run.markdown.Block = nil
-			markdown.View(c, run.text, run.markdown)
+func (r *reader) output(run *aiRun) {
+	text := live.F(func() string { return run.text })
+	live.On(func() int {
+		switch {
+		case run.done && len(run.doc.Blocks) > 0:
+			return 1
+		case run.markdown != nil && run.text != "":
+			return 2
+		case run.text != "" && run.running:
+			return 3
+		case run.text != "":
+			return 4
 		}
-	} else if run.text != "" {
-		if run.running {
-			r.renderWithStreamCursor(c, []ui.Span{{Text: run.text, Size: theme.Of(c).BodyFontSize}}, theme.Of(c).BodyFontSize)
-		} else {
-			ui.Text(c, run.text).LineHeight(theme.LineReading)
+		return 0
+	}, func(k int) {
+		switch k {
+		case 1:
+			richtext.Render(run.doc, richtext.RenderOptions{OnLink: r.p.a.openLink})
+		case 2:
+			run.markdown.Theme = &markdown.Theme{FontSize: theme.Of().BodyFontSize, CodeFont: theme.Mono, LineHeight: theme.LineReading}
+			run.markdown.Block = r.streamCursor(run)
+			markdown.Stream(text, live.F(func() bool { return !run.running }), run.markdown)
+		case 3:
+			r.renderWithStreamCursor(text, theme.Of().BodyFontSize)
+		case 4:
+			ui.Text(text).Style(style.LineHeight(theme.LineReading))
 		}
+	})
+}
+
+// cursorTeX is the math that stands for the typing cursor at the end of the
+// block being written (streamCursor).
+const cursorTeX = `\godwitcursor`
+
+// textMiddle is the middle of lowercase letters above the baseline, in ems:
+// the cursor's middle.
+const textMiddle = 0.36
+
+// streamCursor makes, while run streams, its last prose block as a view of
+// that block's Markdown alone followed by a pulsing cursor, which the view
+// lays out as a math object after the last word. The view asks again as
+// the block grows, and the rest of the document stays the view's own.
+func (r *reader) streamCursor(run *aiRun) func(d *parser.Document, i int) bool {
+	return func(d *parser.Document, i int) bool {
+		if !run.running || i != lastStreamBlock(d) {
+			return false
+		}
+		c := ui.Current()
+		t, th := theme.Of(), ui.Untrack(c.Theme)
+		b := d.Block(i)
+		src := strings.TrimRight(d.Lines(i), "\n")
+		if b.Kind == parser.Heading {
+			src = strings.Repeat("#", b.Level) + " " + src
+		}
+		mt := *run.markdown.Theme
+		for p := b.Parent; p > 0; p = d.Block(p).Parent {
+			if d.Block(p).Kind == parser.Quote {
+				mt.Text = markdown.DefaultTheme(th).QuoteText
+				break
+			}
+		}
+		blink := ui.Loop(theme.CursorBlink, ui.Bounce(ui.EaseInOut))
+		still := ui.Untrack(c.Preferences).ReduceMotion
+		// A stream, as the block is still being written: its half-written
+		// syntax shows as it will most likely end, as in the view around it,
+		// which paces the words; this one shows them at once.
+		view := markdown.Stream(src+"⁠\\("+cursorTeX+"\\)", false, &markdown.Options{Theme: &mt, OnLink: run.markdown.OnLink, ShareSelection: true,
+			Reveal: &markdown.Reveal{Unit: markdown.AtOnce},
+			InlineMath: func(tex string, size float32) (markdown.InlineObject, bool) {
+				if tex != cursorTeX {
+					return markdown.InlineObject{}, false
+				}
+				gap, w, h, mid := th.Space(0.75), size*0.48, size*1.02, textMiddle*size
+				return markdown.InlineObject{Width: gap + w, Height: h/2 + mid, Depth: max(0, h/2-mid), Draw: func(p *ui.Painter, box ui.Rect) {
+					alpha := float32(0.75)
+					if !still {
+						alpha = 0.25 + 0.65*blink.Peek()
+					}
+					p.Fill(ui.Rect{X: box.X + gap, Y: box.Y, W: w, H: box.H}, t.Foreground.Alpha(alpha), t.Radius.Xs)
+				}}, true
+			}})
+		if !still {
+			ui.Watch(blink.Get, func(float32, float32) { view.Repaint() })
+		}
+		return true
 	}
 }
 
@@ -876,147 +937,28 @@ func isImagesOnly(in []parser.Inline) bool {
 	return hasImg
 }
 
-// streamCursorBlock renders the last revealed paragraph or heading of a
-// streaming Markdown document with an inline pulsing block cursor right after
-// the final glyph. All earlier blocks keep markdown.Stream's default rendering.
-func (r *reader) streamCursorBlock(c *ui.Context, d *parser.Document, i int) bool {
-	if i != lastStreamBlock(d) {
-		return false
-	}
-	t := theme.Of(c)
-	def := markdown.DefaultTheme(c.Theme())
-	b := d.Block(i)
-	base := ui.Span{Size: t.BodyFontSize, Color: t.Foreground}
-	for p := b.Parent; p > 0; p = d.Block(p).Parent {
-		if d.Block(p).Kind == parser.Quote {
-			base.Color = def.QuoteText
-			break
-		}
-	}
-	var headingRule bool
-	if b.Kind == parser.Heading && b.Level >= 1 && b.Level <= len(def.Headings) {
-		h := def.Headings[b.Level-1]
-		base.Size = t.BodyFontSize * h.Size
-		base.Weight = h.Weight
-		if h.Color.A > 0 {
-			base.Color = h.Color
-		}
-		headingRule = h.Rule
-	}
-
-	inlines := d.Inlines(i)
-	var spans []ui.Span
-	var collect func(from, to int, cur ui.Span)
-	collect = func(from, to int, cur ui.Span) {
-		for k := from; k < to; k = inlines[k].Next {
-			n := &inlines[k]
-			switch n.Kind {
-			case parser.Text, parser.Mention, parser.Reference:
-				if n.Text != "" {
-					sp := cur
-					sp.Text = n.Text
-					spans = append(spans, sp)
-				}
-			case parser.SoftBreak:
-				sp := cur
-				sp.Text = " "
-				spans = append(spans, sp)
-			case parser.LineBreak:
-				sp := cur
-				sp.Text = "\n"
-				spans = append(spans, sp)
-			case parser.Strong:
-				cs := cur
-				cs.Weight = def.StrongWeight
-				collect(k+1, n.Next, cs)
-			case parser.Emphasis:
-				cs := cur
-				cs.Italic = true
-				collect(k+1, n.Next, cs)
-			case parser.Strikethrough:
-				cs := cur
-				cs.Strikethrough = true
-				collect(k+1, n.Next, cs)
-			case parser.Code:
-				sp := cur
-				sp.Text = n.Text
-				sp.Font = theme.Mono
-				sp.Size = cur.Size * def.CodeSize
-				sp.Background = def.CodeBackground
-				sp.Radius = max(3, sp.Size/4)
-				if sp.Color != def.Link {
-					sp.Color = def.Code
-				}
-				spans = append(spans, sp)
-			case parser.Link:
-				cs := cur
-				cs.Color = def.Link
-				collect(k+1, n.Next, cs)
-			case parser.Image:
-				sp := cur
-				sp.Text = "[" + cmp.Or(parser.PlainText(inlines[k+1:n.Next]), "image") + "]"
-				sp.Color = t.Muted
-				spans = append(spans, sp)
-			case parser.Math:
-				sp := cur
-				sp.Text = n.Text
-				sp.Font = theme.Mono
-				sp.Color = t.Muted
-				spans = append(spans, sp)
-			case parser.FootnoteRef:
-				sp := cur
-				sp.Text = "[" + n.Text + "]"
-				sp.Color = def.Link
-				spans = append(spans, sp)
-			}
-		}
-	}
-	collect(0, len(inlines), base)
-	if len(spans) == 0 {
-		return false
-	}
-
-	el := r.renderWithStreamCursor(c, spans, base.Size)
-	if b.Kind == parser.Heading {
-		el.Role(ui.RoleHeading).Level(b.Level)
-		if headingRule {
-			el.BorderWidth(0, 0, theme.Stroke, 0).BorderColor(def.Rule).Padding(0, 0, c.Theme().Space(1), 0)
-		}
-	}
-	return true
-}
-
 // renderWithStreamCursor builds a RichText paragraph with a pulsing rounded
 // block cursor inline right after the last glyph.
-func (r *reader) renderWithStreamCursor(c *ui.Context, spans []ui.Span, size float32) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	runes := 0
-	for _, sp := range spans {
-		runes += utf8.RuneCountInString(sp.Text)
-	}
-	curW := size * 0.48
-	curH := size * 1.02
-	mid := textMiddle * size
-	up, down := curH/2+mid, max(float32(0), curH/2-mid)
-	// Word joiners keep the cursor glued to the final glyph; tiny spacer gives breathing room.
-	spans = append(spans,
-		ui.Span{Text: "\u2060"},
-		ui.Span{Text: "\ufffc", ObjectWidth: th.Space(0.75), ObjectHeight: theme.Stroke},
-		ui.Span{Text: "\u2060"},
-		ui.Span{Text: "\ufffc", ObjectWidth: curW, ObjectHeight: up, ObjectDescent: down},
-	)
-	cursorAt := runes + 3
-
-	el := ui.RichText(c, spans...).LineHeight(theme.LineReading)
-	alpha := float32(0.75)
-	if !c.Preferences().ReduceMotion {
-		alpha = 0.25 + 0.65*el.Loop("cursor", theme.CursorBlink, ui.Bounce(ui.EaseInOut))
-	}
-	return el.DrawObjects(func(p *ui.Painter, at int, box ui.Rect) {
-		if at == cursorAt {
-			p.Fill(box, t.Foreground.Alpha(alpha), t.Radius.Xs)
-		}
-	})
+func (r *reader) renderWithStreamCursor(text func() string, size float32) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), c.Theme()
+	blink := ui.Loop(theme.CursorBlink, ui.Bounce(ui.EaseInOut))
+	return ui.RichText(func() {
+		ui.Text(text).Style(style.FontSize(size))
+		// Word joiners keep the cursor glued to the final glyph; tiny spacer gives breathing room.
+		ui.Text("\u2060")
+		ui.Box().Style(style.Width(th.Space(0.75)), style.Height(theme.Stroke))
+		ui.Text("\u2060")
+		curW, curH := size*0.48, size*1.02
+		ui.Box().Style(style.Width(curW), style.Height(curH), style.Radius(t.Radius.Xs), style.Background(t.Foreground),
+			style.BaselineShift(-size*0.2), // its middle on the text's
+			style.Opacity(func() float32 {
+				if c.Preferences().ReduceMotion {
+					return 0.75
+				}
+				return 0.25 + 0.65*blink.Get()
+			}))
+	}).Style(style.LineHeight(theme.LineReading))
 }
 
 const chatGPTUsageURL = "https://chatgpt.com/settings/usage"
@@ -1027,11 +969,13 @@ func isChatGPTUsage(err error) bool {
 }
 
 // aiIcon draws the sparkles mark, softly pulsing while an AI run is active.
-func (r *reader) aiIcon(c *ui.Context, running bool) {
-	t := theme.Of(c)
-	ic := ui.Icon(c, icons.Get("sparkles")).Size(theme.IconSm, theme.IconSm).TextColor(t.Foreground)
-	if running && !c.Preferences().ReduceMotion {
-		ic.Opacity(0.35 + 0.65*ic.Loop("pulse", theme.ThinkingPulse, ui.Bounce(ui.EaseInOut)))
+func (r *reader) aiIcon(running bool) {
+	c := ui.Current()
+	t := theme.Of()
+	ic := ui.Icon(icons.Get("sparkles")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm), style.TextColor(t.Foreground))
+	if running && !ui.Untrack(c.Preferences).ReduceMotion { // as the run starts
+		pulse := ui.Loop(theme.ThinkingPulse, ui.Bounce(ui.EaseInOut))
+		ic.Style(style.Opacity(func() float32 { return 0.35 + 0.65*pulse.Get() }))
 	}
 }
 
@@ -1050,73 +994,78 @@ func (r *reader) aiStatus(run *aiRun, hasContent bool) string {
 // aiBodyState shows pulsing dots while waiting for visible output, nothing
 // while text is already streaming (so completion causes zero vertical shift),
 // and an error alert with Retry when failed.
-func (r *reader) aiBodyState(c *ui.Context, run *aiRun, hasContent bool, retry func()) {
+func (r *reader) aiBodyState(run *aiRun, hasContent bool, retry func()) {
 	switch {
 	case run.running:
 		if !hasContent {
-			kit.ThinkingDots(c).Label(i18n.T("reader.ai.thinking"))
+			kit.ThinkingDots().Label(i18n.T("reader.ai.thinking"))
 		}
 	case run.err != nil:
-		r.runError(c, run.err, retry)
+		r.runError(run.err, retry)
 	}
 }
 
 // runState shows a spinner while run runs, its error with Retry when it failed.
-func (r *reader) runState(c *ui.Context, run *aiRun, retry func()) {
+func (r *reader) runState(run *aiRun, retry func()) {
 	switch {
 	case run.running:
-		kit.Spinner(c)
+		kit.Spinner()
 	case run.err != nil:
-		r.runError(c, run.err, retry)
+		r.runError(run.err, retry)
 	}
 }
 
-func (r *reader) runError(c *ui.Context, err error, retry func()) {
-	kit.Alert(c, kit.ToneDanger, humanize(err), func() {
+func (r *reader) runError(err error, retry func()) {
+	kit.Alert(kit.ToneDanger, humanize(err), func() {
 		if isChatGPTUsage(err) {
 			a := r.p.a
-			kit.Button(c, i18n.T("settings.models.manage_usage"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).
-				OnClick(func() { a.do(func(context.Context) error { return a.plat.OpenURL(chatGPTUsageURL) }, a.toastErr) })
+			kit.Button(i18n.T("settings.models.manage_usage"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).
+				OnClick(func() {
+					defer live.Bump()
+					a.do(func(context.Context) error { return a.plat.OpenURL(chatGPTUsageURL) }, a.toastErr)
+				})
 		}
 		if retry != nil {
-			kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(retry)
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(live.H(retry))
 		}
-		r.p.a.reportButton(c, err, kit.ToneDanger)
+		r.p.a.reportButton(err, kit.ToneDanger)
 	})
 }
 
 // fetchErr shows a failed read with Retry.
-func (r *reader) fetchErr(c *ui.Context, err error, loading bool, retry func()) {
+func (r *reader) fetchErr(err error, loading bool, retry func()) {
 	if msg := humanize(err); msg != "" && !loading {
-		kit.Alert(c, kit.ToneDanger, msg, func() {
+		kit.Alert(kit.ToneDanger, msg, func() {
 			if isChatGPTUsage(err) {
 				a := r.p.a
-				kit.Button(c, i18n.T("settings.models.manage_usage"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).
-					OnClick(func() { a.do(func(context.Context) error { return a.plat.OpenURL(chatGPTUsageURL) }, a.toastErr) })
+				kit.Button(i18n.T("settings.models.manage_usage"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).
+					OnClick(func() {
+						defer live.Bump()
+						a.do(func(context.Context) error { return a.plat.OpenURL(chatGPTUsageURL) }, a.toastErr)
+					})
 			}
-			kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(retry)
-			r.p.a.reportButton(c, err, kit.ToneDanger)
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(live.H(retry))
+			r.p.a.reportButton(err, kit.ToneDanger)
 		})
 	}
 }
 
 // panel is the AI's box: a sparkle (pulsing while active), a title, active
 // phase status, an optional close button, and the body.
-func (r *reader) panel(c *ui.Context, title string, run *aiRun, hasContent bool, close func(), body func()) {
-	t, th := theme.Of(c), c.Theme()
-	p := ui.Column(c).Gap(th.Space(2)).Padding(th.Space(3), th.Space(3.5)).Radius(t.Radius.Xl).Clip().
-		Background(t.GlassBg).
-		Border(theme.Hairline, t.GlassBorder)
-	kit.Elevate(c, p, theme.ShadowSm).Children(func() {
-		ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-			r.aiIcon(c, run != nil && run.running)
-			ui.Text(c, title).FontWeight(500).SingleLine().Shrink(1)
+func (r *reader) panel(title string, run *aiRun, hasContent bool, close func(), body func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	p := ui.Column().Style(style.Gap(th.Space(2)), style.Padding(th.Space(3), th.Space(3.5)), style.Radius(t.Radius.Xl), style.Overflow(style.Clip), style.Background(t.GlassBg), style.BorderWidth(theme.Hairline), style.BorderColor(t.GlassBorder))
+	kit.Elevate(p, theme.ShadowSm).Children(func() {
+		ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+			r.aiIcon(run != nil && run.running)
+			ui.Text(title).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1))
 			if status := r.aiStatus(run, hasContent); status != "" {
-				kit.Text(c, status, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
+				kit.Text(status, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 			}
-			ui.Spacer(c)
+			ui.Spacer()
 			if close != nil {
-				kit.IconButton(c, "x", i18n.T("reader.ai.close_result"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(close)
+				kit.IconButton("x", i18n.T("reader.ai.close_result"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(live.H(close))
 			}
 		})
 		body()
@@ -1125,33 +1074,32 @@ func (r *reader) panel(c *ui.Context, title string, run *aiRun, hasContent bool,
 
 // cards are the plugins' cards on a message; a failure to read them shows
 // with Retry.
-func (r *reader) cards(c *ui.Context, m core.MessageSummary) {
+func (r *reader) cards(m core.MessageSummary) {
+	c := ui.Current()
 	st := r.ai[m.ID]
 	if st == nil {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	r.fetchErr(c, st.cards.err, st.cards.loading, func() { r.loadCards(m.ID, true) })
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	r.fetchErr(st.cards.err, st.cards.loading, func() { r.loadCards(m.ID, true) })
 	for _, card := range st.cards.v {
-		row := ui.Row(c).Gap(th.Space(4)).AlignItems(ui.Center).Padding(th.Space(3), th.Space(3.5)).Radius(t.Radius.Xl).Clip().
-			Background(t.GlassBg).
-			Border(theme.Hairline, t.GlassBorder)
-		kit.Elevate(c, row, theme.ShadowXs)
+		row := ui.Row().Style(style.Gap(th.Space(4)), style.Align(style.Center), style.Padding(th.Space(3), th.Space(3.5)), style.Radius(t.Radius.Xl), style.Overflow(style.Clip), style.Background(t.GlassBg), style.BorderWidth(theme.Hairline), style.BorderColor(t.GlassBorder))
+		kit.Elevate(row, theme.ShadowXs)
 		row.Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-				kit.Text(c, i18n.Tf("reader.ai.card_from", card.Title, card.Plugin), t.Text.Xs).TextColor(t.Muted)
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+				kit.Text(i18n.Tf("reader.ai.card_from", card.Title, card.Plugin), t.Text.Xs).Style(style.TextColor(t.Muted))
 				if len(card.Fields) == 0 {
 					return
 				}
-				ui.Text(c, card.Fields[0].Value).Shrink(1).Font(theme.Mono).FontSize(t.Text.Xl).LetterSpacing(theme.CardTracking)
+				ui.Text(card.Fields[0].Value).Style(style.Shrink(1), style.Font(theme.Mono), style.FontSize(t.Text.Xl), style.LetterSpacing(theme.CardTracking))
 				if hint := cardHint(card.Fields[1:]); hint != "" {
-					kit.Text(c, hint, t.Text.Xs).TextColor(t.Muted)
+					kit.Text(hint, t.Text.Xs).Style(style.TextColor(t.Muted))
 				}
 			})
 			if len(card.Buttons) == 0 {
 				return
 			}
-			ui.Row(c).Wrap().Gap(th.Space(2)).Shrink(0).Children(func() {
+			ui.Row().Style(style.Wrap(true), style.Gap(th.Space(2)), style.NoShrink(true)).Children(func() {
 				for i, b := range card.Buttons {
 					o := kit.ButtonOpts{Variant: kit.Outline} // one height for all; the first stands out by colour
 					if i == 0 {
@@ -1166,23 +1114,23 @@ func (r *reader) cards(c *ui.Context, m core.MessageSummary) {
 					if b.Kind == "copy" {
 						alts = append(alts, i18n.T("codes.copied"))
 					}
-					if !kit.SwapButton(c, label, o, alts...).Clicked() {
-						continue
-					}
-					switch b.Kind {
-					case "copy":
-						c.WriteClipboard(b.Value)
-						r.copiedCard = key
-						r.p.a.after(1500*time.Millisecond, func() {
-							if r.copiedCard == key {
-								r.copiedCard = ""
-							}
-						})
-					case "open-url":
-						r.p.a.openLink(b.Value)
-					case "run-action":
-						r.runAction(b.Value, b.Label, m.ID, false)
-					}
+					kit.SwapButton(label, o, alts...).OnClick(func() {
+						defer live.Bump()
+						switch b.Kind {
+						case "copy":
+							c.WriteClipboard(b.Value)
+							r.copiedCard = key
+							r.p.a.after(1500*time.Millisecond, func() {
+								if r.copiedCard == key {
+									r.copiedCard = ""
+								}
+							})
+						case "open-url":
+							r.p.a.openLink(b.Value)
+						case "run-action":
+							r.runAction(b.Value, b.Label, m.ID, false)
+						}
+					})
 				}
 			})
 		})
@@ -1200,13 +1148,14 @@ func (r *reader) hasTags() bool {
 // after the subject: a copy tag shows its text and turns into Copied in
 // place; a link tag names what it opens and where, and asks first, as a
 // link in the body does.
-func (r *reader) tagChips(c *ui.Context) {
+func (r *reader) tagChips() {
+	c := ui.Current()
 	m, ok := r.last()
 	st := r.ai[m.ID]
 	if !ok || st == nil {
 		return
 	}
-	t := theme.Of(c)
+	t := theme.Of()
 	a := r.p.a
 	for i, tag := range st.tags.v {
 		key := fmt.Sprintf("tag/%d/%s/%d", m.ID, tag.Plugin, i)
@@ -1216,11 +1165,12 @@ func (r *reader) tagChips(c *ui.Context) {
 			if r.copiedCard == key {
 				label, o.Icon = i18n.T("codes.copied"), "check"
 			}
-			e := kit.SwapButton(c, label, o, tag.Text, i18n.T("codes.copied")).Shrink(0)
+			e := kit.SwapButton(label, o, tag.Text, i18n.T("codes.copied")).Style(style.NoShrink(true))
 			if r.copiedCard != key {
-				e.Font(theme.Mono)
+				e.Style(style.Font(theme.Mono))
 			}
-			if e.Clicked() {
+			e.OnClick(func() {
+				defer live.Bump()
 				c.WriteClipboard(tag.Value)
 				r.copiedCard = key
 				a.after(1500*time.Millisecond, func() {
@@ -1228,20 +1178,21 @@ func (r *reader) tagChips(c *ui.Context) {
 						r.copiedCard = ""
 					}
 				})
-			}
+			})
 		case "open-url":
 			name, link := tag.Label, tag.Value
 			if tag.Builtin {
 				name = i18n.T("codes.card." + tag.Label)
 			}
-			e := kit.ButtonFrame(c, kit.ButtonOpts{Variant: kit.Secondary, Size: kit.SizeXs}).Shrink(0).Label(name).Children(func() {
-				ui.Icon(c, icons.Get("external-link")).Size(theme.IconXs, theme.IconXs)
-				ui.Text(c, name)
-				ui.Text(c, tag.Text).TextColor(t.Muted) // where it goes, before it opens
+			e := kit.ButtonFrame(kit.ButtonOpts{Variant: kit.Secondary, Size: kit.SizeXs}).Style(style.NoShrink(true)).Label(name).Children(func() {
+				ui.Icon(icons.Get("external-link")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs))
+				ui.Text(name)
+				ui.Text(tag.Text).Style(style.TextColor(t.Muted)) // where it goes, before it opens
 			})
-			if e.Clicked() {
+			e.OnClick(func() {
+				defer live.Bump()
 				a.openLink(link)
-			}
+			})
 		}
 	}
 }
@@ -1249,61 +1200,85 @@ func (r *reader) tagChips(c *ui.Context) {
 // replyBar floats as a card at the reading pane's foot: an optional program
 // draft strip, the Wit reply input, quick replies underneath, and a circular
 // primary send button anchored at the bottom-right corner.
-func (r *reader) replyBar(c *ui.Context) ui.Element {
-	th := c.Theme()
-	target, _ := r.replyTarget()
-	bar := ui.Column(c).Padding(0, th.Space(7), th.Space(4))
+func (r *reader) replyBar() ui.Element {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	bar := ui.Column().Style(style.Padding(0, th.Space(7), th.Space(4)))
 	return bar.Children(func() {
-		card := kit.FloatCard(c, r.column(c)).Padding(th.Space(1.5), th.Space(2), th.Space(2), th.Space(3)).Gap(th.Space(1))
-		st := r.ai[target.ID]
-		quickEnabled := st != nil && r.taskReady("") && r.p.a.settings.QuickReplies
-		hasQuick := quickEnabled && (len(st.quick.v) > 0 || (st.quick.err != nil && !st.quick.loading))
-		card.Children(func() {
-			r.programReplyRow(c)
-			inPadR := float32(0)
-			if !hasQuick {
-				inPadR = th.Space(9) // keep single-row text clear of the circular send button
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, inPadR, 0, 0).Children(func() {
-				in := kit.Input(c, &r.replyAsk, kit.InputOpts{Bare: true, Placeholder: i18n.Tf("reader.reply_wit", r.replyName(target))}).
-					Grow(1).Shrink(1).MinWidth(0).Label(i18n.T("reader.ask_wit"))
-				if in.Submitted() {
-					r.askReply()
-				}
-			})
-			if quickEnabled {
-				if st.quick.err != nil && !st.quick.loading {
-					ui.Column(c).FillWidth().Padding(0, th.Space(9), 0, 0).Children(func() {
-						r.fetchErr(c, st.quick.err, st.quick.loading, func() { r.loadQuick(target.ID, true) })
-					})
-				}
-				if len(st.quick.v) > 0 {
-					availW := r.p.a.readerMaxWidth()
-					if r.pane.W > 0 {
-						availW = min(r.p.a.readerMaxWidth(), r.pane.W-2*th.Space(7))
-					}
-					availW -= th.Space(3) + th.Space(2) + th.Space(9) // card horizontal padding + send button clearance
-					labels := fitQuickLabels(c, st.quick.v, availW)
-					ui.Row(c).FillWidth().Padding(0, th.Space(9), 0, 0).Gap(th.Space(1)).AlignItems(ui.Center).
-						Role(ui.RoleGroup).Label(i18n.T("reader.ai.quick")).Children(func() {
-						for i, q := range st.quick.v {
-							lbl := labels[i]
-							chip := kit.ButtonFrame(c, kit.ButtonOpts{Variant: kit.Secondary, Size: kit.SizeXs}).Shrink(1).MinWidth(0).Label(q.Preview).
-								OnClick(func() { r.quickReply(target.ID, q) })
-							chip.Children(func() { ui.Text(c, lbl).SingleLine().Shrink(1) })
-							kit.TooltipLabelled(c, chip, q.Preview)
-						}
-					})
-				}
-			}
-			kit.IconButton(c, "arrow-up", i18n.T("reader.ask_wit"), kit.ButtonOpts{Variant: kit.Default, Size: kit.SizeSm, Round: true}).
-				Absolute().Right(th.Space(2)).Bottom(th.Space(2)).OnClick(r.askReply)
-		})
-		if b := card.LayoutBounds(); b != r.replyCard {
-			r.replyCard = b
-			c.Invalidate()
+		card := kit.FloatCard(r.column()).Style(style.Padding(th.Space(1.5), th.Space(2), th.Space(2), th.Space(3)), style.Gap(th.Space(1)))
+		quickShown := func() bool {
+			target, _ := r.replyTarget()
+			st := r.ai[target.ID]
+			quickEnabled := st != nil && r.taskReady("") && r.p.a.settings.QuickReplies
+			return quickEnabled && (len(st.quick.v) > 0 || (st.quick.err != nil && !st.quick.loading))
 		}
-		r.replyRadius = theme.Of(c).Radius.X2l
+		card.Children(func() {
+			live.Page(r.programReplyRow)
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center),
+				style.PaddingRight(live.F(func() float32 {
+					if quickShown() {
+						return 0
+					}
+					return th.Space(9) // keep single-row text clear of the circular send button
+				}))).Children(func() {
+				placeholder := live.F(func() string { target, _ := r.replyTarget(); return i18n.Tf("reader.reply_wit", r.replyName(target)) })
+				in := kit.Input(live.Sig(&r.replyAsk), kit.InputOpts{Bare: true}).Placeholder(placeholder)
+				in.OnSubmit(func() {
+					live.Sync()
+					defer live.Bump()
+					r.askReply()
+				})
+				in.Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Label(i18n.T("reader.ask_wit"))
+			})
+			live.Page(r.quickReplies)
+			kit.IconButton("arrow-up", i18n.T("reader.ask_wit"), kit.ButtonOpts{Variant: kit.Default, Size: kit.SizeSm, Round: true}).
+				Style(style.Position(style.Absolute), style.Right(th.Space(2)), style.Bottom(th.Space(2))).OnClick(live.H(r.askReply))
+		})
+		r.replyRadius = theme.Of().Radius.X2l
+		cardSize := card.Size() // once: each call watches anew
+		ui.Effect(func() {      // where the card is, for the body pages' glass
+			cardSize.Get()
+			if r.scroll != nil {
+				r.scroll.Y()
+			}
+			r.replyCard = card.Bounds()
+		})
+	})
+}
+
+// quickReplies are the reply bar's quick replies to the message replied to,
+// or why they could not be had.
+func (r *reader) quickReplies() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	target, _ := r.replyTarget()
+	st := r.ai[target.ID]
+	if st == nil || !r.taskReady("") || !r.p.a.settings.QuickReplies {
+		return
+	}
+	if st.quick.err != nil && !st.quick.loading {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(0, th.Space(9), 0, 0)).Children(func() {
+			r.fetchErr(st.quick.err, st.quick.loading, func() { r.loadQuick(target.ID, true) })
+		})
+	}
+	if len(st.quick.v) == 0 {
+		return
+	}
+	availW := r.p.a.readerMaxWidth()
+	if r.pane.W > 0 {
+		availW = min(r.p.a.readerMaxWidth(), r.pane.W-2*th.Space(7))
+	}
+	availW -= th.Space(3) + th.Space(2) + th.Space(9) // card horizontal padding + send button clearance
+	labels := fitQuickLabels(st.quick.v, availW)
+	ui.Row().Style(style.Width(style.Fill), style.Padding(0, th.Space(9), 0, 0), style.Gap(th.Space(1)), style.Align(style.Center)).
+		Role(ui.RoleGroup).Label(i18n.T("reader.ai.quick")).Children(func() {
+		for i, q := range st.quick.v {
+			lbl := labels[i]
+			chip := kit.ButtonFrame(kit.ButtonOpts{Variant: kit.Secondary, Size: kit.SizeXs}).Style(style.Shrink(1), style.MinWidth(0)).Label(q.Preview).
+				OnClick(func() { defer live.Bump(); r.quickReply(target.ID, q) })
+			chip.Children(func() { ui.Text(lbl).Style(style.SingleLine(true), style.Shrink(1)) })
+			kit.TooltipLabelled(chip, q.Preview)
+		}
 	})
 }
 
@@ -1322,17 +1297,15 @@ func quickLabel(q core.QuickReply) string {
 // cap is adjusted individually (independent water-filling) rather than forcing a single
 // global uniform cap. This ensures that when space changes, replies expand or shrink
 // independently, utilizing every available pixel without holding other replies back.
-func fitQuickLabels(c *ui.Context, replies []core.QuickReply, availWidth float32) []string {
+func fitQuickLabels(replies []core.QuickReply, availWidth float32) []string {
+	c := ui.Current()
 	if len(replies) == 0 {
 		return nil
 	}
-	t, th := theme.Of(c), c.Theme()
-	f := ui.Font{Size: t.Text.Xs}
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	f := style.FontSize(t.Text.Xs)
 
-	textW := func(s string) float32 {
-		w, _ := ui.ShapeText(s, f, 0).Size()
-		return w
-	}
+	textW := func(s string) float32 { return ui.ShapeText(s, f, 0).Width }
 
 	n := len(replies)
 	baseLabels := make([]string, n)
@@ -1441,27 +1414,30 @@ func (r *reader) askReply() {
 
 // egressDialog asks before an action's plugin sends data out: the plugin
 // and its hosts; Allow once runs it approved.
-func (r *reader) egressDialog(c *ui.Context) {
+func (r *reader) egressDialog() {
+	c := ui.Current()
 	if !r.egressDlg {
 		return
 	}
 	ask := r.egress
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	opts := kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.Tf("reader.egress.body", ask.plugin), Close: i18n.T("common.close")}
-	kit.Dialog(c, &r.egressDlg, i18n.T("reader.egress.title"), opts, func() {
-		ui.Column(c).Gap(th.Space(1)).Children(func() {
+	kit.Dialog(live.Sig(&r.egressDlg), i18n.T("reader.egress.title"), opts, func() {
+		ui.Column().Style(style.Gap(th.Space(1))).Children(func() {
 			for _, h := range ask.hosts {
-				kit.Text(c, h, t.Text.Xs).Font(theme.Mono)
+				kit.Text(h, t.Text.Xs).Style(style.Font(theme.Mono))
 			}
 		})
 	}, func() {
-		if kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			r.egressDlg = false
-		}
-		if kit.Button(c, i18n.T("reader.egress.allow"), kit.ButtonOpts{}).Clicked() {
+		})
+		kit.Button(i18n.T("reader.egress.allow"), kit.ButtonOpts{}).OnClick(func() {
+			defer live.Bump()
 			r.egressDlg = false
 			r.runAction(ask.id, ask.title, ask.msgID, true)
-		}
+		})
 	})
 }
 

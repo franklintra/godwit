@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -100,16 +102,20 @@ func accountMatches(acc core.Account, q string) bool {
 }
 
 // searchField is the sidebar's 搜索设置 field; Enter opens the first match.
-func (p *settingsPage) searchField(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *settingsPage) searchField() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	var box ui.Element
-	in := kit.Input(c, &p.query, kit.InputOpts{Placeholder: i18n.T("settings.search"), Flat: true, Leading: func() { kit.InputIcon(c, "search") }, Box: &box}).Label(i18n.T("settings.search"))
+	in := kit.Input(live.Sig(&p.query), kit.InputOpts{Placeholder: i18n.T("settings.search"), Flat: true, Leading: func() { kit.InputIcon("search") }, Box: &box})
+	in.Label(i18n.T("settings.search"))
 	bottom := th.Space(1.5)
 	if splitChrome() {
 		bottom = 0
 	}
-	box.FillWidth().Margin(0, 0, bottom, theme.RingWidth).Background(t.HoverTint)
-	if in.Submitted() {
+	box.Style(s.Width(s.Fill)).Style(s.Margin(0, 0, bottom, theme.RingWidth)).Style(s.Background(t.HoverTint))
+	in.OnSubmit(func() {
+		live.Sync()
+		defer live.Bump()
 		m := p.matching(p.query)
 		switch {
 		case m.accounts && len(p.a.accounts) > 0:
@@ -121,5 +127,5 @@ func (p *settingsPage) searchField(c *ui.Context) {
 		case len(m.apps) > 0:
 			p.a.navigate(Route{Page: PageSettings, Settings: m.apps[0]})
 		}
-	}
+	})
 }

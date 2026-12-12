@@ -6,14 +6,14 @@ package palette
 import (
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // OKLCH is a color as CSS's oklch(L C H): lightness 0–1, chroma, hue in degrees.
 type OKLCH struct{ L, C, H float32 }
 
 // Color is the color to draw, wide where the screen is.
-func (o OKLCH) Color() ui.Color { return ui.Oklch(o.L, o.C, o.H) }
+func (o OKLCH) Color() s.Color { return s.Oklch(o.L, o.C, o.H) }
 
 // Mid is the color halfway between a and b: each component averaged, the
 // hue along the shorter arc. A gray (chroma 0) has no hue, so the mid takes

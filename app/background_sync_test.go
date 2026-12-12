@@ -8,6 +8,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // The choice has its row under Startup, and it is saved as any other.
@@ -17,6 +18,7 @@ func TestSettingsBackgroundSyncChoice(t *testing.T) {
 	h.see(i18n.T("settings.background_sync"))
 
 	p.st.BackgroundSync = core.BackgroundSyncAll
+	live.Bump() // as the select does
 	h.drain()
 	h.tt.Frame()
 	h.until("the choice saved", func() bool {
@@ -37,6 +39,7 @@ func TestSettingsBackgroundReceiveChoice(t *testing.T) {
 	}
 
 	p.st.BackgroundReceive = core.BackgroundReceiveStopOnClose
+	live.Bump() // as the select does
 	h.drain()
 	h.tt.Frame()
 	h.until("the choice saved and in effect", func() bool {
@@ -49,6 +52,7 @@ func TestBackgroundSyncSettingsReload(t *testing.T) {
 	h := newHarness(t)
 	h.until("settings loaded", func() bool { return h.app.loaded })
 	h.app.SetForeground(false)
+	live.Bump()
 
 	for _, mode := range []string{core.BackgroundSyncAll, core.BackgroundSyncInbox} {
 		st := h.app.settings

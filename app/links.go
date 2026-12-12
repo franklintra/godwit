@@ -5,16 +5,20 @@ import (
 	"net/url"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	gomail "github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
+	"github.com/godwit-email/godwit/internal/theme"
 )
 
 // openLink handles a link activated in mail content: mailto: starts a
 // draft to its addresses; http(s) asks first, showing the whole address;
 // any other scheme is ignored.
 func (a *App) openLink(link string) {
+	defer live.Bump() // also the handler of the links rich text and Markdown show (OnLink)
 	u, err := url.Parse(link)
 	if err != nil {
 		return
@@ -31,6 +35,7 @@ func (a *App) openLink(link string) {
 // mail content, but its mailto drafts from the default account: no message
 // is shown there, whatever the reader last showed.
 func (a *App) OpenLink(link string) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if u, err := url.Parse(link); err == nil && strings.EqualFold(u.Scheme, "mailto") {
 		a.mailto(link, 0)
 		return
@@ -105,26 +110,30 @@ func (a *App) defaultAccount() int64 {
 
 // linkDialog asks before a link opens: the real address in full, its host
 // in bold; Open, Copy link or Cancel (Escape).
-func (a *App) linkDialog(c *ui.Context) {
+func (a *App) linkDialog() {
+	c := ui.Current()
 	if !a.linkOpen {
 		return
 	}
 	link := a.link
-	kit.Dialog(c, &a.linkOpen, i18n.T("link.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Close: i18n.T("common.close")}, func() {
-		ui.RichText(c, linkSpans(link)...)
+	kit.Dialog(live.Sig(&a.linkOpen), i18n.T("link.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Close: i18n.T("common.close")}, func() {
+		ui.Spans(linkSpans(link))
 	}, func() {
-		if kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			a.linkOpen = false
-		}
-		if kit.Button(c, i18n.T("link.copy"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+		})
+		kit.Button(i18n.T("link.copy"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			c.WriteClipboard(link)
 			a.linkOpen = false
 			a.toast(i18n.T("link.copied"))
-		}
-		if kit.Button(c, i18n.T("link.open"), kit.ButtonOpts{}).AutoFocus().Clicked() {
+		})
+		kit.Button(i18n.T("link.open"), kit.ButtonOpts{}).AutoFocus().OnClick(func() {
+			defer live.Bump()
 			a.linkOpen = false
 			a.do(func(context.Context) error { return a.plat.OpenURL(link) }, a.toastErr)
-		}
+		})
 	})
 }
 
@@ -139,5 +148,5 @@ func linkSpans(link string) []ui.Span {
 		return []ui.Span{{Text: link}}
 	}
 	j := i + len(u.Host)
-	return []ui.Span{{Text: link[:i]}, {Text: gomail.ASCIIHost(u.Host), Weight: 600}, {Text: link[j:]}}
+	return []ui.Span{{Text: link[:i]}, {Text: gomail.ASCIIHost(u.Host), Style: s.FontWeight(theme.BoldWeight)}, {Text: link[j:]}}
 }

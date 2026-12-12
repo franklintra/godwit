@@ -6,11 +6,13 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -109,11 +111,11 @@ func syncFollowers(d *core.RuleDoc) {
 
 // fileDir is action i's folder: an editable path input beside a button that
 // opens the directory picker.
-func (v *rulesView) fileDir(c *ui.Context, d *core.RuleDoc, i int) {
-	kit.Input(c, &d.Actions[i].Dir, kit.InputOpts{Placeholder: i18n.T("settings.rules.files.choose")}).
-		Label(i18n.T("settings.rules.folder")).Grow(1).Shrink(1).Basis(0).MinWidth(0)
-	kit.Button(c, i18n.T("settings.rules.files.change"), kit.ButtonOpts{Variant: kit.Outline, Flat: true}).
-		Label(i18n.T("settings.rules.files.choose")).Shrink(0).OnClick(func() { v.pickDir(d, i) })
+func (v *rulesView) fileDir(d *core.RuleDoc, i int) {
+	kit.Input(live.Sig(&d.Actions[i].Dir), kit.InputOpts{Placeholder: i18n.T("settings.rules.files.choose")}).
+		Label(i18n.T("settings.rules.folder")).Style(s.Grow(1)).Style(s.Shrink(1)).Style(s.Basis(0)).Style(s.MinWidth(0))
+	kit.Button(i18n.T("settings.rules.files.change"), kit.ButtonOpts{Variant: kit.Outline, Flat: true}).
+		Label(i18n.T("settings.rules.files.choose")).Style(s.NoShrink(true)).OnClick(func() { defer live.Bump(); v.pickDir(d, i) })
 }
 
 // pickDir asks for action i's folder off the UI thread; a folder another
@@ -136,24 +138,30 @@ func (v *rulesView) pickDir(d *core.RuleDoc, i int) {
 // fileOptions are, on the first action to action i's folder, the
 // subfolder switch and its naming; the others to that folder follow it.
 // Each shows the path its file gets.
-func (v *rulesView) fileOptions(c *ui.Context, d *core.RuleDoc, i int) {
-	t, th := theme.Of(c), c.Theme()
+func (v *rulesView) fileOptions(d *core.RuleDoc, i int) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	ac := &d.Actions[i]
 	pathRow := func() {
-		shown := *ac
-		if l := leader(d, i); l != i { // shown as it will save (syncFollowers), its own kept meanwhile
-			shown.Subfolder, shown.Naming = d.Actions[l].Subfolder, d.Actions[l].Naming
-		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(1.5)).TextColor(t.Muted).Children(func() {
-			ui.Icon(c, icons.Get("folder")).Size(theme.IconSm, theme.IconSm).Shrink(0)
-			kit.Text(c, filePreview(shown), t.Text.Xs).Font(theme.Mono).SingleLine().Shrink(1)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(th.Space(1.5)), s.TextColor(t.Muted)).Children(func() {
+			ui.Icon(icons.Get("folder")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.NoShrink(true))
+			live.Dynamic(func() { // the path as the folder and naming are typed
+				if i >= len(d.Actions) {
+					return
+				}
+				shown := d.Actions[i]
+				if l := leader(d, i); l != i { // shown as it will save (syncFollowers), its own kept meanwhile
+					shown.Subfolder, shown.Naming = d.Actions[l].Subfolder, d.Actions[l].Naming
+				}
+				kit.Text(filePreview(shown), t.Text.Xs).Style(s.Font(theme.Mono)).Style(s.SingleLine(true)).Style(s.Shrink(1))
+			})
 		})
 	}
 	if l := leader(d, i); l != i {
 		pathRow()
 		return
 	}
-	kit.Checkbox(c, &ac.Subfolder, i18n.T("settings.rules.files.subfolder"))
+	kit.Checkbox(live.Sig(&ac.Subfolder), i18n.T("settings.rules.files.subfolder"))
 	if !ac.Subfolder {
 		pathRow()
 		return
@@ -171,15 +179,16 @@ func (v *rulesView) fileOptions(c *ui.Context, d *core.RuleDoc, i int) {
 	}
 	opts = append(opts, kit.Option[string]{Value: namingCustom, Label: i18n.T("settings.rules.files.custom")})
 	was := sel
-	ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2.5)).Children(func() {
-		kit.Text(c, i18n.T("settings.rules.files.naming"), t.Text.Sm).Shrink(0)
-		settingSelect(c, i18n.T("settings.rules.files.naming"), &sel, opts)
+	ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2.5))).Children(func() {
+		kit.Text(i18n.T("settings.rules.files.naming"), t.Text.Sm).Style(s.NoShrink(true))
+		settingPick(i18n.T("settings.rules.files.naming"), &sel, opts, func() {
+			if sel != was {
+				if v.custom[ac.Dir] = sel == namingCustom; sel != namingCustom {
+					ac.Naming = sel
+				}
+			}
+		})
 	})
-	if sel != was {
-		if v.custom[ac.Dir] = sel == namingCustom; sel != namingCustom {
-			ac.Naming = sel
-		}
-	}
 	if sel != namingCustom {
 		pathRow()
 		return
@@ -191,10 +200,10 @@ func (v *rulesView) fileOptions(c *ui.Context, d *core.RuleDoc, i int) {
 			tokens = append(tokens, kit.TemplateToken{ID: id, Label: i18n.T("settings.rules.files.token." + id)})
 		}
 	}
-	kit.TemplateField(c, &ac.Naming, kit.TemplateOpts{Label: i18n.T("settings.rules.files.naming"), Tokens: tokens,
+	kit.TemplateField(live.Sig(&ac.Naming), kit.TemplateOpts{Label: i18n.T("settings.rules.files.naming"), Tokens: tokens,
 		Insert: i18n.T("settings.rules.files.insert"), Remove: func(l string) string { return i18n.Tf("settings.rules.files.remove", l) },
-		Placeholder: i18n.T("settings.rules.files.placeholder"), Error: namingError(ac.Naming),
-		PreviewLabel: i18n.T("settings.rules.files.example"), Preview: filePreview(*ac)})
+		Placeholder: i18n.T("settings.rules.files.placeholder"), Error: live.F(func() string { return namingError(ac.Naming) }),
+		PreviewLabel: i18n.T("settings.rules.files.example"), Preview: live.F(func() string { return filePreview(*ac) })})
 }
 
 // cmpDir is dir, or where the preview stands for a folder not picked yet.

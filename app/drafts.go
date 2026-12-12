@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/richtext"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -21,35 +23,50 @@ import (
 // draftsView lists the account's local drafts in the inbox's row layout. A
 // click chooses one for the pane beside; a double click, Enter or 继续编辑
 // opens it in a compose window; its menu deletes it.
-func (p *mailPage) draftsView(c *ui.Context) {
-	t := theme.Of(c)
-	th := c.Theme()
-	title, _ := p.Title()
-	if acc, ok := draftsOf(p.folders, p.view); ok {
-		if email := p.accountEmail(acc); email != "" {
-			title = i18n.Tf("mail.draft.heading", email)
+func (p *mailPage) draftsView() {
+	c := ui.Current()
+	t := theme.Of()
+	th := ui.Untrack(c.Theme)
+	title := func() string {
+		title, _ := p.Title()
+		if acc, ok := draftsOf(p.folders, p.view); ok {
+			if email := p.accountEmail(acc); email != "" {
+				title = i18n.Tf("mail.draft.heading", email)
+			}
+		}
+		return title
+	}
+	kit.Text(live.F(title), t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4)))
+	drafts := live.F(func() []core.Draft { return p.drafts })
+	kit.List(drafts, func(d core.Draft) int64 { return d.ID }, func(d core.Draft, r ui.ListRow) {
+		// made anew as the draft or what is worked out of it changes
+		live.On(func() string { return fmt.Sprint(p.draftByID(d.ID), p.draftView[d.ID]) }, func(string) {
+			d := p.draftByID(d.ID)
+			p.draftRow(d)
+			r.Element().ContextMenu(func(m *ui.Menu) {
+				m.Item(i18n.T("mail.draft.delete")).OnClick(func() {
+					defer live.Bump()
+					p.deleteDraft(d.ID)
+				})
+			})
+		})
+	}).Select(live.Sig(&p.draftSel)).OnActivate(func(d core.Draft) { defer live.Bump(); p.a.OpenDraft(d.ID) }).
+		RowStyle(style.Padding(th.Space(2.5), th.Space(2))).
+		Style(style.Grow(1), style.Padding(0, th.Space(2))).Children(func() {
+		live.Show(func() bool { return len(p.drafts) == 0 && !p.list.loading }, func() {
+			listEmpty(kit.EmptyOpts{Icon: "file-pen", Title: i18n.T("mail.empty")})
+		})
+	})
+}
+
+// draftByID is the loaded draft id, or a zero one.
+func (p *mailPage) draftByID(id int64) core.Draft {
+	for _, d := range p.drafts {
+		if d.ID == id {
+			return d
 		}
 	}
-	kit.Text(c, title, t.Text.Xs).FontWeight(500).TextColor(t.Muted).Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4))
-	drafts := p.drafts
-	p.draftList.Key = func(i int) any { return drafts[i].ID }
-	kit.List(c, p.draftList, len(drafts), func(i int) {
-		d := drafts[i]
-		b := kit.Pressable(c, kit.PressableOpts{Selected: d.ID == p.draftSel, OnClick: func() { p.draftSel = d.ID }}).
-			Padding(th.Space(2.5), th.Space(2))
-		b.Children(func() { p.draftRow(c, d) }).ContextMenu(func(m *ui.Menu) {
-			if m.Item(i18n.T("mail.draft.delete")).Chosen() {
-				p.deleteDraft(d.ID)
-			}
-		})
-		if b.DoubleClicked() || b.Shortcut(0, ui.KeyEnter) {
-			p.a.OpenDraft(d.ID)
-		}
-	}).Grow(1).Padding(0, th.Space(2)).Children(func() {
-		if len(drafts) == 0 && !p.list.loading {
-			listEmpty(c, kit.EmptyOpts{Icon: "file-pen", Title: i18n.T("mail.empty")})
-		}
-	})
+	return core.Draft{ID: id}
 }
 
 // draftInfo is what a draft's row and pane show, worked out once per load.
@@ -93,29 +110,30 @@ func (p *mailPage) accountEmail(id int64) string {
 // draftRow is the inbox row's lines, beside the avatar of who it goes to
 // (names only; "?" for none): who and when, the subject, the start of the
 // text, and 编辑中 while a compose window has it.
-func (p *mailPage) draftRow(c *ui.Context, d core.Draft) {
-	t, th := theme.Of(c), c.Theme()
+func (p *mailPage) draftRow(d core.Draft) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	to := recipients(d.To)
 	var img ui.ImageSource
 	if len(d.To) > 0 {
 		img = p.addrAvatar(d.To[0], 0)
 	}
-	withAvatar(c, to, img, func() {
-		ui.Row(c).Gap(th.Space(1.5)).Children(func() {
-			ui.Text(c, cmp.Or(to, i18n.T("mail.no_recipient"))).FontWeight(500).SingleLine().Grow(1).Shrink(1) // the lead line, as a list row's
-			kit.Text(c, listTime(p.a.clock.Now(), d.UpdatedAt), t.Text.Xs).TextColor(t.Muted)
+	withAvatar(to, img, func() {
+		ui.Row().Style(style.Gap(th.Space(1.5))).Children(func() {
+			ui.Text(cmp.Or(to, i18n.T("mail.no_recipient"))).Style(style.FontWeight(500), style.SingleLine(true), style.Grow(1), style.Shrink(1)) // the lead line, as a list row's
+			kit.Text(listTime(p.a.clock.Now(), d.UpdatedAt), t.Text.Xs).Style(style.TextColor(t.Muted))
 		})
-		ui.Text(c, cmp.Or(d.Subject, i18n.T("mail.no_subject"))).SingleLine()
+		ui.Text(cmp.Or(d.Subject, i18n.T("mail.no_subject"))).Style(style.SingleLine(true))
 		if text := p.draftView[d.ID].preview; text != "" {
-			kit.Text(c, text, t.Text.Xs).TextColor(t.Muted).SingleLine()
+			kit.Text(text, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 		}
 		if editing := p.draftView[d.ID].editing; editing || d.FromProgram {
-			ui.Row(c).Gap(th.Space(1)).Margin(th.Space(0.5), 0, 0, 0).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(1)), style.Margin(th.Space(0.5), 0, 0, 0)).Children(func() {
 				if editing {
-					draftChip(c, i18n.T("mail.draft.chip"))
+					draftChip(i18n.T("mail.draft.chip"))
 				}
 				if d.FromProgram {
-					draftChip(c, i18n.T("mail.draft.from_program"))
+					draftChip(i18n.T("mail.draft.from_program"))
 				}
 			})
 		}
@@ -123,8 +141,8 @@ func (p *mailPage) draftRow(c *ui.Context, d core.Draft) {
 }
 
 // draftChip is a small bordered label on a draft: 编辑中, 来自程序的草稿.
-func draftChip(c *ui.Context, text string) {
-	kit.BadgeWith(c, text, kit.BadgeOpts{Tone: kit.BadgeOutline}).AlignSelf(ui.Start)
+func draftChip(text string) {
+	kit.BadgeWith(text, kit.BadgeOpts{Tone: kit.BadgeOutline}).Style(style.AlignSelf(style.Start))
 }
 
 // recipients are the display names of addresses, joined.
@@ -139,30 +157,30 @@ func recipients(to []string) string {
 // draftPane is the reading pane of the drafts folder: the chosen draft as
 // last saved (a compose window editing it saves behind this, unseen until
 // it closes), or the watermark. A draft gone from the list is not chosen.
-func (p *mailPage) draftPane(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	col := ui.Column(c).Grow(1).Shrink(1)
+func (p *mailPage) draftPane() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	col := ui.Column().Style(style.Grow(1), style.Shrink(1))
 	i := slices.IndexFunc(p.drafts, func(d core.Draft) bool { return d.ID == p.draftSel })
 	if i < 0 {
-		col.Center().Children(func() {
-			ui.Icon(c, icons.Bird).Size(theme.Watermark, theme.Watermark).TextColor(t.Border)
+		col.Style(style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(icons.Bird).Style(style.Width(theme.Watermark), style.Height(theme.Watermark)).Style(style.TextColor(t.Border))
 		})
 		return
 	}
 	d := p.drafts[i]
 	info := p.draftView[d.ID]
 	col.Children(func() {
-		p.sendDialog(c)
-		p.draftBar(c, d, info)
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(th.Space(5), th.Space(7)).Children(func() {
-				ui.Column(c).FillWidth().MaxWidth(p.a.readerMaxWidth()).AlignSelf(ui.Center).Gap(th.Space(4)).Children(func() { // the reader's column
-					kit.Text(c, cmp.Or(d.Subject, i18n.T("mail.no_subject")), t.Text.Xl).FontWeight(600)
-					p.draftFields(c, d)
-					ui.Column(c).Padding(th.Space(4), 0, 0, 0).BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border).Children(func() {
-						richtext.Render(c, info.doc, richtext.RenderOptions{OnLink: p.a.openLink})
+		p.draftBar(d, info)
+		ui.ScrollView().Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(th.Space(5), th.Space(7))).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.MaxWidth(p.a.readerMaxWidth()), style.AlignSelf(style.Center), style.Gap(th.Space(4))).Children(func() { // the reader's column
+					kit.Text(cmp.Or(d.Subject, i18n.T("mail.no_subject")), t.Text.Xl).Style(style.FontWeight(600))
+					p.draftFields(d)
+					ui.Column().Style(style.Padding(th.Space(4), 0, 0, 0), style.BorderColor(t.Border), style.BorderWidth(theme.Hairline, 0, 0, 0)).Children(func() {
+						richtext.Render(info.doc, richtext.RenderOptions{OnLink: p.a.openLink})
 					})
-					draftAttachments(c, d.Attachments, func(att core.DraftAttachment) { p.a.openDraftAttachment(d.ID, att.ID) })
+					draftAttachments(d.Attachments, func(att core.DraftAttachment) { p.a.openDraftAttachment(d.ID, att.ID) })
 				})
 			})
 		})
@@ -175,8 +193,9 @@ func (p *mailPage) draftPane(c *ui.Context) {
 // has it, or that it is too long to show whole, so it is checked and sent
 // from the compose window instead. 继续编辑 and the send are at its end, the
 // send named by why it cannot be pressed when it cannot.
-func (p *mailPage) draftBar(c *ui.Context, d core.Draft, info draftInfo) {
-	t, th := theme.Of(c), c.Theme()
+func (p *mailPage) draftBar(d core.Draft, info draftInfo) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	editing, cut := info.editing, d.FromProgram && info.cut // an approval would send text the pane does not show
 	send := i18n.T("compose.send")
 	if d.FromProgram {
@@ -194,35 +213,35 @@ func (p *mailPage) draftBar(c *ui.Context, d core.Draft, info draftInfo) {
 	if editing {
 		status = i18n.Tf("mail.draft.saved_editing", saved)
 	}
-	ui.Row(c).AlignItems(ui.Center).Gap(th.Space(3)).Padding(th.Space(2.5), th.Space(4)).Background(t.Sidebar).
-		BorderWidth(0, 0, theme.Hairline, 0).BorderColor(t.Border).Children(func() {
+	ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(3)), style.Padding(th.Space(2.5), th.Space(4)), style.Background(t.Sidebar), style.BorderColor(t.Border), style.BorderWidth(0, 0, theme.Hairline, 0)).Children(func() {
 		if d.FromProgram {
-			ui.Icon(c, icons.Get("info")).Size(theme.Icon, theme.Icon).Shrink(0).TextColor(t.Muted)
+			ui.Icon(icons.Get("info")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(0.5)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(func() {
 			if d.FromProgram {
-				ui.Text(c, i18n.T("mail.draft.from_program")).FontWeight(500)
+				ui.Text(i18n.T("mail.draft.from_program")).Style(style.FontWeight(500))
 				status = i18n.T("mail.draft.from_program_help") + " · " + status
 			}
-			kit.Text(c, status, t.Text.Xs).TextColor(t.Muted)
+			kit.Text(status, t.Text.Xs).Style(style.TextColor(t.Muted))
 			if editing {
-				kit.Text(c, i18n.T("mail.draft.notice"), t.Text.Xs).TextColor(t.Muted)
+				kit.Text(i18n.T("mail.draft.notice"), t.Text.Xs).Style(style.TextColor(t.Muted))
 			}
 			if cut {
-				kit.Text(c, i18n.T("mail.draft.too_long"), t.Text.Xs).FontWeight(500)
+				kit.Text(i18n.T("mail.draft.too_long"), t.Text.Xs).Style(style.FontWeight(500))
 			}
 		})
-		kit.Button(c, i18n.T("mail.draft.edit"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "square-pen"}).Shrink(0).OnClick(func() { p.a.OpenDraft(d.ID) })
-		sendBtn := kit.Button(c, send, kit.ButtonOpts{Size: kit.SizeSm, Icon: "send", Disabled: editing || cut || p.sending.busy}).Label(sendTip).Shrink(0).OnClick(func() { p.sendDraft(d) })
-		kit.TooltipLabelled(c, sendBtn, sendTip)
-		kit.IconButton(c, "trash-2", i18n.T("mail.draft.delete"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Shrink(0).OnClick(func() { p.deleteDraft(d.ID) })
+		kit.Button(i18n.T("mail.draft.edit"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "square-pen"}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.a.OpenDraft(d.ID) })
+		sendBtn := kit.Button(send, kit.ButtonOpts{Size: kit.SizeSm, Icon: "send", Disabled: editing || cut || p.sending.busy}).Label(sendTip).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.sendDraft(d) })
+		kit.TooltipLabelled(sendBtn, sendTip)
+		kit.IconButton("trash-2", i18n.T("mail.draft.delete"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.deleteDraft(d.ID) })
 	})
 }
 
 // draftFields are the draft's headers: every address it goes to (Cc and Bcc
 // when it has them: approving sends to all of them), its subject and sender.
-func (p *mailPage) draftFields(c *ui.Context, d core.Draft) {
-	t, th := theme.Of(c), c.Theme()
+func (p *mailPage) draftFields(d core.Draft) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	fields := [][2]string{{i18n.T("compose.to"), cmp.Or(strings.Join(d.To, ", "), i18n.T("mail.no_recipient"))}}
 	if len(d.Cc) > 0 {
 		fields = append(fields, [2]string{i18n.T("compose.cc"), strings.Join(d.Cc, ", ")})
@@ -232,11 +251,11 @@ func (p *mailPage) draftFields(c *ui.Context, d core.Draft) {
 	}
 	fields = append(fields, [2]string{i18n.T("compose.subject"), cmp.Or(d.Subject, i18n.T("mail.no_subject"))},
 		[2]string{i18n.T("compose.from"), p.accountEmail(d.AccountID)})
-	ui.Column(c).Gap(th.Space(2)).Children(func() {
+	ui.Column().Style(style.Gap(th.Space(2))).Children(func() {
 		for _, f := range fields {
-			ui.Row(c).Gap(th.Space(3)).Children(func() {
-				ui.Text(c, f[0]).TextColor(t.Muted).MinWidth(th.Space(14)).Shrink(0)
-				ui.Text(c, f[1]).Grow(1).Shrink(1)
+			ui.Row().Style(style.Gap(th.Space(3))).Children(func() {
+				ui.Text(f[0]).Style(style.TextColor(t.Muted), style.MinWidth(th.Space(14)), style.NoShrink(true))
+				ui.Text(f[1]).Style(style.Grow(1), style.Shrink(1))
 			})
 		}
 	})
@@ -244,18 +263,19 @@ func (p *mailPage) draftFields(c *ui.Context, d core.Draft) {
 
 // draftAttachments are the draft's attachments as the reader's chips; a
 // click on one opens it (open).
-func draftAttachments(c *ui.Context, atts []core.DraftAttachment, open func(core.DraftAttachment)) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Wrap().Gap(th.Space(2)).Children(func() {
+func draftAttachments(atts []core.DraftAttachment, open func(core.DraftAttachment)) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Wrap(true), style.Gap(th.Space(2))).Children(func() {
 		for _, att := range atts {
-			kit.Block(c.Key(att.ID), ui.Row(c), kit.ToneOutline).Width(theme.DraftAttachmentWidth).Padding(th.Space(2), th.Space(3)).Children(func() {
-				kit.Pressable(c, kit.PressableOpts{OnClick: func() { open(att) }}).Grow(1).Shrink(1).Gap(th.Space(3)).Children(func() {
-					kit.Tile(c, th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
-						kit.Text(c, fileKind(core.AttachmentInfo{Filename: att.Filename, ContentType: att.ContentType}), t.Text.Xs).TextColor(t.Muted)
+			kit.Block(ui.Row(), kit.ToneOutline).Style(style.Width(theme.DraftAttachmentWidth)).Style(style.Padding(th.Space(2), th.Space(3))).Children(func() {
+				kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); open(att) }}).Style(style.Grow(1)).Style(style.Shrink(1)).Style(style.Gap(th.Space(3))).Children(func() {
+					kit.Tile(th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
+						kit.Text(fileKind(core.AttachmentInfo{Filename: att.Filename, ContentType: att.ContentType}), t.Text.Xs).Style(style.TextColor(t.Muted))
 					})
-					ui.Column(c).Shrink(1).Children(func() {
-						ui.Text(c, att.Filename).SingleLine()
-						kit.Text(c, byteSize(att.Size), t.Text.Xs).TextColor(t.Muted)
+					ui.Column().Style(style.Shrink(1)).Children(func() {
+						ui.Text(att.Filename).Style(style.SingleLine(true))
+						kit.Text(byteSize(att.Size), t.Text.Xs).Style(style.TextColor(t.Muted))
 					})
 				})
 			})
@@ -355,12 +375,12 @@ func (p *mailPage) doSend(id, rev int64, call func(context.Context) error) {
 }
 
 // sendDialog lists the plugins' warnings; 仍然发送 sends with their digest.
-func (p *mailPage) sendDialog(c *ui.Context) {
+func (p *mailPage) sendDialog() {
 	if !p.sending.ask {
 		return
 	}
 	s := p.sending
-	warningsDialog(c, &p.sending.ask, s.warnings, func() {
+	warningsDialog(&p.sending.ask, s.warnings, func() {
 		p.doSend(s.id, s.rev, func(ctx context.Context) error {
 			return p.a.svc.SendAcknowledgedRevision(ctx, s.id, s.rev, s.warnings.Digest)
 		})
@@ -369,24 +389,27 @@ func (p *mailPage) sendDialog(c *ui.Context) {
 
 // warningsDialog lists check's warnings while *ask; 仍然发送 closes it and
 // calls anyway, so it sends once.
-func warningsDialog(c *ui.Context, ask *bool, check core.SendCheck, anyway func()) {
-	t, th := theme.Of(c), c.Theme()
-	kit.Dialog(c, ask, i18n.T("compose.send"), kit.DialogOpts{Close: i18n.T("common.close")}, func() {
-		ui.Column(c).Gap(th.Space(3)).Children(func() {
+func warningsDialog(ask *bool, check core.SendCheck, anyway func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	kit.Dialog(live.Sig(ask), i18n.T("compose.send"), kit.DialogOpts{Close: i18n.T("common.close")}, func() {
+		ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
 			for _, w := range check.Warnings {
-				ui.Column(c).Children(func() {
-					ui.Text(c, i18n.Tf("compose.warn", w.Message))
-					kit.Text(c, i18n.Tf("compose.warn.from", w.Plugin), t.Text.Xs).TextColor(t.Muted)
+				ui.Column().Children(func() {
+					ui.Text(i18n.Tf("compose.warn", w.Message))
+					kit.Text(i18n.Tf("compose.warn.from", w.Plugin), t.Text.Xs).Style(style.TextColor(t.Muted))
 				})
 			}
 		})
 	}, func() {
-		if kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			*ask = false
-		}
-		if kit.Button(c, i18n.T("compose.send_anyway"), kit.ButtonOpts{}).Clicked() {
+		})
+		kit.Button(i18n.T("compose.send_anyway"), kit.ButtonOpts{}).OnClick(func() {
+			defer live.Bump()
 			*ask = false
 			anyway()
-		}
+		})
 	})
 }

@@ -3,18 +3,21 @@ package app
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"runtime"
 	"slices"
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -22,8 +25,8 @@ import (
 // the page shows; the events are hints only (their IDs never tell everything
 // that changed), and nil when the page was just navigated to.
 type pageView interface {
-	Sidebar(c *ui.Context)
-	Content(c *ui.Context)
+	Sidebar()
+	Content()
 	Title() (title, sub string)
 	refresh(hints []events.Event)
 }
@@ -386,92 +389,177 @@ func (a *App) report(err error) func() {
 }
 
 // reportButton offers, in an error's alert, to report a reportable err.
-func (a *App) reportButton(c *ui.Context, err error, tone kit.Tone) {
+func (a *App) reportButton(err error, tone kit.Tone) {
 	if reportable(err) {
-		kit.Button(c, i18n.T("error.report"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: tone}).Shrink(0).OnClick(a.report(err))
+		kit.Button(i18n.T("error.report"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: tone}).Style(s.NoShrink(true)).OnClick(a.report(err))
 	}
 }
 
 // View builds the window: the title bar, then the page's sidebar on the
-// window material beside its content. First run shows only the onboarding page.
-func (a *App) View(c *ui.Context) {
-	theme.Apply(c, theme.FromSettings(a.settings, c.Theme().Dark))
-	t, th := theme.Of(c), c.Theme()
-	root := t.Window
-	if a.route.Page != PageOnboarding {
-		root = a.windowFill(t)
+// window material beside its content. First run shows only the onboarding
+// page. It is made anew as the appearance's sizes, the window controls'
+// room or the interface language change (theme.Of's sizes and i18n.T's
+// strings are read as it is made).
+func (a *App) View() {
+	c := ui.Current()
+	kit.ToastClock(a.clock.Now)
+	type look struct {
+		theme, density, lang string
+		font, body           int
+		bar                  ui.TitleBar
 	}
-	kit.ToastNow(c, a.clock.Now())
-	for _, ts := range a.toasts {
-		if ts.Action != "" {
-			if ts.Timeout == 0 {
-				ts.Timeout = actionToastTime
+	live.On(func() look {
+		st := a.settings
+		return look{st.Theme, st.Density, i18n.Language(), st.FontSize, st.BodyFontSize, c.TitleBar().Get()}
+	}, func(look) {
+		theme.ApplySettings(a.settings)
+		a.view()
+	})
+	// Toasts asked for since the last change, added on the UI thread.
+	ui.Watch(live.Rev, func(uint64, uint64) {
+		for _, ts := range a.toasts {
+			if ts.Action != "" {
+				if ts.Timeout == 0 {
+					ts.Timeout = actionToastTime
+				}
+				if ts.OnAction != nil {
+					ts.OnAction = sync.OnceFunc(ts.OnAction)
+				}
 			}
-			if ts.OnAction != nil {
-				ts.OnAction = sync.OnceFunc(ts.OnAction)
-			}
+			c.AddToast(ts)
 		}
-		c.AddToast(ts)
-	}
-	for _, id := range a.closeToasts {
-		c.CloseToast(id)
-	}
-	a.toasts, a.closeToasts = nil, nil
-	kit.DialogShown() // forget another window's
-	kit.NewFrame(c)
+		for _, id := range a.closeToasts {
+			c.CloseToast(id)
+		}
+		a.toasts, a.closeToasts = nil, nil
+	})
+}
 
-	if c.Shortcut(ui.Cmd, ui.KeyBracketLeft) {
+// addToast shows ts on the next change; its action is valid until deadline.
+func (a *App) addToast(ts ui.Toast, deadline time.Time) {
+	kit.ToastDeadline(ts.ID, deadline)
+	a.toasts = append(a.toasts, ts)
+}
+
+func (a *App) view() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	a.slide = slideWidth(a)
+	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, func() {
+		defer live.Bump()
 		a.back()
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyBracketRight) {
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, func() {
+		defer live.Bump()
 		a.forward()
-	}
-	barH, _ := chromeMetrics(c.TitleBar().Height, theme.Of(c))
-	switch {
-	case !a.loaded:
-		bareBar(c, barH, true)
-		if a.loadErr != nil {
-			ui.Column(c).Grow(1).FillWidth().Center().Gap(th.Space(3)).Children(func() {
-				ui.Text(c, humanize(a.loadErr)).TextColor(t.Muted)
-				kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(a.load)
+	})
+	barH, _ := chromeMetrics(c.TitleBar().Peek().Height, t)
+	live.On(func() int {
+		switch {
+		case !a.loaded:
+			return 0
+		case a.route.Page == PageOnboarding:
+			return 1
+		}
+		return 2
+	}, func(state int) {
+		switch state {
+		case 0:
+			bareBar(barH, true)
+			live.Show(func() bool { return a.loadErr != nil }, func() {
+				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(th.Space(3))).Children(func() {
+					ui.Text(live.F(func() string { return humanize(a.loadErr) })).Style(s.TextColor(t.Muted))
+					kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(a.load))
+				})
 			})
+		case 1:
+			bareBar(barH, false) // onboarding draws the brand mark in its left column
+			ui.Column().Style(s.Grow(1)).Children(func() { a.page().Content() })
+		default:
+			ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+				defer live.Bump()
+				a.openPalette()
+			})
+			a.titleBar(barH)
+			if splitChrome() {
+				a.contextBar()
+			}
+			a.body()
+			live.Show(func() bool { return a.palette.a != nil }, a.palette.view) // made once first opened
 		}
-	case a.route.Page == PageOnboarding:
-		bareBar(c, barH, false) // onboarding draws the brand mark in its left column
-		ui.Column(c).Grow(1).Children(func() { a.page().Content(c) })
-	default:
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
-			a.openPalette()
+	})
+	live.On(func() *onboarding { return a.addAccount }, func(o *onboarding) {
+		if o != nil {
+			o.sheetView()
 		}
-		a.titleBar(c, barH)
-		if splitChrome() {
-			a.contextBar(c)
+	})
+	// The dialogs are made as they open, reading what they show then.
+	m, r := a.mail, a.mail.reader
+	live.Show(func() bool { return a.linkOpen }, a.linkDialog)
+	live.Show(func() bool { return a.closeAsk }, a.closeDialog)
+	live.Show(func() bool { return m.emptyFolderAsk }, m.emptyFolderDialog)
+	live.Show(func() bool { return m.nameDlg.open }, m.nameDialogView)
+	live.Show(func() bool { return m.unsubDlg }, m.unsubscribeDialog)
+	live.Show(func() bool { return r.egressDlg }, r.egressDialog)
+	live.Show(r.unsubAsked, r.unsubscribeDialog)
+	r.attachmentConflictDialog()
+	a.mcpSendDialog()
+	live.Show(func() bool { return a.dateAsk.open }, a.replyDateDialog)
+	a.pages[PageSettings].(*settingsPage).importDialog()
+	kit.ToastHost(i18n.T("toast.close"))
+	// A window on a transparent material paints itself opaque under a dialog:
+	// the panel's frost covers only what is opaque.
+	c.Root().Style(s.Background(live.F(func() s.Color {
+		if a.route.Page == PageOnboarding || kit.DialogShown() {
+			return t.Window
 		}
-		a.body(c)
-		a.palette.view(c)
+		return a.windowFill(t)
+	})))
+}
+
+// slideWidth is how much of the sidebar shows, gliding to 0 as it folds and
+// back to its width as it opens, at once while a drag sets the width.
+func slideWidth(a *App) func() float32 {
+	target := func() float32 {
+		if a.sidebarHidden {
+			return 0
+		}
+		return a.sidebarWidth()
 	}
-	if a.addAccount != nil {
-		a.addAccount.sheetView(c)
+	w := ui.NewAnimated(ui.Untrack(live.F(target)), ui.Animation{Duration: theme.MotionBase})
+	type goal struct {
+		w    float32
+		jump bool
 	}
-	a.linkDialog(c)
-	a.closeDialog(c)
-	a.mail.emptyFolderDialog(c)
-	a.mail.nameDialogView(c)
-	a.mail.unsubscribeDialog(c)
-	a.mail.reader.egressDialog(c)
-	a.mail.reader.unsubscribeDialog(c)
-	a.mail.reader.attachmentConflictDialog(c)
-	a.mcpSendDialog(c)
-	a.replyDateDialog(c)
-	a.pages[PageSettings].(*settingsPage).importDialog(c)
-	kit.ToastHost(c, i18n.T("toast.close"))
-	// Last, on the root, which overlays (menus, dialogs, Select lists, toasts)
-	// attach to: a c.SetTheme mid-frame resets its background to the theme's,
-	// which would cover the window's material.
-	if kit.DialogShown() {
-		root = t.Window
+	ui.Watch(live.F(func() goal { return goal{target(), !a.sidebarHidden && a.sidebarDragFrom != 0} }), func(g, _ goal) {
+		if g.jump {
+			w.Jump(g.w)
+		} else {
+			w.Animate(g.w, ui.Animation{Duration: theme.MotionBase})
+		}
+	})
+	return w.Get
+}
+
+// titleKey is what decides the parts of the title bar: they are made anew
+// as it changes.
+type titleKey struct {
+	page                 Page
+	crumb                bool
+	parent, current      string
+	title, sub           string
+	contacts, filterTabs bool
+}
+
+func (a *App) titleKey() titleKey {
+	k := titleKey{page: a.route.Page}
+	if b, ok := a.page().(breadcrumber); ok {
+		k.parent, k.current, k.crumb = b.Breadcrumb()
 	}
-	c.Root().Background(root)
+	k.title, k.sub = a.page().Title()
+	_, k.contacts = a.page().(*contactsPage)
+	k.filterTabs = a.route.Page == PageMail && a.mail.showsFilterTabs()
+	return k
 }
 
 // titleShrink makes the title give way first when the window is narrow: the
@@ -481,297 +569,302 @@ const titleShrink = 100
 // titleBar leaves the window controls their room (c.TitleBar) and drags the
 // window: on macOS it is the single-row unified bar; on Windows and Linux it
 // delegates to splitTitleBar, paired with contextBar below.
-func (a *App) titleBar(c *ui.Context, h float32) {
+func (a *App) titleBar(h float32) {
+	c := ui.Current()
 	if splitChrome() {
-		a.splitTitleBar(c, h)
+		a.splitTitleBar(h)
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	bar := c.TitleBar()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	bar := c.TitleBar().Peek()
 	padL := bar.Left + th.Space(3)
 	padR := bar.Right + th.Space(2)
-	ui.Row(c).Height(h).FillWidth().Padding(0, padR, 0, padL).DragWindow().Children(func() {
-		lead := ui.Row(c).Gap(th.Space(1))
-		width := max(0, a.contentLeft(c)-padL)
-		if a.sidebarHidden {
-			width = 0
-		} else if a.sidebarDragFrom != 0 {
-			lead.Jump("sidebar-width", width)
-		}
-		lead.MinWidth(lead.Animate("sidebar-width", width, theme.MotionBase))
-		lead.Children(func() {
-			a.navButtons(c)
+	ui.Row().Style(s.Height(h), s.Width(s.Fill), s.Padding(0, padR, 0, padL)).DragWindow().Children(func() {
+		// as wide as the sidebar shows, so the title starts over the content
+		ui.Row().Style(s.Gap(th.Space(1)), s.MinWidth(func() float32 {
+			full := max(0, a.contentLeft(th)-padL)
+			w := ui.Untrack(live.F(a.sidebarWidth))
+			switch {
+			case w <= 0:
+				return 0
+			case a.slide == nil: // no sidebar motion (a title bar on its own)
+				return full
+			}
+			return full * a.slide() / w
+		})).Children(func() {
+			a.navButtons()
 		})
-		if b, ok := a.page().(breadcrumber); ok {
-			if parent, current, ok := b.Breadcrumb(); ok {
-				a.breadcrumbRow(c, "", parent, current, b.BreadcrumbUp, th.Space(4))
+		live.On(live.F(a.titleKey), func(k titleKey) {
+			if k.crumb {
+				b := a.page().(breadcrumber)
+				a.breadcrumbRow("", k.parent, k.current, b.BreadcrumbUp, th.Space(4))
 				return
 			}
-		}
-		if a.route.Page == PageSettings {
-			return
-		}
-		title, sub := a.page().Title()
-		searchable := a.route.Page == PageMail || a.route.Page == PageContacts || a.route.Page == PageWit
-		if title != "" || searchable { // the search field keeps its place without a title
-			// the list's width and the gap to the reader, as the panels below
-			ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2)).Width(a.listWidth()+th.Space(2)).MinWidth(0).Shrink(titleShrink).
-				Padding(0, 0, 0, th.Space(4)).Children(func() {
-				ui.Text(c, title).FontWeight(500).SingleLine().MaxWidth(theme.TitleNameMax).Shrink(1)
-				if sub != "" {
-					kit.Text(c, sub, t.Text.Xs).TextColor(t.Muted).SingleLine().MaxWidth(theme.TitleSubMax).Shrink(1)
-				}
-				a.mail.titleMenu(c)
-			})
-		}
-		if searchable {
-			a.titleSearch(c)
-		}
-		ui.Spacer(c)
-		if a.route.Page == PageMail {
-			a.mail.titleActions(c)
-		}
-		if p, ok := a.page().(*contactsPage); ok {
-			p.titleActions(c)
-		}
-		a.titleSync(c)
+			if k.page == PageSettings {
+				return
+			}
+			searchable := k.page == PageMail || k.page == PageContacts || k.page == PageWit
+			if k.title != "" || searchable { // the search field keeps its place without a title
+				// the list's width and the gap to the reader, as the panels below
+				ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, 0, 0, th.Space(4))).Children(func() {
+					titleText(k.title, k.sub)
+					a.mail.titleMenu()
+				})
+			}
+			if searchable {
+				a.titleSearch()
+			}
+			ui.Spacer()
+			if k.page == PageMail {
+				a.mail.titleActions()
+			}
+			if k.contacts {
+				a.page().(*contactsPage).titleActions()
+			}
+		})
+		a.titleSync()
 	})
+	_ = t
+}
+
+// titleText is a page's title and the muted subtitle after it.
+func titleText(title, sub string) {
+	t := theme.Of()
+	ui.Text(title).Style(s.FontWeight(500), s.SingleLine(true), s.MaxWidth(theme.TitleNameMax), s.Shrink(1))
+	if sub != "" {
+		kit.Text(sub, t.Text.Xs).Style(s.TextColor(t.Muted), s.SingleLine(true), s.MaxWidth(theme.TitleSubMax), s.Shrink(1))
+	}
 }
 
 // splitTitleBar is the Windows/Linux global title bar (Fluent 2 A1): the
 // clickable Godwit brand menu + sidebar/history navigation at left (flush with
 // the sidebar's 20 px left edge), the centered global search field with wide
 // drag space on both sides, and clear room for native window controls on the right.
-func (a *App) splitTitleBar(c *ui.Context, h float32) {
-	th := c.Theme()
-	bar := c.TitleBar()
+func (a *App) splitTitleBar(h float32) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	bar := c.TitleBar().Peek()
 	padL := bar.Left + th.Space(5) // align with sidebar content (8 + 12 = 20)
 	padR := bar.Right + th.Space(2)
-	ui.Row(c).Height(h).FillWidth().AlignItems(ui.Center).Padding(0, padR, 0, padL).DragWindow().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(th.Space(1)).Shrink(0).Children(func() {
-			a.brandMenu(c)
-			kit.GroupDivider(c).Margin(0, th.Space(1))
-			a.navButtons(c)
+	ui.Row().Style(s.Height(h), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, padR, 0, padL)).DragWindow().Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(1)), s.NoShrink(true)).Children(func() {
+			a.brandMenu()
+			kit.GroupDivider().Style(s.Margin(0, th.Space(1)))
+			a.navButtons()
 		})
-		ui.Spacer(c).MinWidth(th.Space(3))
-		a.titleSearch(c)
-		ui.Spacer(c).MinWidth(th.Space(3))
+		ui.Spacer().Style(s.MinWidth(th.Space(3)))
+		a.titleSearch()
+		ui.Spacer().Style(s.MinWidth(th.Space(3)))
 	})
 }
 
 // brandMenu is the Windows/Linux top-left Godwit mark: clicking it opens the
 // compact application menu (Compose, Sync All, Settings, Check for Updates,
 // About, Quit) without crowding the title bar with a permanent menu strip.
-func (a *App) brandMenu(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	b := kit.Pressable(c, kit.PressableOpts{}).Label("Godwit").
-		AlignItems(ui.Center).Gap(th.Space(2)).Padding(th.Space(1), th.Space(2), th.Space(1), th.Space(1)).
+func (a *App) brandMenu() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	b := kit.Pressable(kit.PressableOpts{}).Label("Godwit").
+		Style(s.Align(s.Center)).Style(s.Gap(th.Space(2))).Style(s.Padding(th.Space(1), th.Space(2), th.Space(1), th.Space(1))).
 		Menu(func(m *ui.Menu) {
-			if m.Item(i18n.T("mail.compose")).Icon(menuIcon("square-pen")).Chosen() {
+			m.Item(i18n.T("mail.compose")).Icon(menuIcon("square-pen")).OnClick(func() {
+				defer live.Bump()
 				a.Compose()
-			}
-			if m.Item(i18n.T("shell.sync.all")).Icon(menuIcon("refresh-cw")).Chosen() {
+			})
+			m.Item(i18n.T("shell.sync.all")).Icon(menuIcon("refresh-cw")).OnClick(func() {
+				defer live.Bump()
 				a.SyncAll()
-			}
+			})
 			m.Separator()
-			if m.Item(i18n.T("shell.nav.settings")).Icon(menuIcon("settings")).Chosen() {
+			m.Item(i18n.T("shell.nav.settings")).Icon(menuIcon("settings")).OnClick(func() {
+				defer live.Bump()
 				a.OpenSettings()
-			}
+			})
 			if a.plat != nil {
-				if m.Item(i18n.T("settings.about.updates.check")).Icon(menuIcon("download")).Chosen() {
+				m.Item(i18n.T("settings.about.updates.check")).Icon(menuIcon("download")).OnClick(func() {
+					defer live.Bump()
 					a.plat.CheckForUpdates()
-				}
+				})
 			}
-			if m.Item(i18n.T("settings.about")).Icon(menuIcon("info")).Chosen() {
+			m.Item(i18n.T("settings.about")).Icon(menuIcon("info")).OnClick(func() {
+				defer live.Bump()
 				a.OpenAbout()
-			}
+			})
 			if a.quit != nil {
 				m.Separator()
-				if m.Item(i18n.T("tray.quit")).Chosen() {
+				m.Item(i18n.T("tray.quit")).OnClick(func() {
+					defer live.Bump()
 					a.quit()
-				}
+				})
 			}
 		})
 	b.Children(func() {
-		ui.Icon(c, logo).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
-		kit.Text(c, "Godwit", t.Text.Xs).FontWeight(500).SingleLine().Role(ui.RoleNone)
+		ui.Icon(logo).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Foreground))
+		kit.Text("Godwit", t.Text.Xs).Style(s.FontWeight(500)).Style(s.SingleLine(true)).Role(ui.RoleNone)
 	})
 }
 
-func (a *App) navButtons(c *ui.Context) {
+func (a *App) navButtons() {
 	ghost := kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}
-	label := i18n.T("shell.sidebar.collapse")
-	if a.sidebarHidden {
-		label = i18n.T("shell.sidebar.expand")
-	}
-	kit.IconButton(c, "panel-left", label, ghost).OnClick(a.ToggleSidebar)
-	ghost.Disabled = len(a.history) == 0 && a.route.Page != PageSettings
-	kit.IconButton(c, "arrow-left", i18n.T("shell.back"), ghost).OnClick(a.back)
-	ghost.Disabled = len(a.ahead) == 0
-	kit.IconButton(c, "arrow-right", i18n.T("shell.forward"), ghost).OnClick(a.forward)
+	label := live.F(func() string {
+		if a.sidebarHidden {
+			return i18n.T("shell.sidebar.expand")
+		}
+		return i18n.T("shell.sidebar.collapse")
+	})
+	toggle := kit.IconButton("panel-left", "", ghost).Label(label).OnClick(live.H(a.ToggleSidebar))
+	kit.TooltipLabelled(toggle, ui.Untrack(label))
+	kit.IconButton("arrow-left", i18n.T("shell.back"), ghost).Disabled(live.F(func() bool { return len(a.history) == 0 && a.route.Page != PageSettings })).OnClick(live.H(a.back))
+	kit.IconButton("arrow-right", i18n.T("shell.forward"), ghost).Disabled(live.F(func() bool { return len(a.ahead) == 0 })).OnClick(live.H(a.forward))
 }
 
-func (a *App) breadcrumbRow(c *ui.Context, prefix, parent, current string, onUp func(), padL float32) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).AlignItems(ui.Center).Gap(th.Space(1)).Padding(0, 0, 0, padL).Children(func() {
+func (a *App) breadcrumbRow(prefix, parent, current string, onUp func(), padL float32) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(1)), s.Padding(0, 0, 0, padL)).Children(func() {
 		if prefix != "" {
-			kit.Text(c, prefix, t.Text.Sm).TextColor(t.Muted).SingleLine()
-			ui.Icon(c, icons.Get("chevron-right")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
+			kit.Text(prefix, t.Text.Sm).Style(s.TextColor(t.Muted), s.SingleLine(true))
+			ui.Icon(icons.Get("chevron-right")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm), s.TextColor(t.Muted))
 		}
 		if onUp != nil {
-			up := kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: onUp}).Label(parent)
-			fg := t.Muted
-			if up.Hovered() {
-				fg = t.Foreground
-			}
-			up.Children(func() { kit.Text(c, parent, t.Text.Sm).TextColor(fg).SingleLine().Role(ui.RoleNone) })
+			up := kit.Pressable(kit.PressableOpts{Bare: true, OnClick: live.H(onUp)}).Label(parent).Group()
+			up.Children(func() {
+				kit.Text(parent, t.Text.Sm).Style(s.TextColor(t.Muted), s.GroupHover(s.TextColor(t.Foreground)), s.SingleLine(true)).Role(ui.RoleNone)
+			})
 		} else {
-			kit.Text(c, parent, t.Text.Sm).TextColor(t.Muted).SingleLine()
+			kit.Text(parent, t.Text.Sm).Style(s.TextColor(t.Muted), s.SingleLine(true))
 		}
-		ui.Icon(c, icons.Get("chevron-right")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
-		kit.Text(c, current, t.Text.Sm).FontWeight(500).SingleLine()
+		ui.Icon(icons.Get("chevron-right")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm), s.TextColor(t.Muted))
+		kit.Text(current, t.Text.Sm).Style(s.FontWeight(500), s.SingleLine(true))
 	})
 }
 
 // contextBar is the Windows/Linux 40 px Mica strip directly under the global
 // title bar, aligned across all three columns with the sidebar, list and reader
 // panels below so the white cards stay clean without internal header dividers.
-func (a *App) contextBar(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (a *App) contextBar() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	gap := th.Space(2)
-	width := a.sidebarWidth()
-	target := width
-	if a.sidebarHidden {
-		target = 0
-	}
-	row := ui.Row(c).Height(theme.ContextBarHeight).FillWidth().AlignItems(ui.Center).Padding(0, gap, 0, gap)
-	if !a.sidebarHidden && a.sidebarDragFrom != 0 {
-		row.Jump("ctx-sidebar-width", width)
-	}
-	visible := row.Animate("ctx-sidebar-width", target, theme.MotionBase)
-	row.Children(func() {
-		if visible > 0 {
-			colW := visible
-			if !a.sidebarHidden {
-				colW += gap
-			}
-			ui.Row(c).Width(colW).FillHeight().Shrink(0).Clip().AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Width(width+gap).Shrink(0).AlignItems(ui.Center).Translate(visible-width, 0).
-					Padding(0, sidebarInset(c), 0, th.Space(3)).Disabled(a.sidebarHidden).Children(func() {
-					switch a.route.Page {
-					case PageMail, PageContacts, PageWit:
-						a.pageSwitch(c)
-					case PageSettings:
-						if sp, ok := a.pages[PageSettings].(*settingsPage); ok {
-							sp.searchField(c)
+	ui.Row().Style(s.Height(theme.ContextBarHeight), s.Width(s.Fill), s.Align(s.Center), s.Padding(0, gap, 0, gap)).Children(func() {
+		live.Show(func() bool { return a.slide() > 0 }, func() {
+			ui.Row().Style(s.Width(func() float32 {
+				if a.sidebarHidden {
+					return a.slide()
+				}
+				return a.slide() + gap
+			}), s.Height(s.Fill), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Width(live.F(func() float32 { return a.sidebarWidth() + gap })), s.NoShrink(true), s.Align(s.Center), s.Padding(0, sidebarInset(), 0, th.Space(3)),
+					s.X(func() float32 { return a.slide() - ui.Untrack(live.F(a.sidebarWidth)) })).
+					Disabled(live.F(func() bool { return a.sidebarHidden })).Children(func() {
+					live.On(func() Page { return a.route.Page }, func(page Page) {
+						switch page {
+						case PageMail, PageContacts, PageWit:
+							a.pageSwitch()
+						case PageSettings:
+							if sp, ok := a.pages[PageSettings].(*settingsPage); ok {
+								sp.searchField()
+							}
 						}
-					}
+					})
 				})
 			})
-		}
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-			if a.route.Page == PageSettings {
-				if b, ok := a.page().(breadcrumber); ok {
-					if parent, current, ok := b.Breadcrumb(); ok {
-						a.breadcrumbRow(c, i18n.T("settings.heading"), parent, current, b.BreadcrumbUp, th.Space(2))
-						return
-					}
-				}
-				title, sub := a.page().Title()
-				if sub != "" {
-					a.breadcrumbRow(c, "", title, sub, nil, th.Space(2))
-				}
-				return
-			}
-			title, sub := a.page().Title()
-			if a.route.Page == PageMail {
-				ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2)).Width(a.listWidth()+th.Space(2)).MinWidth(0).Shrink(titleShrink).
-					Padding(0, th.Space(2), 0, th.Space(1)).Children(func() {
-					ui.Text(c, title).FontWeight(500).SingleLine().MaxWidth(theme.TitleNameMax).Shrink(1)
-					if sub != "" {
-						kit.Text(c, sub, t.Text.Xs).TextColor(t.Muted).SingleLine().MaxWidth(theme.TitleSubMax).Shrink(1)
-					}
-					a.mail.titleMenu(c)
-					ui.Spacer(c)
-					if a.mail.showsFilterTabs() {
-						a.mail.filterTabs(c)
-					}
-				})
-				ui.Spacer(c)
-				a.mail.titleActions(c)
-				return
-			}
-			if p, ok := a.page().(*contactsPage); ok {
-				ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2)).Width(a.listWidth()+th.Space(2)).MinWidth(0).Shrink(titleShrink).
-					Padding(0, th.Space(2), 0, th.Space(1)).Children(func() {
-					ui.Text(c, title).FontWeight(500).SingleLine().MaxWidth(theme.TitleNameMax).Shrink(1)
-					if sub != "" {
-						kit.Text(c, sub, t.Text.Xs).TextColor(t.Muted).SingleLine().MaxWidth(theme.TitleSubMax).Shrink(1)
-					}
-				})
-				ui.Spacer(c)
-				p.titleActions(c)
-				return
-			}
-			if title != "" {
-				ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2)).Padding(0, 0, 0, th.Space(1)).Children(func() {
-					ui.Text(c, title).FontWeight(500).SingleLine().MaxWidth(theme.TitleNameMax).Shrink(1)
-					if sub != "" {
-						kit.Text(c, sub, t.Text.Xs).TextColor(t.Muted).SingleLine().MaxWidth(theme.TitleSubMax).Shrink(1)
-					}
-				})
-			}
 		})
-		a.titleSync(c)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+			live.On(live.F(a.titleKey), func(k titleKey) {
+				if k.page == PageSettings {
+					switch {
+					case k.crumb:
+						a.breadcrumbRow(i18n.T("settings.heading"), k.parent, k.current, a.page().(breadcrumber).BreadcrumbUp, th.Space(2))
+					case k.sub != "":
+						a.breadcrumbRow("", k.title, k.sub, nil, th.Space(2))
+					}
+					return
+				}
+				switch {
+				case k.page == PageMail:
+					ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, th.Space(2), 0, th.Space(1))).Children(func() {
+						titleText(k.title, k.sub)
+						a.mail.titleMenu()
+						ui.Spacer()
+						if k.filterTabs {
+							a.mail.filterTabs()
+						}
+					})
+					ui.Spacer()
+					a.mail.titleActions()
+				case k.contacts:
+					ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, th.Space(2), 0, th.Space(1))).Children(func() {
+						titleText(k.title, k.sub)
+					})
+					ui.Spacer()
+					a.page().(*contactsPage).titleActions()
+				case k.title != "":
+					ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Padding(0, 0, 0, th.Space(1))).Children(func() {
+						titleText(k.title, k.sub)
+					})
+				}
+			})
+		})
+		a.titleSync()
 	})
 }
 
 // ToggleSidebar folds or expands the left navigation sidebar.
-func (a *App) ToggleSidebar() { a.sidebarHidden = !a.sidebarHidden }
+func (a *App) ToggleSidebar() {
+	defer live.Bump()
+	a.sidebarHidden = !a.sidebarHidden
+}
 
 // OpenAbout navigates to Settings › About.
-func (a *App) OpenAbout() { a.navigate(Route{Page: PageSettings, Settings: "about"}) }
+func (a *App) OpenAbout() {
+	defer live.Bump()
+	a.navigate(Route{Page: PageSettings, Settings: "about"})
+}
 
 // titleSearch is the top bar's search field of the mail, contacts and Wit
 // pages (and all pages in splitChrome): a small flat input that opens the
 // palette (⌘K / Ctrl K) at a click.
-func (a *App) titleSearch(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (a *App) titleSearch() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	w := float32(theme.TitleSearchWidth)
 	if splitChrome() {
 		w = theme.SplitTitleSearchWidth
 	}
-	box := kit.InputButton(c, kit.InputOpts{Size: kit.SizeSm, Flat: true, Tint: true}, a.openPalette).Label(i18n.T("mail.search")).
-		Width(w).MinWidth(0).Gap(th.Space(2))
+	box := kit.InputButton(kit.InputOpts{Size: kit.SizeSm, Flat: true, Tint: true}, live.H(a.openPalette)).Label(i18n.T("mail.search")).
+		Style(s.Width(w)).Style(s.MinWidth(0)).Style(s.Gap(th.Space(2)))
 	if !splitChrome() {
-		box.Margin(0, th.Space(3), 0, 0)
+		box.Style(s.Margin(0, th.Space(3), 0, 0))
 	}
 	box.Children(func() {
-		ui.Icon(c, icons.Get("search")).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
-		ui.Text(c, i18n.T("mail.search")).TextColor(t.Muted).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
-		kit.Kbd(c, "⌘K").Shrink(0)
+		ui.Icon(icons.Get("search")).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Muted))
+		ui.Text(i18n.T("mail.search")).Style(s.TextColor(t.Muted), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Role(ui.RoleNone)
+		kit.Kbd("⌘K").Style(s.NoShrink(true))
 	})
 }
 
 // bareBar is the title bar of a window with no page chrome: it drags the
 // window and, when caption is true on Windows, names it.
-func bareBar(c *ui.Context, h float32, caption bool) {
-	ui.Row(c).Height(h).FillWidth().Padding(0, 0, 0, c.TitleBar().Left+c.Theme().Space(2)).DragWindow().Children(func() {
+func bareBar(h float32, caption bool) {
+	c := ui.Current()
+	ui.Row().Style(s.Height(h), s.Width(s.Fill), s.Padding(0, 0, 0, c.TitleBar().Peek().Left+ui.Untrack(c.Theme).Space(2))).DragWindow().Children(func() {
 		if caption {
-			winCaption(c)
+			winCaption()
 		}
 	})
 }
 
 // winCaption is Windows' app icon and name at the title bar's start.
-func winCaption(c *ui.Context) {
+func winCaption() {
+	c := ui.Current()
 	if goos != "windows" {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Gap(th.Space(2)).Padding(0, th.Space(2), 0, th.Space(1)).Children(func() {
-		ui.Icon(c, logo).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
-		kit.Text(c, "Godwit", t.Text.Xs).SingleLine()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(s.Gap(th.Space(2)), s.Padding(0, th.Space(2), 0, th.Space(1))).Children(func() {
+		ui.Icon(logo).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Foreground))
+		kit.Text("Godwit", t.Text.Xs).Style(s.SingleLine(true))
 	})
 }
 
@@ -790,87 +883,103 @@ func (a *App) ago(t time.Time) string {
 }
 
 // body is the page's sidebar, on the window material, beside its content,
-// inset from the window's edges; the content draws its own panels.
-func (a *App) body(c *ui.Context) {
-	th := c.Theme()
-	p := a.page()
+// inset from the window's edges; the content draws its own panels. One grip
+// rides the sidebar's edge: dragged, it sets the sidebar's width, folding it
+// away past its least; with the sidebar folded it sits in the window's left
+// inset, and a click, the right arrow or a pull SidebarCollapsePull to the
+// right brings the sidebar back.
+func (a *App) body() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	gap := th.Space(2)
-	padL := gap
-	if a.sidebarHidden {
-		padL = 0 // the edge grip takes the inset
-	}
-	row := ui.Row(c).Grow(1).AlignItems(ui.Stretch).Padding(0, gap, gap, padL)
-	width := a.sidebarWidth()
-	target := width
-	if a.sidebarHidden {
-		target = 0
-	} else if a.sidebarDragFrom != 0 {
-		row.Jump("sidebar-width", width)
-	}
-	visible := row.Animate("sidebar-width", target, theme.MotionBase)
-	sidebar := func() {
-		if visible == 0 {
-			return
-		}
-		top := th.Space(3)
-		if a.route.Page == PageMail || a.route.Page == PageWit || a.route.Page == PageContacts || splitChrome() {
-			top = 0 // the page switch (or splitChrome's context bar) sits right above
-		}
-		// Keep the sidebar's layout at its full width while it slides out of the clipped pane.
-		// Include gap on the right so sidebarScroll reaches the content panel's border;
-		// sidebarInset keeps every sidebar item clear of both the gap and the scroll bar.
-		ui.Column(c).Width(width+gap).FillHeight().Shrink(0).Translate(visible-width, 0).Disabled(a.sidebarHidden).
-			Padding(top, 0, th.Space(3), th.Space(3)).Gap(th.Space(0.5)).Children(func() {
-			ui.Column(c).Grow(1).MinHeight(0).Gap(th.Space(0.5)).Children(func() { p.Sidebar(c) })
-			ui.Column(c).Gap(th.Space(0.5)).Padding(th.Space(2), sidebarInset(c), 0, 0).Children(func() { a.sidebarFoot(c) })
-		})
-	}
-	row.Children(func() {
-		content := func() {
-			panel := ui.Column(c).Fill()
-			kit.ToastAnchor(c, panel)
-			panel.Children(func() { p.Content(c) })
-		}
+	padL := live.F(func() float32 {
 		if a.sidebarHidden {
-			a.edgeGrip(c, visible, sidebar, content)
-			return
+			return 0 // the edge grip takes the inset
 		}
-		pane := visible + gap
-		before := pane
-		changed, dragging := kit.ResizerOver(c, &pane, th.Space(1), i18n.T("shell.resize"), nil, sidebar, content)
-		a.sidebarW = width + (pane - before)
-		a.collapsePull(width, dragging)
-		a.sidebarW = min(max(a.sidebarW, theme.SidebarMinWidth), theme.SidebarMaxWidth)
-		if changed {
-			a.saveWidths()
-		}
+		return gap
 	})
-}
-
-// edgeGrip is the folded sidebar's way back: the same grip in the window's
-// left inset, beside content; dragging it SidebarCollapsePull to the right
-// (or a click, or, focused, the right arrow) brings the sidebar back at its width.
-func (a *App) edgeGrip(c *ui.Context, width float32, sidebar, content func()) {
-	pulled := width
-	open := func() { a.sidebarHidden = false }
-	changed, dragging := kit.Resizer(c, &pulled, c.Theme().Space(2), i18n.T("shell.resize"), open, sidebar, content)
-	pulled -= width
-	if changed && !dragging && pulled > 0 {
-		a.sidebarHidden = false
-		return
-	}
-	if !dragging {
-		a.sidebarPull = 0
-		return
-	}
-	if a.sidebarPull = max(0, a.sidebarPull+pulled); a.sidebarPull >= theme.SidebarCollapsePull {
-		a.sidebarHidden, a.sidebarPull = false, 0
-	}
+	ui.Row().Style(s.Grow(1), s.Align(s.Stretch), s.PaddingBottom(gap), s.PaddingRight(gap), s.PaddingLeft(padL)).Children(func() {
+		sidebar := func() {
+			live.Show(func() bool { return a.slide() > 0 }, func() {
+				// Keep the sidebar's layout at its full width while it slides out of the clipped pane.
+				// Include gap on the right so sidebarScroll reaches the content panel's border;
+				// sidebarInset keeps every sidebar item clear of both the gap and the scroll bar.
+				top := live.F(func() float32 {
+					if a.route.Page == PageMail || a.route.Page == PageWit || a.route.Page == PageContacts || splitChrome() {
+						return 0 // the page switch (or splitChrome's context bar) sits right above
+					}
+					return th.Space(3)
+				})
+				ui.Column().Style(s.Width(live.F(func() float32 { return a.sidebarWidth() + gap })), s.Height(s.Fill), s.NoShrink(true), s.PaddingTop(top), s.PaddingBottom(th.Space(3)), s.PaddingLeft(th.Space(3)), s.Gap(th.Space(0.5)),
+					s.X(func() float32 { return a.slide() - ui.Untrack(live.F(a.sidebarWidth)) })).Disabled(live.F(func() bool { return a.sidebarHidden })).
+					Children(func() {
+						ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(th.Space(0.5))).Children(func() {
+							live.On(func() Page { return a.route.Page }, func(Page) { a.page().Sidebar() })
+						})
+						ui.Column().Style(s.Gap(th.Space(0.5)), s.Padding(th.Space(2), sidebarInset(), 0, 0)).Children(func() { a.sidebarFoot() })
+					})
+			})
+		}
+		content := func() {
+			panel := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
+			kit.ToastAnchor(panel)
+			panel.Children(func() {
+				live.On(func() Page { return a.route.Page }, func(Page) { a.page().Content() })
+			})
+		}
+		resized := false // the drag moved the sidebar's edge, not only reopened it
+		grip := kit.ResizerOpts{Gap: th.Space(1), Over: true, Label: i18n.T("shell.resize"),
+			OnClick: func() {
+				if a.sidebarHidden {
+					a.sidebarHidden = false
+					live.Bump()
+				}
+			},
+			OnMove: func(d float32) {
+				defer live.Bump()
+				if a.sidebarHidden {
+					if a.sidebarPull = max(0, a.sidebarPull+d); a.sidebarPull >= theme.SidebarCollapsePull {
+						a.sidebarHidden, a.sidebarPull = false, 0
+					}
+					return
+				}
+				width := a.sidebarWidth()
+				resized = true
+				a.sidebarW = width + d
+				a.collapsePull(width, true)
+				a.sidebarW = min(max(a.sidebarW, theme.SidebarMinWidth), theme.SidebarMaxWidth)
+			},
+			OnEnd: func() {
+				defer live.Bump()
+				if a.sidebarHidden {
+					a.sidebarPull = 0
+					return
+				}
+				a.collapsePull(0, false)
+				if resized {
+					resized = false
+					a.saveWidths()
+				}
+			},
+		}
+		grip.OnStep = func(d float32) {
+			if a.sidebarHidden { // folded, the right arrow brings it back
+				if d > 0 {
+					a.sidebarHidden = false
+					live.Bump()
+				}
+				return
+			}
+			grip.OnMove(d)
+			grip.OnEnd()
+		}
+		kit.Resizer(func() float32 { return a.slide() + gap }, grip, sidebar, content)
+	})
 }
 
 // collapsePull folds the sidebar away when a drag goes on past its least
 // width by SidebarCollapsePull, back at the width the drag started from
-// (before is the width this frame started with).
+// (before is the width this move started with); dragging false ends the drag.
 func (a *App) collapsePull(before float32, dragging bool) {
 	if !dragging {
 		a.sidebarPull, a.sidebarDragFrom = 0, 0
@@ -895,37 +1004,44 @@ func (a *App) collapsePull(before float32, dragging bool) {
 }
 
 // contentLeft is where the content's panels start, from the window's left edge.
-func (a *App) contentLeft(c *ui.Context) float32 {
-	th := c.Theme()
+// th is the window's theme, read where the binding using it is made.
+func (a *App) contentLeft(th *ui.Theme) float32 {
 	return th.Space(2) + a.sidebarWidth() + th.Space(2)
 }
 
 // panelRadius is the corner radius of the content's panels (kit.Panel).
-func panelRadius(c *ui.Context) float32 {
-	_, r := chromeMetrics(c.TitleBar().Height, theme.Of(c))
+func panelRadius() float32 {
+	c := ui.Current()
+	_, r := chromeMetrics(c.TitleBar().Peek().Height, theme.Of())
 	return r
 }
 
 // pageSwitch is the Mail / Contacts / Wit switch at the top of their sidebars.
-func (a *App) pageSwitch(c *ui.Context) ui.Element {
+func (a *App) pageSwitch() ui.Element {
 	routes := []Route{{Page: PageMail, View: core.View{Unified: "inbox"}}, {Page: PageContacts}, {Page: PageWit}}
-	sel := slices.IndexFunc(routes, func(r Route) bool { return r.Page == a.route.Page })
-	return kit.Tabs(c, &sel, kit.TabsOpts{}, []kit.TabItem{
+	index := func() int { return slices.IndexFunc(routes, func(r Route) bool { return r.Page == a.route.Page }) }
+	sel := ui.NewSignal(ui.Untrack(live.F(index)))
+	ui.Watch(live.F(index), func(i, _ int) { sel.Set(i) })
+	return kit.Tabs(sel, kit.TabsOpts{}, []kit.TabItem{
 		{Icon: "mail", Label: i18n.T("shell.nav.mail")},
 		{Icon: "contacts", Label: i18n.T("shell.nav.contacts")},
 		{Icon: "sparkles", Label: i18n.T("shell.nav.wit")},
-	}).OnChange(func() { a.navigate(routes[sel]) })
+	}).OnChange(func() { defer live.Bump(); a.navigate(routes[sel.Peek()]) })
 }
 
 // sidebarInset is the sidebar's right inset, including the gap to the content
 // panel. The sidebar itself reaches the content panel's edge so sidebarScroll's
 // scroll bar runs flush along the panel's border, clear of the items and counts.
-func sidebarInset(c *ui.Context) float32 { return c.Theme().Space(3) + c.Theme().Space(2) }
+func sidebarInset() float32 {
+	th := ui.Untrack(ui.Current().Theme)
+	return th.Space(3) + th.Space(2)
+}
 
 // sidebarScroll scrolls a page's sidebar list (sidebarInset).
-func sidebarScroll(c *ui.Context, children func()) {
-	ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).Gap(c.Theme().Space(0.5)).Padding(0, sidebarInset(c), 0, 0).Children(children)
+func sidebarScroll(children func()) {
+	c := ui.Current()
+	ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Gap(ui.Untrack(c.Theme).Space(0.5)), s.Padding(0, sidebarInset(), 0, 0)).Children(children)
 	})
 }
 
@@ -933,89 +1049,120 @@ func sidebarScroll(c *ui.Context, children func()) {
 // row holding Settings on the left and the sync status on the right (plus Kit
 // above in dev builds); in settings, a hairline-separated back row in the same
 // spot returns directly to the page settings was opened from.
-func (a *App) sidebarFoot(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	a.updateCard(c)
-	if a.route.Page == PageSettings {
-		r := a.leaveSettings()
-		name := i18n.T("shell.nav.mail")
-		switch r.Page {
-		case PageWit:
-			name = i18n.T("shell.nav.wit")
-		case PageContacts:
-			name = i18n.T("shell.nav.contacts")
-		}
-		ui.Column(c).FillWidth().Padding(th.Space(2), 0, 0, 0).
-			BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			b := kit.SidebarItem(c, kit.SidebarItemOpts{Small: true, OnClick: func() { a.navigate(r) }}).
-				FillWidth().Gap(th.Space(2))
-			b.Children(func() {
-				kit.SidebarIcon(c, b, "arrow-left", false)
-				kit.Text(c, i18n.Tf("shell.nav.back_to", name), t.Text.Sm).SingleLine()
+func (a *App) sidebarFoot() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	a.updateCard()
+	live.On(func() bool { return a.route.Page == PageSettings }, func(settings bool) {
+		if settings {
+			live.On(a.leaveSettings, func(r Route) {
+				name := i18n.T("shell.nav.mail")
+				switch r.Page {
+				case PageWit:
+					name = i18n.T("shell.nav.wit")
+				case PageContacts:
+					name = i18n.T("shell.nav.contacts")
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Padding(th.Space(2), 0, 0, 0), s.BorderColor(t.Border), s.BorderWidth(theme.Hairline, 0, 0, 0)).Children(func() {
+					b := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.navigate(r) }}).
+						Style(s.Width(s.Fill), s.Gap(th.Space(2)))
+					b.Children(func() {
+						kit.SidebarIcon(b, "arrow-left", false)
+						kit.Text(i18n.Tf("shell.nav.back_to", name), t.Text.Sm).Style(s.SingleLine(true))
+					})
+				})
 			})
-		})
-		return
-	}
-	if a.dev {
-		b := kit.SidebarItem(c, kit.SidebarItemOpts{OnClick: func() { a.navigate(Route{Page: PageKit}) }}).Gap(th.Space(2.5))
-		b.Children(func() {
-			kit.SidebarIcon(c, b, "component", false)
-			ui.Text(c, "Kit")
-		})
-	}
-	hs := a.syncHealths()
-	alertCard, hasAlert := a.syncAlertCard(c, hs)
-	foot := ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(th.Space(1))
-	foot.Children(func() {
-		b := kit.SidebarItem(c, kit.SidebarItemOpts{Small: true, OnClick: func() { a.navigate(Route{Page: PageSettings}) }}).
-			Gap(th.Space(2)).Shrink(0)
-		b.Children(func() {
-			kit.SidebarIcon(c, b, "sliders-horizontal", false)
-			kit.Text(c, i18n.T("shell.nav.settings"), t.Text.Sm).SingleLine()
-		})
-		a.syncStatus(c, hs, hasAlert)
-	})
-	if len(hs) > 0 {
-		anchor := foot
-		if hasAlert {
-			anchor = alertCard
+			return
 		}
-		kit.PopoverAt(c, anchor, &a.syncOpen, ui.AnchorTopStart, ui.AnchorBottomStart, -theme.PopupOffset, func() { a.syncMenu(c, hs) })
+		if a.dev {
+			b := kit.SidebarItem(kit.SidebarItemOpts{OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageKit}) }}).Style(s.Gap(th.Space(2.5)))
+			b.Children(func() {
+				kit.SidebarIcon(b, "component", false)
+				ui.Text("Kit")
+			})
+		}
+		tick := minuteTick()
+		live.On(func() string { return a.syncKey(tick) }, func(string) {
+			hs := a.syncHealths()
+			alertCard, hasAlert := a.syncAlertCard(hs)
+			foot := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(th.Space(1)))
+			foot.Children(func() {
+				b := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings}) }}).
+					Style(s.Gap(th.Space(2)), s.NoShrink(true))
+				b.Children(func() {
+					kit.SidebarIcon(b, "sliders-horizontal", false)
+					kit.Text(i18n.T("shell.nav.settings"), t.Text.Sm).Style(s.SingleLine(true))
+				})
+				a.syncStatus(hs, hasAlert)
+			})
+			if len(hs) > 0 {
+				anchor := foot
+				if hasAlert {
+					anchor = alertCard
+				}
+				kit.PopoverAt(anchor, live.Sig(&a.syncOpen), ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: theme.PopupOffset}, func() { a.syncMenu(hs) })
+			}
+		})
+	})
+}
+
+// syncKey sums up what the sync status shows: its parts are made anew as it
+// changes. Call it in the binding of a component that made a minuteTick,
+// passed here, so "synced 5 minutes ago" moves on.
+func (a *App) syncKey(tick *ui.Signal[int]) string {
+	tick.Get()
+	return fmt.Sprint(a.syncHealths(), a.syncBatch != nil, a.syncedAgo(), a.sidebarHidden, a.route.Page == PageSettings)
+}
+
+// minuteTick is a signal that moves on every minute while the component
+// making it lasts, waking only what reads it.
+func minuteTick() *ui.Signal[int] {
+	c := ui.Current()
+	n := ui.NewSignal(0)
+	var cancel func()
+	var tick func()
+	tick = func() {
+		n.Set(n.Peek() + 1)
+		cancel = c.After(time.Minute, tick)
 	}
+	cancel = c.After(time.Minute, tick)
+	ui.OnCleanup(func() { cancel() })
+	return n
 }
 
 // updateCard offers the newer version the update feed has, above Settings:
 // 重启以更新 when it installed itself, else 有新版本. Either opens the
 // updater's window (the Store's page), which relaunches or installs.
-func (a *App) updateCard(c *ui.Context) {
-	if a.latest == "" {
-		return
+func (a *App) updateCard() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	type update struct {
+		version  string
+		installs bool
 	}
-	t, th := theme.Of(c), c.Theme()
-	title := i18n.T("shell.update.available")
-	if a.latestInstalls {
-		title = i18n.T("shell.update.relaunch")
-	}
-	ver := "v" + a.latest
-	b := kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: a.plat.CheckForUpdates}).Label(title+" "+ver).
-		Padding(th.Space(2.5), th.Space(3)).Gap(th.Space(2)).Margin(0, 0, th.Space(1.5), 0).
-		Radius(t.Radius.Xl).Border(theme.Hairline, t.Border)
-	if t.Dark { // Background is darker than the window material there: a step lighter and a stronger edge, as a shadow would not show
-		b.Background(t.HoverTint).Border(theme.Hairline, t.Input)
-	} else {
-		kit.Elevate(c, b.Background(t.Background), theme.ShadowSm)
-	}
-	arrow := t.Muted
-	if b.Hovered() {
-		arrow = t.Foreground
-	}
-	b.Children(func() {
-		ui.Icon(c, logo).Size(theme.IconXl, theme.IconXl).TextColor(t.Foreground).Role(ui.RoleNone)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, title).FontWeight(500).SingleLine().Role(ui.RoleNone)
-			kit.Text(c, ver, t.Text.Xs).TextColor(t.Muted).Role(ui.RoleNone)
+	live.On(func() update { return update{a.latest, a.latestInstalls} }, func(u update) {
+		if u.version == "" {
+			return
+		}
+		title := i18n.T("shell.update.available")
+		if u.installs {
+			title = i18n.T("shell.update.relaunch")
+		}
+		ver := "v" + u.version
+		// In the dark, Background is darker than the window material: a step
+		// lighter and a stronger edge, as a shadow would not show.
+		b := kit.Pressable(kit.PressableOpts{Bare: true, OnClick: a.plat.CheckForUpdates}).Label(title+" "+ver).Group().
+			Style(s.Padding(th.Space(2.5), th.Space(3)), s.Gap(th.Space(2)), s.Margin(0, 0, th.Space(1.5), 0), s.Radius(t.Radius.Xl), s.BorderWidth(theme.Hairline),
+				s.BorderColor(s.LightDark(theme.Light().Border, theme.Dark().Input)), s.Background(s.LightDark(theme.Light().Background, theme.Dark().HoverTint)))
+		kit.Elevate(b, theme.ShadowSm)
+		b.Children(func() {
+			ui.Icon(logo).Style(s.Width(theme.IconXl), s.Height(theme.IconXl), s.TextColor(t.Foreground)).Role(ui.RoleNone)
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				ui.Text(title).Style(s.FontWeight(500), s.SingleLine(true)).Role(ui.RoleNone)
+				kit.Text(ver, t.Text.Xs).Style(s.TextColor(t.Muted)).Role(ui.RoleNone)
+			})
+			ui.Icon(icons.Get("arrow-right")).Style(s.Width(theme.Icon), s.Height(theme.Icon), s.TextColor(t.Muted), s.GroupHover(s.TextColor(t.Foreground)))
 		})
-		ui.Icon(c, icons.Get("arrow-right")).Size(theme.Icon, theme.Icon).TextColor(arrow)
 	})
 }
 
@@ -1074,13 +1221,15 @@ func (a *App) saveWidths() {
 
 // closeDialog asks, when a draft could not be saved before closing, whether
 // to close anyway and lose its last edits.
-func (a *App) closeDialog(c *ui.Context) {
-	kit.Dialog(c, &a.closeAsk, i18n.T("close.unsaved.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: humanize(a.closeErr), Close: i18n.T("common.close")}, nil, func() {
-		kit.Button(c, i18n.T("close.unsaved.back"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+func (a *App) closeDialog() {
+	kit.Dialog(live.Sig(&a.closeAsk), i18n.T("close.unsaved.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: humanize(a.closeErr), Close: i18n.T("common.close")}, nil, func() {
+		kit.Button(i18n.T("close.unsaved.back"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			a.closeAsk = false
 			a.QuitCancelled()
 		})
-		kit.Button(c, i18n.T("close.unsaved.quit"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+		kit.Button(i18n.T("close.unsaved.quit"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			defer live.Bump()
 			a.closeAsk = false
 			a.closeAnyway()
 		})
@@ -1091,5 +1240,6 @@ func (a *App) closeDialog(c *ui.Context) {
 // quit's prompt, so a quit the tray's 退出并停止收信 began does not stop it
 // later (CancelTrayQuit). UI thread.
 func (a *App) QuitCancelled() {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	a.do(func(ctx context.Context) error { return a.svc.CancelTrayQuit(ctx) }, nil)
 }

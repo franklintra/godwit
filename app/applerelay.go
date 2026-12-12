@@ -5,14 +5,17 @@ package app
 // view helpers, as SimpleLogin's (ADR 0053).
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -70,18 +73,18 @@ func appleRelayName(b core.AppleRelayBox) string {
 // appleRelayRows are the account's Apple relay mailbox under its inbox:
 // one row for all of it, and while it or one of its aliases is shown, a row
 // per alias that has mail there, one step further in.
-func (p *mailPage) appleRelayRows(c *ui.Context, acc core.Account, indent float32) {
+func (p *mailPage) appleRelayRows(acc core.Account, indent float32) {
 	whole, ok := p.appleRelayBox(acc.ID, "")
 	if !ok {
 		return
 	}
-	p.appleRelayRow(c, acc, whole, indent)
+	p.appleRelayRow(acc, whole, indent)
 	if a, _, ok := appleRelayOf(p.view); !ok || a != acc.ID {
 		return
 	}
 	for _, b := range p.appleRelay {
 		if b.AccountID == acc.ID && b.Alias != "" {
-			p.appleRelayRow(c, acc, b, indent+4)
+			p.appleRelayRow(acc, b, indent+4)
 		}
 	}
 }
@@ -94,36 +97,38 @@ var appleRelayModes = []struct{ mode, key string }{
 }
 
 // appleRelayRow is a row of the Apple relay mailbox, with its unread count.
-func (p *mailPage) appleRelayRow(c *ui.Context, acc core.Account, b core.AppleRelayBox, indent float32) {
-	t := theme.Of(c)
+func (p *mailPage) appleRelayRow(acc core.Account, b core.AppleRelayBox, indent float32) {
+	t := theme.Of()
 	v := core.AppleRelayView(acc.ID, b.Alias)
 	on := p.viewShown(v)
 	icon, label := "shield", i18n.Tf("mail.applerelay.label", accountName(acc))
 	if b.Alias != "" {
 		icon, label = "at", i18n.Tf("mail.mailbox.label", b.Alias)
 	}
-	item := kit.SidebarItem(c, kit.SidebarItemOpts{
+	item := kit.SidebarItem(kit.SidebarItemOpts{
 		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
-		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
+		OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(label)
 	p.sideStop(item, v)
 	item.Children(func() {
-		kit.SidebarIcon(c, item, icon, on)
-		ui.Text(c, appleRelayName(b)).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
+		kit.SidebarIcon(item, icon, on)
+		ui.Text(appleRelayName(b)).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Role(ui.RoleNone)
 		if b.Unread > 0 {
-			kit.Text(c, strconv.Itoa(b.Unread), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(strconv.Itoa(b.Unread), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 	item.ContextMenu(func(m *ui.Menu) {
-		if m.Item(i18n.T("mail.mark_all_read")).Disabled(b.Unread == 0).Chosen() {
+		m.Item(i18n.T("mail.mark_all_read")).Disabled(b.Unread == 0).OnClick(func() {
+			defer live.Bump()
 			p.markViewAsRead(v)
-		}
+		})
 		if b.Alias == "" {
 			m.Separator()
 			for _, mode := range appleRelayModes {
-				if m.Item(i18n.T(mode.key)).Checked(p.a.appleRelay.Mailbox == mode.mode).Chosen() {
+				m.Item(i18n.T(mode.key)).Checked(p.a.appleRelay.Mailbox == mode.mode).OnClick(func() {
+					defer live.Bump()
 					p.a.setAppleRelayMailbox(mode.mode)
-				}
+				})
 			}
 		}
 		m.Separator()
@@ -133,22 +138,20 @@ func (p *mailPage) appleRelayRow(c *ui.Context, acc core.Account, b core.AppleRe
 
 // appleRelayView is the settings section of Apple's relay: how its mailbox
 // shows. Apple has no API, so there is nothing to set up.
-func (p *settingsPage) appleRelayView(c *ui.Context) {
+func (p *settingsPage) appleRelayView() {
 	a := p.a
-	mode := a.appleRelay.Mailbox
-	if mode == "" {
-		mode = core.MailboxAlso
-	}
-	settingsSection(c, i18n.T("settings.applerelay"), i18n.T("settings.applerelay.foot"), func() {
-		settingRow(c, i18n.T("settings.simplelogin.mailbox.row"), i18n.T("settings.applerelay.mailbox.help"), func() ui.Element {
+	mode := cmp.Or(a.appleRelay.Mailbox, core.MailboxAlso)
+	settingsSection(i18n.T("settings.applerelay"), i18n.T("settings.applerelay.foot"), func() {
+		settingRow(i18n.T("settings.simplelogin.mailbox.row"), i18n.T("settings.applerelay.mailbox.help"), func() ui.Element {
 			opts := make([]kit.Option[string], 0, len(appleRelayModes))
 			for _, m := range appleRelayModes {
 				opts = append(opts, kit.Option[string]{Value: m.mode, Label: i18n.T(m.key)})
 			}
-			return settingSelect(c, i18n.T("settings.simplelogin.mailbox.row"), &mode, opts)
+			return settingPick(i18n.T("settings.simplelogin.mailbox.row"), &mode, opts, func() {
+				if mode != cmp.Or(a.appleRelay.Mailbox, core.MailboxAlso) {
+					a.setAppleRelayMailbox(mode)
+				}
+			})
 		})
 	})
-	if mode != a.appleRelay.Mailbox && (a.appleRelay.Mailbox != "" || mode != core.MailboxAlso) {
-		a.setAppleRelayMailbox(mode)
-	}
 }

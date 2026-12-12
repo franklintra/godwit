@@ -10,7 +10,7 @@ import (
 
 // paletteOver opens the palette over settings and types q.
 func paletteOver(h *harness, q string) {
-	h.app.navigate(Route{Page: PageSettings})
+	h.navigate(Route{Page: PageSettings})
 	h.tt.Frame()
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.until("the palette", func() bool { return paletteShown(h) })
@@ -113,7 +113,7 @@ func TestPaletteHandoffLeavesDraftsAndOutbox(t *testing.T) {
 	h.tt.Key(0, ui.KeyEscape)
 	p := h.app.mail
 	for _, v := range []core.View{p.firstDrafts(), {Unified: "outbox"}} {
-		h.post(func() { h.app.navigate(Route{Page: PageMail, View: v}) })
+		h.post(func() { h.navigate(Route{Page: PageMail, View: v}) })
 		h.until("the view", func() bool { return h.app.mail.view == v })
 		h.tt.Key(ui.Cmd, ui.KeyK)
 		h.until("the palette", func() bool { return paletteShown(h) })

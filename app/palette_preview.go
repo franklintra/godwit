@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -21,28 +22,29 @@ type palCard struct {
 
 // preview builds the card of m: avatar, sender, full time, folder, subject,
 // the start of the body with the query marked, and the attachments.
-func (p *palette) preview(c *ui.Context, m core.MessageSummary) {
-	t, th := theme.Of(c), c.Theme()
+func (p *palette) preview(m core.MessageSummary) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	pc := p.card(m)
 	name := cmp.Or(m.FromName, displayName(m.From))
-	ui.Row(c).Gap(th.Space(2.5)).AlignItems(ui.Center).Children(func() {
-		kit.AvatarImage(c, name, pc.avatar)
-		ui.Column(c).Shrink(1).Children(func() {
-			ui.Text(c, name).FontWeight(500).SingleLine()
-			kit.Text(c, senderDate(p.a.clock.Now(), m.Date), t.Text.Xs).TextColor(t.Muted).SingleLine()
+	ui.Row().Style(s.Gap(th.Space(2.5)), s.Align(s.Center)).Children(func() {
+		kit.AvatarImage(name, pc.avatar)
+		ui.Column().Style(s.Shrink(1)).Children(func() {
+			ui.Text(name).Style(s.FontWeight(500), s.SingleLine(true))
+			kit.Text(senderDate(p.a.clock.Now(), m.Date), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.SingleLine(true))
 		})
 	})
 	if _, ok := p.a.mail.folder(m.FolderID); ok {
-		kit.Text(c, p.a.mail.folderLine(messageItem(m)), t.Text.Xs).TextColor(t.Muted).SingleLine()
+		kit.Text(p.a.mail.folderLine(messageItem(m)), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.SingleLine(true))
 	}
-	marked(c, cmp.Or(m.Subject, i18n.T("mail.no_subject")), p.hl).FontWeight(500).MaxLines(2)
+	marked(cmp.Or(m.Subject, i18n.T("mail.no_subject")), p.hl).Style(s.FontWeight(500), s.MaxLines(2))
 	if m.Snippet != "" {
-		marked(c, m.Snippet, p.hl).FontSize(t.Text.Xs).TextColor(t.Muted).MaxLines(4)
+		marked(m.Snippet, p.hl).Style(s.FontSize(t.Text.Xs), s.TextColor(t.Muted), s.MaxLines(4))
 	}
 	for _, f := range pc.atts {
-		ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Get("paperclip")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
-			kit.Text(c, f, t.Text.Xs).SingleLine().Shrink(1)
+		ui.Row().Style(s.Gap(th.Space(1.5)), s.Align(s.Center)).Children(func() {
+			ui.Icon(icons.Get("paperclip")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Muted))
+			kit.Text(f, t.Text.Xs).Style(s.SingleLine(true)).Style(s.Shrink(1))
 		})
 	}
 }
