@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 
@@ -30,7 +31,9 @@ type Inbox struct {
 	sent       *IMAP // SaveToSent target
 	rejectAuth bool
 	authOff    bool                    // DisableAuth
+	user       string                  // alice's username; "" means alice
 	password   string                  // alice's; "" means secret
+	senders    []string                // SetSenders; nil means any
 	xoauth2    func(token string) bool // nil = XOAUTH2 not offered
 	loginOnly  bool
 	auths      int
@@ -116,6 +119,20 @@ func (in *Inbox) DisableAuth(off bool) {
 	in.mu.Unlock()
 }
 
+// SetUser changes alice's username.
+func (in *Inbox) SetUser(u string) {
+	in.mu.Lock()
+	in.user = u
+	in.mu.Unlock()
+}
+
+// SetSenders makes MAIL FROM refuse addresses other than these, as servers that check it against the login do.
+func (in *Inbox) SetSenders(addrs ...string) {
+	in.mu.Lock()
+	in.senders = addrs
+	in.mu.Unlock()
+}
+
 // SetPassword changes alice's password.
 func (in *Inbox) SetPassword(pw string) {
 	in.mu.Lock()
@@ -185,13 +202,13 @@ func (s *smtpSession) AuthMechanisms() []string {
 func (s *smtpSession) Auth(mech string) (sasl.Server, error) {
 	s.in.mu.Lock()
 	s.in.auths++
-	reject, off, password := s.in.rejectAuth, s.in.authOff, cmp.Or(s.in.password, "secret")
+	reject, off, username, password := s.in.rejectAuth, s.in.authOff, cmp.Or(s.in.user, "alice"), cmp.Or(s.in.password, "secret")
 	s.in.mu.Unlock()
 	if off {
 		return authOffServer{}, nil
 	}
 	login := func(user, pass string) error {
-		if reject || user != "alice" || pass != password {
+		if reject || user != username || pass != password {
 			return errors.New("invalid credentials")
 		}
 		s.auth = true
@@ -242,6 +259,12 @@ func (s *smtpSession) Logout() error { return nil }
 func (s *smtpSession) Mail(from string, _ *smtp.MailOptions) error {
 	if !s.auth {
 		return smtp.ErrAuthRequired
+	}
+	s.in.mu.Lock()
+	senders := s.in.senders
+	s.in.mu.Unlock()
+	if senders != nil && !slices.Contains(senders, from) {
+		return &smtp.SMTPError{Code: 530, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "not authorized to send mail as " + from}
 	}
 	s.cur.From = from
 	return nil

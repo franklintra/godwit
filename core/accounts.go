@@ -311,6 +311,7 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 	if sendsViaReceiving(in.receiving()) {
 		in.Sending = in.Receiving // it sends through the receiving server
 		sendAuth = slotAuth(in.Sending)
+		in.SendUsername = ""
 	}
 	if in.OAuthFlowID != "" {
 		// Peeked for the check; taken now, so one grant adds one account.
@@ -318,7 +319,7 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 			return Account{}, ErrUnknownFlow
 		}
 		secret, in.Username, in.Provider = g.RefreshToken, g.Email, g.provider
-		recvAuth, sendAuth, in.SendPassword = AuthOAuth, AuthOAuth, ""
+		recvAuth, sendAuth, in.SendUsername, in.SendPassword = AuthOAuth, AuthOAuth, "", ""
 		in.oauthClientID = g.client.ID
 	}
 	if rest, ok := strings.CutPrefix(in.Signature, SignatureHTMLPrefix); ok {
@@ -354,10 +355,10 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET is_default = 0"})
 	}
 	stmts = append(stmts, sqlite.Statement{
-		SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, username,
+		SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, username, send_username,
 			recv_protocol, recv_host, recv_port, recv_security, recv_path, send_protocol, send_host, send_port, send_security, created_at, provider, oauth_client_id, features, receive_only, position)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (` + nextListPosition + `))`,
-		Args: []any{in.Email, in.Name, in.Alias, b2i(isDefault), sync.Limit, sync.Months, recvAuth, sendAuth, in.username(),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (` + nextListPosition + `))`,
+		Args: []any{in.Email, in.Name, in.Alias, b2i(isDefault), sync.Limit, sync.Months, recvAuth, sendAuth, in.username(), in.SendUsername,
 			in.receiving(), in.Receiving.Host, in.Receiving.Port, string(in.Receiving.Security), in.Receiving.Path, in.sending(), in.Sending.Host, in.Sending.Port, string(in.Sending.Security), time.Now().Unix(), in.Provider, in.oauthClientID, encodeFeatures(checked.desc), b2i(receiveOnly)},
 	})
 	inserted := len(stmts) - 1
@@ -501,7 +502,7 @@ func b2i(b bool) int {
 const accountCols = `id, email, name, alias, COALESCE((SELECT html FROM signatures WHERE id = signature_id), ''), username, is_default, sync_limit, recv_auth, status,
 	recv_host, recv_port, recv_security, send_host, send_port, send_security, smtp_reauth, provider, status_detail,
 	sync_since_months, (SELECT count(*) FROM folders WHERE account_id = accounts.id), signature_id, icon, ai_instructions, oauth_client_id, label_keywords, kind, receive_only,
-	recv_protocol, send_protocol, features, recv_path, send_auth, position`
+	recv_protocol, send_protocol, features, recv_path, send_auth, position, send_username`
 
 // ErrAccountNotFound is returned for an account id that does not exist.
 var ErrAccountNotFound = errors.New("account not found")
@@ -530,7 +531,7 @@ func scanAccount(r []any) Account {
 		Sending:   Server{store.Str(r[29]), store.Str(r[13]), int(store.Int(r[14])), Security(store.Str(r[15])), "", store.Str(r[32])},
 		Provider:  store.Str(r[17]), StatusDetail: store.Str(r[18]), SignatureID: store.Int(r[21]), Icon: store.Str(r[22]),
 		AIInstructions: store.Str(r[23]), OAuthClientID: store.Str(r[24]), LabelKeywords: store.Int(r[25]) == 1, Kind: store.Str(r[26]),
-		ReceiveOnly: store.Int(r[27]) == 1, Position: int(store.Int(r[33])),
+		ReceiveOnly: store.Int(r[27]) == 1, Position: int(store.Int(r[33])), SendUsername: store.Str(r[34]),
 	}
 	if sendsViaReceiving(a.Receiving.Protocol) {
 		// EWS, JMAP, Graph and Gmail API send through the receiving server, whose
@@ -821,6 +822,17 @@ func (s *Service) Reauthorize(ctx context.Context, id int64, flowID string) erro
 	return nil
 }
 
+// restoreSendPassword puts back the account's sending password pw, or removes it for "".
+func (s *Service) restoreSendPassword(id int64, pw string) error {
+	if pw != "" {
+		return keychainSet(s.sendUser(id), pw)
+	}
+	if err := keychainDelete(s.sendUser(id)); !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
 // saveClient makes c the account's OAuth client: its ID on the account and its
 // secret in the keychain; with no secret (the provider's own client, or one
 // whose secret was lost) the keychain keeps none.
@@ -839,12 +851,16 @@ func (s *Service) saveClient(ctx context.Context, id int64, c OAuthClient) error
 }
 
 func (a Account) servers() ServerSettings {
-	return ServerSettings{a.Username, a.Receiving, a.Sending}
+	return ServerSettings{Username: a.Username, SendUsername: new(a.SendUsername), Receiving: a.Receiving, Sending: a.Sending}
 }
 
 // serverInput is the AccountInput that checks email's account on ss.
 func serverInput(email string, ss ServerSettings) AccountInput {
-	return AccountInput{Email: email, Username: ss.Username, Receiving: ss.Receiving, Sending: ss.Sending, allowed: true} // a stored account's
+	in := AccountInput{Email: email, Username: ss.Username, SendPassword: ss.SendPassword, Receiving: ss.Receiving, Sending: ss.Sending, allowed: true} // a stored account's
+	if ss.SendUsername != nil {
+		in.SendUsername = *ss.SendUsername
+	}
+	return in
 }
 
 // UpdateAccount writes p's fields in one transaction. New Servers are first
@@ -920,8 +936,12 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		set("sync_limit", p.Sync.Limit)
 		set("sync_since_months", p.Sync.Months)
 	}
+	var sendPassword string // the sending server's own, saved with the servers
 	if p.Servers != nil {
 		in := serverInput(acc.Email, *p.Servers)
+		if p.Servers.SendUsername == nil {
+			in.SendUsername = acc.SendUsername
+		}
 		if in.Receiving.Protocol == "" {
 			in.Receiving.Protocol = acc.Receiving.Protocol
 		}
@@ -932,6 +952,10 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 			in.Sending = in.Receiving // the same endpoint; the stored sending slot has no path
 		}
 		in.Receiving.Auth, in.Sending.Auth = acc.Receiving.Auth, acc.Sending.Auth // the sign-in stays
+		if acc.AuthType == AuthOAuth || sendsViaReceiving(in.receiving()) {
+			in.SendUsername, in.SendPassword = "", ""
+		}
+		sendPassword = in.SendPassword
 		r, err := s.checkStored(ctx, acc, &in)
 		var ce *CheckError
 		if err != nil && !errors.As(err, &ce) {
@@ -948,6 +972,7 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		}
 		set("receive_only", b2i(err != nil))
 		set("username", in.username())
+		set("send_username", in.SendUsername)
 		set("recv_host", in.Receiving.Host)
 		set("features", encodeFeatures(r.desc))
 		set("recv_port", in.Receiving.Port)
@@ -992,7 +1017,23 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		s.tokMu.Lock()
 		s.credMu.Lock()
 		s.newCredentials(id, nil)
-		_, err = s.db.Transaction(ctx, stmts)
+		var prev string // the sending password a failed save puts back, "" none
+		if sendPassword != "" {
+			if prev, err = keychainGet(s.sendUser(id)); errors.Is(err, keyring.ErrNotFound) {
+				err = nil
+			}
+			if err == nil {
+				err = keychainSet(s.sendUser(id), sendPassword)
+			}
+			if err != nil {
+				err = fmt.Errorf("save the sending password to keychain: %w", err)
+			}
+		}
+		if err == nil {
+			if _, err = s.db.Transaction(ctx, stmts); err != nil && sendPassword != "" {
+				err = errors.Join(err, s.restoreSendPassword(id, prev))
+			}
+		}
 		s.credMu.Unlock()
 		s.tokMu.Unlock()
 	} else if len(stmts) > 0 {

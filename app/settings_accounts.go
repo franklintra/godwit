@@ -85,6 +85,8 @@ type serverForm struct {
 	jmapURL                                          string // a JMAP account's session URL, or an EWS one's EWS URL, in place of IMAP and SMTP
 	jmap, ews                                        bool   // jmapURL is a JMAP or EWS URL
 	imapSec, smtpSec                                 core.Security
+	sendLogin                                        bool   // SMTP signs in with a password: its own username and password may be set
+	smtpUsername, smtpSecret                         string // smtpSecret "" keeps the stored one
 }
 
 func (p *settingsPage) form(acc core.Account) *accountForm {
@@ -1094,10 +1096,11 @@ func (p *settingsPage) openDialog(kind string, acc core.Account) {
 	p.showSecret = false
 	p.iconSelected, p.iconUpload, p.iconPreview = acc.Icon, nil, nil
 	p.servers = serverForm{imapHost: acc.Receiving.Host, imapPort: strconv.Itoa(acc.Receiving.Port), smtpHost: acc.Sending.Host,
-		smtpPort: strconv.Itoa(acc.Sending.Port), username: acc.Username, imapSec: acc.Receiving.Security, smtpSec: acc.Sending.Security}
+		smtpPort: strconv.Itoa(acc.Sending.Port), username: acc.Username, imapSec: acc.Receiving.Security, smtpSec: acc.Sending.Security, smtpUsername: acc.SendUsername}
 	if pr := acc.Receiving.Protocol; pr == auth.JMAP || pr == auth.EWS {
 		p.servers.jmapURL, p.servers.jmap, p.servers.ews = sessionURL(acc.Receiving), pr == auth.JMAP, pr == auth.EWS
 	}
+	p.servers.sendLogin = acc.AuthType != core.AuthOAuth && !p.servers.jmap && !p.servers.ews
 }
 
 // sessionURL is a JMAP slot's session URL, or an EWS slot's EWS URL, as the user types it.
@@ -1272,6 +1275,9 @@ func (p *settingsPage) dialogParts() (d accountDialog, ok bool) {
 			sp, _ := strconv.Atoi(strings.TrimSpace(sf.smtpPort))
 			ss := core.ServerSettings{Username: strings.TrimSpace(sf.username), Receiving: core.Server{Host: strings.TrimSpace(sf.imapHost), Port: ip, Security: sf.imapSec},
 				Sending: core.Server{Host: strings.TrimSpace(sf.smtpHost), Port: sp, Security: sf.smtpSec}}
+			if sf.sendLogin {
+				ss.SendUsername, ss.SendPassword = new(strings.TrimSpace(sf.smtpUsername)), sf.smtpSecret
+			}
 			switch {
 			case sf.ews:
 				ss.Receiving, _ = ewsServer(sf.jmapURL) // invalid, its empty host fails the check
@@ -1493,6 +1499,15 @@ func (p *settingsPage) serversForm() {
 	row(i18n.T("onboarding.username"), func() {
 		kit.Input(live.Sig(&sf.username), kit.InputOpts{}).Style(style.Grow(1)).Label(i18n.T("onboarding.username"))
 	})
+	if sf.sendLogin {
+		row(i18n.T("onboarding.smtp.username"), func() {
+			kit.Input(live.Sig(&sf.smtpUsername), kit.InputOpts{Placeholder: i18n.T("onboarding.smtp.username.placeholder")}).Style(style.Grow(1)).Label(i18n.T("onboarding.smtp.username"))
+		})
+		row(i18n.T("onboarding.smtp.password"), func() {
+			kit.Input(live.Sig(&sf.smtpSecret), kit.InputOpts{Password: true, Placeholder: i18n.T("settings.account.servers.smtp_password.help")}).Style(style.Grow(1)).Label(i18n.T("onboarding.smtp.password"))
+		})
+		secretWhitespaceHint(&sf.smtpSecret)
+	}
 }
 
 // mailbox is an account's 邮箱行为 as read: its folders (roles resolved),
