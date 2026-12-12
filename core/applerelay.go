@@ -543,7 +543,7 @@ func (s *Service) appleRelayAliasOf(ctx context.Context, account int64, addrs []
 	if len(keys) == 0 {
 		return "", false, nil
 	}
-	known, err := s.appleRelayKnown(ctx, account, keys)
+	known, err := s.appleRelayKnown(ctx, account, keys, true)
 	if err != nil || len(known) != countDistinct(keys) {
 		return "", false, err
 	}
@@ -558,13 +558,15 @@ func (s *Service) appleRelayAliasOf(ctx context.Context, account int64, addrs []
 }
 
 // appleRelayKnown maps each of relays (lower case) that the account
-// received verified mail from to the alias that mail last went through.
-func (s *Service) appleRelayKnown(ctx context.Context, account int64, relays []any) (map[string]string, error) {
+// received mail from, verified mail only when verified, to the alias that
+// mail last went through.
+func (s *Service) appleRelayKnown(ctx context.Context, account int64, relays []any, verified bool) (map[string]string, error) {
 	out := map[string]string{}
 	for len(relays) > 0 {
 		n := min(len(relays), 400)
 		rows, err := s.db.Query(ctx, `SELECT r.relay, r.alias FROM apple_relay_mail r JOIN messages m ON m.id = r.message_id
-			WHERE r.relay IN (`+placeholders(n)+`) AND r.verified != 0 AND m.account_id = ? ORDER BY m.date`, append(append([]any{}, relays[:n]...), account)...)
+			WHERE r.relay IN (`+placeholders(n)+`) AND (r.verified != 0 OR ? = 0) AND m.account_id = ? ORDER BY m.date`,
+			append(append([]any{}, relays[:n]...), verified, account)...)
 		if err != nil {
 			return nil, err
 		}
@@ -589,8 +591,10 @@ func countDistinct(l []any) int {
 // into what leaves:
 //
 //   - Mail to a relay address must leave from the account's own address
-//     (no identity), and that account must have received verified mail from
-//     each such address: Apple drops anything else (ErrAppleRelayAccount).
+//     (no identity), and that account must have received mail from each
+//     such address: Apple drops anything else (ErrAppleRelayAccount). Mail
+//     not verified counts: a server that writes no Authentication-Results
+//     verifies none, and its relayed mail is answered as any other.
 //   - A reply through an alias goes to relay addresses only
 //     (ErrAppleRelayRecipient); it leaves From the account's own address,
 //     with no Reply-To, which would name that address.
@@ -617,7 +621,7 @@ func (s *Service) appleRelayOutgoing(ctx context.Context, d *Draft) error {
 		if d.IdentityID != 0 {
 			return ErrAppleRelayAccount
 		}
-		known, err := s.appleRelayKnown(ctx, d.AccountID, relays)
+		known, err := s.appleRelayKnown(ctx, d.AccountID, relays, false)
 		if err != nil {
 			return err
 		}

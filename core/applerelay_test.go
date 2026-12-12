@@ -144,14 +144,22 @@ func TestAppleRelayRefusals(t *testing.T) {
 	assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrAppleRelayAccount)
 	assert.Zero(t, queued(d.ID))
 
-	// A relay address the account never received verified mail from.
+	// A relay address the account never received mail from.
 	d, err = e.s.NewDraft(bg, e.acc.ID, "new", 0)
 	require.NoError(t, err)
-	d.To, d.Subject = []string{"evil_at_attacker_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com"}, "x"
+	d.To, d.Subject = []string{"bob_at_elsewhere_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com"}, "x"
 	d, err = e.s.SaveDraft(bg, d)
 	require.NoError(t, err)
 	assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrAppleRelayAccount)
 	assert.Zero(t, queued(d.ID))
+
+	// Mail Apple's signature is missing from (a server that writes no
+	// Authentication-Results) is answered as any other: unbound, and sent.
+	d, err = e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "forged@x"))
+	require.NoError(t, err)
+	require.False(t, d.AppleRelay)
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, 1, queued(d.ID))
 
 	// A new mail from the account to a known relay address is allowed.
 	d, err = e.s.NewDraft(bg, e.acc.ID, "new", 0)

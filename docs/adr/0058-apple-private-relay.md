@@ -18,7 +18,7 @@ SimpleLogin (ADR 0053) solves the same problem with an API. Apple has none: Godw
 - **Replies.** Reply and reply-all to a verified relayed mail of the same account bind the draft to the alias (`apple_relay_drafts`). So does a reply whose recipients are all relay addresses that the account received verified mail from (a follow-up in the same conversation). The alias leaves To and Cc, because it is the user. Compose shows the alias as From. What leaves is From the account's own address, the address the alias forwards to, with no Reply-To, which would name that address. A forward is not bound: it goes to new people, and Apple relays nothing to them.
 - **Refusals at send.**
   - On a bound draft, every recipient must be a relay address (`ErrAppleRelayRecipient`): another recipient would get the user's real address.
-  - On any draft, mail to a relay address must leave from the account's own address, not an identity, and that account must hold verified mail from each such address (`ErrAppleRelayAccount`). Apple drops anything else.
+  - On any draft, mail to a relay address must leave from the account's own address, not an identity, and that account must hold mail from each such address (`ErrAppleRelayAccount`). Apple drops anything else. Unverified mail counts here: it binds nothing, and refusing its replies would refuse every reply at a server that writes no `Authentication-Results`.
   - A From picked by hand, or a SimpleLogin alias, ends the binding.
 - **Mailbox.** Under each account's inbox, one "Apple relay" row and, while it is open, one row per alias, with their unread counts. The modes are those of SimpleLogin's mailbox (also, only, off; settings key `apple_relay`, default also), set from the row's menu or from the SimpleLogin settings page. `mailboxCounts` counts both services in its single pass over unread inbox mail, and `inboxHidden` hides both when they are "only". Relay mail with an unknown alias counts in the whole row and has no row of its own.
 - **No new mail from an alias.** Apple has no API for it, so Godwit offers none. Compose and the reader's tooltip say so.
@@ -35,5 +35,5 @@ SimpleLogin (ADR 0053) solves the same problem with an API. Apple has none: Godw
 - Mail from Apple's relay reads as its real sender, and replies reach the sender from the alias instead of being dropped.
 - Some providers file much of this mail as spam even though Apple's signature passes. Godwit only sees what reaches the folders it syncs, so a server-side "never spam" filter can still be needed.
 - Mail at servers that write no `Authentication-Results` is never verified. It shows and is answered as any other mail.
-- A relay address from which an account received no verified mail cannot be written to from that account. This also blocks a first message to a relay address that the user copied by hand, which Apple would drop anyway.
+- A relay address from which an account received no mail cannot be written to from that account. This also blocks a first message to a relay address that the user copied by hand, which Apple would drop anyway.
 - Schema: one migration with two tables and two indexes, and one settings key.
