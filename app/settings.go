@@ -379,6 +379,8 @@ func (p *settingsPage) content(th *ui.Theme) {
 						p.ext.skillsPage()
 					case sec == "plugins":
 						p.ext.pluginsPage()
+					case sec == "shortcuts":
+						p.shortcutsView()
 					case sec == "labs":
 						p.labsView()
 					case sec == "about":

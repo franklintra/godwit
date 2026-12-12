@@ -1060,6 +1060,14 @@ func (p *mailPage) currentFolderRole() string {
 }
 
 // removes reports whether op takes the messages out of the view.
+// doAct does a row action to target, as a menu item or a key asks.
+func (p *mailPage) doAct(act string, target []mailItem) {
+	p.batch(act, target)
+	if removes(act) && !p.purgeAsk {
+		p.advance(target)
+	}
+}
+
 func removes(op string) bool {
 	return op == "archive" || op == "delete" || op == "junk" || op == "inbox" || op == "move" || op == "purge"
 }
@@ -1811,13 +1819,7 @@ func (p *mailPage) mailList(ls *listSel) {
 		return topGroup(p.a.clock.Now(), d.rows, d.es, first)
 	}
 	p.listHeader(head)
-	// doAct does a row action to target, as a menu item or a key asks.
-	doAct := func(act string, target []mailItem) {
-		p.batch(act, target)
-		if removes(act) && !p.purgeAsk {
-			p.advance(target)
-		}
-	}
+	doAct := p.doAct
 	padR := th.Space(2)
 	if goos != "darwin" {
 		padR = th.Space(3) // keep selected row pills clear of always-visible Windows/Linux scrollbars
