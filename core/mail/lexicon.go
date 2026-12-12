@@ -49,6 +49,7 @@ type lexicon struct {
 	fallbackLabel  string // that line's link, whole: "use this link"
 	pointer        string // a line that points at a link, in mail about one: "click on the following link", "lien ci-dessous"
 	caveat         string // a line for a reader who did not ask: "if you did not request this"
+	undo           string // undoing or approving something, never a confirmation: "delete", "unsubscribe", "approve"
 }
 
 // byLink: how a link is used, between an action and its colon.
@@ -73,16 +74,17 @@ var lexicons = []lexicon{
 		signInLead:     `(?:sign|log)[ -]?in(?: here| now| below| link| to [^:：]+| with [^:：]+|` + byLink + `)?|magic link`,
 		delivery:       `\b(?:magic|secure|sign[ -]?in|log[ -]?in|login|one[ -]time|single[ -]use)\s+link\b|\bthis link\b|\blink\b[^\n]{0,60}\b(?:expires?|valid|used once)\b`,
 		alert:          `\bnew (?:sign[ -]?in|login|device)\b|\b(?:sign[ -]?in|login) (?:attempt|alert|activity)\b|\bunusual\b`,
-		confirm:        `\b(?:confirm|verify|activate)\s+(?:your\s+|my\s+|this\s+|the\s+)?(?:new\s+)?(?:e-?mail(?:\s+address)?|account|mailbox|action|subscription)|\b(?:activation|confirmation|verification)\s+link\b`,
+		confirm:        `\b(?:confirm|verify|activate)\s+(?:your\s+|my\s+|this\s+|the\s+)?(?:new\s+)?(?:e-?mail(?:\s+address)?|account|mailbox)|\bactivation\s+link\b`,
 		reset:          `(?:reset|change)\s+(?:your\s+)?password`,
 		clickTo:        `(?:click|tap) (?:here )?to `,
 		leadTail:       ` here| below|` + byLink,
-		confirmContext: `\bemail verification\b|\b(?:account|e-?mail|mailbox|user)\s+(?:verification|activation|confirmation)\b|\bconfirm\s+your\s+new\b`,
+		confirmContext: `\bemail verification\b|\b(?:account|e-?mail|mailbox|user)\s+(?:verification|activation|confirmation)\b`,
 		resetContext:   `\bpassword reset\b`,
 		fallback:       `(?:button|link)\s+(?:does\s*n[o']t|is\s*n[o']t|won'?t|not)\s+work.*\b(?:use|copy|paste|open)\b.*\b(?:link|url|address)\b[^:：\n]*[:：]?\s*$|(?:trouble|can['’]?t|cannot) click.*(?:copy|paste).*\b(?:url|link)\b`,
 		fallbackLabel:  `use this link`,
 		pointer:        `\bclick(?:ing)?\s+(?:on\s+)?(?:the\s+|this\s+)?(?:following\s+)?(?:link|button)\b|\bclick(?:ing)?\s+below\b|\b(?:link|button)\s+below\b|\bfollowing link\b`,
-		caveat:         `\bif (?:you|this)\b.*\b(?:did\s*n[o'’]t|not|was\s*n[o'’]t)\b|\bnot you\b`,
+		caveat:         `\bif (?:you|this)\b.*\b(?:(?:did|do|does|have|has|was|were|are|is)n['’]t|not|never)\b|\bnot you\b`,
+		undo:           `\b(?:delet|remov|unsubscri|opt[ -]?out|cancel|clos(?:e|ing|ure)\b|deactivat|approv|authori[sz]|transfer|withdraw|payment)`,
 	},
 	{
 		lang:          "zh-Hans",
@@ -201,7 +203,8 @@ var lexicons = []lexicon{
 		clickTo:       `hier klicken,? um `,
 		fallback:      `(?:Schaltfläche|Button|Link)\s+funktioniert\s+nicht`,
 		pointer:       `\b(?:folgenden|untenstehenden|nachfolgenden)\s+(?:Link|Button)|\b(?:Link|Button)\s+unten\b`,
-		caveat:        `\b(?:falls|wenn) Sie\b.*\bnicht\b`,
+		caveat:        `\b(?:falls|wenn) (?:Sie|du)\b.*\bnicht\b`,
+		undo:          `lösch|abmeld|abbestell|kündig|deaktivier|genehmig|überweis|zahlung`,
 	},
 	{
 		lang:           "fr",
@@ -221,13 +224,14 @@ var lexicons = []lexicon{
 		signInLead:     `(?:se connecter|connectez-vous|connexion)(?: ici)?|lien de connexion`,
 		delivery:       `\blien (?:de connexion|magique)\b|\bce lien\b|\blien\b[^\n]{0,60}\b(?:expire|valable)`,
 		alert:          `\bnouvelle connexion\b|\btentative de connexion\b|\bnouvel appareil\b|\binhabituel`,
-		confirm:        `\b(?:confirme[rz]|vérifie[rz]|active[rz]|valide[rz])\s+(?:votre\s+|l['’]\s*)?(?:adresse\s+)?(?:(?:de\s+)?(?:e-?mail|courriel)|compte|inscription)|\blien\s+(?:d['’]activation|de\s+(?:confirmation|vérification|validation))\b`,
+		confirm:        `\b(?:confirme[rz]|vérifie[rz]|active[rz]|valide[rz])\s+(?:votre\s+|l['’]\s*)?(?:adresse\s+)?(?:(?:de\s+)?(?:e-?mail|courriel)|compte|inscription)|\blien\s+d['’]activation\b`,
 		reset:          `(?:réinitialise[rz]|change[rz])\s+(?:votre\s+)?mot de passe`,
 		clickTo:        `cliquez ici pour |lien pour `,
 		confirmContext: `\bvérification d[eu]\s+(?:courriel|l['’]adresse|compte)\b|\bactivation de (?:votre )?(?:compte|enregistrement)\b|\bconfirmation de (?:votre )?adresse\b`,
 		fallback:       `(?:bouton|lien)\s+ne\s+fonctionne\s+pas`,
 		pointer:        `\bcliqu\S*\s+sur\s+(?:le|ce)\s+(?:lien|bouton)\b|\b(?:lien|bouton)\s+(?:suivant|ci-dessous)`,
-		caveat:         `\bsi (?:vous|ce)\b.*\bn['’]|\bpas vous\b`,
+		caveat:         `\bsi (?:vous|ce)\b.*\b(?:ne\b|n['’])|\bpas vous\b`,
+		undo:           `supprim|suppression|désinscri|désabonn|annul|clôtur|fermeture|désactiv|approuv|autoris|virement|retrait|paiement`,
 	},
 	{
 		lang:          "es",
