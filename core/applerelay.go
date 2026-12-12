@@ -512,9 +512,18 @@ func (s *Service) adoptAppleRelayReply(ctx context.Context, draftID, sourceID in
 		}
 		return out
 	}
+	// It leaves from the account's own address: the identity replyIdentity
+	// picked (the default one, as no identity is the alias) goes, with its
+	// Reply-To and the group it put in Cc.
+	auto, err := s.draftGroupCc(ctx, draftID)
+	if err != nil {
+		return err
+	}
+	cc, _ := switchGroupCc(d.To, d.Cc, auto, nil)
 	_, err = s.db.Transaction(ctx, []sqlite.Statement{
 		{SQL: "INSERT OR REPLACE INTO apple_relay_drafts(draft_id, alias) VALUES (?, ?)", Args: []any{draftID, alias}},
-		{SQL: "UPDATE drafts SET to_addrs = ?, cc_addrs = ? WHERE id = ?", Args: []any{encodeList(drop(d.To)), encodeList(drop(d.Cc)), draftID}},
+		{SQL: "UPDATE drafts SET to_addrs = ?, cc_addrs = ?, identity_id = NULL, reply_to = '', group_cc = '' WHERE id = ?",
+			Args: []any{encodeList(drop(d.To)), encodeList(drop(cc)), draftID}},
 	})
 	return err
 }

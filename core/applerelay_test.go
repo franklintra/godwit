@@ -213,3 +213,28 @@ func TestAppleRelayMailbox(t *testing.T) {
 	_, err = e.s.SetAppleRelayMailbox(bg, "sometimes")
 	assert.Error(t, err)
 }
+
+// A reply through an alias leaves from the account's own address even when
+// the account has a default identity, which replyIdentity picks for mail
+// sent to an address that is no identity's.
+func TestAppleRelayReplyDefaultIdentity(t *testing.T) {
+	e := appleRelayEnv(t)
+	ident, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example",
+		ReplyTo: "help@acme.example", IsDefault: true, Mailbox: MailboxAlso})
+	require.NoError(t, err)
+	plain, err := e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "forged@x"))
+	require.NoError(t, err)
+	require.Equal(t, ident.ID, plain.IdentityID, "the fixture: mail to the alias is otherwise answered as the default identity")
+
+	// Mail Apple forwarded names the alias alone, not the account's address.
+	e.put(t, "INBOX", arSigned+eml("fw2@x", arFrom, arAlias, "Your order", day, "shipped"))
+	e.sync(t)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "fw2@x"))
+	require.NoError(t, err)
+	assert.True(t, d.AppleRelay)
+	assert.Zero(t, d.IdentityID)
+	assert.Empty(t, d.ReplyTo)
+	assert.Empty(t, d.Cc, "the identity's group stays out")
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM outbox WHERE draft_id = ?", d.ID))
+}
