@@ -1,8 +1,6 @@
 package main
 
 import (
-	"sync"
-
 	"github.com/egoist/mygo"
 	"github.com/godwit-email/godwit/app"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -90,11 +88,9 @@ var (
 
 func replies(s app.MenuState) bool { return s.Mail && s.Reply }
 
-// mailMenus are the menu bar's items that act on the main window. The App
-// tells its state on the UI thread; focus and the menu's making come on the
-// main thread.
+// mailMenus are the menu bar's items that act on the main window. All its
+// calls come on the main thread, which is the App's UI thread too.
 type mailMenus struct {
-	mu      sync.Mutex
 	menu    *mygo.Menu
 	cmds    []menuCmd
 	state   app.MenuState
@@ -110,8 +106,7 @@ type shownItem struct {
 	label string
 }
 
-// items makes groups' items, each running its command through run, with
-// mu held.
+// items makes groups' items, each running its command through run.
 func (m *mailMenus) items(groups menuGroups, run func(app.MenuCommand)) []*mygo.MenuItem {
 	var out []*mygo.MenuItem
 	for i, g := range groups {
@@ -147,20 +142,15 @@ func (m *mailMenus) enabled(c menuCmd) bool {
 // update shows s, and whether the main window is the key window, in the
 // menu bar's items.
 func (m *mailMenus) update(s app.MenuState) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.state, m.ready = s, true
 	m.refresh()
 }
 
 func (m *mailMenus) focus(focused bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.focused = focused
 	m.refresh()
 }
 
-// refresh sends the items' changes to the menu, with mu held.
 func (m *mailMenus) refresh() {
 	if m.menu == nil {
 		return

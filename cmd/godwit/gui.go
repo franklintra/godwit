@@ -517,7 +517,6 @@ func gui(ctx context.Context, dataDir, open string) int {
 						if runtime.GOOS == "darwin" {
 							// The commands that act on the main window follow what it shows
 							// (mailMenus); Compose and Close act anywhere.
-							mail.mu.Lock()
 							mail.menu, mail.cmds, mail.shown = nil, nil, nil
 							fileMenu := append([]*mygo.MenuItem{{Label: i18n.T("mail.compose"), Accelerator: "CmdOrCtrl+N", Click: compose}},
 								mail.items(fileCmds, runMenu)...)
@@ -553,7 +552,6 @@ func gui(ctx context.Context, dataDir, open string) int {
 								{Role: mygo.RoleHelp, Submenu: []*mygo.MenuItem{shortcuts}}, // AppKit adds its search field
 							})
 							mail.menu = bar
-							mail.mu.Unlock()
 							mygo.App.SetMenu(bar)
 						} else {
 							// Windows and Linux (invoked via Alt / F10): standard File / Edit / View / Godwit menu.
