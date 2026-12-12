@@ -13,6 +13,8 @@ func TestSignInCode(t *testing.T) {
 		{"letters only", "Verification code: XQWERT", "", "XQWERT"},
 		{"Chinese", "登录验证码", "验证码为：012345，5 分钟内有效。", "012345"},
 		{"code first", "482913 is your verification code", "", "482913"},
+		{"authorization code (Backblaze)", "Acme Authentication", "This Acme Authorization code is required for security purposes.\nAcme Authorization Code: 572238\nCode expires in 20 minutes.", "572238"},
+		{"a bank's licence in a footer (Revolut)", "New device login", "Acme Bank is a credit institution with company number 304580906 and authorisation code LB002119.", ""},
 		{"heading", "Your one-time code", "\nAb12Cd\n\nDo not share it.", "Ab12Cd"},
 		{"grouped", "Your security code", "123 456", "123456"},
 		{"repeated", "验证码：482913", "验证码：482913", "482913"},
