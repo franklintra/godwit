@@ -178,4 +178,10 @@ func TestMCPRelayToBackend(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the relay did not exit when stdin closed")
 	}
+
+	// it sends the token to --url, so only to this machine
+	var errOut syncBuf
+	if code := run(context.Background(), []string{"mcp", "--relay", "--data-dir", dir, "--url", "http://example.com:" + strconv.Itoa(port) + "/mcp"}, strings.NewReader(""), io.Discard, &errOut); code != 2 || !strings.Contains(errOut.String(), "must name this machine") {
+		t.Errorf("a foreign --url: exit %d, %q", code, errOut.String())
+	}
 }

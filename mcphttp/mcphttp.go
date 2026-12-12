@@ -176,7 +176,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // loopbackRequest reports whether r's Host, and its Origin if it has one,
 // name a loopback address: 127.0.0.0/8, ::1 or localhost.
 func loopbackRequest(r *http.Request) bool {
-	if !loopbackHost(hostOnly(r.Host)) {
+	if !LoopbackHost(hostOnly(r.Host)) {
 		return false
 	}
 	origin, ok := r.Header["Origin"]
@@ -187,7 +187,7 @@ func loopbackRequest(r *http.Request) bool {
 		return false
 	}
 	u, err := url.Parse(origin[0])
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && loopbackHost(u.Hostname())
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && LoopbackHost(u.Hostname())
 }
 
 // hostOnly is hostport without its port.
@@ -198,7 +198,9 @@ func hostOnly(hostport string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
 }
 
-func loopbackHost(h string) bool {
+// LoopbackHost reports whether host h names a loopback address:
+// 127.0.0.0/8, ::1 or localhost.
+func LoopbackHost(h string) bool {
 	h = strings.ToLower(strings.TrimSuffix(h, "."))
 	if h == "localhost" {
 		return true

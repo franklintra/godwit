@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 
 	"github.com/godwit-email/godwit/app"
+	"github.com/godwit-email/godwit/mcphttp"
 	"github.com/godwit-email/godwit/mcpserver"
 	"github.com/godwit-email/godwit/rpc"
 	"github.com/godwit-email/godwit/rpcbind"
@@ -39,6 +41,10 @@ func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return 1
 	}
 	if *relay {
+		if u, err := url.Parse(*endpoint); *endpoint != "" && (err != nil || !mcphttp.LoopbackHost(u.Hostname())) {
+			fmt.Fprintln(stderr, "godwit mcp: --url must name this machine (127.0.0.1, ::1 or localhost); the relay sends it the token")
+			return 2
+		}
 		return mcpRelay(ctx, dir, *endpoint, stdin, stdout)
 	}
 	if *endpoint != "" {
