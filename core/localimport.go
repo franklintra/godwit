@@ -250,6 +250,10 @@ func (o originals) MergedReplyDate(ctx context.Context, threads []int64) (int64,
 	return o.s.mergedReplyDate(ctx, threads)
 }
 
+// ArrivalsLogged wakes receive rules and hook plugins on inbox mail logged
+// mid-round, ahead of the notification that reads it.
+func (o originals) ArrivalsLogged() { o.s.notifyHooks() }
+
 func (o originals) Keep(hash string, raw []byte) error {
 	return store.WriteFileAtomic(o.s.archivePath(o.accountID, hash), raw)
 }

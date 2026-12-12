@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -204,5 +205,25 @@ func TestQuitHookIsNotARelaunch(t *testing.T) {
 	quitHook(&fakeWindows{}, func(*mygo.QuitEvent) {}, func() {}, nil)(&mygo.QuitEvent{})
 	if relaunching.Load() {
 		t.Fatal("a plain quit counted as a relaunch")
+	}
+}
+
+// The compose and Wit pages show the window's material through a
+// transparent view; Linux has none, and its transparent views blink as the
+// pointer moves (#1005): an opaque view in the window's color there.
+func TestPageViewOptions(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		if o := pageViewOptions(goos); !o.Transparent || o.BackgroundColor != "" {
+			t.Errorf("%s: %+v, want transparent", goos, o)
+		}
+	}
+	o := pageViewOptions("linux")
+	if o.Transparent {
+		t.Fatalf("linux: transparent, want opaque (#1005)")
+	}
+	l, d := theme.Light().Window, theme.Dark().Window
+	want := fmt.Sprintf("light-dark(#%02x%02x%02x, #%02x%02x%02x)", l.R, l.G, l.B, d.R, d.G, d.B)
+	if o.BackgroundColor != want {
+		t.Errorf("linux: background %q, want the window's %q", o.BackgroundColor, want)
 	}
 }

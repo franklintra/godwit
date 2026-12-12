@@ -66,8 +66,8 @@ func TestMenuReplyForward(t *testing.T) {
 	}
 }
 
-// A command nothing takes in its frame is dropped, not kept for a later
-// one: Reply with no mail open must not reply to the next mail opened.
+// A command with nothing to act on does nothing, and is not kept for later:
+// Reply with no mail open must not reply to the next mail opened.
 func TestMenuCommandDropped(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	acc := accs[0]

@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core"
@@ -24,6 +25,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -132,7 +134,6 @@ type mailPage struct {
 	scheduled                []outboxEntry           // every account's, sent later (isScheduled); not in outbox
 	drafts                   []core.Draft            // the drafts folder's account's (every account's in allDrafts), when it shows
 	draftCount               int                     // every account's but archives', for the sidebar
-	draftList                *ui.ListState           // replaced, never zeroed: the last frame's tree still points at the old one
 	draftSel                 int64                   // the draft the pane shows; 0 for none
 	draftView                map[int64]draftInfo     // by draft, made when the drafts load
 	sending                  draftSend               // the pane's send in flight, or awaiting warnings' acknowledgement
@@ -224,21 +225,37 @@ type leavingRow struct {
 	doneAt   uint64 // activeSeq when the latest write finished
 }
 
-// listSel is a list's place and choice, kept on its items by key.
+// restoreFor is how long a mail list made anew follows the row it shows
+// again at its top (listSel.topKey).
+const restoreFor = 2 * time.Second
+
+// listSel is a list's choice, kept on its items by key.
 type listSel struct {
-	list   *ui.ListState   // replaced, never zeroed: the last frame's tree still points at the old one
-	scroll *ui.ScrollState // replaced, never zeroed: the last frame's tree still points at the old one
-	sel    ui.Selection[string]
-	cur    int  // the row last chosen, -1 for none; the list keeps it on its item
-	atTop  bool // scrolled to the very top on the last mounted frame
-	topKey any  // key of entry 0 on the last frame, to stay at the top when new mail prepends
+	key *ui.Signal[string] // the row last chosen, "" for none: where Shift extends from
+	sel *ui.Set[string]
 	// kept is the row last opened: the unread filter still shows it, read
 	// now, while it stays open, until another filter is chosen.
 	kept string
+	// list is the list showing them, for tests; scroll is its scroll, which
+	// a list made anew (back from another page) takes up where it was.
+	list   *ui.ListElement[mailLine, string]
+	scroll *ui.ScrollState
+	topKey string // the row at the top of the list that went, to show again
 }
 
+// reset chooses nothing. The list holds key and sel: they are made once and
+// emptied after.
 func (l *listSel) reset() {
-	*l = listSel{list: &ui.ListState{}, scroll: &ui.ScrollState{}, cur: -1, atTop: true}
+	if l.key == nil {
+		l.key, l.sel = ui.NewSignal(""), ui.NewSet[string]()
+	}
+	l.key.Set("")
+	l.sel.Clear()
+	l.kept = ""
+	if l.scroll != nil {
+		l.scroll.ScrollTo(0, 0) // another view starts at its top
+	}
+	l.topKey = ""
 }
 
 // key is the row's identity in the list and its choice: thread and message
@@ -259,7 +276,7 @@ func (it mailItem) key() string {
 }
 
 func newMailPage(a *App) *mailPage {
-	p := &mailPage{a: a, folders: map[int64][]core.Folder{}, accOpen: map[int64]*bool{}, accOpenSeen: map[int64]bool{}, accLabelsOpen: map[int64]*bool{}, folderOpen: map[folderKey]*bool{}, imports: map[int64]context.CancelFunc{}, labelsOpen: true, accountsOpen: true, viewsOpen: true, draftList: &ui.ListState{}}
+	p := &mailPage{a: a, folders: map[int64][]core.Folder{}, accOpen: map[int64]*bool{}, accOpenSeen: map[int64]bool{}, accLabelsOpen: map[int64]*bool{}, folderOpen: map[folderKey]*bool{}, imports: map[int64]context.CancelFunc{}, labelsOpen: true, accountsOpen: true, viewsOpen: true}
 	p.main.reset()
 	p.found.reset()
 	p.exec = p.write
@@ -444,7 +461,7 @@ func (p *mailPage) reloadList(cached bool) {
 		p.stopOlder()
 		p.main.reset()
 		p.closeSearch()
-		p.draftList, p.draftSel = &ui.ListState{}, 0
+		p.draftSel = 0
 		p.sending.ask = false // a warnings dialog does not outlive its view
 		want, toEnd = 0, false
 	}
@@ -1003,25 +1020,21 @@ func (p *mailPage) advance(gone []mailItem) {
 	nextRow := slices.IndexFunc(rows, func(it mailItem) bool { return it.key() == nextKey }) // never -1: skip excludes leaving rows
 	// Chosen as a click chooses it: the list keeps cur on a row its selection holds.
 	l := p.ls()
-	l.sel.Clear()
-	l.sel.Add(nextKey)
-	l.cur = slices.IndexFunc(p.entries(rows), func(e listEntry) bool { return e.head == "" && e.group == "" && e.row == nextRow })
+	l.sel.Replace(nextKey)
+	l.key.Set(nextKey)
 	p.open(rows, nextRow)
 }
 
 // chosen are the rows chosen, or the one open when none is.
-func (p *mailPage) chosen(rows []mailItem) []mailItem { return p.chosenIn(rows, p.entries(rows)) }
-
-// chosenIn is chosen with the list's entries of rows built already.
-func (p *mailPage) chosenIn(rows []mailItem, es []listEntry) []mailItem {
+func (p *mailPage) chosen(rows []mailItem) []mailItem {
 	l := p.ls()
 	var out []mailItem
 	for _, it := range rows {
-		if l.sel.Has(it.key()) {
+		if l.sel.PeekHas(it.key()) {
 			out = append(out, it)
 		}
 	}
-	if i := rowOf(es, l.cur); len(out) == 0 && i >= 0 {
+	if i := rowIndex(rows, l.key.Peek()); len(out) == 0 && i >= 0 {
 		out = append(out, rows[i])
 	}
 	return out
@@ -1041,12 +1054,20 @@ func (p *mailPage) currentFolderRole() string {
 }
 
 // removes reports whether op takes the messages out of the view.
+// doAct does a row action to target, as a menu item or a key asks.
+func (p *mailPage) doAct(act string, target []mailItem) {
+	p.batch(act, target)
+	if removes(act) && !p.purgeAsk {
+		p.advance(target)
+	}
+}
+
 func removes(op string) bool {
 	return op == "archive" || op == "delete" || op == "junk" || op == "inbox" || op == "move" || op == "purge"
 }
 
 // purgeDialog confirms Delete in Trash, which deletes permanently.
-func (p *mailPage) purgeDialog(c *ui.Context) {
+func (p *mailPage) purgeDialog() {
 	if !p.purgeAsk {
 		return
 	}
@@ -1054,10 +1075,11 @@ func (p *mailPage) purgeDialog(c *ui.Context) {
 	if slices.ContainsFunc(p.purgeRows, func(it mailItem) bool { return p.a.isArchiveID(p.accountOf(it.Msg.FolderID)) }) {
 		desc = i18n.T("mail.archive.purge.desc") // no server copy, no undo
 	}
-	kit.Dialog(c, &p.purgeAsk, i18n.T("mail.purge.title"),
+	kit.Dialog(live.Sig(&p.purgeAsk), i18n.T("mail.purge.title"),
 		kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: desc, Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.purgeAsk = false })
-			kit.Button(c, i18n.T("mail.purge.confirm"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.purgeAsk = false })
+			kit.Button(i18n.T("mail.purge.confirm"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+				defer live.Bump()
 				p.purgeAsk = false
 				p.batch("purge", p.purgeRows)
 				p.advance(p.purgeRows)
@@ -1066,12 +1088,12 @@ func (p *mailPage) purgeDialog(c *ui.Context) {
 }
 
 // unsubscribeDialog confirms a one-click unsubscribe started from the mail list menu.
-func (p *mailPage) unsubscribeDialog(c *ui.Context) {
+func (p *mailPage) unsubscribeDialog() {
 	if !p.unsubDlg {
 		return
 	}
 	id, u := p.unsubID, p.unsub
-	unsubscribeDialog(c, &p.unsubDlg, u, func() { p.sendUnsubscribe(id, u) })
+	unsubscribeDialog(&p.unsubDlg, u, func() { p.sendUnsubscribe(id, u) })
 }
 
 // unsubscribeMsgID returns the message ID to unsubscribe from for row it, or 0
@@ -1341,9 +1363,10 @@ func (p *mailPage) viewReadMenu(m *ui.Menu) {
 	if !ok {
 		return
 	}
-	if m.Item(i18n.T("mail.mark_all_read")).Icon(menuIcon("check")).Disabled(n == 0).Chosen() {
+	m.Item(i18n.T("mail.mark_all_read")).Icon(menuIcon("check")).Disabled(n == 0).OnClick(func() {
+		defer live.Bump()
 		p.markViewAsRead(p.view)
-	}
+	})
 }
 
 func unreadSub(n int) string {
@@ -1432,109 +1455,151 @@ func listTime(now, t time.Time) string {
 
 // Content is the list column and the reader beside it, each a panel, the
 // gap between them a grip that sets the list's width.
-func (p *mailPage) Content(c *ui.Context) {
-	a, th, r := p.a, c.Theme(), panelRadius(c)
-	p.viewDeleteDialog(c)
-	p.viewLeaveDialog(c)
-	if e := p.viewEdit; e != nil {
-		kit.Panel(c, r).Grow(1).Children(func() { e.view(c) })
-		return
-	}
-	_, isDrafts := draftsOf(p.folders, p.view)
-	a.listW = a.listWidth()
-	changed, _ := kit.Resizer(c, &a.listW, th.Space(2), i18n.T("mail.resize_list"), nil, func() {
-		kit.Panel(c, r).Grow(1).Children(func() {
-			switch {
-			case p.view.Unified == "outbox":
-				p.outboxView(c, i18n.T("mail.outbox"), p.outbox, "")
-			case p.view.Unified == "scheduled":
-				p.outboxView(c, i18n.T("mail.scheduled"), p.scheduled, i18n.T("scheduled.note"))
-			case isDrafts:
-				p.draftsView(c)
-			default:
-				p.listView(c)
-			}
-		})
-	}, func() {
-		kit.Panel(c, r).Grow(1).Children(func() {
-			if isDrafts {
-				p.draftPane(c)
-			} else {
-				p.reader.view(c)
-			}
+func (p *mailPage) Content() {
+	c := ui.Current()
+	a, th, r := p.a, ui.Untrack(c.Theme), panelRadius()
+	// The dialogs are made as they open, reading what they show then.
+	live.Show(func() bool { return p.viewDelete != nil }, p.viewDeleteDialog)
+	live.Show(func() bool { return p.viewLeave != nil }, p.viewLeaveDialog)
+	live.Show(func() bool { return p.sending.ask }, p.sendDialog)
+	live.On(func() *viewEditor { return p.viewEdit }, func(e *viewEditor) {
+		if e != nil {
+			kit.Panel(r).Style(style.Grow(1)).Children(func() { live.Page(e.view) })
+			return
+		}
+		a.listW = a.listWidth()
+		kit.Resizer(live.F(func() float32 { return a.listW }), kit.ResizerOpts{Gap: th.Space(2), Label: i18n.T("mail.resize_list"),
+			OnMove: func(d float32) {
+				a.listW = min(max(a.listW+d, theme.ListMinWidth), theme.ListMaxWidth)
+				live.Bump()
+			},
+			OnEnd: a.saveWidths,
+		}, func() {
+			kit.Panel(r).Style(style.Grow(1)).Children(func() {
+				live.On(p.listPane, func(pane string) {
+					switch pane {
+					case "outbox":
+						live.Page(func() { p.outboxView(i18n.T("mail.outbox"), p.outbox, "") })
+					case "scheduled":
+						live.Page(func() { p.outboxView(i18n.T("mail.scheduled"), p.scheduled, i18n.T("scheduled.note")) })
+					case "drafts":
+						p.draftsView()
+					default:
+						p.listView()
+					}
+				})
+			})
+		}, func() {
+			kit.Panel(r).Style(style.Grow(1)).Children(func() {
+				live.On(p.isDraftsView, func(drafts bool) {
+					if drafts {
+						live.Page(p.draftPane)
+					} else {
+						p.reader.view()
+					}
+				})
+			})
 		})
 	})
-	a.listW = min(max(a.listW, theme.ListMinWidth), theme.ListMaxWidth)
-	if changed {
-		a.saveWidths()
+}
+
+// listPane is what the list column shows: "outbox", "scheduled", "drafts"
+// or the mail list ("").
+func (p *mailPage) listPane() string {
+	switch {
+	case p.view.Unified == "outbox", p.view.Unified == "scheduled":
+		return p.view.Unified
+	case p.isDraftsView():
+		return "drafts"
 	}
+	return ""
 }
 
 // listHeader is the search box, or the first date group's heading (the
 // list carries the later ones) with the all/unread tabs.
-func (p *mailPage) listHeader(c *ui.Context, head string) {
-	t, th := theme.Of(c), c.Theme()
-	if p.searchOpen {
-		ui.Column(c).Padding(th.Space(3), th.Space(3), th.Space(2), th.Space(3)).Gap(th.Space(2)).Children(func() {
-			in := kit.Input(c, &p.query, kit.InputOpts{Placeholder: i18n.T("mail.search.placeholder"), Glass: true,
-				Leading: func() { kit.InputIcon(c, "search") },
-				Trailing: func() {
-					if p.query != "" {
-						kit.IconButton(c, "x", i18n.T("mail.search.clear"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).OnClick(p.clearSearch)
-					}
-				},
-			}).AutoFocus()
-			if in.Submitted() {
-				p.runSearch()
-			}
-			p.filterChips(c)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(2)).Children(func() {
-				kit.Text(c, p.searchHint(), t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
-				if p.savableSearch() {
-					kit.Button(c, i18n.T("view.save_search"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Shrink(0).OnClick(p.viewFromSearch)
-				}
-			})
-		})
-		if p.searched && len(p.results) > 0 && p.hlQuery != "" {
-			q := p.hlQuery
-			kit.Block(c, kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { p.a.askWit(q) }}), kit.ToneCard).Label(i18n.Tf("mail.search.ask_wit_row", q)).
-				Margin(0, th.Space(2), th.Space(1), th.Space(2)).Padding(th.Space(2), th.Space(3)).Gap(th.Space(2)).Children(func() {
-				ui.Icon(c, icons.Get("sparkles")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
-				kit.Text(c, i18n.Tf("mail.search.ask_wit_row", q), t.Text.Xs).SingleLine().Grow(1).Shrink(1)
-			})
-		}
-		if c.Shortcut(0, ui.KeyEscape) {
-			p.closeSearch()
-		}
-		return
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
-		p.a.openPalette()
-	}
-	saved := p.savedViewID() != 0
-	if splitChrome() {
-		if head == "" {
+func (p *mailPage) listHeader(head func() string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	live.On(func() bool { return p.searchOpen }, func(open bool) {
+		if open {
+			p.searchHeader()
 			return
 		}
-		ui.Row(c).AlignItems(ui.Center).Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4)).Children(func() {
-			kit.Text(c, head, t.Text.Xs).FontWeight(500).TextColor(t.Muted)
-		}).ContextMenu(p.viewReadMenu) // the day's heading, as below
-		return
-	}
-	if saved && head == "" && !p.a.sidebarHidden { // its groups' headings are the list's
-		return
-	}
-	ui.Row(c).AlignItems(ui.Center).Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4)).Gap(th.Space(2)).Children(func() {
-		kit.Text(c, head, t.Text.Xs).FontWeight(500).TextColor(t.Muted)
-		ui.Spacer(c)
-		if !saved {
-			p.filterTabs(c)
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+			defer live.Bump()
+			p.a.openPalette()
+		})
+		saved := func() bool { return p.savedViewID() != 0 }
+		headRow := func() ui.Element {
+			return ui.Row().Style(style.Align(style.Center), style.Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4)), style.Gap(th.Space(2))).Children(func() {
+				kit.Text(head, t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted))
+				if splitChrome() {
+					return
+				}
+				ui.Spacer()
+				live.Show(func() bool { return !saved() }, p.filterTabs)
+				live.Show(func() bool { return p.a.sidebarHidden }, func() { // as the title bar's field, while the sidebar is folded
+					kit.IconButton("search", i18n.T("mail.search"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
+						OnClick(live.H(p.a.openPalette))
+				})
+			}).ContextMenu(p.viewReadMenu) // the day's heading: the list's space above its rows
 		}
-		if p.a.sidebarHidden { // as the title bar's field, while the sidebar is folded
-			kit.IconButton(c, "search", i18n.T("mail.search"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-				OnClick(p.a.openPalette)
+		live.Show(func() bool {
+			if splitChrome() {
+				return head() != ""
+			}
+			return !(saved() && head() == "" && !p.a.sidebarHidden) // a view's groups' headings are the list's
+		}, func() { headRow() })
+	})
+}
+
+// searchHeader is the list's header while the search is open: the field,
+// the filter chips, a hint, and the row asking Wit about the results.
+func (p *mailPage) searchHeader() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(style.Padding(th.Space(3), th.Space(3), th.Space(2), th.Space(3)), style.Gap(th.Space(2))).Children(func() {
+		in := kit.Input(live.Sig(&p.query), kit.InputOpts{Placeholder: i18n.T("mail.search.placeholder"), Glass: true,
+			Leading: func() { kit.InputIcon("search") },
+			Trailing: func() {
+				live.Show(func() bool { return p.query != "" }, func() {
+					kit.IconButton("x", i18n.T("mail.search.clear"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).OnClick(live.H(p.clearSearch))
+				})
+			},
+		})
+		in.AutoFocus()
+		in.OnSubmit(func() {
+			live.Sync()
+			defer live.Bump()
+			p.runSearch()
+		})
+		live.Page(p.filterChips)
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(2))).Children(func() {
+			kit.Text(live.F(p.searchHint), t.Text.Xs).Style(style.TextColor(t.Muted), style.Grow(1), style.Shrink(1))
+			live.Show(p.savableSearch, func() {
+				kit.Button(i18n.T("view.save_search"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Style(style.NoShrink(true)).OnClick(live.H(p.viewFromSearch))
+			})
+		})
+	})
+	live.On(func() string {
+		if p.searched && len(p.results) > 0 {
+			return p.hlQuery
 		}
-	}).ContextMenu(p.viewReadMenu) // the day's heading: the list's space above its rows
+		return ""
+	}, func(q string) {
+		if q == "" {
+			return
+		}
+		kit.Block(kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); p.a.askWit(q) }}), kit.ToneCard).Label(i18n.Tf("mail.search.ask_wit_row", q)).
+			Style(style.Margin(0, th.Space(2), th.Space(1), th.Space(2)), style.Padding(th.Space(2), th.Space(3)), style.Gap(th.Space(2))).Children(func() {
+			ui.Icon(icons.Get("sparkles")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm), style.TextColor(t.Muted))
+			kit.Text(i18n.Tf("mail.search.ask_wit_row", q), t.Text.Xs).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
+		})
+	})
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		defer live.Bump()
+		p.closeSearch()
+	})
 }
 
 func (p *mailPage) isDraftsView() bool {
@@ -1551,10 +1616,12 @@ func (p *mailPage) showsFilterTabs() bool {
 		p.savedViewID() == 0 && !p.isDraftsView()
 }
 
-func (p *mailPage) filterTabs(c *ui.Context) {
-	if kit.Tabs(c, &p.filter, kit.TabsOpts{}, kit.TabLabels(i18n.T("mail.filter.all"), i18n.T("mail.filter.unread"))).Changed() {
+func (p *mailPage) filterTabs() {
+	kit.Tabs(live.SigChoice(&p.filter), kit.TabsOpts{}, kit.TabLabels(i18n.T("mail.filter.all"), i18n.T("mail.filter.unread"))).OnChange(func() {
+		live.Sync()
+		defer live.Bump()
 		p.main.kept = "" // the filter chosen applies to the mail open too
-	}
+	})
 }
 
 // searchHint is the line under the search box: what was found, in which
@@ -1597,22 +1664,27 @@ func dateGroup(now, t time.Time) string {
 	return i18n.T("mail.group.older")
 }
 
-// highlight splits text into spans, the matches of query (a plain substring,
-// each rune compared case-insensitively) marked with the highlight tokens.
-// No query gives no spans.
-func highlight(t theme.Tokens, text, query string) []ui.Span {
+// hit is a piece of a text highlight splits, a match of the query or not.
+type hit struct {
+	Text  string
+	Match bool
+}
+
+// highlight splits text into pieces, the matches of query (a plain substring,
+// each rune compared case-insensitively) marked. No query gives none.
+func highlight(text, query string) []hit {
 	q := []rune(query)
 	if len(q) == 0 {
 		return nil
 	}
-	var out []ui.Span
+	var out []hit
 	start := 0
 	for i := 0; i < len(text); {
 		if n := matchAt(text[i:], q); n > 0 {
 			if i > start {
-				out = append(out, ui.Span{Text: text[start:i]})
+				out = append(out, hit{Text: text[start:i]})
 			}
-			out = append(out, ui.Span{Text: text[i : i+n], Background: t.Highlight, Color: t.HighlightText})
+			out = append(out, hit{Text: text[i : i+n], Match: true})
 			i += n
 			start = i
 			continue
@@ -1621,7 +1693,7 @@ func highlight(t theme.Tokens, text, query string) []ui.Span {
 		i += w
 	}
 	if start < len(text) {
-		out = append(out, ui.Span{Text: text[start:]})
+		out = append(out, hit{Text: text[start:]})
 	}
 	return out
 }
@@ -1652,64 +1724,189 @@ func foldEq(a, b rune) bool {
 }
 
 // marked is s with the query's matches highlighted; plain text without one.
-func marked(c *ui.Context, s, query string) ui.Element {
-	if sp := highlight(theme.Of(c), s, query); sp != nil {
-		return ui.RichText(c, sp...)
+func marked(s, query string) ui.Element {
+	hits := highlight(s, query)
+	if hits == nil {
+		return ui.Text(s)
 	}
-	return ui.Text(c, s)
+	t := theme.Of()
+	sp := make([]ui.Span, len(hits))
+	for i, h := range hits {
+		sp[i].Text = h.Text
+		if h.Match {
+			sp[i].Style = style.Of(style.Background(t.Highlight), style.TextColor(t.HighlightText))
+		}
+	}
+	return ui.Spans(sp)
 }
 
-func (p *mailPage) listView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	rows := p.shown()
-	ls := p.ls()
-	es := p.entries(rows)
-	p.purgeDialog(c)
+// mailLine is a line of the mail list: an entry, and its row when it has one.
+type mailLine struct {
+	e   listEntry
+	it  mailItem
+	key string
+}
+
+// listData is what the list shows, as the state has it.
+type listData struct {
+	rows  []mailItem
+	es    []listEntry
+	lines []mailLine
+	at    map[string]int // a line's index by its key
+}
+
+// listView is the mail list, or the search results: each keeps its own
+// place and choice (ls), so it is made anew as the search starts or ends.
+func (p *mailPage) listView() {
+	live.On(func() bool { return p.searched }, func(bool) { p.mailList(p.ls()) })
+}
+
+func (p *mailPage) mailList(ls *listSel) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	live.Show(func() bool { return p.purgeAsk }, p.purgeDialog)
+	data := ui.NewMemoFunc(live.F(func() listData {
+		rows := p.shown()
+		es := p.entries(rows)
+		d := listData{rows: rows, es: es, lines: make([]mailLine, len(es)), at: make(map[string]int, len(es))}
+		for i, e := range es {
+			l := mailLine{e: e}
+			switch {
+			case e.group != "":
+				l.key = "g:" + e.group // two groups may share a name
+			case e.head != "":
+				l.key = "h:" + e.head
+			default:
+				l.it = rows[e.row]
+				l.key = l.it.key()
+			}
+			d.lines[i], d.at[l.key] = l, i
+		}
+		return d
+	}), nil)
+	scroll := ls.scroll // the list made anew (back from another page) shows the rows it showed
+	if scroll == nil {
+		scroll = ui.NewScrollState()
+	}
+	var l *ui.ListElement[mailLine, string]
 	// The header names the date group at the top of the list, as the list
-	// scrolled last frame; that group's own heading, pinned under it, is
-	// drawn clear so the name shows once.
-	head := ""
-	if len(rows) > 0 && !p.searched && !p.viewGrouped() {
-		first, _ := ls.list.Visible()
-		head = topGroup(p.a.clock.Now(), rows, es, first)
-	}
-	p.listHeader(c, head)
-	ls.list.Key = func(i int) any {
-		if e := es[i]; e.group != "" {
-			return "g:" + e.group // two groups may share a name
-		} else if e.head != "" {
-			return "h:" + e.head
+	// scrolled; that group's own heading, pinned under it, is drawn clear so
+	// the name shows once.
+	head := func() string {
+		scroll.Y()
+		d := data.Get()
+		if len(d.rows) == 0 || p.searched || p.viewGrouped() || l == nil {
+			return ""
 		}
-		return rows[es[i].row].key()
+		first, _ := l.Visible()
+		return topGroup(p.a.clock.Now(), d.rows, d.es, first)
 	}
-	// If the list is scrolled to the very top and a new entry prepends ahead of
-	// the old top row, stay at row 0 instead of anchoring to the shifted row.
-	if ls.list.Bounds(c).H > 0 && ls.scroll != nil {
-		ls.atTop = ls.scroll.Y <= 0.5
-	} else {
-		ls.scroll = &ui.ScrollState{}
+	p.listHeader(head)
+	doAct := p.doAct
+	padR := th.Space(2)
+	if goos != "darwin" {
+		padR = th.Space(3) // keep selected row pills clear of always-visible Windows/Linux scrollbars
 	}
-	if len(es) > 0 {
-		topKey := ls.list.Key(0)
-		if ls.atTop && ls.topKey != nil && topKey != ls.topKey {
-			ls.list.ScrollTo(0, ui.Start)
+	// The list, and over it its empty state: rows such as a view's heading
+	// may stand in a list with no mail, which hides a list's own children.
+	frame := ui.Column().Style(style.Grow(1), style.MinHeight(0))
+	frame.Children(func() {
+		l = kit.List(func() []mailLine { return data.Get().lines }, func(r mailLine) string { return r.key }, func(r mailLine, _ ui.ListRow) {
+			if r.e.group != "" { // made anew as its count changes, as the view's mail comes and goes
+				latest := func() listEntry {
+					if i, ok := data.Peek().at[r.key]; ok {
+						return data.Peek().lines[i].e
+					}
+					return r.e
+				}
+				live.On(func() string { data.Get(); e := latest(); return fmt.Sprint(e.head, e.count) }, func(string) { viewHeading(latest()) })
+				return
+			}
+			if r.e.head != "" { // a date heading: no row, never chosen
+				// left as the header's name: the list's own Space(2) and Space(2) more
+				kit.Text(r.e.head, t.Text.Xs).Style(style.FontWeight(500), style.Padding(th.Space(2), th.Space(2.5), th.Space(0.5), th.Space(2)),
+					style.TextColor(t.Muted), style.Background(t.Background),
+					style.When(func() bool { return head() == r.e.head }, style.TextColor(style.Transparent), style.Background(style.Transparent))) // the header names it: clear, the same size
+				return
+			}
+			// The row is made anew as its mail changes (read, starred, labelled)
+			// or the query it highlights does.
+			live.On(func() string {
+				d := data.Get()
+				if i, ok := d.at[r.key]; ok {
+					it := d.lines[i].it
+					return fmt.Sprint(it, p.hlQuery, p.a.settings.ListRowOrder, p.itemAvatar(it) != nil) // its avatar too, as it loads
+				}
+				return ""
+			}, func(string) {
+				it := r.it
+				if i, ok := data.Peek().at[r.key]; ok {
+					it = data.Peek().lines[i].it
+				}
+				p.item(it).ContextMenu(func(m *ui.Menu) { p.rowMenu(m, ls, it, data.Peek().rows, doAct) })
+			})
+		}).Style(style.Grow(1), style.Padding(0, padR, 0, th.Space(2)), style.Gap(theme.Stroke))
+	}) // rows a hairline apart: two chosen ones stay two
+	l.TrackScroll(scroll)
+	ls.list, ls.scroll = l, scroll
+	// Made anew (back from another page), the list shows the row it showed at
+	// its top, by its key: mail may have come in above it meanwhile.
+	// Made anew with a row to show again, it follows that row for a while,
+	// as the mail loading on the way back may come in above it.
+	restoring, key := ls.topKey != "", ls.topKey
+	if restoring {
+		stop := ui.Current().After(restoreFor, func() { restoring, ls.topKey = false, "" })
+		ui.OnCleanup(func() { stop() })
+	}
+	ui.OnCleanup(func() {
+		if restoring {
+			return // not shown again yet: the key stays for the list made next
 		}
-		ls.topKey = topKey
-	} else {
-		ls.topKey = nil
+		ls.topKey = ""
+		// The row under the first the list counts, which may be the sliver of
+		// the one above showing: put at the top again, it shows that sliver too.
+		if first, _ := l.Visible(); scroll.Y() > 0.5 && first >= 0 && first+1 < len(data.Peek().lines) {
+			ls.topKey = data.Peek().lines[first+1].key
+		}
+	})
+	if restoring { // a Watch that reads nothing would never run again
+		ui.Watch(func() int {
+			if !restoring {
+				return -1
+			}
+			return slices.IndexFunc(data.Get().lines, func(r mailLine) bool { return r.key == key })
+		}, func(i, _ int) {
+			if i < 0 {
+				return
+			}
+			// After the scroll state has put back the place it kept, by row index.
+			n := 0
+			ui.OnFrame(func(ui.Frame) bool {
+				if n++; n < 2 {
+					return true
+				}
+				if i := slices.IndexFunc(data.Peek().lines, func(r mailLine) bool { return r.key == key }); i >= 0 && restoring {
+					l.ScrollTo(i, style.Start)
+				}
+				return false
+			})
+		})
 	}
-	ls.list.Header = nil
 	if !p.searched {
-		ls.list.Header = func(i int) bool { return es[i].head != "" }
+		l.Header(func(r mailLine) bool { return r.e.head != "" })
+		// The list's own space, past its rows, and its date headings, which have no
+		// menu of their own: the action the sidebar gives the view too.
+		l.ContextMenu(p.viewReadMenu)
 	}
-	ls.list.Selected, ls.list.Selection = &ls.cur, &ls.sel
-	ls.list.DragRows = func(idxs []int) any {
+	l.Select(ls.key).SelectMany(ls.sel)
+	l.DragRows(func(idxs []int) any {
+		d := data.Peek()
 		var dragged []mailItem
 		for _, idx := range idxs {
-			if idx < 0 || idx >= len(es) || es[idx].head != "" || es[idx].group != "" {
+			if idx < 0 || idx >= len(d.lines) || d.lines[idx].e.head != "" || d.lines[idx].e.group != "" {
 				continue
 			}
-			dragged = append(dragged, rows[es[idx].row])
+			dragged = append(dragged, d.lines[idx].it)
 		}
 		if len(dragged) == 0 {
 			return nil
@@ -1720,213 +1917,230 @@ func (p *mailPage) listView(c *ui.Context) {
 			searched: p.searched,
 			saved:    p.savedViewID() != 0 && !p.searched,
 		}
-	}
-	act, target := "", []mailItem(nil)
-	padR := th.Space(2)
-	if goos != "darwin" {
-		padR = th.Space(3) // keep selected row pills clear of always-visible Windows/Linux scrollbars
-	}
-	l := kit.List(c.Key(p.searched), ls.list, len(es), func(i int) {
-		if es[i].group != "" {
-			viewHeading(c, es[i])
-			return
-		}
-		if es[i].head != "" { // a date heading: no row, never chosen
-			// left as the header's name: the list's own Space(2) and Space(2) more
-			h := kit.Text(c, es[i].head, t.Text.Xs).FontWeight(500).Padding(th.Space(2), th.Space(2.5), th.Space(0.5), th.Space(2))
-			if es[i].head == head { // the header names it: clear, the same size
-				h.TextColor(ui.Transparent)
-			} else {
-				h.TextColor(t.Muted).Background(t.Background)
-			}
-			return
-		}
-		it := rows[es[i].row]
-		row := p.item(c, it)
-		row.ContextMenu(func(m *ui.Menu) {
-			on := []mailItem{it}
-			if ls.sel.Has(it.key()) {
-				on = p.chosen(rows)
-			}
-			if len(on) == 1 && p.canReply(on[0]) {
-				for _, mode := range []string{"reply", "reply_all", "forward"} {
-					if m.Item(i18n.T("reader." + mode)).Icon(menuIcon(mailActionIcons[mode])).Chosen() {
-						p.draft(on[0], mode)
-					}
-				}
-				m.Separator()
-			}
-			// as S and U: read/star when any of them is unread/unstarred
-			read, star := "unread", "unstar"
-			if slices.ContainsFunc(on, func(r mailItem) bool { return r.Unread > 0 }) {
-				read = "read"
-			}
-			if slices.ContainsFunc(on, func(r mailItem) bool { return r.Flagged < r.Count }) {
-				star = "star"
-			}
-			for _, k := range []string{read, star} {
-				why := p.cannot(on, k)
-				if m.Item(i18n.T("mail.action." + k)).Icon(menuIcon(mailActionIcons[k])).Disabled(why != "").Subtitle(why).Chosen() {
-					act, target = k, on
-				}
-			}
-			if len(on) == 1 && on[0].threadID() != 0 {
-				if m.Item(i18n.T("mail.menu.set_deadline")).Icon(menuIcon("calendar")).Chosen() {
-					p.a.pickReplyDate(on[0].threadID(), on[0].Deadline)
-				}
-				if on[0].Deadline != nil && m.Item(i18n.T("mail.menu.remove_deadline")).Icon(menuIcon("calendar-close")).Chosen() {
-					p.a.setReplyDate(on[0].threadID(), core.Deadline{})
-				}
-			}
-			m.Separator()
-
-			role := p.currentFolderRole()
-			for _, k := range []string{"inbox", "archive", "junk", "delete"} {
-				if k == "delete" && len(on) == 1 {
-					if id := p.unsubscribeMsgID(on[0]); id != 0 {
-						if m.Item(i18n.T("reader.unsubscribe")).Icon(menuIcon("mail-forbid")).Disabled(p.isUnsubscribing(id)).Chosen() {
-							p.unsubscribe(id)
-						}
-					}
-				}
-				if k != "delete" && role == k {
-					continue // never show current folder as target
-				}
-				why := p.cannot(on, k)
-				if m.Item(i18n.T("mail.action." + k)).Icon(menuIcon(mailActionIcons[k])).Disabled(why != "").Subtitle(why).Chosen() {
-					act, target = k, on
-				}
-			}
-			m.Separator()
-			labelSubmenu(m, theme.Of(c), p.a.labels, func(id int64) (has, auto bool) {
-				for _, item := range on {
-					if al, ok := appliedLabel(item.Labels, id); ok {
-						has, auto = true, al.Auto && len(on) == 1
-					}
-				}
-				return has, auto
-			}, func(id int64, set bool) { p.toggleLabel(on, id, set) })
-			securitySubmenu(m, func(reason string) bool { return len(on) == 1 && on[0].Security.Reason == reason }, func(reason string) { p.applySecurity(on, reason) })
-			m.Separator()
-			p.viewMenu(m, on)
-			if len(on) == 1 { // for mail like this one: a rule, or blocking its sender
-				if role := p.currentFolderRole(); role != "sent" && role != "drafts" {
-					m.Separator()
-					if m.Item(i18n.T("mail.menu.rule")).Icon(menuIcon("filter")).Chosen() {
-						p.ruleFrom(on[0])
-					}
-					if from := on[0].Msg.From; gomail.AddrKey(from) != "" && !p.a.ownAddress(gomail.AddrKey(from)) {
-						if slices.Contains(p.a.blocked, gomail.AddrKey(from)) {
-							if m.Item(i18n.T("reader.unblock_sender")).Icon(menuIcon("shield")).Chosen() {
-								p.a.setBlocked(from, false, func() { p.a.toast(i18n.T("reader.sender_unblocked")) })
-							}
-						} else if m.Item(i18n.T("reader.block_sender")).Icon(menuIcon("spam")).Chosen() {
-							p.a.setBlocked(from, true, func() { p.a.toast(i18n.T("reader.sender_blocked")) })
-						}
-					}
-				}
-			}
-			if p.a.dev { // dev builds: the message's original HTML, for debugging the renderer
-				m.Separator()
-				if m.Item("复制 HTML 路径（dev）").Chosen() {
-					p.devHTML(it)
-				}
-				if m.Item("预览验证码浮窗（dev）").Chosen() {
-					p.devSignIn(it, false)
-				}
-				if m.Item("预览登录链接浮窗（dev）").Chosen() {
-					p.devSignIn(it, true)
-				}
-			}
-		})
-	}).Grow(1).Padding(0, padR, 0, th.Space(2)).Gap(theme.Stroke).TrackScroll(ls.scroll) // rows a hairline apart: two chosen ones stay two
-	// The list's own space, past its rows, and its date headings, which have no
-	// menu of their own: the action the sidebar gives the view too.
-	if !p.searched {
-		l.ContextMenu(p.viewReadMenu)
-	}
-	if p.devPath != "" { // written off the UI thread; the clipboard needs a frame
-		c.WriteClipboard(p.devPath)
-		p.a.toast(p.devPath)
-		p.devPath = ""
-	}
-	// An empty folder still fetching older mail is loading, not empty: its placeholders, not 没有邮件 above a spinner.
-	// The unread filter is not: its list is short or empty because the read mail is hidden, so its empty state stays put while the list reads.
-	loading := p.list.loading || p.older.read.loading
-	// Unless the view still counts unread mail beyond the loaded pages: then it pages on, behind placeholder rows.
-	_, unread := p.Title()
-	paging := p.filter != 0 && unread != "" && p.cursor != "" && !p.stalled && !p.searched
-	placeholder := len(rows) == 0 && len(p.leaving) == 0 && (loading && p.filter == 0 || paging)
-	l.Children(func() {
-		if placeholder { // the first load: placeholder rows
-			for range 6 {
-				p.skeletonRow(c)
-			}
-		}
-		if len(rows) == 0 && !placeholder {
-			switch {
-			case p.searched:
-				p.noResults(c)
-			case p.savedViewID() != 0:
-				p.viewEmpty(c)
-			case p.filter != 0:
-				listEmpty(c, kit.EmptyOpts{Icon: p.viewIcon(), Title: i18n.T("mail.no_unread_messages")})
-			default:
-				listEmpty(c, kit.EmptyOpts{Icon: p.viewIcon(), Title: i18n.T("mail.empty")})
-			}
+	})
+	// At the very top, new mail coming in above shows there, rather than the
+	// list going along with the row that was first.
+	l.KeepOffset(func() bool { return scroll.Y() <= 0.5 })
+	// written off the UI thread; the clipboard needs the UI thread
+	ui.Watch(live.F(func() string { return p.devPath }), func(path, _ string) {
+		if path != "" {
+			c.WriteClipboard(path)
+			p.a.toast(path)
+			p.devPath = ""
 		}
 	})
-	if l.Changed() {
-		p.open(rows, rowOf(es, ls.cur))
-	}
+	frame.Children(func() {
+		live.On(func() string {
+			d := data.Get()
+			// An empty folder still fetching older mail is loading, not empty: its placeholders, not 没有邮件 above a spinner.
+			// The unread filter is not: its list is short or empty because the read mail is hidden, so its empty state stays put while the list reads.
+			loading := p.list.loading || p.older.read.loading
+			if len(d.rows) > 0 {
+				return ""
+			}
+			switch {
+			case len(p.leaving) == 0 && (loading && p.filter == 0 || p.pagingUnread()):
+				return "placeholder" // the first load: placeholder rows
+			case p.searched:
+				return "results"
+			case p.savedViewID() != 0:
+				return "view"
+			case p.filter != 0:
+				return "unread"
+			}
+			return "empty"
+		}, func(state string) {
+			switch state {
+			case "placeholder":
+				for range 6 {
+					p.skeletonRow()
+				}
+			case "results":
+				p.noResults()
+			case "view":
+				p.viewEmpty()
+			case "unread":
+				listEmpty(kit.EmptyOpts{Icon: p.viewIcon(), Title: i18n.T("mail.no_unread_messages")})
+			case "empty":
+				listEmpty(kit.EmptyOpts{Icon: p.viewIcon(), Title: i18n.T("mail.empty")})
+			}
+		})
+	})
+	l.OnChange(func() {
+		defer live.Bump()
+		d := data.Peek()
+		p.open(d.rows, rowIndex(d.rows, ls.key.Peek()))
+	})
 	for _, k := range []struct {
 		mods ui.Modifiers
 		key  ui.Key
 		act  string
 	}{{0, ui.KeyE, "archive"}, {ui.Shift, ui.Key3, "delete"}, {0, ui.KeyBackspace, "delete"}, {0, ui.KeyDelete, "delete"}, {0, ui.KeyU, "toggle_read"}, {0, ui.KeyS, "toggle_star"}} {
-		if ls.list.Shortcut(c, k.mods, k.key) {
-			act, target = k.act, p.chosen(rows)
+		l.OnShortcut(k.mods, k.key, func() {
+			defer live.Bump()
+			doAct(k.act, p.chosen(data.Peek().rows))
+		})
+	}
+	p.listKeys(l.Element)
+	live.On(func() string { // made anew as it goes from fetching to failing
+		switch {
+		case p.older.read.loading && len(data.Get().rows) > 0:
+			return "loading"
+		case p.older.err != nil:
+			return "failed: " + p.older.err.Error()
+		}
+		return ""
+	}, func(state string) {
+		if state != "" {
+			p.olderRow()
+		}
+	})
+	// Near the list's end, page more in. The list's end is the end of the
+	// rows it shows, not of the mail: under the unread filter an empty list
+	// means nothing unread is loaded, and paging the rest of the mail in would
+	// flip this state on every page. Nor is one holding only the open mail,
+	// kept there though read.
+	// Judged by the rows the last frame showed, as the scroll changes, and
+	// once the items changed are laid out: a first page that does not fill
+	// the list leaves nothing to scroll.
+	shown := func(first, last int) {
+		d := data.Peek()
+		if last >= len(d.es)-5 {
+			if slices.ContainsFunc(d.rows, func(it mailItem) bool { return p.filter == 0 || it.Unread > 0 }) || p.pagingUnread() {
+				p.loadMore()
+			}
+			p.loadOlder()
+			live.Bump()
+		}
+		if p.savedViewID() != 0 && !p.searched {
+			p.viewLoadVisible(d.rows, d.es, first, last)
 		}
 	}
-	// The menu bar's Message commands act on the same mail as these keys or,
-	// with none chosen (a mail opened from a link), on the reader's, as the
-	// title bar's buttons do.
-	on := p.chosenIn(rows, es)
-	if r, ok := p.openReader(); ok && len(on) == 0 && p.reader.prev == nil {
-		on = r.menuItems()
+	ui.Watch(func() [2]int {
+		scroll.Y()
+		first, last := l.Visible()
+		return [2]int{first, last}
+	}, func(v, _ [2]int) { shown(v[0], v[1]) })
+	afterLayout(func() string { // and as a load ends: an empty list's end is its start
+		return fmt.Sprint(p.view, p.searched, p.filter, len(data.Get().es), live.F(func() bool { return p.list.loading })())
+	}, func() { shown(l.Visible()) })
+}
+
+// afterLayout runs fn in the second frame after key changes, before which
+// the first laid out what changed: for what is judged by where things show.
+func afterLayout[K comparable](key func() K, fn func()) {
+	ui.Watch(key, func(K, K) {
+		n := 0
+		ui.OnFrame(func(ui.Frame) bool {
+			if n++; n < 2 {
+				return true
+			}
+			fn()
+			return false
+		})
+	})
+}
+
+// pagingUnread says the unread filter's view still counts unread mail
+// beyond the loaded pages: then it pages on, behind placeholder rows.
+func (p *mailPage) pagingUnread() bool {
+	_, unread := p.Title()
+	return p.filter != 0 && unread != "" && p.cursor != "" && !p.stalled && !p.searched
+}
+
+// rowIndex is the index of the row of key in rows, -1 for none.
+func rowIndex(rows []mailItem, key string) int {
+	if key == "" {
+		return -1
 	}
-	p.menuListState(on)
-	for _, cmd := range []MenuCommand{MenuArchive, MenuDelete, MenuJunk, MenuInbox, MenuToggleRead, MenuToggleStar} {
-		if p.a.menu.state.Can[cmd] && p.a.menuCmd(cmd) {
-			act, target = string(cmd), on
+	return slices.IndexFunc(rows, func(it mailItem) bool { return it.key() == key })
+}
+
+// rowMenu fills a row's context menu: it acts on the rows chosen when it is
+// one of them, else on it alone.
+func (p *mailPage) rowMenu(m *ui.Menu, ls *listSel, it mailItem, rows []mailItem, doAct func(string, []mailItem)) {
+	on := []mailItem{it}
+	if ls.sel.PeekHas(it.key()) {
+		on = p.chosen(rows)
+	}
+	item := func(mi *ui.MenuItem, fn func()) {
+		mi.OnClick(func() {
+			defer live.Bump()
+			fn()
+		})
+	}
+	if len(on) == 1 && p.canReply(on[0]) {
+		for _, mode := range []string{"reply", "reply_all", "forward"} {
+			item(m.Item(i18n.T("reader."+mode)).Icon(menuIcon(mailActionIcons[mode])), func() { p.draft(on[0], mode) })
+		}
+		m.Separator()
+	}
+	// as S and U: read/star when any of them is unread/unstarred
+	read, star := "unread", "unstar"
+	if slices.ContainsFunc(on, func(r mailItem) bool { return r.Unread > 0 }) {
+		read = "read"
+	}
+	if slices.ContainsFunc(on, func(r mailItem) bool { return r.Flagged < r.Count }) {
+		star = "star"
+	}
+	for _, k := range []string{read, star} {
+		why := p.cannot(on, k)
+		item(m.Item(i18n.T("mail.action."+k)).Icon(menuIcon(mailActionIcons[k])).Disabled(why != "").Subtitle(why), func() { doAct(k, on) })
+	}
+	if len(on) == 1 && on[0].threadID() != 0 {
+		item(m.Item(i18n.T("mail.menu.set_deadline")).Icon(menuIcon("calendar")), func() { p.a.pickReplyDate(on[0].threadID(), on[0].Deadline) })
+		if on[0].Deadline != nil {
+			item(m.Item(i18n.T("mail.menu.remove_deadline")).Icon(menuIcon("calendar-close")), func() { p.a.setReplyDate(on[0].threadID(), core.Deadline{}) })
 		}
 	}
-	if len(p.a.menu.state.Folders) > 0 && p.a.menuCmd(MenuMove) {
-		p.menuMove(on)
+	m.Separator()
+	role := p.currentFolderRole()
+	for _, k := range []string{"inbox", "archive", "junk", "delete"} {
+		if k == "delete" && len(on) == 1 {
+			if id := p.unsubscribeMsgID(on[0]); id != 0 {
+				item(m.Item(i18n.T("reader.unsubscribe")).Icon(menuIcon("mail-forbid")).Disabled(p.isUnsubscribing(id)), func() { p.unsubscribe(id) })
+			}
+		}
+		if k != "delete" && role == k {
+			continue // never show current folder as target
+		}
+		why := p.cannot(on, k)
+		item(m.Item(i18n.T("mail.action."+k)).Icon(menuIcon(mailActionIcons[k])).Disabled(why != "").Subtitle(why), func() { doAct(k, on) })
 	}
-	p.listKeys(c, ls.list)
-	if act != "" {
-		p.batch(act, target)
-		if removes(act) && !p.purgeAsk {
-			p.advance(target)
+	m.Separator()
+	labelSubmenu(m, theme.Of(), p.a.labels, func(id int64) (has, auto bool) {
+		for _, item := range on {
+			if al, ok := appliedLabel(item.Labels, id); ok {
+				has, auto = true, al.Auto && len(on) == 1
+			}
+		}
+		return has, auto
+	}, func(id int64, set bool) { p.toggleLabel(on, id, set) })
+	securitySubmenu(m, func(reason string) bool { return len(on) == 1 && on[0].Security.Reason == reason }, func(reason string) { p.applySecurity(on, reason) })
+	m.Separator()
+	p.viewMenu(m, on)
+	if len(on) == 1 { // for mail like this one: a rule, or blocking its sender
+		if role := p.currentFolderRole(); role != "sent" && role != "drafts" {
+			m.Separator()
+			item(m.Item(i18n.T("mail.menu.rule")).Icon(menuIcon("filter")), func() { p.ruleFrom(on[0]) })
+			if from := on[0].Msg.From; gomail.AddrKey(from) != "" && !p.a.ownAddress(gomail.AddrKey(from)) {
+				if slices.Contains(p.a.blocked, gomail.AddrKey(from)) {
+					item(m.Item(i18n.T("reader.unblock_sender")).Icon(menuIcon("shield")), func() {
+						p.a.setBlocked(from, false, func() { p.a.toast(i18n.T("reader.sender_unblocked")) })
+					})
+				} else {
+					item(m.Item(i18n.T("reader.block_sender")).Icon(menuIcon("spam")), func() {
+						p.a.setBlocked(from, true, func() { p.a.toast(i18n.T("reader.sender_blocked")) })
+					})
+				}
+			}
 		}
 	}
-	if (p.older.read.loading && len(rows) > 0) || p.older.err != nil {
-		p.olderRow(c)
-	}
-	first, last := ls.list.Visible()
-	if last >= len(es)-5 {
-		// The list's end is the end of the rows it shows, not of the mail: under
-		// the unread filter an empty list means nothing unread is loaded, and
-		// paging the rest of the mail in would flip this state on every page.
-		// Nor is one holding only the open mail, kept there though read.
-		if slices.ContainsFunc(rows, func(it mailItem) bool { return p.filter == 0 || it.Unread > 0 }) || paging {
-			p.loadMore()
-		}
-		p.loadOlder()
-	}
-	if p.savedViewID() != 0 && !p.searched {
-		p.viewLoadVisible(rows, es, first, last)
+	if p.a.dev { // dev builds: the message's original HTML, for debugging the renderer
+		m.Separator()
+		item(m.Item("复制 HTML 路径（dev）"), func() { p.devHTML(it) })
+		item(m.Item("预览验证码浮窗（dev）"), func() { p.devSignIn(it, false) })
+		item(m.Item("预览登录链接浮窗（dev）"), func() { p.devSignIn(it, true) })
 	}
 }
 
@@ -1988,16 +2202,18 @@ func (p *mailPage) stopOlder() {
 
 // olderRow is the row under the list while older mail loads, or the error
 // with 重试.
-func (p *mailPage) olderRow(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Height(theme.OlderRowHeight).Padding(0, th.Space(4)).Gap(th.Space(2)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+func (p *mailPage) olderRow() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Height(theme.OlderRowHeight), style.Padding(0, th.Space(4)), style.Gap(th.Space(2)), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 		if p.older.read.loading {
-			kit.Spinner(c)
-			kit.Text(c, i18n.T("mail.older.loading"), t.Text.Xs).TextColor(t.Muted)
+			kit.Spinner()
+			kit.Text(i18n.T("mail.older.loading"), t.Text.Xs).Style(style.TextColor(t.Muted))
 			return
 		}
-		kit.Text(c, i18n.Tf("mail.older.failed", humanize(p.older.err)), t.Text.Xs).TextColor(t.Muted).Shrink(1).SingleLine()
-		kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() {
+		kit.Text(i18n.Tf("mail.older.failed", humanize(p.older.err)), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Shrink(1)).Style(style.SingleLine(true))
+		kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() {
+			defer live.Bump()
 			p.older.err = nil
 			p.loadOlder()
 		})
@@ -2059,11 +2275,11 @@ func rowOf(es []listEntry, cur int) int {
 }
 
 // item is a row of the list: a search result, or a thread or message.
-func (p *mailPage) item(c *ui.Context, it mailItem) ui.Element {
+func (p *mailPage) item(it mailItem) ui.Element {
 	if p.searched {
-		return p.resultRow(c, it)
+		return p.resultRow(it)
 	}
-	return p.row(c, it, func() { p.batch("toggle_star", []mailItem{it}) })
+	return p.row(it, func() { p.batch("toggle_star", []mailItem{it}) })
 }
 
 // folderLine is "folder · account" of a result.
@@ -2088,35 +2304,36 @@ func (p *mailPage) resultWho(it mailItem) string {
 
 // resultRow is a search result: no unread gutter, the subject and the start
 // of the text with the matches marked, and the folder it is in.
-func (p *mailPage) resultRow(c *ui.Context, it mailItem) ui.Element {
-	t, th := theme.Of(c), c.Theme()
+func (p *mailPage) resultRow(it mailItem) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	q := p.hlQuery
-	col := ui.Column(c).Padding(th.Space(2.5), th.Space(2))
+	col := ui.Column().Group().Style(style.Padding(th.Space(2.5), th.Space(2)))
 	return col.Children(func() {
 		who := p.resultWho(it)
-		withAvatar(c, who, p.itemAvatar(it), func() {
-			ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, who).FontWeight(500).SingleLine().Shrink(1) // the lead line, as a list row's
-				securityIcon(c, p.a.settings, it.Security)
-				ui.Spacer(c)
-				p.star(c, it, col.Hovered(), func() { p.batch("toggle_star", []mailItem{it}) })
+		withAvatar(who, p.itemAvatar(it), func() {
+			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				ui.Text(who).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1)) // the lead line, as a list row's
+				securityIcon(p.a.settings, it.Security)
+				ui.Spacer()
+				p.star(it, func() { p.batch("toggle_star", []mailItem{it}) })
 				if it.Attach {
-					ui.Icon(c, icons.Get("paperclip")).Size(theme.IconXs, theme.IconXs).Shrink(0).TextColor(t.Muted).Label(i18n.T("mail.attachment"))
+					ui.Icon(icons.Get("paperclip")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true), style.TextColor(t.Muted)).Label(i18n.T("mail.attachment"))
 				}
-				kit.Text(c, listTime(p.a.clock.Now(), it.Date), t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
+				kit.Text(listTime(p.a.clock.Now(), it.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 			})
 			subject := it.Subject
 			if subject == "" {
 				subject = i18n.T("mail.no_subject")
 			}
-			marked(c, subject, q).SingleLine()
+			marked(subject, q).Style(style.SingleLine(true))
 			if it.Snippet != "" {
-				marked(c, it.Snippet, q).FontSize(t.Text.Xs).TextColor(t.Muted).SingleLine()
+				marked(it.Snippet, q).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted), style.SingleLine(true))
 			}
 			if line := p.folderLine(it); line != "" {
-				kit.Text(c, line, t.Text.Xs).TextColor(t.Muted).SingleLine()
+				kit.Text(line, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 			}
-			p.a.rowChips(c, it.Labels)
+			p.a.rowChips(it.Labels)
 		})
 	})
 }
@@ -2138,11 +2355,11 @@ func (a *App) openAccountSettings(acc int64) func() {
 
 // listEmpty is a list with nothing in it: the kit's empty state above the
 // list's middle, the space around it split by the golden ratio.
-func listEmpty(c *ui.Context, o kit.EmptyOpts) {
-	ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(0.382)
-		kit.Empty(c, o)
-		ui.Box(c).Grow(0.618)
+func listEmpty(o kit.EmptyOpts) {
+	ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center)).Children(func() {
+		ui.Box().Style(style.Grow(0.382))
+		kit.Empty(o)
+		ui.Box().Style(style.Grow(0.618))
 	})
 }
 
@@ -2166,17 +2383,17 @@ func (p *mailPage) viewIcon() string {
 
 // noResults is the list of a search that found nothing: it offers Wit and a
 // wider sync.
-func (p *mailPage) noResults(c *ui.Context) {
+func (p *mailPage) noResults() {
 	q := p.hlQuery
 	title := i18n.Tf("mail.search.empty_title", q)
 	if q == "" { // filters alone: nothing to hand Wit
 		title = i18n.T("mail.search.empty_filtered")
 	}
-	listEmpty(c, kit.EmptyOpts{Icon: "search", Title: title, Desc: p.searchedDesc(), Actions: func() {
+	listEmpty(kit.EmptyOpts{Icon: "search", Title: title, Desc: p.searchedDesc(), Actions: func() {
 		if q != "" {
-			kit.EmptyAction(c, i18n.T("mail.search.ask_wit"), kit.ButtonOpts{}).OnClick(func() { p.a.askWit(q) })
+			kit.EmptyAction(i18n.T("mail.search.ask_wit"), kit.ButtonOpts{}).OnClick(func() { defer live.Bump(); p.a.askWit(q) })
 		}
-		kit.EmptyAction(c, i18n.T("mail.search.expand"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(p.a.openAccountSettings(p.searchAccount()))
+		kit.EmptyAction(i18n.T("mail.search.expand"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(p.a.openAccountSettings(p.searchAccount()))
 	}})
 }
 
@@ -2203,11 +2420,11 @@ func (p *mailPage) searchedDesc() string {
 // unstars only a row all starred; an unstarred row's shows on hover or focus,
 // always there for the keyboard and assistive technology), or with toggle nil
 // (a preview's row) its state alone, shown only when starred.
-func (p *mailPage) star(c *ui.Context, it mailItem, hovered bool, toggle func()) {
-	t := theme.Of(c)
+func (p *mailPage) star(it mailItem, toggle func()) {
+	t := theme.Of()
 	if toggle == nil {
 		if it.Flagged > 0 {
-			ui.Icon(c, icons.Get("star-fill")).Size(theme.IconXs, theme.IconXs).Shrink(0).TextColor(t.Attention).Label(i18n.T("mail.unified.starred"))
+			ui.Icon(icons.Get("star-fill")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true), style.TextColor(t.Attention)).Label(i18n.T("mail.unified.starred"))
 		}
 		return
 	}
@@ -2216,13 +2433,13 @@ func (p *mailPage) star(c *ui.Context, it mailItem, hovered bool, toggle func())
 	if starred {
 		icon, label = "star-fill", i18n.T("mail.action.unstar")
 	}
-	b := kit.IconButton(c, icon, label, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeMini}).Shrink(0)
+	b := kit.IconButton(icon, label, kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeMini}).Style(style.NoShrink(true))
 	if it.Flagged > 0 {
-		b.TextColor(t.Attention)
-	} else if !hovered && !b.FocusVisible() {
-		b.Opacity(0)
+		b.Style(style.TextColor(t.Attention))
+	} else { // shows as the row is hovered or the star has the keyboard's focus
+		b.Style(style.Opacity(0), style.GroupHover(style.Opacity(1)), style.FocusVisible(style.Opacity(1)))
 	}
-	b.OnClick(toggle)
+	b.OnClick(live.H(toggle))
 }
 
 // forgetListAvatars drops cached list avatars when policy, trust or address
@@ -2351,23 +2568,24 @@ func (p *mailPage) loadAvatars() {
 // withAvatar lays out lines in a column beside who's avatar: a row's body, the
 // labels under its text. The avatar only decorates, as the sender is named in
 // the first line: it has no label of its own.
-func withAvatar(c *ui.Context, who string, img ui.ImageSource, lines func()) {
-	withAvatarUnread(c, who, img, 0, lines)
+func withAvatar(who string, img ui.ImageSource, lines func()) {
+	withAvatarUnread(who, img, 0, lines)
 }
 
 // withAvatarUnread is withAvatar with an unread badge pinned to the avatar's
 // top-left corner when unread > 0, keeping avatars aligned to the list's 16 px axis.
-func withAvatarUnread(c *ui.Context, who string, img ui.ImageSource, unread int, lines func()) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Gap(th.Space(2.5)).Children(func() {
-		ui.Box(c).AlignSelf(ui.Start).Shrink(0).Children(func() {
-			kit.AvatarImage(c, who, img).Label("").Role(ui.RoleNone)
+func withAvatarUnread(who string, img ui.ImageSource, unread int, lines func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Gap(th.Space(2.5))).Children(func() {
+		ui.Box().Style(style.AlignSelf(style.Start), style.NoShrink(true)).Children(func() {
+			kit.AvatarImage(who, img).Label("").Role(ui.RoleNone)
 			if unread > 0 {
-				ui.Box(c).Absolute().Left(-th.Space(1.25)).Top(-th.Space(1.25)).Size(th.Space(3), th.Space(3)).Radius(th.Space(1.5)).Background(t.Unread).Border(th.Space(0.5), t.Background).
+				ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(1.25)), style.Top(-th.Space(1.25)), style.Radius(th.Space(1.5)), style.Background(t.Unread), style.BorderWidth(th.Space(0.5)), style.BorderColor(t.Background)).Style(style.Width(th.Space(3)), style.Height(th.Space(3))).
 					Label(i18n.Tf("mail.row.unread", unread))
 			}
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(0.5)).Children(lines)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(lines)
 	})
 }
 
@@ -2375,18 +2593,19 @@ func withAvatarUnread(c *ui.Context, who string, img ui.ImageSource, unread int,
 // text beside the sender's avatar; unread ones in the foreground, with a corner
 // dot on the avatar that says how many are unread to assistive technology.
 // toggleStar is its star's action, nil for a row that only shows (star).
-func (p *mailPage) row(c *ui.Context, it mailItem, toggleStar func()) ui.Element {
-	t := theme.Of(c)
-	th, small := c.Theme(), t.Text.Xs
+func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
+	c := ui.Current()
+	t := theme.Of()
+	th, small := ui.Untrack(c.Theme), t.Text.Xs
 	// The lead line is medium and the line under it regular, read or not:
 	// read mail steps both a shade down, as the design's rows.
 	ink := t.Subdued
 	if it.Unread > 0 {
 		ink = t.Foreground
 	}
-	col := ui.Column(c).Padding(th.Space(2.5), th.Space(2))
+	col := ui.Column().Group().Style(style.Padding(th.Space(2.5), th.Space(2)))
 	return col.Children(func() {
-		withAvatarUnread(c, it.Who, p.itemAvatar(it), it.Unread, func() {
+		withAvatarUnread(it.Who, p.itemAvatar(it), it.Unread, func() {
 			subject := it.Subject
 			if subject == "" {
 				subject = i18n.T("mail.no_subject")
@@ -2394,53 +2613,53 @@ func (p *mailPage) row(c *ui.Context, it mailItem, toggleStar func()) ui.Element
 			subjectFirst := p.a.settings.ListRowOrder == core.ListRowSubject
 			// who is who the mail is with, its count and security mark: the line's lead, or its second line.
 			who := func(weight int) {
-				ui.Text(c, it.Who).FontWeight(weight).TextColor(ink).SingleLine().Shrink(1)
+				ui.Text(it.Who).Style(style.FontWeight(style.Weight(weight)), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
 				if it.Thread && it.Count > 1 { // how many messages the conversation holds, a plain count as the sidebar's
-					kit.Text(c, strconv.Itoa(it.Count), small).TextColor(t.Muted).Shrink(0).Label(i18n.Tf("reader.thread_count", it.Count))
+					kit.Text(strconv.Itoa(it.Count), small).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Label(i18n.Tf("reader.thread_count", it.Count))
 				}
-				securityIcon(c, p.a.settings, it.Security)
+				securityIcon(p.a.settings, it.Security)
 			}
-			ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
 				if subjectFirst {
-					ui.Text(c, subject).FontWeight(500).TextColor(ink).SingleLine().Shrink(1)
+					ui.Text(subject).Style(style.FontWeight(500), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
 				} else {
 					who(500)
 				}
-				ui.Spacer(c)
-				p.star(c, it, col.Hovered(), toggleStar)
+				ui.Spacer()
+				p.star(it, toggleStar)
 				if it.Attach {
-					ui.Icon(c, icons.Get("paperclip")).Size(theme.IconXs, theme.IconXs).Shrink(0).TextColor(t.Muted).Label(i18n.T("mail.attachment"))
+					ui.Icon(icons.Get("paperclip")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true), style.TextColor(t.Muted)).Label(i18n.T("mail.attachment"))
 				}
-				kit.Text(c, listTime(p.a.clock.Now(), it.Date), small).TextColor(t.Muted).SingleLine().Shrink(0) // the sender gives way first
+				kit.Text(listTime(p.a.clock.Now(), it.Date), small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true)) // the sender gives way first
 			})
 			if subjectFirst {
-				ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() { who(400) })
+				ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() { who(400) })
 			} else {
-				ui.Text(c, subject).TextColor(ink).SingleLine()
+				ui.Text(subject).Style(style.TextColor(ink), style.SingleLine(true))
 			}
 			icon, line, due, overdue := rowStatus(p.a.clock.Now(), it)
 			if line != "" || due != "" {
-				ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).TextColor(t.Muted).Children(func() {
+				ui.Row().Style(style.Gap(th.Space(1)), style.Align(style.Center), style.TextColor(t.Muted)).Children(func() {
 					if icon != "" {
-						ui.Icon(c, icons.Get(icon)).Size(theme.IconXs, theme.IconXs).Shrink(0)
+						ui.Icon(icons.Get(icon)).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true))
 					}
 					if line != "" {
-						kit.Text(c, line, t.Text.Xs).SingleLine().Shrink(1)
+						kit.Text(line, t.Text.Xs).Style(style.SingleLine(true)).Style(style.Shrink(1))
 					}
 					if due != "" {
 						if line != "" {
-							kit.Text(c, "·", t.Text.Xs).Shrink(0)
+							kit.Text("·", t.Text.Xs).Style(style.NoShrink(true))
 						}
-						date := kit.Text(c, due, t.Text.Xs).SingleLine().Shrink(0)
+						date := kit.Text(due, t.Text.Xs).Style(style.SingleLine(true)).Style(style.NoShrink(true))
 						if overdue {
-							date.TextColor(t.DangerText)
+							date.Style(style.TextColor(t.DangerText))
 						}
 					}
 				})
 			} else if it.Snippet != "" {
-				kit.Text(c, it.Snippet, t.Text.Xs).TextColor(t.Muted).SingleLine()
+				kit.Text(it.Snippet, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 			}
-			p.a.rowChips(c, it.Labels)
+			p.a.rowChips(it.Labels)
 		})
 	})
 }
@@ -2448,19 +2667,20 @@ func (p *mailPage) row(c *ui.Context, it mailItem, toggleStar func()) ui.Element
 // skeletonRow stands in for a row while the list loads: row's padding and
 // lines (who and time, subject, snippet), each a bar as tall as its text in a
 // line as tall as row's.
-func (p *mailPage) skeletonRow(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *mailPage) skeletonRow() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	line := func(size float32, bars func(bar func(w float32))) {
-		ui.Row(c).Height(size * theme.LineUI).AlignItems(ui.Center).Children(func() {
-			bars(func(w float32) { kit.Skeleton(c, w, size) })
+		ui.Row().Style(style.Height(size*theme.LineUI), style.Align(style.Center)).Children(func() {
+			bars(func(w float32) { kit.Skeleton(w, size) })
 		})
 	}
-	ui.Row(c).Gap(th.Space(2.5)).Padding(th.Space(2.5), th.Space(2)).Children(func() {
-		kit.Skeleton(c, th.Space(8), th.Space(8)).Radius(t.Radius.Lg).Shrink(0)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(0.5)).Children(func() {
+	ui.Row().Style(style.Gap(th.Space(2.5)), style.Padding(th.Space(2.5), th.Space(2))).Children(func() {
+		kit.Skeleton(th.Space(8), th.Space(8)).Style(style.Radius(t.Radius.Lg)).Style(style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(func() {
 			line(t.Text.Sm, func(bar func(float32)) {
 				bar(theme.SkeletonShort * 0.75)
-				ui.Spacer(c)
+				ui.Spacer()
 				bar(th.Space(8))
 			})
 			line(t.Text.Sm, func(bar func(float32)) { bar(theme.SkeletonShort * 1.5) })
@@ -2515,11 +2735,11 @@ func (p *mailPage) search() {
 		}
 		p.results, p.hlQuery = nil, q
 		r := p.a.route
-		for i, m := range found {
+		for _, m := range found {
 			it := messageItem(m)
 			it.Labels = labels[m.ID]
-			if p.found.cur < 0 && (m.ID == r.MessageID || r.MessageID == 0 && m.ThreadID == r.ThreadID && r.ThreadID != 0) {
-				p.found.cur = i // the mail open stays chosen among the results
+			if p.found.key.Peek() == "" && (m.ID == r.MessageID || r.MessageID == 0 && m.ThreadID == r.ThreadID && r.ThreadID != 0) {
+				p.found.key.Set(it.key()) // the mail open stays chosen among the results
 				p.found.sel.Add(it.key())
 			}
 			p.results = append(p.results, it)
@@ -2763,7 +2983,7 @@ func (p *mailPage) batchView(v core.View, act string, rows []mailItem, anywhere,
 		leavingKeys = p.markLeaving(rows)
 		for _, k := range leavingKeys {
 			leavingSet[k] = true
-			l.sel.Remove(k)
+			l.sel.Delete(k)
 		}
 	}
 	var labeled map[int64][]core.AppliedLabel // a label view's messages' labels
@@ -2894,7 +3114,7 @@ func (p *mailPage) batchView(v core.View, act string, rows []mailItem, anywhere,
 			}
 			if clearSel {
 				for _, it := range rows { // not the row advance chose meanwhile
-					l.sel.Remove(it.key())
+					l.sel.Delete(it.key())
 				}
 			}
 			if op == "purge" && len(purged) > 0 {
@@ -2976,9 +3196,8 @@ func (p *mailPage) offerUndoPurge(title string, ids []int64, start time.Time) {
 		a.toast(title)
 		return
 	}
-	a.toasts = append(a.toasts, ui.Toast{ID: fmt.Sprintf("purge-%d-%d", start.UnixNano(), ids[0]), Title: title,
-		Action: i18n.T("compose.undo"), OnAction: func() { p.undoPurge(ids) }, Timeout: left,
-		Data: kit.ToastData{Deadline: start.Add(core.UndoPurgeWindow)}})
+	a.addToast(ui.Toast{ID: fmt.Sprintf("purge-%d-%d", start.UnixNano(), ids[0]), Title: title,
+		Action: i18n.T("compose.undo"), OnAction: func() { defer live.Bump(); p.undoPurge(ids) }, Timeout: left}, start.Add(core.UndoPurgeWindow))
 }
 
 // closeReaderOf closes the reader when what it shows is all among ids: the

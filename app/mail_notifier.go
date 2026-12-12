@@ -13,6 +13,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // NotifyWait is how long new mail gathers per account before reading it for notifications.
@@ -27,6 +28,7 @@ type arrivals struct{ msgs, threads []int64 }
 type MailNotifierService interface {
 	ListFolders(ctx context.Context, accountID int64) ([]core.Folder, error)
 	GetThread(ctx context.Context, threadID int64) (core.Thread, error)
+	GetMessageText(ctx context.Context, messageID int64) (core.MessageText, error)
 	BlockedSenders(ctx context.Context) ([]string, error)
 	MoveToRole(ctx context.Context, messageIDs []int64, role string) error
 	RecentSignInCodes(ctx context.Context, now time.Time) ([]core.SignInCode, error)
@@ -134,7 +136,7 @@ func (n *MailNotifier) HandleEvent(ev events.Event) {
 		got = &arrivals{}
 		n.newMail[acc] = got
 		n.timers[acc] = n.clock.AfterFunc(NotifyWait, func() {
-			n.post(func() { n.flush(acc, got) })
+			n.post(func() { defer live.Bump(); n.flush(acc, got) })
 		})
 	}
 	got.msgs = append(got.msgs, ev.MessageIDs...)
@@ -175,7 +177,9 @@ func (n *MailNotifier) notifyBatch(ctx context.Context, acc int64, got *arrivals
 		if ctx.Err() == nil {
 			n.logf("notify: account %d: reading new mail: %v", acc, err)
 		}
-		return
+		if len(msgs) == 0 { // the ones read still notify
+			return
+		}
 	}
 	blockedSenders, err := n.svc.BlockedSenders(ctx) // the stored list: a block takes effect at once
 	if err != nil && ctx.Err() == nil {
@@ -242,7 +246,8 @@ func (n *MailNotifier) notifyBatch(ctx context.Context, acc int64, got *arrivals
 	}
 }
 
-// inboxArrivals are the arrived messages that are in an inbox-role folder.
+// inboxArrivals are the arrived messages that are in an inbox-role folder. With
+// an error, out still holds those it could read.
 func inboxArrivals(ctx context.Context, svc MailNotifierService, acc int64, got *arrivals) ([]core.MessageSummary, error) {
 	fs, err := svc.ListFolders(ctx, acc)
 	if err != nil {
@@ -259,17 +264,49 @@ func inboxArrivals(ctx context.Context, svc MailNotifierService, acc int64, got 
 		want[id] = true
 	}
 	var out []core.MessageSummary
+	var missedThread bool
+	var lastErr error
 	for _, tid := range slices.Compact(slices.Sorted(slices.Values(got.threads))) {
 		th, err := svc.GetThread(ctx, tid)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// A thread merged away or deleted before NotifyWait fired must not
+			// drop the batch; fall back to looking up remaining messages by ID.
+			missedThread, lastErr = true, err
+			continue
 		}
 		for _, m := range th.Messages {
-			if want[m.ID] && inbox[m.FolderID] {
-				delete(want, m.ID) // a message in two gathered threads counts once
-				out = append(out, m)
+			if want[m.ID] {
+				delete(want, m.ID) // a message in two gathered threads counts once, and resolved non-inbox mail skips fallback
+				if inbox[m.FolderID] {
+					out = append(out, m)
+				}
 			}
 		}
 	}
-	return out, nil
+	if missedThread && len(want) > 0 {
+		for _, mid := range slices.Compact(slices.Sorted(slices.Values(got.msgs))) {
+			if !want[mid] {
+				continue
+			}
+			mt, err := svc.GetMessageText(ctx, mid)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				lastErr = err
+				continue
+			}
+			delete(want, mid)
+			if inbox[mt.FolderID] {
+				out = append(out, mt.MessageSummary)
+			}
+		}
+	}
+	if len(want) == 0 { // every arrival resolved: a thread merged away cost nothing
+		lastErr = nil
+	}
+	return out, lastErr
 }

@@ -9,12 +9,14 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend/jmap"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -35,26 +37,26 @@ type outboxAction struct {
 // outbox's mail not yet sent and filed, or the scheduled mail waiting for its
 // time. Each is who it goes to, its subject and its state (mail that may or
 // may not have gone out, or failed, waits for the user's decision).
-func (p *mailPage) outboxView(c *ui.Context, title string, items []outboxEntry, note string) {
-	t := theme.Of(c)
-	th, small := c.Theme(), t.Text.Xs
+func (p *mailPage) outboxView(title string, items []outboxEntry, note string) {
+	c := ui.Current()
+	t := theme.Of()
+	th, small := ui.Untrack(c.Theme), t.Text.Xs
 	now := p.a.clock.Now()
-	ui.Text(c, title).FontWeight(500).TextColor(t.Muted).Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4))
+	ui.Text(title).Style(s.FontWeight(500), s.TextColor(t.Muted), s.Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4)))
 	if note != "" {
-		kit.Text(c, note, small).TextColor(t.Muted).Padding(0, th.Space(4), th.Space(3), th.Space(4))
+		kit.Text(note, small).Style(s.TextColor(t.Muted)).Style(s.Padding(0, th.Space(4), th.Space(3), th.Space(4)))
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
+	ui.ScrollView().Style(s.Grow(1)).Children(func() {
 		if len(items) == 0 {
-			listEmpty(c, kit.EmptyOpts{Icon: "outbox", Title: i18n.T("mail.empty")})
+			listEmpty(kit.EmptyOpts{Icon: "outbox", Title: i18n.T("mail.empty")})
 		}
-		ui.Column(c).Padding(0, th.Space(2)).Children(func() {
+		ui.Column().Style(s.Padding(0, th.Space(2))).Children(func() {
 			for _, it := range items {
-				ui.Row(c.Key(it.ID)).AlignItems(ui.Start).Gap(th.Space(3)).Padding(th.Space(3), th.Space(2)).
-					BorderWidth(0, 0, theme.Hairline, 0).BorderColor(t.Border).Children(func() {
-					outboxTile(c, it.OutboxItem, now)
-					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(0.5)).Children(func() {
-						ui.Text(c, cmp.Or(recipients(it.To), i18n.T("mail.no_recipient"))).FontWeight(500).SingleLine() // who it goes to leads, as the design's row
-						ui.Text(c, subjectOf(it.OutboxItem)).SingleLine()
+				ui.Row().Key(it.ID).Style(s.Align(s.Start), s.Gap(th.Space(3)), s.Padding(th.Space(3), th.Space(2)), s.BorderColor(t.Border), s.BorderWidth(0, 0, theme.Hairline, 0)).Children(func() {
+					outboxTile(it.OutboxItem, now)
+					ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(th.Space(0.5))).Children(func() {
+						ui.Text(cmp.Or(recipients(it.To), i18n.T("mail.no_recipient"))).Style(s.FontWeight(500), s.SingleLine(true)) // who it goes to leads, as the design's row
+						ui.Text(subjectOf(it.OutboxItem)).Style(s.SingleLine(true))
 						status, color := outboxStatus(it.OutboxItem, now), t.Muted
 						var server string
 						switch {
@@ -67,16 +69,19 @@ func (p *mailPage) outboxView(c *ui.Context, title string, items []outboxEntry, 
 						if it.State != "failed" && it.LastError != "" {
 							status += " · " + it.LastError
 						}
-						ui.RichText(c, ui.Span{Text: status, Color: color}, ui.Span{Text: " · " + it.Account, Color: t.Muted}).FontSize(small)
+						ui.RichText(func() {
+							ui.Text(status).Style(s.TextColor(color))
+							ui.Text(" · " + it.Account).Style(s.TextColor(t.Muted))
+						}).Style(s.FontSize(small))
 						if server != "" {
-							kit.Text(c, server, small).Font(theme.Mono).FontWeight(500).TextColor(t.Muted)
+							kit.Text(server, small).Style(s.Font(theme.Mono)).Style(s.FontWeight(500)).Style(s.TextColor(t.Muted))
 						}
 						if acts := p.outboxActions(it.OutboxItem, now); len(acts) > 0 {
-							ui.Row(c).Wrap().Gap(th.Space(2)).Margin(th.Space(1.5), 0, 0, 0).Children(func() {
+							ui.Row().Style(s.Wrap(true), s.Gap(th.Space(2)), s.Margin(th.Space(1.5), 0, 0, 0)).Children(func() {
 								for _, act := range acts {
 									o := act.o
 									o.Size = kit.SizeSm
-									kit.Button(c, i18n.T("outbox."+act.key), o).OnClick(act.do)
+									kit.Button(i18n.T("outbox."+act.key), o).OnClick(live.H(act.do))
 								}
 							})
 						}
@@ -90,8 +95,9 @@ func (p *mailPage) outboxView(c *ui.Context, title string, items []outboxEntry, 
 // outboxTile is the 28 tile leading an item, by its state: a failure in the
 // danger tint, mail that may have gone out in the warning one, and what waits
 // (an undo window, a retry, its time) in the neutral one.
-func outboxTile(c *ui.Context, it core.OutboxItem, now time.Time) {
-	t, th := theme.Of(c), c.Theme()
+func outboxTile(it core.OutboxItem, now time.Time) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	icon, fill, ink := "time", t.Hover, t.Muted
 	switch {
 	case it.State == "failed":
@@ -101,8 +107,8 @@ func outboxTile(c *ui.Context, it core.OutboxItem, now time.Time) {
 	case it.State == "queued" && it.NextAttempt.After(now):
 		icon = "refresh-cw"
 	}
-	kit.Tile(c, th.Space(7), th.Space(7), kit.ToneCard).Background(fill).Children(func() {
-		ui.Icon(c, icons.Get(icon)).Size(theme.Icon, theme.Icon).TextColor(ink)
+	kit.Tile(th.Space(7), th.Space(7), kit.ToneCard).Style(s.Background(fill)).Children(func() {
+		ui.Icon(icons.Get(icon)).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(ink))
 	})
 }
 
@@ -273,9 +279,9 @@ func (a *App) offerUndo() {
 			}
 			a.undoToasts[e.ID] = true
 			window := min(e.SendAfter.Sub(now), core.UndoSendWindow) // the window, should the clocks disagree
-			a.toasts = append(a.toasts, ui.Toast{ID: undoToastID(e.ID), Title: i18n.T("outbox.undo.sending"),
+			a.addToast(ui.Toast{ID: undoToastID(e.ID), Title: i18n.T("outbox.undo.sending"),
 				Description: subjectOf(e.OutboxItem) + " · " + e.Account, Action: i18n.T("outbox.undo"),
-				OnAction: func() { a.undoSend(e) }, Timeout: window, Data: kit.ToastData{Deadline: now.Add(window)}})
+				OnAction: func() { defer live.Bump(); a.undoSend(e) }, Timeout: window}, now.Add(window))
 		}
 		for id, showing := range a.undoToasts {
 			if showing && !open[id] {
@@ -302,6 +308,7 @@ func (a *App) undoSend(e outboxEntry) {
 // OpenDraft opens draft id in a compose window, unless it is in the outbox,
 // read-only: then it says so. A draft it cannot read opens, to say why there.
 func (a *App) OpenDraft(id int64) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	inOutbox := false
 	a.do(func(ctx context.Context) error {
 		d, err := a.svc.GetDraft(ctx, id)

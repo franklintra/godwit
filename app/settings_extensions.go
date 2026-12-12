@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
@@ -19,6 +20,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -264,23 +266,23 @@ func (e *extView) write(key string, fn func(ctx context.Context) error, done fun
 }
 
 // skillsPage is the Skill page.
-func (e *extView) skillsPage(c *ui.Context) {
-	pageHeading(c, pageName("skills"), i18n.T("settings.skills.sub"))
-	e.skillsView(c)
-	e.confirmView(c)
-	e.loginPageView(c)
+func (e *extView) skillsPage() {
+	pageHeading(pageName("skills"), i18n.T("settings.skills.sub"))
+	e.skillsView()
+	e.confirmView()
+	e.loginPageView()
 }
 
 // pluginsPage is the 插件 page, or its subpage, the plugin directory.
-func (e *extView) pluginsPage(c *ui.Context) {
+func (e *extView) pluginsPage() {
 	if e.onDirectory && e.reg.On {
-		e.directoryView(c)
+		e.directoryView()
 		return
 	}
-	pageHeading(c, pageName("plugins"), i18n.T("settings.plugins.sub"))
-	e.pluginsView(c)
-	e.confirmView(c)
-	e.loginPageView(c)
+	pageHeading(pageName("plugins"), i18n.T("settings.plugins.sub"))
+	e.pluginsView()
+	e.confirmView()
+	e.loginPageView()
 }
 
 // --- skills
@@ -289,8 +291,8 @@ var skillTargets = []string{"message", "thread", "selection", "draft"}
 
 // skillsView is the skills in sections: those a gateway manages (one section
 // per gateway), the ones the user wrote, then the built-in ones.
-func (e *extView) skillsView(c *ui.Context) {
-	t := theme.Of(c)
+func (e *extView) skillsView() {
+	t := theme.Of()
 	row := func(i int) func() {
 		s := e.skills[i]
 		return func() {
@@ -300,16 +302,18 @@ func (e *extView) skillsView(c *ui.Context) {
 			} else if desc == "" {
 				desc = skillOn(s)
 			}
-			iconRow(c.Key(s.Name), func() {
-				ui.Icon(c, icons.Get(s.Icon)).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
+			iconRow(func() {
+				ui.Icon(icons.Get(s.Icon)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
 			}, s.Label(), desc, func() {
 				on := s.Enabled
-				if kit.Switch(c, &on).Label(i18n.Tf("settings.ext.skill.enable", s.Label())).Changed() {
+				kit.Switch(live.Sig(&on)).Label(i18n.Tf("settings.ext.skill.enable", s.Label())).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					on = !s.Enabled // the switch may have written an older frame's copy
 					e.skills[i].Enabled = on
 					name := s.Name
 					e.write("skills", func(ctx context.Context) error { return e.a.svc.SetSkillEnabled(ctx, name, on) }, nil)
-				}
+				})
 			})
 		}
 	}
@@ -333,7 +337,7 @@ func (e *extView) skillsView(c *ui.Context) {
 		titles = append(slices.Delete(titles, i, i+1), builtin)
 	}
 	for _, title := range titles {
-		settingsSection(c, title, "", groups[title]...)
+		settingsSection(title, "", groups[title]...)
 	}
 }
 
@@ -384,17 +388,18 @@ func (e *extView) install() {
 }
 
 // permissionList names everything a script plugin may do, then what it may not.
-func permissionList(c *ui.Context, pm plugins.Permissions, capabilities []string) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).Gap(th.Space(1.5)).Children(func() {
+func permissionList(pm plugins.Permissions, capabilities []string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(style.Gap(th.Space(1.5))).Children(func() {
 		perm := func(tag, text string, muted bool) {
-			r := ui.Row(c).Gap(th.Space(2.5)).AlignItems(ui.Center)
+			r := ui.Row().Style(style.Gap(th.Space(2.5)), style.Align(style.Center))
 			if muted {
-				r.TextColor(t.Muted)
+				r.Style(style.TextColor(t.Muted))
 			}
 			r.Children(func() {
-				kit.BadgeWith(c, tag, kit.BadgeOpts{Mono: true}).Shrink(0)
-				kit.Text(c, text, t.Text.Sm).Shrink(1)
+				kit.BadgeWith(tag, kit.BadgeOpts{Mono: true}).Style(style.NoShrink(true))
+				kit.Text(text, t.Text.Sm).Style(style.Shrink(1))
 			})
 		}
 		if slices.Contains(pm.Mail, "read") {
@@ -413,7 +418,7 @@ func permissionList(c *ui.Context, pm plugins.Permissions, capabilities []string
 			perm("llm", i18n.T("settings.ext.perm.llm"), false)
 		}
 		if len(pm.Mail) == 0 && len(pm.Net) == 0 && !pm.LLM {
-			ui.Text(c, i18n.T("settings.ext.perm.none")).TextColor(t.Muted)
+			ui.Text(i18n.T("settings.ext.perm.none")).Style(style.TextColor(t.Muted))
 		}
 		perm(i18n.T("settings.ext.excluded"), pluginExcluded(pm), true)
 	})
@@ -443,37 +448,43 @@ func pluginExcluded(pm plugins.Permissions) string {
 // plugin awaiting consent opens to its permissions, config and 允许并启用,
 // an installed one to its permissions, config and uninstall on a click. Then
 // 添加插件: the plugin directory's subpage and a folder.
-func (e *extView) pluginsView(c *ui.Context) {
-	t := theme.Of(c)
+func (e *extView) pluginsView() {
+	t := theme.Of()
 	rows := make([]func(), len(e.plugins))
 	for i, p := range e.plugins {
-		rows[i] = func() { e.pluginRow(c.Key(p.Name), p) }
+		rows[i] = func() {
+			e.pluginRow(p)
+		}
 	}
 	if len(rows) > 0 {
-		settingsSection(c, i18n.T("settings.ext.sec.installed"), "", rows...)
+		settingsSection(i18n.T("settings.ext.sec.installed"), "", rows...)
 	} else {
-		ui.Text(c, i18n.T("settings.ext.plugins.empty")).TextColor(t.Muted)
+		ui.Text(i18n.T("settings.ext.plugins.empty")).Style(style.TextColor(t.Muted))
 	}
 	var add []func()
 	if e.reg.On {
 		add = append(add, func() {
-			kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() { e.onDirectory = true }}).Label(i18n.T("settings.ext.browse")).FillWidth().Children(func() {
-				iconRow(c, func() { ui.Icon(c, icons.Get("globe")).Size(theme.Icon, theme.Icon).TextColor(t.Foreground) }, i18n.T("settings.ext.browse"), i18n.T("settings.ext.browse.hint"), func() {
-					ui.Icon(c, icons.Get("chevron-right")).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
+			kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() { defer live.Bump(); e.onDirectory = true }}).Label(i18n.T("settings.ext.browse")).Style(style.Width(style.Fill)).Children(func() {
+				iconRow(func() {
+					ui.Icon(icons.Get("globe")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
+				}, i18n.T("settings.ext.browse"), i18n.T("settings.ext.browse.hint"), func() {
+					ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted))
 				})
 			})
 		})
 	}
 	add = append(add, func() {
-		iconRow(c, func() { ui.Icon(c, icons.Get("folder")).Size(theme.Icon, theme.Icon).TextColor(t.Foreground) }, i18n.T("settings.ext.install"), i18n.T("settings.ext.install.hint"), func() {
+		iconRow(func() {
+			ui.Icon(icons.Get("folder")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
+		}, i18n.T("settings.ext.install"), i18n.T("settings.ext.install.hint"), func() {
 			if e.installing == ":folder" {
-				e.installProgressView(c)
+				e.installProgressView()
 				return
 			}
-			kit.Button(c, i18n.T("settings.ext.install.choose"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Disabled: e.installing != ""}).OnClick(e.install)
+			kit.Button(i18n.T("settings.ext.install.choose"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Disabled: e.installing != ""}).OnClick(live.H(e.install))
 		})
 	})
-	settingsSection(c, i18n.T("settings.ext.sec.add"), i18n.T("settings.ext.no_send"), add...)
+	settingsSection(i18n.T("settings.ext.sec.add"), i18n.T("settings.ext.no_send"), add...)
 }
 
 // entry is the directory's entry for an installed plugin.
@@ -485,8 +496,9 @@ func (e *extView) entry(name string) (core.RegistryEntry, bool) {
 	return e.reg.Entries[i], true
 }
 
-func (e *extView) pluginRow(c *ui.Context, p core.PluginInfo) {
-	t, th := theme.Of(c), c.Theme()
+func (e *extView) pluginRow(p core.PluginInfo) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name, title := p.Name, p.Name
 	open := p.Name == e.plugin && !p.Builtin // a built-in one has nothing to open: no permissions, config or uninstall
 	if p.NeedsGrant {
@@ -495,9 +507,10 @@ func (e *extView) pluginRow(c *ui.Context, p core.PluginInfo) {
 	if p.Builtin {
 		title = p.Title.For(i18n.Language())
 	}
-	ui.Column(c).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().Gap(th.Space(3)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center).Children(func() {
-			kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() {
+	ui.Column().Style(style.Width(style.Fill)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12)), style.Align(style.Center)).Children(func() {
+			kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() {
+				defer live.Bump()
 				switch {
 				case p.NeedsGrant:
 					if e.later == nil {
@@ -509,16 +522,16 @@ func (e *extView) pluginRow(c *ui.Context, p core.PluginInfo) {
 				default:
 					e.plugin = name
 				}
-			}}).Label(title).Expanded(open).Grow(1).Shrink(1).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
+			}}).Label(title).Expanded(open).Style(style.Grow(1)).Style(style.Shrink(1)).Style(style.Gap(th.Space(3))).Style(style.Align(style.Center)).Children(func() {
 				icon := "puzzle"
 				if en, ok := e.entry(name); ok {
 					icon = entryIcon(en)
 				}
-				kit.Tile(c, th.Space(8), th.Space(8), kit.ToneTint).Children(func() {
-					ui.Icon(c, icons.Get(icon)).Size(theme.Icon, theme.Icon).TextColor(t.Foreground)
+				kit.Tile(th.Space(8), th.Space(8), kit.ToneTint).Children(func() {
+					ui.Icon(icons.Get(icon)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
 				})
-				ui.Column(c).Gap(th.Space(0.5)).Shrink(1).Children(func() {
-					kit.Text(c, title, t.Text.Sm).FontWeight(500)
+				ui.Column().Style(style.Gap(th.Space(0.5)), style.Shrink(1)).Children(func() {
+					kit.Text(title, t.Text.Sm).Style(style.FontWeight(500))
 					var parts []string // what the plugin is, then what it does
 					if p.Builtin {
 						parts = append(parts, i18n.T("settings.ext.builtin"))
@@ -533,105 +546,111 @@ func (e *extView) pluginRow(c *ui.Context, p core.PluginInfo) {
 						parts = append(parts, d)
 					}
 					if d := strings.Join(parts, " · "); d != "" { // untrusted length: one line, all of it in the tooltip
-						kit.Tooltip(c, kit.Text(c, d, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1), d)
+						kit.Tooltip(kit.Text(d, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1)), d)
 					}
 				})
 			})
 			chevron := func() { // a built-in one has nothing to open: its place stays, as the switches line up
-				ui.Row(c).Size(th.Space(6), th.Space(6)).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+				ui.Row().Style(style.Width(th.Space(6)), style.Height(th.Space(6))).Style(style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 					if !p.Builtin {
-						chev := ui.Icon(c, icons.Get("chevron-down")).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
+						chev := ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted))
 						if open {
-							chev.Rotate(180)
+							chev.Style(style.Rotate(180))
 						}
 					}
 				})
 			}
 			if p.NeedsGrant {
-				statusLine(c, line{i18n.T("settings.ext.status.pending"), lookUntested})
+				statusLine(line{i18n.T("settings.ext.status.pending"), lookUntested})
 				chevron()
 				return
 			}
 			if e.installing == name {
-				e.installProgressView(c)
+				e.installProgressView()
 				return
 			}
 			if en, ok := e.entry(name); ok && en.Update {
-				e.updateButton(c, en)
+				e.updateButton(en)
 			}
 			if st, ok := e.logins[name]; signsIn(p) && ok && !st.SignedIn {
 				if e.loginFlow == name {
-					kit.Button(c, i18n.T("settings.ext.login.cancel"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() { e.loginCancel() })
+					kit.Button(i18n.T("settings.ext.login.cancel"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() { defer live.Bump(); e.loginCancel() })
 				} else {
-					kit.Button(c, i18n.T("settings.ext.login"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Disabled: e.loginFlow != ""}).
-						OnClick(func() { e.plugin, e.confirm, e.open = name, "login", true })
+					kit.Button(i18n.T("settings.ext.login"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Disabled: e.loginFlow != ""}).
+						OnClick(func() { defer live.Bump(); e.plugin, e.confirm, e.open = name, "login", true })
 				}
 			}
 			on := p.Enabled
-			if kit.Switch(c, &on).Label(i18n.Tf("settings.ext.skill.enable", title)).Changed() {
+			kit.Switch(live.Sig(&on)).Label(i18n.Tf("settings.ext.skill.enable", title)).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				e.setPluginEnabled(name, !p.Enabled)
-			}
+			})
 			chevron()
 		})
 		if open {
-			e.pluginBody(c, p)
+			e.pluginBody(p)
 		}
 	})
 }
 
-func (e *extView) pluginBody(c *ui.Context, p core.PluginInfo) {
-	th := c.Theme()
+func (e *extView) pluginBody(p core.PluginInfo) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	f := e.cfgs[p.Name]
-	ui.Row(c).FillWidth().Gap(th.Space(3)).Padding(th.Space(1), th.Space(4), th.Space(4)).Children(func() {
-		ui.Box(c).Width(th.Space(8)).Shrink(0) // under the row's icon: the details start at its text
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(4)).Children(func() { e.pluginDetails(c, p, f) })
+	ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3))).Style(style.Padding(th.Space(1), th.Space(4), th.Space(4))).Children(func() {
+		ui.Box().Style(style.Width(th.Space(8)), style.NoShrink(true)) // under the row's icon: the details start at its text
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(4))).Children(func() { e.pluginDetails(p, f) })
 	})
 }
 
-func (e *extView) pluginDetails(c *ui.Context, p core.PluginInfo, f *pluginForm) {
-	t, th := theme.Of(c), c.Theme()
+func (e *extView) pluginDetails(p core.PluginInfo, f *pluginForm) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name := p.Name
 	if p.Error != "" {
-		kit.Alert(c, kit.ToneDanger, p.Error, nil)
+		kit.Alert(kit.ToneDanger, p.Error, nil)
 	} else if p.DisabledReason == "trust_revoked" && !p.Enabled {
-		kit.Alert(c, kit.ToneWarning, i18n.T("settings.ext.revoked"), nil)
+		kit.Alert(kit.ToneWarning, i18n.T("settings.ext.revoked"), nil)
 	} else if p.DisabledReason != "" && !p.Enabled {
-		kit.Alert(c, kit.ToneWarning, p.DisabledReason, nil)
+		kit.Alert(kit.ToneWarning, p.DisabledReason, nil)
 	}
 	if en, ok := e.entry(name); ok && en.DataFlow != "" {
-		dataFlowCard(c, en)
+		dataFlowCard(en)
 	}
 	if p.Native {
-		nativeCard(c, p)
+		nativeCard(p)
 	} else {
-		ui.Column(c).FillWidth().Gap(th.Space(2)).Children(func() {
-			kit.Text(c, i18n.T("settings.ext.perms"), t.Text.Sm)
+		ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2))).Children(func() {
+			kit.Text(i18n.T("settings.ext.perms"), t.Text.Sm)
 			if p.Trust == "listed" {
-				kit.Text(c, i18n.T("settings.ext.native.trust.listed"), t.Text.Xs).TextColor(t.Muted)
+				kit.Text(i18n.T("settings.ext.native.trust.listed"), t.Text.Xs).Style(style.TextColor(t.Muted))
 			}
-			permissionList(c, p.Permissions, p.Capabilities)
+			permissionList(p.Permissions, p.Capabilities)
 		})
 	}
 	if st, ok := e.logins[name]; signsIn(p) && ok && st.SignedIn {
-		ui.Row(c).FillWidth().Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
 			label := i18n.Tf("settings.ext.signed_in", st.Account)
-			kit.Text(c, label, t.Text.Sm).Grow(1).Shrink(1)
-			kit.Button(c, i18n.T("settings.ext.logout"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() {
+			kit.Text(label, t.Text.Sm).Style(style.Grow(1)).Style(style.Shrink(1))
+			kit.Button(i18n.T("settings.ext.logout"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() {
+				defer live.Bump()
 				e.write("plugins", func(ctx context.Context) error { return e.a.svc.PluginLogout(ctx, name) }, nil)
 			})
 		})
 	}
 	if f != nil && len(p.Config) > 0 {
-		kit.Separator(c, false)
-		e.configView(c, f, p.Config, !p.NeedsGrant)
+		kit.Separator(false)
+		e.configView(f, p.Config, !p.NeedsGrant)
 	}
-	ui.Row(c).FillWidth().Gap(th.Space(2)).Justify(ui.End).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(2)), style.Justify(style.End)).Children(func() {
 		if !p.NeedsGrant {
-			kit.Button(c, i18n.T("settings.ext.uninstall"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Ghost, Tone: kit.ToneDanger}).
-				OnClick(func() { e.plugin, e.confirm, e.open = name, "plugin", true })
+			kit.Button(i18n.T("settings.ext.uninstall"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Ghost, Tone: kit.ToneDanger}).
+				OnClick(func() { defer live.Bump(); e.plugin, e.confirm, e.open = name, "plugin", true })
 			return
 		}
-		kit.Button(c, i18n.T("settings.ext.not_now"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() {
+		kit.Button(i18n.T("settings.ext.not_now"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			if e.later == nil {
 				e.later = map[string]bool{}
 			}
@@ -641,15 +660,16 @@ func (e *extView) pluginDetails(c *ui.Context, p core.PluginInfo, f *pluginForm)
 		if p.Native && p.Trust != "listed" { // consent to the risk of an unreviewed file
 			allow, opts.Variant, opts.Tone = i18n.T("settings.ext.native.allow"), kit.Ghost, kit.ToneDanger
 		}
-		kit.Button(c, allow, opts).OnClick(func() { e.allow(name, f, p.Config) })
+		kit.Button(allow, opts).OnClick(func() { defer live.Bump(); e.allow(name, f, p.Config) })
 	})
 }
 
 // nativeCard stands in for the permissions card of a native plugin: no
 // permission binds native code, so it states the risk, how the current
 // file came to be allowed, and which file that is.
-func nativeCard(c *ui.Context, p core.PluginInfo) {
-	t, th := theme.Of(c), c.Theme()
+func nativeCard(p core.PluginInfo) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	trust := i18n.T("settings.ext.native.trust.unlisted")
 	switch p.Trust {
 	case "user":
@@ -664,18 +684,18 @@ func nativeCard(c *ui.Context, p core.PluginInfo) {
 	if len(h) > 12 {
 		h = h[:8] + "…" + h[len(h)-4:]
 	}
-	kit.Block(c, ui.Column(c), kit.ToneRaised).FillWidth().Gap(th.Space(2)).Padding(th.Space(3), th.Space(4)).Children(func() {
+	kit.Block(ui.Column(), kit.ToneRaised).Style(style.Width(style.Fill)).Style(style.Gap(th.Space(2))).Style(style.Padding(th.Space(3), th.Space(4))).Children(func() {
 		title, body := i18n.T("settings.ext.native.risk.title"), i18n.T("settings.ext.native.risk.body")
 		if p.Trust == "listed" && p.Error == "" {
 			title, body, trust = trust, i18n.T("settings.ext.native.reviewed.body"), ""
 		}
-		kit.Text(c, title, t.Text.Sm).FontWeight(500)
+		kit.Text(title, t.Text.Sm).Style(style.FontWeight(500))
 		for _, s := range []string{body, trust} {
 			if s != "" {
-				kit.Text(c, s, t.Text.Sm)
+				kit.Text(s, t.Text.Sm)
 			}
 		}
-		kit.Text(c, i18n.Tf("settings.ext.native.file", plugins.LibraryName(), h), t.Text.Xs).Font(theme.Mono).TextColor(t.Muted)
+		kit.Text(i18n.Tf("settings.ext.native.file", plugins.LibraryName(), h), t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted))
 	})
 }
 
@@ -860,59 +880,59 @@ func mcpStatus(s core.MCPServer) (string, bool) {
 	return i18n.T("settings.ext.status.disabled"), false
 }
 
-func (e *extView) mcpView(c *ui.Context) {
-	t := theme.Of(c)
+func (e *extView) mcpView() {
+	t := theme.Of()
 	if len(e.servers) == 0 && e.mform == nil {
-		ui.Text(c, i18n.T("settings.ext.mcp.empty")).TextColor(t.Muted)
+		ui.Text(i18n.T("settings.ext.mcp.empty")).Style(style.TextColor(t.Muted))
 	}
 	for _, s := range e.servers {
-		cc := c.Key(s.ID)
 		open := s.ID == e.mcp && e.mform == nil
-		rows := []func(){func() { e.serverHead(cc, s, open) }}
+		rows := []func(){func() { e.serverHead(s, open) }}
 		if open {
-			rows = append(rows, e.serverRows(cc, s)...)
+			rows = append(rows, e.serverRows(s)...)
 		}
-		settingsSection(cc, "", "", rows...)
+		settingsSection("", "", rows...)
 	}
 	if f := e.mform; f != nil {
-		e.mcpFormView(c, f)
+		e.mcpFormView(f)
 	}
 }
 
-func (e *extView) mcpFormView(c *ui.Context, f *mcpForm) {
-	th := c.Theme()
+func (e *extView) mcpFormView(f *mcpForm) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	title := i18n.T("settings.ext.mcp.add")
 	if f.id != 0 {
 		title = i18n.Tf("settings.ext.mcp.edit.title", f.title)
 	}
-	settingsSection(c, title, "", func() {
-		settingBlock(c, func() {
-			ui.Field(c, i18n.T("settings.ext.mcp.name"), func() { kit.Input(c, &f.name, kit.InputOpts{}) })
-			ui.Field(c, i18n.T("settings.ext.mcp.transport"), func() {
-				ui.Row(c).Gap(th.Space(4)).Children(func() {
-					kit.Radio(c.Key("stdio"), &f.transport, "stdio", "stdio")
-					kit.Radio(c.Key("http"), &f.transport, "http", "http")
+	settingsSection(title, "", func() {
+		settingBlock(func() {
+			ui.Field(i18n.T("settings.ext.mcp.name"), func() { kit.Input(live.Sig(&f.name), kit.InputOpts{}) })
+			ui.Field(i18n.T("settings.ext.mcp.transport"), func() {
+				ui.Row().Style(style.Gap(th.Space(4))).Children(func() {
+					kit.Radio(live.SigChoice(&f.transport), "stdio", "stdio")
+					kit.Radio(live.SigChoice(&f.transport), "http", "http")
 				})
 			})
 			kv := func(label string, s *string) {
-				ui.Field(c, label, func() { kit.TextArea(c, s, kit.InputOpts{Mono: true}).Height(th.Space(20)) }).
+				ui.Field(label, func() { kit.TextArea(live.Sig(s), kit.InputOpts{Mono: true}).Style(style.Height(th.Space(20))) }).
 					Description(i18n.T("settings.ext.mcp.kv.help"))
 			}
 			if f.transport == "http" {
-				ui.Field(c, i18n.T("settings.ext.mcp.url"), func() { kit.Input(c, &f.url, kit.InputOpts{Mono: true}) })
+				ui.Field(i18n.T("settings.ext.mcp.url"), func() { kit.Input(live.Sig(&f.url), kit.InputOpts{Mono: true}) })
 				kv(i18n.T("settings.ext.mcp.headers"), &f.headers)
 			} else {
-				ui.Field(c, i18n.T("settings.ext.mcp.command"), func() { kit.Input(c, &f.command, kit.InputOpts{Mono: true}) })
-				ui.Field(c, i18n.T("settings.ext.mcp.args"), func() { kit.TextArea(c, &f.args, kit.InputOpts{Mono: true}).Height(th.Space(20)) }).
+				ui.Field(i18n.T("settings.ext.mcp.command"), func() { kit.Input(live.Sig(&f.command), kit.InputOpts{Mono: true}) })
+				ui.Field(i18n.T("settings.ext.mcp.args"), func() { kit.TextArea(live.Sig(&f.args), kit.InputOpts{Mono: true}).Style(style.Height(th.Space(20))) }).
 					Description(i18n.T("settings.ext.mcp.args.help"))
 				kv(i18n.T("settings.ext.mcp.env"), &f.env)
 			}
 			if f.err != "" {
-				kit.Alert(c, kit.ToneDanger, f.err, nil)
+				kit.Alert(kit.ToneDanger, f.err, nil)
 			}
-			ui.Row(c).Gap(th.Space(2)).Children(func() {
-				kit.Button(c, i18n.T("common.save"), kit.ButtonOpts{Disabled: f.busy}).OnClick(func() { e.saveServer(f) })
-				kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { e.mform = nil })
+			ui.Row().Style(style.Gap(th.Space(2))).Children(func() {
+				kit.Button(i18n.T("common.save"), kit.ButtonOpts{Disabled: f.busy}).OnClick(func() { defer live.Bump(); e.saveServer(f) })
+				kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); e.mform = nil })
 			})
 		})
 	})
@@ -933,8 +953,9 @@ func mcpTarget(s core.MCPServer) string {
 // serverHead is an MCP server's first row: its name and what it runs, the
 // switch that turns it on (or the grant that must come first), and a chevron
 // that opens or closes its tools.
-func (e *extView) serverHead(c *ui.Context, s core.MCPServer, open bool) {
-	a, t, th := e.a, theme.Of(c), c.Theme()
+func (e *extView) serverHead(s core.MCPServer, open bool) {
+	c := ui.Current()
+	a, t, th := e.a, theme.Of(), ui.Untrack(c.Theme)
 	id := s.ID
 	st, _ := mcpStatus(s)
 	// What it connects to or runs stays in view, before the grant above all.
@@ -948,18 +969,22 @@ func (e *extView) serverHead(c *ui.Context, s core.MCPServer, open bool) {
 	if s.ManagedBy != "" {
 		desc += " · " + i18n.Tf("settings.managed_by", s.ManagedBy)
 	}
-	ui.Row(c).FillWidth().Gap(th.Space(3)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center).Children(func() {
-		kit.Pressable(c, kit.PressableOpts{Bare: true, OnClick: func() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12)), style.Align(style.Center)).Children(func() {
+		kit.Pressable(kit.PressableOpts{Bare: true, OnClick: func() {
+			defer live.Bump()
 			e.mform = nil
 			if e.mcp = id; open {
 				e.mcp = -1
 			}
-		}}).Label(s.Name).Expanded(open).Grow(1).Shrink(1).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-			iconLabel(c, func() { ui.Icon(c, icons.Get("cpu")).Size(theme.Icon, theme.Icon).TextColor(t.Foreground) }, s.Name, desc)
+		}}).Label(s.Name).Expanded(open).Style(style.Grow(1)).Style(style.Shrink(1)).Style(style.Gap(th.Space(3))).Style(style.Align(style.Center)).Children(func() {
+			iconLabel(func() {
+				ui.Icon(icons.Get("cpu")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Foreground))
+			}, s.Name, desc)
 		})
 		switch {
 		case !s.Granted:
-			kit.Button(c, i18n.T("settings.ext.grant"), kit.ButtonOpts{Size: kit.SizeSm}).OnClick(func() {
+			kit.Button(i18n.T("settings.ext.grant"), kit.ButtonOpts{Size: kit.SizeSm}).OnClick(func() {
+				defer live.Bump()
 				e.write("mcp", func(ctx context.Context) error {
 					if err := a.svc.GrantMCPServer(ctx, id); err != nil {
 						return err
@@ -969,34 +994,42 @@ func (e *extView) serverHead(c *ui.Context, s core.MCPServer, open bool) {
 			})
 		default:
 			on := s.Enabled
-			if kit.Switch(c, &on).Label(i18n.T("settings.ext.mcp.enable")).Changed() {
+			kit.Switch(live.Sig(&on)).Label(i18n.T("settings.ext.mcp.enable")).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				on = !s.Enabled
 				e.write("mcp", func(ctx context.Context) error { return a.svc.SetMCPServerEnabled(ctx, id, on) }, nil)
-			}
+			})
 		}
-		chev := ui.Icon(c, icons.Get("chevron-down")).Size(theme.Icon, theme.Icon).TextColor(t.Muted).Shrink(0)
+		chev := ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted), style.NoShrink(true))
 		if open {
-			chev.Rotate(180)
+			chev.Style(style.Rotate(180))
 		}
 	})
 }
 
 // serverRows are an open MCP server's rows after its first: the tools it
 // gives Wit, each with its trust switch, and its edit and removal.
-func (e *extView) serverRows(c *ui.Context, s core.MCPServer) []func() {
+func (e *extView) serverRows(s core.MCPServer) []func() {
+	c := ui.Current()
 	a := e.a
-	th := c.Theme()
+	th := ui.Untrack(c.Theme)
 	id := s.ID
 	rows := []func(){func() {
-		settingRow(c, i18n.T("settings.ext.mcp.tools.title"), i18n.T("settings.ext.mcp.trust.help"), func() ui.Element {
-			rowButton(c, i18n.T("settings.ext.mcp.refresh"), kit.Outline, !s.Granted).
-				OnClick(func() { e.write("mcp", func(ctx context.Context) error { return a.svc.RefreshMCPTools(ctx, id) }, nil) })
+		settingRow(i18n.T("settings.ext.mcp.tools.title"), i18n.T("settings.ext.mcp.trust.help"), func() ui.Element {
+			rowButton(i18n.T("settings.ext.mcp.refresh"), kit.Outline, !s.Granted).
+				OnClick(func() {
+					defer live.Bump()
+					e.write("mcp", func(ctx context.Context) error { return a.svc.RefreshMCPTools(ctx, id) }, nil)
+				})
 			return ui.Element{}
 		})
 	}}
 	if len(s.Tools) == 0 {
 		rows = append(rows, func() {
-			settingBlock(c, func() { ui.Text(c, i18n.T("settings.ext.mcp.no_tools")).TextColor(theme.Of(c).Muted) })
+			settingBlock(func() {
+				ui.Text(i18n.T("settings.ext.mcp.no_tools")).Style(style.TextColor(theme.Of().Muted))
+			})
 		})
 	}
 	for _, tool := range s.Tools {
@@ -1005,23 +1038,25 @@ func (e *extView) serverRows(c *ui.Context, s core.MCPServer) []func() {
 			if tool.ReadOnlyHint {
 				desc = strings.TrimSuffix(i18n.T("settings.ext.mcp.read_only")+" · "+desc, " · ")
 			}
-			settingRow(c.Key(tool.Name), tool.Name, desc, func() ui.Element {
+			settingRow(tool.Name, desc, func() ui.Element {
 				on, name := tool.Trusted, tool.Name
-				if kit.Switch(c, &on).Label(i18n.T("settings.ext.mcp.trust")).Changed() {
+				kit.Switch(live.Sig(&on)).Label(i18n.T("settings.ext.mcp.trust")).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					on = !tool.Trusted
 					e.write("mcp", func(ctx context.Context) error { return a.svc.SetMCPToolTrusted(ctx, id, name, on) }, nil)
-				}
+				})
 				return ui.Element{} // the row names the tool, the switch what it does: it keeps its own name
 			})
 		})
 	}
 	if s.ManagedBy == "" { // a managed one changes in its gateway's file (ADR 0041)
 		rows = append(rows, func() {
-			settingBlock(c, func() {
-				ui.Row(c).Gap(th.Space(2)).Children(func() {
-					rowButton(c, i18n.T("settings.ext.mcp.edit"), kit.Outline, false).OnClick(func() { e.editServer(s) })
-					kit.Button(c, i18n.T("settings.ext.mcp.remove"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Ghost, Tone: kit.ToneDanger}).
-						OnClick(func() { e.confirm, e.open = "mcp", true })
+			settingBlock(func() {
+				ui.Row().Style(style.Gap(th.Space(2))).Children(func() {
+					rowButton(i18n.T("settings.ext.mcp.edit"), kit.Outline, false).OnClick(func() { defer live.Bump(); e.editServer(s) })
+					kit.Button(i18n.T("settings.ext.mcp.remove"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Ghost, Tone: kit.ToneDanger}).
+						OnClick(func() { defer live.Bump(); e.confirm, e.open = "mcp", true })
 				})
 			})
 		})
@@ -1031,7 +1066,7 @@ func (e *extView) serverRows(c *ui.Context, s core.MCPServer) []func() {
 
 // loginPageView asks before a sign-in's page opens, naming its host (AGENTS.md:
 // egress goes through a card that names its destination). Only now is it known.
-func (e *extView) loginPageView(c *ui.Context) {
+func (e *extView) loginPageView() {
 	if e.loginPage == "" {
 		return
 	}
@@ -1047,15 +1082,15 @@ func (e *extView) loginPageView(c *ui.Context) {
 	if u, err := url.Parse(e.loginPage); err == nil {
 		host = u.Host
 	}
-	kit.Dialog(c, &e.loginPageOpen, i18n.T("settings.ext.login.open.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true,
+	kit.Dialog(live.Sig(&e.loginPageOpen), i18n.T("settings.ext.login.open.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true,
 		Desc: i18n.Tf("settings.ext.login.open.body", host), Close: i18n.T("common.close")}, nil, func() {
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { answer(false) })
-		kit.Button(c, i18n.T("settings.ext.login.open.confirm"), kit.ButtonOpts{}).OnClick(func() { answer(true) })
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); answer(false) })
+		kit.Button(i18n.T("settings.ext.login.open.confirm"), kit.ButtonOpts{}).OnClick(func() { defer live.Bump(); answer(true) })
 	})
 }
 
 // confirmView asks before an uninstall, a removal or a sign-in.
-func (e *extView) confirmView(c *ui.Context) {
+func (e *extView) confirmView() {
 	if e.confirm == "" {
 		return
 	}
@@ -1104,14 +1139,15 @@ func (e *extView) confirmView(c *ui.Context) {
 		run = func() { e.write("mcp", func(ctx context.Context) error { return a.svc.RemoveMCPServer(ctx, id) }, nil) }
 	}
 	dismiss := func() { e.confirm, e.open = "", false }
-	kit.Dialog(c, &e.open, title, kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: body, Close: i18n.T("common.close")}, nil, func() {
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(dismiss)
-		kit.Button(c, label, kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() { dismiss(); run() })
+	kit.Dialog(live.Sig(&e.open), title, kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: body, Close: i18n.T("common.close")}, nil, func() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(dismiss))
+		kit.Button(label, kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() { defer live.Bump(); dismiss(); run() })
 	})
 }
 
-func (e *extView) installProgressView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (e *extView) installProgressView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	p := e.installProgress
 	value, label := float64(-1), i18n.T("settings.ext.installing")
 	switch p.Stage {
@@ -1123,13 +1159,13 @@ func (e *extView) installProgressView(c *ui.Context) {
 	case "verify":
 		label = i18n.T("settings.ext.verifying")
 	}
-	ui.Column(c).Width(th.Space(36)).Gap(th.Space(1)).Children(func() {
-		kit.Text(c, label, t.Text.Xs).TextColor(t.Muted)
+	ui.Column().Style(style.Width(th.Space(36)), style.Gap(th.Space(1))).Children(func() {
+		kit.Text(label, t.Text.Xs).Style(style.TextColor(t.Muted))
 		name := label
 		if e.installing != ":folder" {
 			name = i18n.Tf("settings.ext.registry.named", label, e.installing)
 		}
-		kit.Progress(c, float32(value), 1, name)
+		kit.Progress(float32(value), 1, name)
 	})
 }
 

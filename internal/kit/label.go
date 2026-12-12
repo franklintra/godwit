@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/theme"
@@ -21,13 +22,14 @@ type LabelChipOpts struct {
 }
 
 // LabelChip is a mail label's chip: 20 high, its icon and name in the label's color.
-func LabelChip(c *ui.Context, o LabelChipOpts) ui.Element {
-	t, th := theme.Of(c), c.Theme()
+func LabelChip(o LabelChipOpts) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	var chip ui.Element
 	if o.Menu != nil {
-		chip = ui.ButtonBase(c).Label(o.Text).Menu(o.Menu)
+		chip = ui.ButtonBase().Label(o.Text).Menu(o.Menu)
 	} else {
-		chip = ui.Row(c)
+		chip = ui.Row()
 	}
 	showIcon := o.Display != "text" && o.Icon != ""
 	showText := o.Display != "icon" && o.Text != ""
@@ -41,32 +43,26 @@ func LabelChip(c *ui.Context, o LabelChipOpts) ui.Element {
 	if o.OnRemove != nil {
 		right = th.Space(0.5)
 	}
-	chip.AlignItems(ui.Center).Gap(th.Space(1)).Height(theme.LabelChip).Padding(0, right, 0, th.Space(1.5)).
-		Radius(t.Radius.Sm).TextColor(o.Color.Text).FontSize(t.Text.Xs)
+	chip.Style(s.Align(s.Center), s.Gap(th.Space(1)), s.Height(theme.LabelChip), s.Padding(0, right, 0, th.Space(1.5)),
+		s.Radius(t.Radius.Sm), s.TextColor(o.Color.Text), s.FontSize(t.Text.Xs))
 	if o.Auto {
-		chip.Border(theme.Stroke, o.Color.Edge)
+		chip.Style(s.BorderWidth(theme.Stroke), s.BorderColor(o.Color.Edge))
 	} else {
-		chip.Background(o.Color.Fill).Border(theme.Stroke, o.Color.Fill)
+		chip.Style(s.Background(o.Color.Fill)).Style(s.BorderWidth(theme.Stroke), s.BorderColor(o.Color.Fill))
 	}
 	chip.Children(func() {
 		if showIcon {
-			ui.Icon(c, icons.Get("label-"+o.Icon)).Size(theme.IconXs, theme.IconXs)
+			ui.Icon(icons.Get("label-"+o.Icon)).Style(s.Width(theme.IconXs), s.Height(theme.IconXs))
 		}
 		if showText {
-			ui.Text(c, o.Text).SingleLine()
+			ui.Text(o.Text).Style(s.SingleLine(true))
 		}
 		if o.OnRemove != nil {
-			x := ui.ButtonBase(c).Label(o.RemoveLabel).Size(theme.LabelChipX, theme.LabelChipX).Radius(t.Radius.Xs).Justify(ui.Center).AlignItems(ui.Center).Transition(colors(theme.MotionFast))
-			switch { // a tint of the label's own color, deeper pressed
-			case x.Pressed():
-				x.Background(o.Color.Text.Alpha(0.25))
-			case x.Hovered():
-				x.Background(o.Color.Text.Alpha(0.15))
-			}
-			if x.Clicked() {
-				o.OnRemove()
-			}
-			x.Children(func() { ui.Icon(c, icons.Get("x")).Size(theme.LabelChipXIcon, theme.LabelChipXIcon) })
+			// a tint of the label's own color, deeper pressed
+			x := ui.ButtonBase().Label(o.RemoveLabel).Style(s.Width(theme.LabelChipX), s.Height(theme.LabelChipX), s.Radius(t.Radius.Xs), s.Justify(s.Center), s.Align(s.Center), colors(theme.MotionFast),
+				s.Hover(s.Background(o.Color.Text.Alpha(0.15))), s.Pressed(s.Background(o.Color.Text.Alpha(0.25))))
+			x.OnClick(o.OnRemove)
+			x.Children(func() { ui.Icon(icons.Get("x")).Style(s.Width(theme.LabelChipXIcon), s.Height(theme.LabelChipXIcon)) })
 		}
 	})
 	tip := o.Tip
@@ -78,7 +74,7 @@ func LabelChip(c *ui.Context, o LabelChipOpts) ui.Element {
 		}
 	}
 	if tip != "" {
-		Tooltip(c, chip, tip)
+		Tooltip(chip, tip)
 	}
 	return chip
 }

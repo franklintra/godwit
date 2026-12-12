@@ -302,7 +302,9 @@ func TestSubscribeSurvivesSlowReader(t *testing.T) {
 	for {
 		select {
 		case ev, ok := <-sub:
-			require.True(t, ok, "the subscription ended: %v", cl.StreamErr(sub))
+			if !ok { // StreamErr forgets what it reports: ask only once the stream ended
+				t.Fatalf("the subscription ended: %v", cl.StreamErr(sub))
+			}
 			if ev.Type == events.OpenRequested {
 				return
 			}

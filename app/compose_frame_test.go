@@ -18,14 +18,26 @@ import (
 // and calls nothing on it.
 type stubView struct{ ui.NativeWebView }
 
+// uiPost is a ComposeFrame's post in a Tester: what it posts runs on the
+// Tester's UI thread, at its next frame; n counts the posts.
+type uiPost struct {
+	ctx *ui.Context
+	n   int
+}
+
+func (p *uiPost) post(fn func()) { p.n++; p.ctx.Post(fn) }
+
+// view is v, which tells p its window.
+func (p *uiPost) view(v func()) func() { return func() { p.ctx = ui.Current(); v() } }
+
 // A compose window's native layer: the title bar names the draft and its save
 // state above the page, and the page's toasts sit in the window's bottom
 // right corner, 16 in, whatever the page draws there.
 func TestComposeFrame(t *testing.T) {
 	h := newHarness(t)
-	drawn := 0
-	f := NewComposeFrame(stubView{}, func() { drawn++ })
-	tt := ui.NewTester(h.app.ComposeView(f), 860, 720)
+	p := &uiPost{}
+	f := NewComposeFrame(&stubView{}, p.post)
+	tt := newTester(t, p.view(h.app.ComposeView(f)), 860, 720)
 	f.SetTitleBar("Re: Q4 partnership proposal", "草稿已保存 · 11:42")
 	tt.Frame()
 	title, ok := tt.Find("Re: Q4 partnership proposal")
@@ -50,8 +62,8 @@ func TestComposeFrame(t *testing.T) {
 	if msg.Y+msg.H > bottom || msg.Y+msg.H < bottom-80 || msg.X+msg.W > right || msg.X < right-theme.ToastWidth {
 		t.Errorf("toast text at %v, want it in the 360 wide toast in the corner (%v, %v)", msg, right, bottom)
 	}
-	if drawn < 2 {
-		t.Errorf("the setters asked for %d frames, want one each", drawn)
+	if p.n < 2 {
+		t.Errorf("the setters asked for %d frames, want one each", p.n)
 	}
 	shoot(t, tt, "ComposeFrame.png")
 }
@@ -93,8 +105,9 @@ func answer(t *testing.T, tt *ui.Tester, got chan int64) int64 {
 // time already past is refused in the readout, the page still waiting.
 func TestComposeSendLater(t *testing.T) {
 	h := newHarness(t) // its clock: 9:00 on Friday 9 October 2026
-	f := NewComposeFrame(stubView{}, func() {})
-	tt := ui.NewTester(h.app.ComposeView(f), 1440, 900)
+	p := &uiPost{}
+	f := NewComposeFrame(&stubView{}, p.post)
+	tt := newTester(t, p.view(h.app.ComposeView(f)), 1440, 900)
 	tt.SetLocale("zh-Hans")
 	tt.SetRegion(i18n.RegionFor("zh-Hans"))
 	tt.Frame()
@@ -111,7 +124,7 @@ func TestComposeSendLater(t *testing.T) {
 	if !ok {
 		t.Fatal("no clock face")
 	}
-	tt.ClickAt(face.Bounds.X+face.Bounds.W/2, face.Bounds.Y+face.Bounds.H*0.1) // the minute hand, at 12
+	tt.ClickAt(ui.Point{X: face.Bounds.X + face.Bounds.W/2, Y: face.Bounds.Y + face.Bounds.H*0.1}) // the minute hand, at 12
 	tt.Key(0, ui.KeyUp)
 	if err := tt.Click("定时发送"); err != nil {
 		t.Fatal(err)
@@ -147,8 +160,11 @@ func TestComposeSendLater(t *testing.T) {
 	}
 
 	tt.SetDark(true)
-	sendLater(t, tt, f, time.Date(2026, 10, 9, 10, 0, 0, 0, time.Local))
+	got = sendLater(t, tt, f, time.Date(2026, 10, 9, 10, 0, 0, 0, time.Local))
 	shoot(t, tt, "SendLater-dark.png")
+	// Closed: a Tester never closes, and the dialog open would count for the next test's windows (kit.DialogShown).
+	tt.Key(0, ui.KeyEscape)
+	answer(t, tt, got)
 }
 
 // Send later writes the month and the weekdays in the interface language,
@@ -156,8 +172,9 @@ func TestComposeSendLater(t *testing.T) {
 // region's first day, as mygo's own calendar has it.
 func TestComposeSendLaterLanguage(t *testing.T) {
 	h := newHarness(t) // the interface in zh-Hans
-	f := NewComposeFrame(stubView{}, func() {})
-	tt := ui.NewTester(h.app.ComposeView(f), 1440, 900)
+	p := &uiPost{}
+	f := NewComposeFrame(&stubView{}, p.post)
+	tt := newTester(t, p.view(h.app.ComposeView(f)), 1440, 900)
 	tt.SetRegion(i18n.Region{Locale: "en-US", FirstWeekday: time.Sunday, HourCycle: 12})
 	tt.Frame()
 	sendLater(t, tt, f, time.Date(2026, 10, 9, 10, 0, 0, 0, time.Local))
@@ -171,7 +188,7 @@ func TestComposeSendLaterLanguage(t *testing.T) {
 	if sun.X >= mon.X {
 		t.Errorf("周日 at %v, 周一 at %v: the week does not start on the region's Sunday", sun.X, mon.X)
 	}
-	if _, ok := tt.Access("2026年10月12日"); !ok {
+	if _, ok := tt.AccessNamed("2026年10月12日"); !ok {
 		t.Errorf("the days are not named in the interface language: %q", tt.Texts())
 	}
 }
@@ -180,8 +197,9 @@ func TestComposeSendLaterLanguage(t *testing.T) {
 // with 0, and draws no dialog after.
 func TestComposeSendLaterWindowClosed(t *testing.T) {
 	h := newHarness(t)
-	f := NewComposeFrame(stubView{}, func() {})
-	tt := ui.NewTester(h.app.ComposeView(f), 1440, 900)
+	p := &uiPost{}
+	f := NewComposeFrame(&stubView{}, p.post)
+	tt := newTester(t, p.view(h.app.ComposeView(f)), 1440, 900)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	got := sendLater(t, tt, f, time.Date(2026, 10, 9, 10, 0, 0, 0, time.Local))

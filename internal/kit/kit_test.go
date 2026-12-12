@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -30,8 +32,8 @@ func TestKitAvatarImage(t *testing.T) {
 	for _, density := range []string{"standard", "comfortable"} {
 		var before ui.Rect
 		for _, src := range []ui.ImageSource{nil, bitmap, svg} {
-			tt := ui.NewTester(themedDensity(density, func(c *ui.Context) {
-				ui.Column(c).Padding(8).Children(func() { AvatarImage(c, "Alice", src) })
+			tt := ui.NewTester(themedDensity(density, func() {
+				ui.Column().Style(style.Padding(8)).Children(func() { AvatarImage("Alice", src) })
 			}), 100, 100)
 			r, ok := tt.Find("Alice")
 			want := float32(32)
@@ -64,24 +66,27 @@ func TestKitAvatarImage(t *testing.T) {
 }
 
 // themed runs body under the tokens the settings give, as the app does.
-func themed(body func(c *ui.Context)) func(c *ui.Context) { return themedDensity("standard", body) }
+func themed(body func()) func() { return themedDensity("standard", body) }
 
-func themedDensity(density string, body func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(core.Settings{Theme: "system", Density: density, FontSize: 14, BodyFontSize: 14}, c.Theme().Dark))
-		body(c)
+func themedDensity(density string, body func()) func() {
+	return func() {
+		c := ui.Current()
+		st := core.Settings{Theme: "system", Density: density, FontSize: 14, BodyFontSize: 14}
+		theme.ApplyEach(theme.FromSettings(st, false), theme.FromSettings(st, true))
+		// made anew as the appearance changes (Tester.SetDark), with its tokens
+		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { body() })
 	}
 }
 
 func TestKitButtonClick(t *testing.T) {
 	n := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if Button(c, "Save", ButtonOpts{Variant: Default, Icon: "check"}).Clicked() {
+	tt := ui.NewTester(themed(func() {
+		Button("Save", ButtonOpts{Variant: Default, Icon: "check"}).OnClick(func() {
 			n++
-		}
-		if Button(c, "Delete", ButtonOpts{Variant: Ghost, Tone: ToneDanger, Disabled: true}).Clicked() {
+		})
+		Button("Delete", ButtonOpts{Variant: Ghost, Tone: ToneDanger, Disabled: true}).OnClick(func() {
 			n += 100
-		}
+		})
 	}), 300, 200)
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
@@ -94,10 +99,10 @@ func TestKitButtonClick(t *testing.T) {
 
 func TestKitIconButtonLabel(t *testing.T) {
 	n := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if IconButton(c, "archive", "Archive", ButtonOpts{Variant: Ghost}).Clicked() {
+	tt := ui.NewTester(themed(func() {
+		IconButton("archive", "Archive", ButtonOpts{Variant: Ghost}).OnClick(func() {
 			n++
-		}
+		})
 	}), 300, 200)
 	if _, ok := tt.Find("Archive"); !ok {
 		t.Fatalf("no element labelled Archive in %q", tt.Texts())
@@ -113,11 +118,11 @@ func TestKitIconButtonLabel(t *testing.T) {
 func TestKitSwitchToggles(t *testing.T) {
 	on, checked := false, false
 	sel := "a"
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Switch(c, &on).Label("Notify")
-		Checkbox(c, &checked, "Remember")
-		Radio(c, &sel, "a", "First")
-		Radio(c, &sel, "b", "Second")
+	tt := ui.NewTester(themed(func() {
+		Switch(live.Sig(&on)).Label("Notify")
+		Checkbox(live.Sig(&checked), "Remember")
+		Radio(live.Sig(&sel), "a", "First")
+		Radio(live.Sig(&sel), "b", "Second")
 	}), 300, 200)
 	for _, l := range []string{"Notify", "Remember", "Second"} {
 		if err := tt.Click(l); err != nil {
@@ -138,10 +143,8 @@ func TestKitSwitchToggles(t *testing.T) {
 func TestKitSelectChooses(t *testing.T) {
 	sel, changed := 1, 0
 	opts := []Option[int]{{Value: 1, Label: "Alpha"}, {Value: 2, Label: "Beta"}, {Value: 3, Label: "Gamma", Disabled: true}}
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if Select(c, &sel, opts).Label("Letter").Changed() {
-			changed++
-		}
+	tt := ui.NewTester(themed(func() {
+		Select(live.Sig(&sel), opts).Label("Letter").OnChange(func() { changed++ })
 	}), 300, 300)
 	if !tt.HasText("Alpha") || tt.HasText("Beta") {
 		t.Fatalf("closed select shows %q", tt.Texts())
@@ -184,8 +187,8 @@ func TestKitSelectChooses(t *testing.T) {
 
 func TestKitDialogEscapeCloses(t *testing.T) {
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Dialog(c, &open, "Rename", DialogOpts{Close: "Close"}, func() { ui.Text(c, "Body") }, func() { Button(c, "OK", ButtonOpts{}) })
+	tt := ui.NewTester(themed(func() {
+		Dialog(live.Sig(&open), "Rename", DialogOpts{Close: "Close"}, func() { ui.Text("Body") }, func() { Button("OK", ButtonOpts{}) })
 	}), 800, 600)
 	if !tt.HasText("Rename") || !tt.HasText("Body") || !tt.HasText("OK") {
 		t.Fatalf("open dialog shows %q", tt.Texts())
@@ -197,9 +200,10 @@ func TestKitDialogEscapeCloses(t *testing.T) {
 }
 
 func TestKitDarkRenders(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Background(theme.Of(c).Window).Children(func() {
-			Card(c, ui.Column(c).Padding(c.Theme().Space(4)), ToneOutline).Children(func() { ui.Text(c, "Inside") })
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20), style.Background(theme.Of().Window)).Children(func() {
+			Card(ui.Column().Style(style.Padding(c.Theme().Space(4))), ToneOutline).Children(func() { ui.Text("Inside") })
 		})
 	}), 300, 200)
 	tt.SetDark(true)
@@ -221,11 +225,11 @@ func TestKitDarkRenders(t *testing.T) {
 func diff(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
 
 // heights renders body under settings st and returns the heights of the named elements.
-func heights(t *testing.T, st core.Settings, body func(c *ui.Context), names ...string) []float32 {
+func heights(t *testing.T, st core.Settings, body func(), names ...string) []float32 {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(st, false))
-		ui.Column(c).Gap(8).AlignItems(ui.Start).Children(func() { body(c) })
+	tt := ui.NewTester(func() {
+		theme.Apply(theme.FromSettings(st, false))
+		ui.Column().Style(style.Gap(8), style.Align(style.Start)).Children(func() { body() })
 	}, 600, 600)
 	var hs []float32
 	for _, n := range names {
@@ -240,11 +244,12 @@ func heights(t *testing.T, st core.Settings, body func(c *ui.Context), names ...
 
 func TestKitDensityScales(t *testing.T) {
 	sel, s := 1, ""
-	body := func(c *ui.Context) {
-		IconButton(c, "archive", "Archive", ButtonOpts{Variant: Ghost})
-		Select(c, &sel, []Option[int]{{Value: 1, Label: "Alpha"}}).Label("Letter")
-		Input(c, &s, InputOpts{}).Label("Name")
-		Card(c, ui.Column(c).Padding(c.Theme().Space(4)), ToneOutline).Label("Box")
+	body := func() {
+		c := ui.Current()
+		IconButton("archive", "Archive", ButtonOpts{Variant: Ghost})
+		Select(live.Sig(&sel), []Option[int]{{Value: 1, Label: "Alpha"}}).Label("Letter")
+		Input(live.Sig(&s), InputOpts{}).Label("Name")
+		Card(ui.Column().Style(style.Padding(c.Theme().Space(4))), ToneOutline).Label("Box")
 	}
 	st := core.Settings{Theme: "light", Density: "standard", FontSize: 14, BodyFontSize: 14}
 	compact := heights(t, st, body, "Archive", "Letter", "Name", "Box")
@@ -261,11 +266,11 @@ func TestKitDensityScales(t *testing.T) {
 }
 
 func TestKitFontSizeFollows(t *testing.T) {
-	body := func(c *ui.Context) {
-		Badge(c, "BadgeText")
-		Alert(c, ToneWarning, "AlertText", nil)
-		Field(c, "FieldLabel", "HelpText", "", func() {})
-		Kbd(c, "KbdText")
+	body := func() {
+		Badge("BadgeText")
+		Alert(ToneWarning, "AlertText", nil)
+		Field("FieldLabel", "HelpText", "", func() {})
+		Kbd("KbdText")
 	}
 	names := []string{"BadgeText", "AlertText", "HelpText", "KbdText"}
 	st := core.Settings{Theme: "light", Density: "standard", FontSize: 14, BodyFontSize: 14}
@@ -280,11 +285,12 @@ func TestKitFontSizeFollows(t *testing.T) {
 }
 
 func TestKitToastCloseLabel(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if c.Shortcut(0, ui.KeyT) {
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
+		ui.Shortcut(0, ui.KeyT, func() {
 			c.AddToast(ui.Toast{Title: "Saved", Timeout: -1})
-		}
-		ToastHost(c, "关闭")
+		})
+		ToastHost("关闭")
 	}), 400, 300)
 	tt.Key(0, ui.KeyT)
 	if !tt.HasText("Saved") {
@@ -300,11 +306,11 @@ func TestKitToastCloseLabel(t *testing.T) {
 
 func TestKitSidebarItem(t *testing.T) {
 	var clicked []string
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(240).Children(func() {
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Width(240)).Children(func() {
 			for _, name := range []string{"Inbox", "Sent"} {
-				SidebarItem(c, SidebarItemOpts{Selected: name == "Inbox", OnClick: func() { clicked = append(clicked, name) }}).
-					Children(func() { ui.Text(c, name) })
+				SidebarItem(SidebarItemOpts{Selected: name == "Inbox", OnClick: func() { clicked = append(clicked, name) }}).
+					Children(func() { ui.Text(name) })
 			}
 		})
 	}), 300, 200)
@@ -325,17 +331,17 @@ func TestKitSidebarItem(t *testing.T) {
 // TestKitSidebarItemSmallKeepsTextSize verifies nested Small sidebar rows are
 // shorter (28 vs 32) while keeping the same font size as top-level rows.
 func TestKitSidebarItemSmallKeepsTextSize(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(240).Children(func() {
-			SidebarItem(c, SidebarItemOpts{}).Label("level1").Children(func() { ui.Text(c, "Inbox") })
-			SidebarItem(c, SidebarItemOpts{Small: true, Muted: true, Indent: 4}).Label("level2").Children(func() { ui.Text(c, "Inbox2") })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Width(240)).Children(func() {
+			SidebarItem(SidebarItemOpts{}).Label("level1").Children(func() { ui.Text("Inbox") })
+			SidebarItem(SidebarItemOpts{Small: true, Muted: true, Indent: 4}).Label("level2").Children(func() { ui.Text("Inbox2") })
 		})
 	}), 300, 200)
-	row1, ok := tt.Access("level1")
+	row1, ok := tt.AccessNamed("level1")
 	if !ok {
 		t.Fatal("missing level1")
 	}
-	row2, ok := tt.Access("level2")
+	row2, ok := tt.AccessNamed("level2")
 	if !ok {
 		t.Fatal("missing level2")
 	}
@@ -360,12 +366,12 @@ func TestKitSidebarItemHoverSoft(t *testing.T) {
 			mode = "dark"
 		}
 		t.Run(mode, func(t *testing.T) {
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
 				tok := theme.FromSettings(core.Settings{Theme: mode, Density: "standard", FontSize: 14}, dark)
-				theme.Apply(c, tok)
-				ui.Column(c).Width(240).Children(func() {
-					SidebarItem(c, SidebarItemOpts{Selected: true}).Children(func() { ui.Text(c, "Inbox") })
-					SidebarItem(c, SidebarItemOpts{}).Children(func() { ui.Text(c, "Sent") })
+				theme.Apply(tok)
+				ui.Column().Style(style.Width(240)).Children(func() {
+					SidebarItem(SidebarItemOpts{Selected: true}).Children(func() { ui.Text("Inbox") })
+					SidebarItem(SidebarItemOpts{}).Children(func() { ui.Text("Sent") })
 				})
 			}, 300, 200)
 
@@ -379,7 +385,7 @@ func TestKitSidebarItemHoverSoft(t *testing.T) {
 			}
 
 			// Hover over Sent:
-			tt.Move(sent.X+sent.W/2, sent.Y+sent.H/2)
+			tt.MoveTo(ui.Point{X: sent.X + sent.W/2, Y: sent.Y + sent.H/2})
 			tt.Frame()
 			tt.Advance(theme.MotionFast)
 
@@ -399,12 +405,12 @@ func TestKitSidebarItemHoverSoft(t *testing.T) {
 // selected and 2.25 selected and hovered, over the background.
 func TestKitSidebarItemTints(t *testing.T) {
 	var th theme.Tokens
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		th = theme.Of(c)
-		ui.Column(c).Fill().Background(th.Background).Children(func() {
-			SidebarItem(c, SidebarItemOpts{Selected: true}).Children(func() { ui.Text(c, "Inbox") })
-			SidebarItem(c, SidebarItemOpts{}).Children(func() { ui.Text(c, "Sent") })
-			SidebarItem(c, SidebarItemOpts{}).Children(func() { ui.Text(c, "Trash") })
+	tt := ui.NewTester(themed(func() {
+		th = theme.Of()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(th.Background)).Children(func() {
+			SidebarItem(SidebarItemOpts{Selected: true}).Children(func() { ui.Text("Inbox") })
+			SidebarItem(SidebarItemOpts{}).Children(func() { ui.Text("Sent") })
+			SidebarItem(SidebarItemOpts{}).Children(func() { ui.Text("Trash") })
 		})
 	}), 300, 200)
 	rest := func(name string) color.RGBA { // right of the text, inside the row
@@ -416,7 +422,7 @@ func TestKitSidebarItemTints(t *testing.T) {
 	}
 	hover := func(name string) {
 		r, _ := tt.Find(name)
-		tt.Move(r.X+100, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + 100, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Advance(2 * theme.MotionFast)
 	}
@@ -439,17 +445,18 @@ func TestKitSidebarItemTints(t *testing.T) {
 func TestKitButtonSizes(t *testing.T) {
 	for _, density := range []string{"standard", "comfortable"} {
 		var th *ui.Theme
-		tt := ui.NewTester(themedDensity(density, func(c *ui.Context) {
+		tt := ui.NewTester(themedDensity(density, func() {
+			c := ui.Current()
 			th = c.Theme()
-			ui.Column(c).Gap(4).Children(func() {
+			ui.Column().Style(style.Gap(4)).Children(func() {
 				for _, k := range []struct {
 					l string
 					s Size
 				}{{"probe-sm", SizeSm}, {"probe-def", SizeDefault}, {"probe-lg", SizeLg}} {
-					ButtonFrame(c, ButtonOpts{Size: k.s}).Label(k.l).Children(func() { ui.Text(c, "x") })
+					ButtonFrame(ButtonOpts{Size: k.s}).Label(k.l).Children(func() { ui.Text("x") })
 				}
-				ButtonFrame(c, ButtonOpts{Size: SizeXs}).Label("probe-24").Children(func() { ui.Text(c, "x") })
-				IconButton(c, "check", "probe-xs", ButtonOpts{Size: SizeMini})
+				ButtonFrame(ButtonOpts{Size: SizeXs}).Label("probe-24").Children(func() { ui.Text("x") })
+				IconButton("check", "probe-xs", ButtonOpts{Size: SizeMini})
 			})
 		}), 300, 300)
 		for l, want := range map[string]float32{"probe-sm": th.Space(7), "probe-def": th.Space(8), "probe-lg": th.Space(9), "probe-24": th.Space(6), "probe-xs": th.Space(4)} {
@@ -469,11 +476,12 @@ func TestKitButtonSizes(t *testing.T) {
 
 func TestKitLinkHasNoBox(t *testing.T) {
 	var th *ui.Theme
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
 		th = c.Theme()
-		ui.Column(c).Gap(4).Children(func() {
-			ButtonFrame(c, ButtonOpts{Variant: Link}).Label("probe-link").Children(func() { ui.Text(c, "Learn more") })
-			ui.Text(c, "Learn more").Label("probe-plain")
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			ButtonFrame(ButtonOpts{Variant: Link}).Label("probe-link").Children(func() { ui.Text("Learn more") })
+			ui.Text("Learn more").Label("probe-plain")
 		})
 	}), 300, 200)
 	l, ok1 := tt.Find("probe-link")
@@ -488,17 +496,17 @@ func TestKitLinkHasNoBox(t *testing.T) {
 
 func TestKitButtonDisabledInert(t *testing.T) {
 	var nb, ni, ne int
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Gap(8).Children(func() {
-			if Button(c, "Off", ButtonOpts{Variant: Outline, Disabled: true}).Clicked() {
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			Button("Off", ButtonOpts{Variant: Outline, Disabled: true}).OnClick(func() {
 				nb++
-			}
-			if IconButton(c, "check", "probe-off-icon", ButtonOpts{Variant: Outline, Disabled: true}).Clicked() {
+			})
+			IconButton("check", "probe-off-icon", ButtonOpts{Variant: Outline, Disabled: true}).OnClick(func() {
 				ni++
-			}
-			if Button(c, "On", ButtonOpts{Variant: Outline}).Clicked() {
+			})
+			Button("On", ButtonOpts{Variant: Outline}).OnClick(func() {
 				ne++
-			}
+			})
 		})
 	}), 300, 300)
 	probe := func(label string) (before, after [4]uint8) {
@@ -510,7 +518,7 @@ func TestKitButtonDisabledInert(t *testing.T) {
 		px := func() [4]uint8 { c := tt.Image().RGBAAt(x, y); return [4]uint8{c.R, c.G, c.B, c.A} }
 		tt.Frame()
 		before = px()
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Advance(300 * time.Millisecond)
 		return before, px()
 	}
@@ -537,11 +545,11 @@ func TestKitSelectedDoesNotClick(t *testing.T) {
 		if sel {
 			tag, tab = "on", 0
 		}
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Column(c).Children(func() {
-				Pressable(c, PressableOpts{Selected: sel, OnClick: func() { got = append(got, "p-"+tag) }}).Label("p-" + tag).Height(30).Children(func() { ui.Text(c, "pp") })
-				SidebarItem(c, SidebarItemOpts{Selected: sel, OnClick: func() { got = append(got, "s-"+tag) }}).Label("s-" + tag).Height(30).Children(func() { ui.Text(c, "ss") })
-				Tabs(c, &tab, TabsOpts{}, TabLabels("r-"+tag, "other-"+tag)).OnChange(func() { got = append(got, "r-"+tag) })
+		tt := ui.NewTester(themed(func() {
+			ui.Column().Children(func() {
+				Pressable(PressableOpts{Selected: sel, OnClick: func() { got = append(got, "p-"+tag) }}).Label("p-" + tag).Style(style.Height(30)).Children(func() { ui.Text("pp") })
+				SidebarItem(SidebarItemOpts{Selected: sel, OnClick: func() { got = append(got, "s-"+tag) }}).Label("s-" + tag).Style(style.Height(30)).Children(func() { ui.Text("ss") })
+				Tabs(live.Sig(&tab), TabsOpts{}, TabLabels("r-"+tag, "other-"+tag)).OnChange(func() { got = append(got, "r-"+tag) })
 			})
 		}), 300, 300)
 		for _, l := range []string{"p-", "s-", "r-"} {
@@ -557,12 +565,12 @@ func TestKitSelectedDoesNotClick(t *testing.T) {
 
 func TestKitTooltipOnFocus(t *testing.T) {
 	n := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		b := Button(c, "Save", ButtonOpts{})
-		if b.Clicked() {
+	tt := ui.NewTester(themed(func() {
+		b := Button("Save", ButtonOpts{})
+		b.OnClick(func() {
 			n++
-		}
-		Tooltip(c, b, "Saves the draft")
+		})
+		Tooltip(b, "Saves the draft")
 	}), 300, 200)
 	if tt.HasText("Saves the draft") {
 		t.Fatal("tip shows before focus")
@@ -579,9 +587,10 @@ func TestKitTooltipOnFocus(t *testing.T) {
 
 func TestKitPressableLeftAligned(t *testing.T) {
 	var gap float32
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
 		gap = c.Theme().Space(4)
-		Pressable(c, PressableOpts{}).Label("pl-row").Width(240).Children(func() { ui.Text(c, "Row") })
+		Pressable(PressableOpts{}).Label("pl-row").Style(style.Width(240)).Children(func() { ui.Text("Row") })
 	}), 400, 200)
 	box, ok1 := tt.Find("pl-row")
 	txt, ok2 := tt.Find("Row")
@@ -594,11 +603,11 @@ func TestKitPressableLeftAligned(t *testing.T) {
 }
 
 func TestKitAvatarInitial(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			Avatar(c, "lena fischer")
-			Avatar(c, "")
-			Avatar(c, "\ufffdname")
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Children(func() {
+			Avatar("lena fischer")
+			Avatar("")
+			Avatar("\ufffdname")
 		})
 	}), 200, 200)
 	tt.Frame()
@@ -611,15 +620,15 @@ func TestKitAvatarInitial(t *testing.T) {
 }
 
 func TestKitSeparatorSizes(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(200).Children(func() {
-			Separator(c, false).Label("sep-h")
-			Separator(c, true).Label("sep-v")
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Width(200)).Children(func() {
+			Separator(false).Label("sep-h")
+			Separator(true).Label("sep-v")
 		})
-		ui.Row(c).Width(200).Children(func() {
-			Separator(c, false).Grow(1).Label("row-a")
-			ui.Text(c, "or").Label("row-or")
-			Separator(c, false).Grow(1).Label("row-b")
+		ui.Row().Style(style.Width(200)).Children(func() {
+			Separator(false).Style(style.Grow(1)).Label("row-a")
+			ui.Text("or").Label("row-or")
+			Separator(false).Style(style.Grow(1)).Label("row-b")
 		})
 	}), 300, 200)
 	tt.Frame()
@@ -641,8 +650,8 @@ func TestKitSeparatorSizes(t *testing.T) {
 
 func TestKitSkeletonStillUnderReduceMotion(t *testing.T) {
 	for _, reduce := range []bool{true, false} {
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Column(c).Padding(20).Children(func() { Skeleton(c, 100, 40).Label("skel") })
+		tt := ui.NewTester(themed(func() {
+			ui.Column().Style(style.Padding(20)).Children(func() { Skeleton(100, 40).Label("skel") })
 		}), 200, 100)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
 		tt.Frame()
@@ -662,8 +671,8 @@ func TestKitSkeletonStillUnderReduceMotion(t *testing.T) {
 
 func TestKitThinkingDotsStillUnderReduceMotion(t *testing.T) {
 	for _, reduce := range []bool{true, false} {
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Column(c).Padding(20).Children(func() { ThinkingDots(c).Label("dots") })
+		tt := ui.NewTester(themed(func() {
+			ui.Column().Style(style.Padding(20)).Children(func() { ThinkingDots().Label("dots") })
 		}), 200, 100)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
 		tt.Frame()
@@ -684,8 +693,8 @@ func TestKitThinkingDotsStillUnderReduceMotion(t *testing.T) {
 
 func TestKitCollapsibleToggles(t *testing.T) {
 	st := &struct{ open bool }{}
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Collapsible(c, &st.open, func() { ui.Text(c, "More") }, func() { ui.Text(c, "inside") })
+	tt := ui.NewTester(themed(func() {
+		Collapsible(live.Sig(&st.open), func() { ui.Text("More") }, func() { ui.Text("inside") })
 	}), 400, 300)
 	if tt.HasText("inside") {
 		t.Fatal("panel shown while closed")
@@ -705,8 +714,8 @@ func TestKitCollapsibleToggles(t *testing.T) {
 
 func TestKitDialogCloseButton(t *testing.T) {
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Dialog(c, &open, "Add", DialogOpts{Desc: "desc", Close: "Close"}, func() { ui.Text(c, "inside") }, nil)
+	tt := ui.NewTester(themed(func() {
+		Dialog(live.Sig(&open), "Add", DialogOpts{Desc: "desc", Close: "Close"}, func() { ui.Text("inside") }, nil)
 	}), 800, 600)
 	if !tt.HasText("inside") || !tt.HasText("Add") || !tt.HasText("desc") {
 		t.Fatalf("open dialog shows %q", tt.Texts())
@@ -730,12 +739,12 @@ func TestDialogScrims(t *testing.T) {
 		{true, false, 107}, {true, true, 18}, // 60% of #ab or #17 over #0a
 	} {
 		open := true
-		tt := ui.NewTester(themed(func(ctx *ui.Context) {
-			ui.Row(ctx).Fill().Children(func() {
-				ui.Box(ctx).Width(200).FillHeight().Background(theme.Light().Foreground) // #0a0a0a
-				ui.Box(ctx).Grow(1).FillHeight().Background(theme.Light().Background)    // #fff
+		tt := ui.NewTester(themed(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Box().Style(style.Width(200), style.Height(style.Fill), style.Background(theme.Light().Foreground)) // #0a0a0a
+				ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(theme.Light().Background))    // #fff
 			})
-			Dialog(ctx, &open, "T", DialogOpts{Size: DialogSm, Close: "Close", Alert: c.alert}, nil, nil)
+			Dialog(live.Sig(&open), "T", DialogOpts{Size: DialogSm, Close: "Close", Alert: c.alert}, nil, nil)
 		}), 800, 600)
 		tt.SetDark(c.dark)
 		tt.Advance(2 * theme.MotionBase)
@@ -755,9 +764,9 @@ func TestDialogGlassCorners(t *testing.T) {
 	Glass = true
 	t.Cleanup(func() { Glass = false })
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(theme.Light().Background)
-		Dialog(c, &open, "Corner", DialogOpts{Size: DialogSm, Close: "Close"}, nil, nil)
+	tt := ui.NewTester(themed(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(theme.Light().Background))
+		Dialog(live.Sig(&open), "Corner", DialogOpts{Size: DialogSm, Close: "Close"}, nil, nil)
 	}), 800, 600)
 	tt.Advance(2 * theme.MotionBase)
 	r, ok := tt.Find("Corner")
@@ -773,8 +782,8 @@ func TestDialogGlassCorners(t *testing.T) {
 // An alert asks one question: Cancel, Escape or the backdrop close it, no ×.
 func TestDialogAlertHasNoClose(t *testing.T) {
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Dialog(c, &open, "Delete?", DialogOpts{Size: DialogSm, Close: "Close", Alert: true}, nil, func() { Button(c, "Cancel", ButtonOpts{}) })
+	tt := ui.NewTester(themed(func() {
+		Dialog(live.Sig(&open), "Delete?", DialogOpts{Size: DialogSm, Close: "Close", Alert: true}, nil, func() { Button("Cancel", ButtonOpts{}) })
 	}), 800, 600)
 	if !tt.HasText("Delete?") {
 		t.Fatalf("open alert shows %q", tt.Texts())
@@ -787,8 +796,8 @@ func TestDialogAlertHasNoClose(t *testing.T) {
 // A dialog sits a little above the middle: its centre at 40% of the window.
 func TestDialogAboveCentre(t *testing.T) {
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Dialog(c, &open, "Top", DialogOpts{Size: DialogSm, Close: "Close"}, func() { ui.Box(c).Height(200) }, func() { Button(c, "Bottom", ButtonOpts{}) })
+	tt := ui.NewTester(themed(func() {
+		Dialog(live.Sig(&open), "Top", DialogOpts{Size: DialogSm, Close: "Close"}, func() { ui.Box().Style(style.Height(200)) }, func() { Button("Bottom", ButtonOpts{}) })
 	}), 800, 1000)
 	tt.Advance(2 * theme.MotionBase)
 	top, ok1 := tt.Find("Top")
@@ -804,14 +813,14 @@ func TestDialogAboveCentre(t *testing.T) {
 // A dialog opens where it stays: its first frame already sits above centre,
 // not centred and then moved (the window's height is known before it opens).
 func TestDialogOpensInPlace(t *testing.T) {
-	open := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Box(c).Fill()
-		Dialog(c, &open, "Steady", DialogOpts{Size: DialogSm, Close: "Close", Alert: true}, nil, nil)
+	open := ui.NewSignal(false)
+	tt := ui.NewTester(themed(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+		Dialog(open, "Steady", DialogOpts{Size: DialogSm, Close: "Close", Alert: true}, nil, nil)
 	}), 800, 1000)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true}) // no fade or rise: only the placement moves it
 	tt.Frame()
-	open = true
+	open.Set(true)
 	tt.Frame()
 	first, ok := tt.Find("Steady")
 	if !ok {
@@ -829,8 +838,10 @@ func TestDialogOpensInPlace(t *testing.T) {
 func TestDialogTop(t *testing.T) {
 	for _, h := range []float32{100, 400} {
 		open := true
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			Dialog(c, &open, "Pinned", DialogOpts{Close: "Close", Top: true}, func() { ui.Box(c).Height(h) }, nil)
+		tt := ui.NewTester(themed(func() {
+			Dialog(live.Sig(&open), "Pinned", DialogOpts{Close: "Close", Top: true}, func() {
+				ui.Box().Style(style.Height(h))
+			}, nil)
 		}), 800, 1000)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 		tt.Frame()
@@ -848,9 +859,9 @@ func TestDialogTop(t *testing.T) {
 // A selected palette row keeps the foreground for its text: its light tint
 // is no system selection, whose inverted (white) text would vanish on it.
 func TestPaletteRowSelectedText(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(8).Background(theme.Of(c).Background).Children(func() {
-			PaletteRow(c, true).Children(func() { ui.Text(c, "Hit") })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8), style.Background(theme.Of().Background)).Children(func() {
+			PaletteRow(func() bool { return true }).Children(func() { ui.Text("Hit") })
 		})
 	}), 300, 100)
 	tt.Frame()
@@ -877,8 +888,8 @@ func TestShadowX2l(t *testing.T) {
 
 func TestGalleryRendersInBothAppearances(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		var g GalleryState
-		tt := ui.NewTester(themed(func(c *ui.Context) { Gallery(c, &g) }), 1200, 8000)
+		g := NewGalleryState()
+		tt := ui.NewTester(themed(func() { Gallery(g) }), 1200, 8000)
 		tt.SetDark(dark)
 		tt.Frame()
 		tt.Advance(2 * theme.MotionFast)
@@ -907,64 +918,58 @@ func TestGalleryRendersInBothAppearances(t *testing.T) {
 }
 
 func TestGalleryKeepsTypedText(t *testing.T) {
-	var g GalleryState
-	tt := ui.NewTester(themed(func(c *ui.Context) { Gallery(c, &g) }), 1200, 8000)
+	g := NewGalleryState()
+	tt := ui.NewTester(themed(func() { Gallery(g) }), 1200, 8000)
 	tt.Frame()
 	r, ok := tt.Find("With help") // the control sits under its label
 	if !ok {
 		t.Fatal("no With help field")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H+20)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 20})
 	tt.Type("hello")
 	tt.Frame()
-	if g.HelpIn != "hello" {
-		t.Errorf("HelpIn = %q", g.HelpIn)
+	if g.HelpIn.Peek() != "hello" {
+		t.Errorf("HelpIn = %q", g.HelpIn.Peek())
 	}
 }
 
-// TestKitOverlayEnters: a dialog's backdrop fades in over MotionBase, and is
-// there at once under reduced motion.
+// TestKitOverlayEnters: a dialog's backdrop fades in over MotionBase, under
+// reduced motion too (1.0 drops only the movement then, as macOS does).
 func TestKitOverlayEnters(t *testing.T) {
-	// One Tester frame settles up to 20 frames, which a loaded machine can
-	// run past MotionBase in, so the fade runs on a clock the test moves.
-	now := time.Now()
-	clock = func(*ui.Context) time.Time { return now }
-	t.Cleanup(func() { clock = (*ui.Context).Now })
 	for _, reduce := range []bool{false, true} {
-		open := false
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			Dialog(c, &open, "Title", DialogOpts{Close: "Close"}, func() { ui.Text(c, "inside") }, nil)
+		open := ui.NewSignal(false)
+		tt := ui.NewTester(themed(func() {
+			Dialog(open, "Title", DialogOpts{Close: "Close"}, func() { ui.Text("inside") }, nil)
 		}), 400, 300)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
 		tt.Frame()
-		open = true
+		open.Set(true)
 		tt.Frame()
 		first := tt.Image().RGBAAt(2, 2)
-		now = now.Add(2 * theme.MotionBase)
-		tt.Frame()
+		tt.Advance(2 * theme.MotionBase)
 		last := tt.Image().RGBAAt(2, 2)
-		if moved := first != last; moved == reduce {
+		if first == last {
 			t.Errorf("reduce motion %v: backdrop corner %v then %v", reduce, first, last)
 		}
 	}
 }
 
-// TestKitOverlayLeaves: a closed dialog fades out over MotionFast, and goes
-// at once under reduced motion.
+// TestKitOverlayLeaves: a closed dialog fades out over MotionFast, under
+// reduced motion too.
 func TestKitOverlayLeaves(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		open := true
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			Dialog(c, &open, "Title", DialogOpts{Close: "Close"}, func() { ui.Text(c, "inside") }, nil)
+		open := ui.NewSignal(true)
+		tt := ui.NewTester(themed(func() {
+			Dialog(open, "Title", DialogOpts{Close: "Close"}, func() { ui.Text("inside") }, nil)
 		}), 400, 300)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
 		tt.Frame()
 		tt.Advance(2 * theme.MotionBase)
 		bare := color.RGBA{255, 255, 255, 255}
-		open = false
+		open.Set(false)
 		tt.Frame()
 		tt.Advance(theme.MotionFast / 2)
-		if mid := tt.Image().RGBAAt(2, 2); (mid != bare) == reduce {
+		if mid := tt.Image().RGBAAt(2, 2); mid == bare {
 			t.Errorf("reduce motion %v: backdrop corner %v halfway out", reduce, mid)
 		}
 		tt.Advance(2 * theme.MotionFast)
@@ -978,12 +983,12 @@ func TestKitOverlayLeaves(t *testing.T) {
 // grip's line, the foreground at 20%; dragging it moves *size.
 func TestKitResizerPill(t *testing.T) {
 	size := float32(160)
+	sz := ui.NewSignal(size)
 	changed := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			if ch, _ := Resizer(c, &size, 8, "Resize", nil, func() { ui.Text(c, "left") }, func() { ui.Text(c, "right") }); ch {
-				changed = true
-			}
+	tt := ui.NewTester(themed(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			Resizer(func() float32 { return sz.Get() }, ResizerOpts{Gap: 8, Label: "Resize",
+				OnMove: func(d float32) { size += d; sz.Set(size); changed = true }}, func() { ui.Text("left") }, func() { ui.Text("right") })
 		})
 	}), 400, 200)
 	tt.Frame()
@@ -993,15 +998,15 @@ func TestKitResizerPill(t *testing.T) {
 	}
 	x, y := g.X+g.W/2, g.Y+g.H/2
 	rest := tt.Image().RGBAAt(int(x), int(y))
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if px := tt.Image().RGBAAt(int(x), int(y)); int(px.R)+int(px.G)+int(px.B) > int(rest.R)+int(rest.G)+int(rest.B)-3*20 {
 		t.Errorf("hovered grip %v, at rest %v: want the darker line", px, rest)
 	}
-	tt.Press(x, y)
-	tt.Move(x+20, y)
-	tt.Move(x+40, y)
-	tt.Release(x+40, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 20, Y: y})
+	tt.MoveTo(ui.Point{X: x + 40, Y: y})
+	tt.Release(ui.Point{X: x + 40, Y: y})
 	tt.Frame()
 	if !changed || size < 199 || size > 201 {
 		t.Errorf("dragged 40: size %v (changed %v), want 200", size, changed)
@@ -1013,35 +1018,36 @@ func TestKitResizerPill(t *testing.T) {
 // or second's interior.
 func TestKitResizerOver(t *testing.T) {
 	size := float32(160)
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	sz := ui.NewSignal(size)
+	tt := ui.NewTester(themed(func() {
 		// Stretch gives the panes the window's height: the accessible bounds
 		// are clipped to what shows, so a zero-height grip reads 0 wide.
-		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-			ResizerOver(c, &size, 4, "Resize", nil,
-				func() { ui.Box(c).Fill().Label("first") },
-				func() { ui.Box(c).Fill().Label("second") })
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+			Resizer(func() float32 { return sz.Get() }, ResizerOpts{Gap: 4, Over: true, Label: "Resize", OnMove: func(d float32) { size += d; sz.Set(size) }},
+				func() { ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Label("first") },
+				func() { ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Label("second") })
 		})
 	}), 400, 200)
 	tt.Frame()
 	first, _ := tt.Find("first")
-	grip, _ := tt.Access("Resize")
+	grip, _ := tt.AccessNamed("Resize")
 	second, _ := tt.Find("second")
 	if first.X != 0 || second.X != 160 || grip.Bounds.X != 158 || grip.Bounds.W != 4 {
 		t.Errorf("first %v, grip %v, second %v: want them touching at 160 with a 4-wide grip centered on it", first, grip.Bounds, second)
 	}
 	// Dragging right on the border moves size.
-	tt.Press(160, 100)
-	tt.Move(180, 100)
-	tt.Release(180, 100)
+	tt.Press(ui.Point{X: 160, Y: 100}, 0)
+	tt.MoveTo(ui.Point{X: 180, Y: 100})
+	tt.Release(ui.Point{X: 180, Y: 100})
 	tt.Frame()
 	if size < 179 || size > 181 {
 		t.Errorf("dragged 20 on border: size %v, want 180", size)
 	}
 	// Dragging inside first (where a flush scroll bar sits) or inside second does not move the grip.
 	for _, x := range []float32{175, 190} {
-		tt.Press(x, 100)
-		tt.Move(x+15, 100)
-		tt.Release(x+15, 100)
+		tt.Press(ui.Point{X: x, Y: 100}, 0)
+		tt.MoveTo(ui.Point{X: x + 15, Y: 100})
+		tt.Release(ui.Point{X: x + 15, Y: 100})
 		tt.Frame()
 		if size < 179 || size > 181 {
 			t.Errorf("drag at x=%v moved size to %v, want 180", x, size)
@@ -1053,11 +1059,11 @@ func TestKitResizerOver(t *testing.T) {
 // the foreground on hover.
 func TestKitSidebarIconMuted(t *testing.T) {
 	var th theme.Tokens
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		th = theme.Of(c)
-		ui.Column(c).Width(240).Children(func() {
-			item := SidebarItem(c, SidebarItemOpts{OnClick: func() {}}).Label("new")
-			item.Children(func() { SidebarIcon(c, item, "square-pen", false) })
+	tt := ui.NewTester(themed(func() {
+		th = theme.Of()
+		ui.Column().Style(style.Width(240)).Children(func() {
+			item := SidebarItem(SidebarItemOpts{OnClick: func() {}}).Label("new")
+			item.Children(func() { SidebarIcon(item, "square-pen", false) })
 		})
 	}), 300, 100)
 	r, ok := tt.Find("new")
@@ -1077,7 +1083,7 @@ func TestKitSidebarIconMuted(t *testing.T) {
 	if got := darkest(); got < th.Muted.R {
 		t.Errorf("icon darkest %d, want no darker than muted %d", got, th.Muted.R)
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Advance(2 * theme.MotionFast)
 	if got := darkest(); got >= th.Muted.R {
@@ -1089,12 +1095,10 @@ func TestKitSidebarIconMuted(t *testing.T) {
 // tint (1.75 steps), not mygo's accent (the near-black primary).
 func TestKitListSelectedGray(t *testing.T) {
 	var th theme.Tokens
-	var s ui.ListState
-	cur := 0
-	s.Selected = &cur
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		th = theme.Of(c)
-		List(c, &s, 2, func(i int) { ui.Text(c, []string{"one", "two"}[i]).Padding(8) }).Height(100)
+	cur := ui.NewSignal("one")
+	tt := ui.NewTester(themed(func() {
+		th = theme.Of()
+		List([]string{"one", "two"}, func(s string) string { return s }, func(s string, _ ui.ListRow) { ui.Text(s).Style(style.Padding(8)) }).Select(cur).Style(style.Height(100))
 	}), 300, 120)
 	r, ok := tt.Find("one")
 	if !ok {
@@ -1109,18 +1113,16 @@ func TestKitListSelectedGray(t *testing.T) {
 // TestKitListHoverSoft: a List's hovered row is the hover tint, as a SidebarItem's.
 func TestKitListHoverSoft(t *testing.T) {
 	var th theme.Tokens
-	var s ui.ListState
-	cur := 0
-	s.Selected = &cur
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		th = theme.Of(c)
-		List(c, &s, 2, func(i int) { ui.Text(c, []string{"one", "two"}[i]).Padding(8) }).Height(100)
+	cur := ui.NewSignal("one")
+	tt := ui.NewTester(themed(func() {
+		th = theme.Of()
+		List([]string{"one", "two"}, func(s string) string { return s }, func(s string, _ ui.ListRow) { ui.Text(s).Style(style.Padding(8)) }).Select(cur).Style(style.Height(100))
 	}), 300, 120)
 	r, ok := tt.Find("two")
 	if !ok {
 		t.Fatal("no row two")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(100 * time.Millisecond)
 	got := tt.Image().RGBAAt(int(r.X)+4, int(r.Y+r.H/2))
 	if want := th.HoverTint.Over(th.Background); !near(got, want) {
@@ -1139,14 +1141,12 @@ func TestKitListInactiveSelectionSoft(t *testing.T) {
 		}
 		t.Run(mode, func(t *testing.T) {
 			var th theme.Tokens
-			var s ui.ListState
-			cur := 0
-			s.Selected = &cur
-			tt := ui.NewTester(func(c *ui.Context) {
+			cur := ui.NewSignal("one")
+			tt := ui.NewTester(func() {
 				th = theme.FromSettings(core.Settings{Theme: mode, Density: "standard", FontSize: 14}, dark)
-				theme.Apply(c, th)
-				ui.Box(c).Fill().Background(th.Background).Children(func() {
-					List(c, &s, 2, func(i int) { ui.Text(c, []string{"one", "two"}[i]).Padding(8) }).Height(100)
+				theme.Apply(th)
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(th.Background)).Children(func() {
+					List([]string{"one", "two"}, func(s string) string { return s }, func(s string, _ ui.ListRow) { ui.Text(s).Style(style.Padding(8)) }).Select(cur).Style(style.Height(100))
 				})
 			}, 300, 120)
 			tt.SetWindowActive(false)
@@ -1156,7 +1156,7 @@ func TestKitListInactiveSelectionSoft(t *testing.T) {
 				t.Fatal("no row one")
 			}
 			got := tt.Image().RGBAAt(int(r.X)+4, int(r.Y+r.H/2))
-			want := tint(th, 1.25).Over(th.Background)
+			want := tint(th, 1.75).Over(th.Background) // the active gray, not a muddy faded accent
 			if !near(got, want) {
 				t.Errorf("inactive selected row %v, want %v", got, want)
 			}
@@ -1169,8 +1169,8 @@ func TestKitListInactiveSelectionSoft(t *testing.T) {
 // line style.
 func TestKitTabsIconFillsSelected(t *testing.T) {
 	ink := func(sel int) int {
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			Tabs(c, &sel, TabsOpts{}, []TabItem{{Icon: "mail", Label: "r"}, {Icon: "sparkles", Label: "w"}})
+		tt := ui.NewTester(themed(func() {
+			Tabs(live.Sig(&sel), TabsOpts{}, []TabItem{{Icon: "mail", Label: "r"}, {Icon: "sparkles", Label: "w"}})
 		}), 200, 100)
 		r, ok := tt.Find("r")
 		if !ok {
@@ -1196,10 +1196,10 @@ func TestKitTabsIconFillsSelected(t *testing.T) {
 // TestKitSidebarIconFillsSelected: a selected row's icon is the fill style.
 func TestKitSidebarIconFillsSelected(t *testing.T) {
 	ink := func(sel bool) int {
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Column(c).Width(240).Children(func() {
-				item := SidebarItem(c, SidebarItemOpts{Selected: sel}).Label("row")
-				item.Children(func() { SidebarIcon(c, item, "folder", sel) })
+		tt := ui.NewTester(themed(func() {
+			ui.Column().Style(style.Width(240)).Children(func() {
+				item := SidebarItem(SidebarItemOpts{Selected: sel}).Label("row")
+				item.Children(func() { SidebarIcon(item, "folder", sel) })
 			})
 		}), 300, 100)
 		r, ok := tt.Find("row")
@@ -1226,11 +1226,11 @@ func TestKitSidebarIconFillsSelected(t *testing.T) {
 func TestEmptyLayout(t *testing.T) {
 	for _, dashed := range []bool{false, true} {
 		var tk theme.Tokens
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			tk = theme.Of(c)
-			Empty(c, EmptyOpts{Icon: "inbox", Title: "No mail", Desc: "Nothing here yet", Dashed: dashed, Actions: func() {
-				Button(c, "Compose", ButtonOpts{})
-			}}).Label("empty").Width(400)
+		tt := ui.NewTester(themed(func() {
+			tk = theme.Of()
+			Empty(EmptyOpts{Icon: "inbox", Title: "No mail", Desc: "Nothing here yet", Dashed: dashed, Actions: func() {
+				Button("Compose", ButtonOpts{})
+			}}).Label("empty").Style(style.Width(400))
 		}), 500, 400)
 		for _, s := range []string{"No mail", "Nothing here yet", "Compose"} {
 			if !tt.HasText(s) {
@@ -1263,8 +1263,8 @@ func TestEmptyLayout(t *testing.T) {
 
 func TestButtonGroupTooltips(t *testing.T) {
 	var got []string
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ButtonGroup(c,
+	tt := ui.NewTester(themed(func() {
+		ButtonGroup(
 			GroupItem{Icon: "archive", Tip: "Archive", OnClick: func() { got = append(got, "a") }},
 			GroupItem{Icon: "trash-2", Tip: "Delete", OnClick: func() { got = append(got, "d") }, Disabled: true},
 		)
@@ -1273,7 +1273,7 @@ func TestButtonGroupTooltips(t *testing.T) {
 	if !ok {
 		t.Fatal("no Archive item")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(900 * time.Millisecond)
 	n := 0
 	for _, x := range tt.Texts() {
@@ -1294,8 +1294,8 @@ func TestButtonGroupTooltips(t *testing.T) {
 // A Fill list's tabs share the row evenly, whatever their labels' lengths.
 func TestTabsFill(t *testing.T) {
 	sel := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(300).Children(func() { Tabs(c, &sel, TabsOpts{Fill: true}, TabLabels("One", "A much longer label")) })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Width(300)).Children(func() { Tabs(live.Sig(&sel), TabsOpts{Fill: true}, TabLabels("One", "A much longer label")) })
 	}), 400, 100)
 	tt.Frame()
 	if err := tt.Click("A much longer label"); err != nil {
@@ -1320,9 +1320,9 @@ func TestTabsFill(t *testing.T) {
 func TestTabsLook(t *testing.T) {
 	sel := 0
 	var tk theme.Tokens
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		tk = theme.Of(c)
-		ui.Column(c).Width(300).Children(func() { Tabs(c, &sel, TabsOpts{Fill: true}, TabLabels("One", "Two")) })
+	tt := ui.NewTester(themed(func() {
+		tk = theme.Of()
+		ui.Column().Style(style.Width(300)).Children(func() { Tabs(live.Sig(&sel), TabsOpts{Fill: true}, TabLabels("One", "Two")) })
 	}), 400, 100)
 	tt.Frame()
 	tt.Advance(2 * theme.MotionBase)
@@ -1361,10 +1361,10 @@ func TestTabsLook(t *testing.T) {
 func TestTintShowsOffWhite(t *testing.T) {
 	sel := 0
 	var tk theme.Tokens
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		tk = theme.Of(c)
-		ui.Column(c).Fill().Background(tk.Hover).Children(func() { // the hover gray itself as the surface
-			ui.Column(c).Width(300).Children(func() { Tabs(c, &sel, TabsOpts{Fill: true}, TabLabels("One", "Two")) })
+	tt := ui.NewTester(themed(func() {
+		tk = theme.Of()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(tk.Hover)).Children(func() { // the hover gray itself as the surface
+			ui.Column().Style(style.Width(300)).Children(func() { Tabs(live.Sig(&sel), TabsOpts{Fill: true}, TabLabels("One", "Two")) })
 		})
 	}), 400, 100)
 	tt.Frame()
@@ -1379,9 +1379,9 @@ func TestTintShowsOffWhite(t *testing.T) {
 func TestTabsUnderline(t *testing.T) {
 	sel := 0
 	var tk theme.Tokens
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		tk = theme.Of(c)
-		Tabs(c, &sel, TabsOpts{Look: TabsUnderline}, TabLabels("One", "Two"))
+	tt := ui.NewTester(themed(func() {
+		tk = theme.Of()
+		Tabs(live.Sig(&sel), TabsOpts{Look: TabsUnderline}, TabLabels("One", "Two"))
 	}), 300, 100)
 	if err := tt.Click("Two"); err != nil {
 		t.Fatal(err)
@@ -1424,32 +1424,32 @@ func TestButtonTones(t *testing.T) {
 	}
 	cases := []struct {
 		name        string
-		draw        func(c *ui.Context, onClick func())
+		draw        func(onClick func())
 		rest, hover [2]string // light, dark; "" is the page behind (bare)
 	}{
-		{"info", func(c *ui.Context, f func()) {
-			Button(c, "Go", ButtonOpts{Variant: Outline, Size: SizeSm, Tone: ToneInfo}).OnClick(f)
+		{"info", func(f func()) {
+			Button("Go", ButtonOpts{Variant: Outline, Size: SizeSm, Tone: ToneInfo}).OnClick(f)
 		}, [2]string{"#ffffff", "#0a0a0a"}, [2]string{"#edf5ff", "#101730"}},
-		{"warning", func(c *ui.Context, f func()) {
-			Button(c, "Go", ButtonOpts{Variant: Outline, Size: SizeSm, Tone: ToneWarning}).OnClick(f)
+		{"warning", func(f func()) {
+			Button("Go", ButtonOpts{Variant: Outline, Size: SizeSm, Tone: ToneWarning}).OnClick(f)
 		}, [2]string{"#ffffff", "#0a0a0a"}, [2]string{"#fffbeb", "#461901"}},
-		{"danger", func(c *ui.Context, f func()) {
-			Button(c, "Go", ButtonOpts{Variant: Outline, Size: SizeSm, Tone: ToneDanger}).OnClick(f)
+		{"danger", func(f func()) {
+			Button("Go", ButtonOpts{Variant: Outline, Size: SizeSm, Tone: ToneDanger}).OnClick(f)
 		}, [2]string{"#ffffff", "#0a0a0a"}, [2]string{"#fef2f2", "#460809"}},
-		{"success", func(c *ui.Context, f func()) {
-			Button(c, "Go", ButtonOpts{Variant: Outline, Tone: ToneSuccess}).OnClick(f)
+		{"success", func(f func()) {
+			Button("Go", ButtonOpts{Variant: Outline, Tone: ToneSuccess}).OnClick(f)
 		}, [2]string{"#ffffff", "#0a0a0a"}, [2]string{"#f0fdf4", "#032e15"}},
-		{"ghost danger", func(c *ui.Context, f func()) {
-			Button(c, "Go", ButtonOpts{Variant: Ghost, Tone: ToneDanger}).OnClick(f)
+		{"ghost danger", func(f func()) {
+			Button("Go", ButtonOpts{Variant: Ghost, Tone: ToneDanger}).OnClick(f)
 		}, [2]string{"", ""}, [2]string{"#fef2f2", "#460809"}},
 	}
 	for _, k := range cases {
 		for i, dark := range []bool{false, true} {
 			var tk theme.Tokens
 			n := 0
-			tt := ui.NewTester(themed(func(c *ui.Context) {
-				tk = theme.Of(c)
-				ui.Column(c).Grow(1).FillWidth().Background(tk.Background).Padding(20).Children(func() { k.draw(c, func() { n++ }) })
+			tt := ui.NewTester(themed(func() {
+				tk = theme.Of()
+				ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Background(tk.Background), style.Padding(20)).Children(func() { k.draw(func() { n++ }) })
 			}), 200, 100)
 			tt.SetDark(dark)
 			tt.Frame()
@@ -1466,7 +1466,7 @@ func TestButtonTones(t *testing.T) {
 			if p := at(); !near(p, hex(rest)) {
 				t.Errorf("%s dark=%v rest %v, want %s", k.name, dark, p, rest)
 			}
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			tt.Frame()
 			tt.Advance(2 * theme.MotionFast)
 			if p := at(); !near(p, hex(k.hover[i])) {
@@ -1482,8 +1482,8 @@ func TestButtonTones(t *testing.T) {
 func TestSelectWith(t *testing.T) {
 	width := func(o SelectOpts, label string) float32 {
 		v := 1
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			SelectWith(c, o, &v, []Option[int]{{Value: 1, Label: label}}).Label("sel")
+		tt := ui.NewTester(themed(func() {
+			SelectWith(o, live.Sig(&v), []Option[int]{{Value: 1, Label: label}}).Label("sel")
 		}), 600, 100)
 		r, ok := tt.Find("sel")
 		if !ok {
@@ -1500,9 +1500,9 @@ func TestSelectWith(t *testing.T) {
 	// Flat drops the shadow: the pixel under the trigger is the page's
 	below := func(flat bool) uint8 {
 		v := 1
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Column(c).Padding(20).Children(func() {
-				SelectWith(c, SelectOpts{Flat: flat}, &v, []Option[int]{{Value: 1, Label: "a"}}).Label("sel")
+		tt := ui.NewTester(themed(func() {
+			ui.Column().Style(style.Padding(20)).Children(func() {
+				SelectWith(SelectOpts{Flat: flat}, live.Sig(&v), []Option[int]{{Value: 1, Label: "a"}}).Label("sel")
 			})
 		}), 300, 100)
 		r, _ := tt.Find("sel")
@@ -1517,8 +1517,8 @@ func TestSelectWith(t *testing.T) {
 func TestDialogWidths(t *testing.T) {
 	for size, want := range map[DialogSize]int{DialogSm: theme.DialogSmWidth, DialogMd: theme.SheetWidth, DialogLg: theme.DialogWideWidth} {
 		open := true
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			Dialog(c, &open, "T", DialogOpts{Size: size, Close: "Close"}, func() { ui.Text(c, "body") }, func() { ui.Text(c, "foot") })
+		tt := ui.NewTester(themed(func() {
+			Dialog(live.Sig(&open), "T", DialogOpts{Size: size, Close: "Close"}, func() { ui.Text("body") }, func() { ui.Text("foot") })
 		}), 900, 600)
 		tt.Advance(2 * theme.MotionBase)
 		title, _ := tt.Find("T")
@@ -1544,8 +1544,8 @@ func TestDialogWidths(t *testing.T) {
 // text Idle.
 // TestKitButtonPressed: a button held down goes a step past its hover.
 func TestKitButtonPressed(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Padding(8).AlignItems(ui.Start).Children(func() { Button(c, "Save", ButtonOpts{Variant: Outline}) })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Padding(8), style.Align(style.Start)).Children(func() { Button("Save", ButtonOpts{Variant: Outline}) })
 	}), 300, 200)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
@@ -1559,21 +1559,21 @@ func TestKitButtonPressed(t *testing.T) {
 		tt.Advance(2 * theme.MotionBase)
 		return tt.Image().RGBAAt(int(r.X)+4, int(y))
 	} // inside the button, left of its label
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	hover := corner()
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	pressed := corner()
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	if tok := theme.Light(); hover.R != tok.Hover.R || pressed == hover {
 		t.Errorf("hover %v (want %v), pressed %v: want pressed past hover", hover, tok.Hover, pressed)
 	}
 }
 
 func TestKitButtonDisabledColors(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Gap(8).Padding(8).Children(func() {
-			Button(c, "Add", ButtonOpts{Disabled: true})
-			Button(c, "Test", ButtonOpts{Variant: Outline, Disabled: true})
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Gap(8), style.Padding(8)).Children(func() {
+			Button("Add", ButtonOpts{Disabled: true})
+			Button("Test", ButtonOpts{Variant: Outline, Disabled: true})
 		})
 	}), 300, 200)
 	tt.Frame()
@@ -1587,7 +1587,7 @@ func TestKitButtonDisabledColors(t *testing.T) {
 		x, y := f(r)
 		return img.RGBAAt(x, y)
 	}
-	same := func(name string, got color.RGBA, want ui.Color) {
+	same := func(name string, got color.RGBA, want style.Color) {
 		if got.R != want.R || got.G != want.G || got.B != want.B {
 			t.Errorf("%s = %v, want %v", name, got, want)
 		}
@@ -1609,7 +1609,8 @@ func TestKitButtonDisabledColors(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	BackdropBlur = false // the CPU renderer's blur is slow; TestDialogBackdropBlurs turns it on
+	BackdropBlur = false  // the CPU renderer's blur is slow; TestDialogBackdropBlurs turns it on
+	ShowWebView = StandIn // the Tester places no fake web view
 	os.Exit(m.Run())
 }
 
@@ -1622,13 +1623,13 @@ func TestDialogGlass(t *testing.T) {
 	for _, glass := range []bool{true, false} {
 		Glass = glass
 		open := true
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			t := theme.Of(c)
-			ui.Row(c).Fill().Children(func() {
-				ui.Box(c).Width(200).FillHeight().Background(t.Foreground)
-				ui.Box(c).Grow(1).FillHeight().Background(t.Background)
+		tt := ui.NewTester(themed(func() {
+			t := theme.Of()
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				ui.Box().Style(style.Width(200), style.Height(style.Fill), style.Background(t.Foreground))
+				ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(t.Background))
 			})
-			Dialog(c, &open, "T", DialogOpts{Size: DialogSm, Close: "Close"}, func() { ui.Box(c).Height(300) }, nil)
+			Dialog(live.Sig(&open), "T", DialogOpts{Size: DialogSm, Close: "Close"}, func() { ui.Box().Style(style.Height(300)) }, nil)
 		}), 800, 600)
 		tt.Advance(2 * theme.MotionBase)
 		img := tt.Image()
@@ -1660,25 +1661,26 @@ func TestFrostedPopoverBlursTranslucentBackdrop(t *testing.T) {
 	}{{"light", false}, {"dark", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			open := true
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				tok := theme.Light()
 				root := tok.Window.Alpha(theme.MaterialTint)
 				if tc.dark {
 					tok = theme.Dark()
-					root = ui.Transparent
+					root = style.Transparent
 				}
-				theme.Apply(c, tok)
-				c.Root().Background(root)
-				ui.Column(c).Fill().Children(func() {
-					anchor := ui.Box(c).Width(20).Height(20)
+				theme.Apply(tok)
+				c.Root().Style(style.Background(root))
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+					anchor := ui.Box().Style(style.Width(20), style.Height(20))
 					// Sharp high-contrast 4 px stripe on the translucent surface,
 					// like sidebar text strokes.
-					ui.Box(c).Absolute().Left(80).Top(0).Width(4).Height(200).Background(tok.Foreground)
+					ui.Box().Style(style.Position(style.Absolute), style.Left(80), style.Top(0), style.Width(4), style.Height(200), style.Background(tok.Foreground))
 					// Wide high-contrast block on the right so we also verify the
 					// backdrop actually blurs through instead of painting flat.
-					ui.Box(c).Absolute().Left(200).Top(0).Width(120).Height(200).Background(tok.Foreground)
-					PopoverAt(c, anchor, &open, ui.AnchorBottomStart, ui.AnchorTopStart, 4, func() {
-						ui.Box(c).Width(260).Height(120)
+					ui.Box().Style(style.Position(style.Absolute), style.Left(200), style.Top(0), style.Width(120), style.Height(200), style.Background(tok.Foreground))
+					PopoverAt(anchor, live.Sig(&open), Below(style.Start), func() {
+						ui.Box().Style(style.Width(260), style.Height(120))
 					})
 				})
 			}, 360, 200)
@@ -1743,16 +1745,12 @@ func TestKbdKeys(t *testing.T) {
 func TestFrostedMaterialAndTokens(t *testing.T) {
 	l := theme.Light()
 	var mat scrim
-	var f *frost
-	ui.NewTester(themed(func(c *ui.Context) { f = frostOf(c); mat = frostedMaterial(c, l.MaterialPopover).(scrim) }), 100, 100)
+	ui.NewTester(themed(func() { mat = frostedMaterial(l.MaterialPopover).(scrim) }), 100, 100)
 	if mat.blur != theme.MaterialBlur {
 		t.Errorf("material blur = %v, want %v", mat.blur, theme.MaterialBlur)
 	}
 	if mat.tint != l.MaterialPopover {
 		t.Errorf("material tint = %v, want %v", mat.tint, l.MaterialPopover)
-	}
-	if !f.now {
-		t.Error("a frosted material does not tell WebView")
 	}
 	if _, ok := mat.NativeGlass(); ok {
 		t.Error("frosted popover material should not claim native glass")
@@ -1772,11 +1770,11 @@ func TestFrostedMaterialAndTokens(t *testing.T) {
 // A frosted row round on top only fills its square bottom corners, and not
 // its round top ones; the one round below the other way.
 func TestFrostRoundsOneSide(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		t := theme.Of(c)
-		ui.Column(c).Fill().Background(t.Background).Padding(10).Gap(10).Children(func() {
-			ui.Column(c).Width(100).Height(40).Radius(16, 16, 0, 0).Material(Frost(t.Danger)).Label("top")
-			ui.Column(c).Width(100).Height(40).Radius(0, 0, 16, 16).Material(Frost(t.Danger)).Label("bottom")
+	tt := ui.NewTester(themed(func() {
+		t := theme.Of()
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(t.Background), style.Padding(10), style.Gap(10)).Children(func() {
+			ui.Column().Style(style.Width(100), style.Height(40), style.Radius(16, 16, 0, 0)).Material(Frost(t.Danger)).Label("top")
+			ui.Column().Style(style.Width(100), style.Height(40), style.Radius(0, 0, 16, 16)).Material(Frost(t.Danger)).Label("bottom")
 		})
 	}), 140, 120)
 	img := tt.Image()
@@ -1795,9 +1793,9 @@ func TestFrostRoundsOneSide(t *testing.T) {
 // mark tile, so it shows on the dark theme instead of vanishing into it.
 func TestKitAvatarImageTransparentLogoOnDarkTheme(t *testing.T) {
 	logo := image.NewRGBA(image.Rect(0, 0, 64, 64)) // every pixel transparent
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.FromSettings(core.Settings{Theme: "dark", Density: "standard", FontSize: 14, BodyFontSize: 14}, true))
-		ui.Column(c).Padding(8).Background(theme.Of(c).Background).Children(func() { AvatarImage(c, "Alice", ui.NewBitmap(logo)) })
+	tt := ui.NewTester(func() {
+		theme.Apply(theme.FromSettings(core.Settings{Theme: "dark", Density: "standard", FontSize: 14, BodyFontSize: 14}, true))
+		ui.Column().Style(style.Padding(8), style.Background(theme.Of().Background)).Children(func() { AvatarImage("Alice", ui.NewBitmap(logo)) })
 	}, 100, 100)
 	r, ok := tt.Find("Alice")
 	if !ok {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/theme"
@@ -186,7 +187,9 @@ func TestHostilePerformance(t *testing.T) {
 	d, _ := FromMailHTML(src, DefaultLimits)
 	assert.Less(t, time.Since(start), time.Second, "convert")
 	start = time.Now()
-	tt := ui.NewTester(func(c *ui.Context) { ui.Scroll(c).Fill().Children(func() { Render(c, d, RenderOptions{}) }) }, 800, 600)
+	tt := ui.NewTester(func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { Render(d, RenderOptions{}) })
+	}, 800, 600)
 	tt.Frame()
 	assert.Less(t, time.Since(start), time.Second, "first frame")
 }
@@ -195,7 +198,7 @@ func TestRenderLinkActivation(t *testing.T) {
 	d, _ := FromMailHTML(`<p>Go to <a data-href="https://x.example/">the site</a> now</p>`, DefaultLimits)
 	var got []string
 	o := RenderOptions{OnLink: func(u string) { got = append(got, u) }}
-	tt := ui.NewTester(func(c *ui.Context) { Render(c, d, o) }, 600, 400)
+	tt := ui.NewTester(func() { Render(d, o) }, 600, 400)
 	require.NoError(t, tt.Click("the site"))
 	assert.Equal(t, []string{"https://x.example/"}, got)
 	assert.Empty(t, tt.OpenedURLs(), "the host opens links, not the renderer")
@@ -205,14 +208,14 @@ func TestRenderLinkActivation(t *testing.T) {
 }
 
 func TestLowContrastColorIgnored(t *testing.T) {
-	white := ui.RGB(255, 255, 255)
+	white := style.RGB(255, 255, 255)
 	assert.Nil(t, textColor("#fafafa", white), "near-white on white")
 	assert.Nil(t, textColor("rgba(255, 0, 0, 0.1)", white), "faint")
 	assert.Nil(t, textColor("nonsense", white))
 	assert.NotNil(t, textColor("#c00", white))
 	assert.NotNil(t, textColor("navy", white))
 	assert.NotNil(t, textColor("rgb(0, 0, 0)", white))
-	assert.Nil(t, textColor("navy", ui.RGB(0, 0, 0)), "navy on black")
+	assert.Nil(t, textColor("navy", style.RGB(0, 0, 0)), "navy on black")
 }
 
 type sp struct {
@@ -220,7 +223,7 @@ type sp struct {
 	spaced bool
 }
 
-func simple(spans []ui.Span) (out []sp) {
+func simple(spans []Span) (out []sp) {
 	for _, s := range spans {
 		out = append(out, sp{s.Text, s.LetterSpacing != 0})
 	}
@@ -243,27 +246,31 @@ func TestAutospace(t *testing.T) {
 
 func TestAutospaceAcrossInlines(t *testing.T) {
 	d, _ := FromMailHTML(`<p>用<b>Go</b>写<a data-href="https://x.example/">链接link</a></p>`, DefaultLimits)
-	r := &renderer{o: RenderOptions{Background: ui.RGB(255, 255, 255)}, t: theme.Light()}
+	r := &renderer{o: RenderOptions{Background: style.RGB(255, 255, 255)}, t: theme.Light()}
 	var got [][]sp
-	for _, spans := range r.runs(d.Blocks[0].Inlines, 16, false) {
+	for _, runs := range r.runs(d.Blocks[0].Inlines, 16, false) {
+		var spans []Span
+		for _, run := range runs {
+			spans = append(spans, run.Span)
+		}
 		got = append(got, simple(spans))
 	}
 	assert.Equal(t, [][]sp{{{"用", true}}, {{"G", false}, {"o", true}}, {{"写", false}}, {{"链", false}, {"接", true}, {"link", false}}}, got)
 }
 
 func TestCodeContrastUsesCodeBackground(t *testing.T) {
-	r := &renderer{o: RenderOptions{Background: ui.RGB(255, 255, 255)}, t: theme.Light()}
+	r := &renderer{o: RenderOptions{Background: style.RGB(255, 255, 255)}, t: theme.Light()}
 	grey := Inline{Text: "x", Color: "#939393"} // 3.07:1 on white, 2.8:1 on neutral-100
-	assert.NotEqual(t, ui.Color{}, r.runs([]Inline{grey}, 16, false)[0][0].Color)
+	assert.NotEqual(t, style.Color{}, r.runs([]Inline{grey}, 16, false)[0][0].Color)
 	code := grey
 	code.Code = true
-	assert.Equal(t, ui.Color{}, r.runs([]Inline{code}, 16, false)[0][0].Color, "inline code")
-	assert.Equal(t, ui.Color{}, r.runs([]Inline{grey}, 16, true)[0][0].Color, "pre")
+	assert.Equal(t, style.Color{}, r.runs([]Inline{code}, 16, false)[0][0].Color, "inline code")
+	assert.Equal(t, style.Color{}, r.runs([]Inline{grey}, 16, true)[0][0].Color, "pre")
 }
 
 func TestListNumbering(t *testing.T) {
 	d, _ := FromMailHTML(`<ol><li>A</li><li>A2</li></ol><ul><li>B</li></ul><ol><li>C</li><ul><li>D</li></ul><li>E</li></ol>`, DefaultLimits)
-	tt := ui.NewTester(func(c *ui.Context) { Render(c, d, RenderOptions{}) }, 600, 600)
+	tt := ui.NewTester(func() { Render(d, RenderOptions{}) }, 600, 600)
 	var markers []string
 	for _, s := range tt.Texts() {
 		if strings.HasSuffix(s, ".") || s == "•" {
@@ -273,7 +280,7 @@ func TestListNumbering(t *testing.T) {
 	assert.Equal(t, []string{"1.", "2.", "•", "1.", "•", "2."}, markers)
 
 	d, _ = FromMailHTML(`<ul><li>A</li></ul><ol><li>B</li></ol>`, DefaultLimits)
-	tt = ui.NewTester(func(c *ui.Context) { Render(c, d, RenderOptions{}) }, 600, 400)
+	tt = ui.NewTester(func() { Render(d, RenderOptions{}) }, 600, 400)
 	assert.True(t, tt.HasText("1."), "%q", tt.Texts())
 	assert.False(t, tt.HasText("2."))
 }

@@ -5,9 +5,9 @@
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 	<key>com.apple.application-identifier</key>
-	<string>D6A44868H2.email.godwit.app</string>
+	<string>T26HL649TA.email.godwit.app</string>
 	<key>com.apple.developer.team-identifier</key>
-	<string>D6A44868H2</string>
+	<string>T26HL649TA</string>
 	<key>com.apple.developer.usernotifications.communication</key>
 	<true/>
 </dict>

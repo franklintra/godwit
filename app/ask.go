@@ -7,11 +7,13 @@ import (
 	"strings"
 	"sync/atomic"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -71,38 +73,42 @@ func (p *askPage) Title() (string, string) {
 }
 
 // Sidebar: the page switch, New conversation, then the recent ones; a right click deletes one.
-func (p *askPage) Sidebar(c *ui.Context) {
+func (p *askPage) Sidebar() { live.Page(p.sidebar) }
+
+func (p *askPage) sidebar() {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
-	a.sidebarHead(c)
-	newChat := kit.SidebarItem(c, kit.SidebarItemOpts{OnClick: func() { a.navigate(Route{Page: PageWit}) }}).Gap(th.Space(2.5)).Margin(0, sidebarInset(c), 0, 0)
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	a.sidebarHead()
+	newChat := kit.SidebarItem(kit.SidebarItemOpts{OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageWit}) }}).Style(s.Gap(th.Space(2.5))).Style(s.Margin(0, sidebarInset(), 0, 0))
 	newChat.Children(func() {
-		kit.SidebarIcon(c, newChat, "square-pen", false)
-		ui.Text(c, i18n.T("ask.new"))
+		kit.SidebarIcon(newChat, "square-pen", false)
+		ui.Text(i18n.T("ask.new"))
 	})
 	if len(p.convs) == 0 {
 		return
 	}
-	kit.Text(c, i18n.T("ask.recent"), t.Text.Xs).TextColor(t.Muted).Padding(th.Space(3.5), th.Space(2)+sidebarInset(c), th.Space(1.5), th.Space(2))
-	sidebarScroll(c, func() {
+	kit.Text(i18n.T("ask.recent"), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.Padding(th.Space(3.5), th.Space(2)+sidebarInset(), th.Space(1.5), th.Space(2)))
+	sidebarScroll(func() {
 		for _, conv := range p.convs {
 			id := conv.ID
 			on := id == a.route.ConversationID
-			kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, OnClick: func() { a.navigate(Route{Page: PageWit, ConversationID: id}) }}).
+			kit.SidebarItem(kit.SidebarItemOpts{Selected: on, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageWit, ConversationID: id}) }}).
 				Children(func() {
-					ui.Text(c, p.title(id)).SingleLine().Grow(1).Shrink(1)
+					ui.Text(p.title(id)).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
 					// seen from another conversation: one answering, one waiting on the user
 					switch {
 					case conv.Answering:
-						kit.Spinner(c).Size(th.Space(3.5), th.Space(3.5)).Shrink(0).Label(i18n.T("wit.thinking"))
+						kit.Spinner().Style(s.Width(th.Space(3.5)), s.Height(th.Space(3.5))).Style(s.NoShrink(true)).Label(i18n.T("wit.thinking"))
 					case conv.Awaiting:
-						kit.BadgeWith(c, i18n.T("wit.approval.pending"), kit.BadgeOpts{Tone: kit.BadgeWarning}).Shrink(0)
+						kit.BadgeWith(i18n.T("wit.approval.pending"), kit.BadgeOpts{Tone: kit.BadgeWarning}).Style(s.NoShrink(true))
 					}
 				}).
 				ContextMenu(func(m *ui.Menu) {
-					if m.Item(i18n.T("ask.delete")).Chosen() {
+					m.Item(i18n.T("ask.delete")).OnClick(func() {
+						defer live.Bump()
 						p.a.deleteConversation(id)
-					}
+					})
 				})
 		}
 	})
@@ -127,28 +133,42 @@ func (a *App) deleteConversation(id int64) {
 }
 
 // Content is the Wit page; without a model, how to add one, on a panel.
-func (p *askPage) Content(c *ui.Context) {
-	if p.a.settings.DefaultModel == "" {
-		kit.Panel(c, panelRadius(c)).Grow(1).Children(func() { p.noModel(c) })
-		return
+func (p *askPage) Content() {
+	type state struct {
+		model bool
+		view  ui.NativeWebView
 	}
-	if v := p.a.witView; v != nil {
-		view := kit.WebView(c, v).Grow(1) // transparent: the page draws its own panels
-		if b := view.Bounds(); b.W > 0 {
-			p.origin.Store(&[2]int{int(b.X), int(b.Y)})
+	live.On(func() state { return state{p.a.settings.DefaultModel != "", p.a.witView} }, func(st state) {
+		if !st.model {
+			kit.Panel(panelRadius()).Style(s.Grow(1)).Children(func() { p.noModel() })
+			return
 		}
-	}
+		if st.view != nil {
+			view := kit.WebView(st.view).Style(s.Grow(1)) // the page draws its own panels on the window fill (pageViewOptions)
+			size := view.Size()
+			ui.Effect(func() {
+				size.Get()
+				if b := view.Bounds(); b.W > 0 {
+					p.origin.Store(&[2]int{int(b.X), int(b.Y)})
+				}
+			})
+		}
+	})
 }
 
 // WitToast shows text, which the Wit page asks for, as a toast of kind
 // (kit.ToastSuccess, ToastWarning, ToastError or "") over the page (UI thread).
-func (a *App) WitToast(kind, text string) { a.toastAs(kind, text) }
+func (a *App) WitToast(kind, text string) {
+	defer live.Bump()
+	a.toastAs(kind, text)
+}
 
-func (p *askPage) noModel(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).Grow(1).Center().Gap(th.Space(3)).Padding(th.Space(6)).Children(func() {
-		ui.Text(c, i18n.T("ask.no_model")).TextColor(t.Muted).MaxWidth(theme.FormMaxWidth)
-		kit.Button(c, i18n.T("ask.add_model"), kit.ButtonOpts{}).OnClick(p.a.OpenModels)
+func (p *askPage) noModel() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(th.Space(3)), s.Padding(th.Space(6))).Children(func() {
+		ui.Text(i18n.T("ask.no_model")).Style(s.TextColor(t.Muted), s.MaxWidth(theme.FormMaxWidth))
+		kit.Button(i18n.T("ask.add_model"), kit.ButtonOpts{}).OnClick(live.H(p.a.OpenModels))
 	})
 }
 
@@ -166,6 +186,7 @@ func (a *App) WitOrigin() (x, y int) {
 
 // OpenMessage opens message id in the reader (a mail the Wit page cites).
 func (a *App) OpenMessage(id int64) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	var m core.MessageText
 	a.query(func(ctx context.Context) (err error) {
 		m, err = a.svc.GetMessageText(ctx, id) // no inline image is downloaded for a route
@@ -180,15 +201,22 @@ func (a *App) OpenMessage(id int64) {
 }
 
 // OpenSettings opens the settings, as the app menu's Settings… does.
-func (a *App) OpenSettings() { a.navigate(Route{Page: PageSettings}) }
+func (a *App) OpenSettings() {
+	defer live.Bump()
+	a.navigate(Route{Page: PageSettings})
+}
 
 // OpenModels opens the model settings (the Wit page's model chip).
-func (a *App) OpenModels() { a.navigate(Route{Page: PageSettings, Settings: "models"}) }
+func (a *App) OpenModels() {
+	defer live.Bump()
+	a.navigate(Route{Page: PageSettings, Settings: "models"})
+}
 
 // EditRule opens the rules editor on r, a rule Wit proposed in conversation
 // conv as approval when the user asked ask (在编辑器里修改): nothing is
 // saved until the user saves it there, which ends the proposal as saved.
 func (a *App) EditRule(r core.Rule, conv, approval int64, ask string) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	p, ok := a.pages[PageSettings].(*settingsPage)
 	if !ok {
 		return
@@ -198,15 +226,22 @@ func (a *App) EditRule(r core.Rule, conv, approval int64, ask string) {
 }
 
 // NewConversation shows a new conversation, as the sidebar's 新对话 does.
-func (a *App) NewConversation() { a.navigate(Route{Page: PageWit}) }
+func (a *App) NewConversation() {
+	defer live.Bump()
+	a.navigate(Route{Page: PageWit})
+}
 
 // Search opens the search palette, as ⌘K and ⌘F do: the Wit page forwards
 // them, as native shortcuts miss keys it has.
-func (a *App) Search() { a.openPalette() }
+func (a *App) Search() {
+	defer live.Bump()
+	a.openPalette()
+}
 
 // Navigate goes back (dir < 0) or forward (dir > 0), as ⌘[ and ⌘] do: the
 // Wit page forwards them, as native shortcuts miss keys it has.
 func (a *App) Navigate(dir int) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	switch {
 	case dir < 0:
 		a.back()
@@ -222,6 +257,7 @@ func (a *App) Navigate(dir int) {
 // reloaded meanwhile shows it too; the sidebar reads the conversations
 // again either way.
 func (a *App) ConversationCreated(id, version int64) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	p := a.pages[PageWit].(*askPage)
 	if r := &a.route; r.Page == PageWit && r.ConversationID == 0 && version == p.version {
 		r.ConversationID = id

@@ -68,8 +68,9 @@ func (a *account) since(now time.Time) time.Time {
 // result collects what one sync changed, for the events it publishes.
 type result struct {
 	received, threads, changed, changedThreads []int64
-	orphans                                    []int64 // messages of a stable identity that lost a server location, for the round's end
-	expunged                                   []int64 // of them, gone from Trash or Spam: Gmail deleted them for good
+	inboxArrivals                              map[int64]bool // inbox-role folders with new arrivals awaiting early publish
+	orphans                                    []int64        // messages of a stable identity that lost a server location, for the round's end
+	expunged                                   []int64        // of them, gone from Trash or Spam: Gmail deleted them for good
 	conflicts                                  []string
 	// inboxOnly: the account's server has only an inbox (InboxOnly), so a
 	// location gone from it only loses its server_ref; originals keeps the
@@ -142,7 +143,7 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 	if r.inboxOnly = a.inboxOnly; r.inboxOnly && r.core != nil {
 		r.originals = r.core
 	}
-	s := &syncRun{ctx: ctx, db: db, a: a, r: &r, stash: map[int64][]stashed{}, deferred: map[int64]backend.FolderState{}}
+	s := &syncRun{ctx: ctx, db: db, bus: bus, older: older, a: a, r: &r, stash: map[int64][]stashed{}, deferred: map[int64]backend.FolderState{}}
 	if err := s.loadFolders(ctx); err != nil {
 		return false, err
 	}
@@ -209,6 +210,8 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 type syncRun struct {
 	ctx     context.Context
 	db      *store.DB
+	bus     *events.Bus
+	older   int
 	a       *account
 	r       *result
 	stable  bool // the account's identity is stable (Gmail, JMAP): orphans wait for the round's end (ADR 0034)
@@ -387,7 +390,33 @@ func (s *syncRun) commit(p backend.Page) error {
 	if p.Account != "" {
 		s.a.cursor = string(p.Account)
 	}
+	for f := range states {
+		s.publishInboxArrivals(ctx, f)
+	}
 	return nil
+}
+
+// publishInboxArrivals logs and announces newly arrived inbox mail as soon as
+// the inbox's state commits, instead of waiting for every other folder in a
+// full sync to finish. Only for location-identity accounts (!s.stable), where
+// a message's folder membership is complete with its own folder.
+func (s *syncRun) publishInboxArrivals(ctx context.Context, f *folder) {
+	if s.stable || s.older != 0 || s.bus == nil || !f.synced || !s.r.inboxArrivals[f.id] {
+		return
+	}
+	// A failure must not stop the round: the markers left wait for its logArrivals.
+	if err := s.r.logFolderArrivals(ctx, s.db, s.a.id, f.id); err == nil {
+		delete(s.r.inboxArrivals, f.id)
+	}
+	if len(s.r.received) > 0 {
+		// Receive rules start now, not at the round's end, so they act on the
+		// mail before notifications read the inbox NotifyWait later.
+		if s.r.core != nil {
+			s.r.core.ArrivalsLogged()
+		}
+		s.bus.Publish(events.Event{Type: events.MessageReceived, AccountID: s.a.id, MessageIDs: s.r.received, ThreadIDs: s.r.threads})
+		s.r.received, s.r.threads = nil, nil
+	}
 }
 
 func (s *syncRun) folder(ref backend.FolderRef) (*folder, error) {
@@ -492,7 +521,10 @@ func (s *syncRun) flushStash(ctx context.Context, f *folder) error {
 	}
 	if st, ok := s.deferred[f.id]; ok {
 		delete(s.deferred, f.id)
-		return s.writeState(ctx, f, st)
+		if err := s.writeState(ctx, f, st); err != nil {
+			return err
+		}
+		s.publishInboxArrivals(ctx, f)
 	}
 	return nil
 }

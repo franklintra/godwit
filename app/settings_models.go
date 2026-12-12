@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
@@ -18,6 +19,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -58,8 +60,7 @@ type modelForm struct {
 	email, flowID            string // this session's finished OAuth sign-in
 	signIn                   browserLogin
 	loginErr                 string
-	confirmDel               bool // the footer asks to confirm the removal
-	keyFocus, urlFocus       bool
+	confirmDel               bool    // the footer asks to confirm the removal
 	list, judgeList          listing // how the key's /models fetch went, for generate and for judge
 	probeConn                string  // conn() of the fetch under way
 	showKey, refetch         bool    // the typed key is shown; the key or address changed during a fetch, which asks for another
@@ -940,7 +941,7 @@ const (
 )
 
 // colors are the look's dot and text colors.
-func (l look) status(t theme.Tokens) (dot kit.Status, fg ui.Color) {
+func (l look) status(t theme.Tokens) (dot kit.Status, fg style.Color) {
 	switch l {
 	case lookOK:
 		return kit.OK, t.Muted
@@ -1270,11 +1271,12 @@ func avatarImage(av core.Avatar) (ui.ImageSource, error) {
 
 // listRow is a clickable row of a bordered list; i > 0 draws a divider above it.
 // Selected (on), it does not click.
-func listRow(c *ui.Context, i int, on bool, onClick func(), children func()) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	b := kit.Pressable(c, kit.PressableOpts{Selected: on, OnClick: onClick}).Radius(0).Gap(th.Space(3)).Padding(th.Space(3), th.Space(4))
+func listRow(i int, on bool, onClick func(), children func()) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	b := kit.Pressable(kit.PressableOpts{Selected: on, OnClick: live.H(onClick)}).Style(style.Radius(0)).Style(style.Gap(th.Space(3))).Style(style.Padding(th.Space(3), th.Space(4)))
 	if i > 0 {
-		b.BorderWidth(theme.Hairline, 0, 0, 0).BorderColor(t.Border)
+		b.Style(style.BorderWidth(theme.Hairline, 0, 0, 0)).Style(style.BorderColor(t.Border))
 	}
 	return b.Children(children)
 }

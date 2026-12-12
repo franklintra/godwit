@@ -58,7 +58,8 @@ type syncer struct {
 }
 
 // Sync runs one sync round: the folder list, then each folder's new mail,
-// backfill and flags snapshot, in LIST order. A folder the server refuses is
+// backfill and flags snapshot (RoleInbox first on non-Gmail accounts, then the
+// rest in LIST order). A folder the server refuses is
 // skipped, so it cannot hold back the others' arrivals round after round; its
 // refusal comes back as a backend.FolderError, and a broken connection still
 // stops the round.
@@ -84,6 +85,19 @@ func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit fun
 		if err := s.identify(ctx, folders); err != nil {
 			return false, err
 		}
+	} else {
+		// Sync the inbox before other folders so new inbox arrivals appear
+		// immediately instead of waiting behind every other folder.
+		slices.SortStableFunc(folders, func(a, b *folder) int {
+			ai, bi := a.role == backend.RoleInbox, b.role == backend.RoleInbox
+			if ai == bi {
+				return 0
+			}
+			if ai {
+				return -1
+			}
+			return 1
+		})
 	}
 	var refused error
 	for _, f := range folders {

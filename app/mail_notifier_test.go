@@ -520,18 +520,32 @@ func TestMailNotifierErrorLoggingAndClose(t *testing.T) {
 }
 
 type stubNotifierSvc struct {
-	folders  []core.Folder
-	threads  map[int64]core.Thread
-	blocked  []string
-	moved    []int64
-	settings core.Settings
+	folders     []core.Folder
+	threads     map[int64]core.Thread
+	msgs        map[int64]core.MessageText
+	textLookups []int64
+	blocked     []string
+	moved       []int64
+	settings    core.Settings
 }
 
 func (s *stubNotifierSvc) ListFolders(context.Context, int64) ([]core.Folder, error) {
 	return s.folders, nil
 }
 func (s *stubNotifierSvc) GetThread(_ context.Context, id int64) (core.Thread, error) {
-	return s.threads[id], nil
+	th, ok := s.threads[id]
+	if !ok {
+		return core.Thread{}, fmt.Errorf("thread %d not found", id)
+	}
+	return th, nil
+}
+func (s *stubNotifierSvc) GetMessageText(_ context.Context, id int64) (core.MessageText, error) {
+	s.textLookups = append(s.textLookups, id)
+	m, ok := s.msgs[id]
+	if !ok {
+		return core.MessageText{}, fmt.Errorf("message %d not found", id)
+	}
+	return m, nil
 }
 func (s *stubNotifierSvc) BlockedSenders(context.Context) ([]string, error) {
 	return s.blocked, nil
@@ -577,6 +591,49 @@ func TestMailNotifierNarrowServiceInterface(t *testing.T) {
 	notes := sink.Notes()
 	if len(notes) != 1 || notes[0].ID != "message:42" || notes[0].Body != "新邮件" {
 		t.Fatalf("notes = %+v, want single zh-Hans notification", notes)
+	}
+}
+
+// When a thread from an early MessageReceived event is merged away before
+// NotifyWait fires, MailNotifier falls back to GetMessageText so the inbox
+// arrival still notifies with its live merged ThreadID, without re-reading
+// non-inbox messages already resolved via GetThread.
+func TestMailNotifierMergedThreadFallback(t *testing.T) {
+	merged := core.MessageSummary{ID: 42, ThreadID: 5, FolderID: 1, From: "Ada <ada@example.com>", Subject: "Merged"}
+	archived := core.MessageSummary{ID: 43, ThreadID: 11, FolderID: 2, From: "Bob <bob@example.com>", Subject: "Archived"}
+	svc := &stubNotifierSvc{
+		folders: []core.Folder{{ID: 1, Role: "inbox"}, {ID: 2, Role: "archive"}},
+		threads: map[int64]core.Thread{
+			// stale thread 10 was merged into thread 5 and deleted; thread 11 is in Archive
+			11: {ID: 11, Messages: []core.MessageSummary{archived}},
+		},
+		msgs:     map[int64]core.MessageText{42: {MessageSummary: merged}}, // intentionally omits 43 to verify no fallback lookup
+		settings: core.Settings{NotifyNewMail: true, NotifyPreview: true},
+	}
+	sink := &fakeNotifySink{supported: true}
+	clock := newFakeClock()
+	n := NewMailNotifier(MailNotifierDeps{
+		Svc:   svc,
+		Sink:  sink,
+		Clock: clock,
+	})
+	defer n.Close()
+
+	n.HandleEvent(events.Event{Type: events.MessageReceived, AccountID: 7, MessageIDs: []int64{42, 43}, ThreadIDs: []int64{10, 11}})
+	clock.advance(NotifyWait)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(sink.Notes()) < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for notification")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	notes := sink.Notes()
+	if len(notes) != 1 || notes[0].ID != "message:42" || notes[0].ThreadID != 5 {
+		t.Fatalf("notes = %+v, want notification for message:42 with merged ThreadID 5", notes)
+	}
+	if !slices.Equal(svc.textLookups, []int64{42}) {
+		t.Fatalf("GetMessageText lookups = %v, want [42]", svc.textLookups)
 	}
 }
 

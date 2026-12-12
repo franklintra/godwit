@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -16,19 +17,20 @@ type toastScene struct {
 	added  int
 }
 
-func (s *toastScene) view(c *ui.Context) {
+func (s *toastScene) view() {
+	c := ui.Current()
 	for ; s.added < len(s.toasts); s.added++ {
 		c.AddToast(s.toasts[s.added])
 	}
-	panel := ui.Column(c).FillWidth().Height(c.Root().Bounds().H)
+	panel := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
 	panel.Children(func() {
-		ui.Box(c).Grow(1)
-		ui.Column(c).FillWidth().Height(60).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Box(c).Width(300).Height(36)
+		ui.Box().Style(style.Grow(1))
+		ui.Column().Style(style.Width(style.Fill), style.Height(60), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Box().Style(style.Width(300), style.Height(36))
 		})
 	})
-	ToastAnchor(c, panel)
-	ToastHost(c, "Close")
+	ToastAnchor(panel)
+	ToastHost("Close")
 }
 
 // toastEdges is where the toast ends: its right and bottom edges, as its
@@ -52,10 +54,22 @@ func settle(tt *ui.Tester) {
 
 func closeable(title string) ui.Toast { return ui.Toast{ID: title, Title: title, Timeout: -1} }
 
+// opened counts the toasts showing their content, by their close buttons: a
+// folded one still names itself (its title) for assistive technology.
+func opened(tt *ui.Tester) int {
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "Close" {
+			n++
+		}
+	}
+	return n
+}
+
 func TestToastPlacement(t *testing.T) {
 	cases := []struct {
 		name                string
-		w, h                int
+		w, h                float32
 		wantRight, wantBott float32
 	}{
 		{"panel corner", 800, 600, 800 - 16, 600 - 16},
@@ -76,9 +90,9 @@ func TestToastWidth(t *testing.T) {
 	s := &toastScene{toasts: []ui.Toast{closeable("Saved")}}
 	tt := ui.NewTester(themed(s.view), 800, 600)
 	settle(tt)
-	title, _ := tt.Find("Saved")
+	toast, _ := tt.Find("Saved") // the toast, which its title names
 	right, _ := toastEdges(t, tt)
-	if w := right - (title.X - 12); w < theme.ToastWidth-1.5 || w > theme.ToastWidth+1.5 {
+	if w := right - toast.X; w < theme.ToastWidth-1.5 || w > theme.ToastWidth+1.5 {
 		t.Errorf("toast is %v wide, want %d", w, theme.ToastWidth)
 	}
 }
@@ -90,26 +104,26 @@ func TestToastStack(t *testing.T) {
 	s := &toastScene{toasts: []ui.Toast{closeable("old"), closeable("mid"), closeable("new")}}
 	tt := ui.NewTester(themed(s.view), 800, 600)
 	settle(tt)
-	if tt.HasText("old") || tt.HasText("mid") || !tt.HasText("new") {
+	if opened(tt) != 1 || !tt.HasExactText("new") {
 		t.Fatalf("collapsed stack shows %q, want the newest alone", tt.Texts())
 	}
 	front, _ := tt.Find("new")
-	tt.Move(front.X+front.W/2, front.Y+front.H/2)
+	tt.MoveTo(ui.Point{X: front.X + front.W/2, Y: front.Y + front.H/2})
 	tt.Advance(2 * theme.MotionBase)
 	old, ok1 := tt.Find("old")
 	mid, ok2 := tt.Find("mid")
 	newest, ok3 := tt.Find("new")
-	if !ok1 || !ok2 || !ok3 || !(old.Y < mid.Y && mid.Y < newest.Y) {
+	if !ok1 || !ok2 || !ok3 || opened(tt) != 3 || !(old.Y < mid.Y && mid.Y < newest.Y) {
 		t.Fatalf("hovered stack shows %q at %v %v %v, want all three, the oldest on top", tt.Texts(), old, mid, newest)
 	}
-	tt.Move(old.X, (old.Y+mid.Y)/2+old.H/2) // in the gap between two toasts
+	tt.MoveTo(ui.Point{X: old.X, Y: (old.Y+mid.Y)/2 + old.H/2}) // in the gap between two toasts
 	tt.Advance(2 * theme.MotionBase)
-	if !tt.HasText("old") {
+	if opened(tt) != 3 {
 		t.Fatalf("stack folded with the pointer in its gap: %q", tt.Texts())
 	}
-	tt.Move(5, 5)
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
 	tt.Advance(2 * theme.MotionBase)
-	if tt.HasText("old") || tt.HasText("mid") {
+	if opened(tt) != 1 {
 		t.Errorf("stack still open after the pointer left: %q", tt.Texts())
 	}
 }
@@ -122,17 +136,17 @@ func TestToastStackKeyboard(t *testing.T) {
 	settle(tt)
 	tt.Key(0, ui.KeyTab)
 	tt.Advance(2 * theme.MotionBase)
-	if !tt.HasText("old") || !tt.HasText("new") {
+	if opened(tt) != 2 {
 		t.Fatalf("Tab into the stack left it folded: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(2 * theme.MotionBase)
-	if tt.HasText("old") || !tt.HasText("new") {
+	if opened(tt) != 1 || !tt.HasText("new") {
 		t.Errorf("Escape left %q, want the stack folded and the newest toast open", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(2 * theme.MotionBase)
-	if !tt.HasText("old") {
+	if opened(tt) != 2 {
 		t.Errorf("Enter left the stack folded: %q", tt.Texts())
 	}
 }
@@ -141,13 +155,13 @@ func TestToastStackKeyboard(t *testing.T) {
 // live rather than stills (WebView).
 func TestToastKeepsPageLive(t *testing.T) {
 	s := &toastScene{toasts: []ui.Toast{closeable("Saved")}}
-	var f *frost
-	tt := ui.NewTester(themed(func(c *ui.Context) { NewFrame(c); f = frostOf(c); s.view(c) }), 800, 600)
+	var ctx *ui.Context
+	tt := ui.NewTester(themed(func() { ctx = ui.Current(); s.view() }), 800, 600)
 	settle(tt)
 	if !tt.HasText("Saved") {
 		t.Fatalf("no toast: %q", tt.Texts())
 	}
-	if f.now {
+	if frostedOf(ctx).Peek() != 0 {
 		t.Error("a toast froze the page's web views")
 	}
 }
@@ -157,15 +171,16 @@ func TestToastKeepsPageLive(t *testing.T) {
 func TestToastActionDeadline(t *testing.T) {
 	acted := 0
 	s := &toastScene{toasts: []ui.Toast{{ID: "gone", Title: "Archived", Action: "Undo", OnAction: func() { acted++ }}}}
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if s.added == 0 {
-			s.toasts[0].Data = ToastData{Deadline: c.Now().Add(2 * time.Second)}
-		}
-		s.view(c)
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
+		ToastClock(c.Now)
+		ToastDeadline("gone", c.Now().Add(2*time.Second))
+		s.view()
 	}), 800, 600)
+	t.Cleanup(func() { ToastClock(time.Now) })
 	settle(tt)
 	title, _ := tt.Find("Archived")
-	tt.Move(title.X, title.Y)
+	tt.MoveTo(title.Center())
 	tt.Advance(time.Second)
 	if !tt.HasText("Undo") {
 		t.Fatalf("no action before its deadline: %q", tt.Texts())
@@ -227,7 +242,7 @@ func TestToastFrontStays(t *testing.T) {
 	settle(tt)
 	undo, _ := tt.Find("Undo")
 	title, _ := tt.Find("new")
-	tt.Move(title.X+1, title.Y+title.H/2)
+	tt.MoveTo(ui.Point{X: title.X + 1, Y: title.Y + title.H/2})
 	for range 4 {
 		tt.Advance(2 * theme.MotionBase)
 	}
@@ -245,7 +260,7 @@ func TestToastFrontStays(t *testing.T) {
 	if step := title.Y - mid.Y; !within(mid.Y-old.Y, step) {
 		t.Errorf("toasts %v and %v apart, want the same", mid.Y-old.Y, step)
 	}
-	tt.Move(5, 5)
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
 	for range 4 {
 		tt.Advance(2 * theme.MotionBase)
 	}

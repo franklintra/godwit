@@ -6,14 +6,17 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/richtext"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -78,60 +81,60 @@ func (p *settingsPage) newSignature() {
 
 // signaturesView lists the signatures, each with its users and the start
 // of its text; a row opens it. None yet is the empty state.
-func (p *settingsPage) signaturesView(c *ui.Context) {
+func (p *settingsPage) signaturesView() {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	sigs := a.signatures
 	var add []func()
 	if len(sigs) > 0 {
 		add = append(add, func() {
-			kit.Button(c, i18n.T("settings.signatures.new"), kit.ButtonOpts{Icon: "plus"}).OnClick(p.newSignature)
+			kit.Button(i18n.T("settings.signatures.new"), kit.ButtonOpts{Icon: "plus"}).OnClick(live.H(p.newSignature))
 		})
 	}
-	pageHeading(c, i18n.T("settings.signatures"), i18n.T("settings.signatures.sub"), add...)
+	pageHeading(i18n.T("settings.signatures"), i18n.T("settings.signatures.sub"), add...)
 	if len(sigs) == 0 {
-		emptyCard(c, kit.EmptyOpts{Icon: "quill-pen", Title: i18n.T("settings.signatures.empty.title"), Desc: i18n.T("settings.signatures.empty.desc"), Actions: func() {
-			kit.EmptyAction(c, i18n.T("settings.signatures.new"), kit.ButtonOpts{}).OnClick(p.newSignature)
+		emptyCard(kit.EmptyOpts{Icon: "quill-pen", Title: i18n.T("settings.signatures.empty.title"), Desc: i18n.T("settings.signatures.empty.desc"), Actions: func() {
+			kit.EmptyAction(i18n.T("settings.signatures.new"), kit.ButtonOpts{}).OnClick(live.H(p.newSignature))
 		}})
 		return
 	}
 	var rows []func()
 	for _, sig := range sigs {
 		rows = append(rows, func() {
-			kit.Pressable(c, kit.PressableOpts{OnClick: func() { a.navigate(Route{Page: PageSettings, Settings: signatureRoute(sig.ID)}) }}).
-				Label(sig.Name).Radius(0).FillWidth().Gap(th.Space(4)).Padding(th.Space(3), th.Space(4)).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(2)).Children(func() {
-					ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-						kit.Text(c, sig.Name, t.Text.Sm).SingleLine().Shrink(1)
-						kit.Text(c, usedBy(len(a.signatureUsers(sig.ID))), t.Text.Xs).TextColor(t.Muted).SingleLine()
+			kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings, Settings: signatureRoute(sig.ID)}) }}).
+				Label(sig.Name).Style(style.Radius(0)).Style(style.Width(style.Fill)).Style(style.Gap(th.Space(4))).Style(style.Padding(th.Space(3), th.Space(4))).Style(style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(2))).Children(func() {
+					ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+						kit.Text(sig.Name, t.Text.Sm).Style(style.SingleLine(true)).Style(style.Shrink(1))
+						kit.Text(usedBy(len(a.signatureUsers(sig.ID))), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 					})
 					lines := core.SignaturePreview(sig.HTML, 2)
-					kit.Block(c, ui.Column(c), kit.ToneRaised).FillWidth().Padding(th.Space(2), th.Space(2.5)).Children(func() {
+					kit.Block(ui.Column(), kit.ToneRaised).Style(style.Width(style.Fill)).Style(style.Padding(th.Space(2), th.Space(2.5))).Children(func() {
 						if len(lines) == 0 {
-							kit.Text(c, i18n.T("settings.signatures.blank"), t.Text.Xs).TextColor(t.Idle)
+							kit.Text(i18n.T("settings.signatures.blank"), t.Text.Xs).Style(style.TextColor(t.Idle))
 						}
 						for i, l := range lines {
-							line := kit.Text(c, l, t.Text.Xs).SingleLine()
+							line := kit.Text(l, t.Text.Xs).Style(style.SingleLine(true))
 							if i == 0 {
-								line.FontWeight(500)
+								line.Style(style.FontWeight(500))
 							} else {
-								line.TextColor(t.Muted)
+								line.Style(style.TextColor(t.Muted))
 							}
 						}
 					})
 				})
-				ui.Icon(c, icons.Get("chevron-right")).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
+				ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted))
 			})
 		})
 	}
-	ui.Column(c).Gap(theme.SectionGap).Children(func() {
-		settingsCard(c, rows...)
-		kit.Text(c, i18n.T("settings.signatures.foot"), t.Text.Xs).TextColor(t.Muted).PaddingX(c.Theme().Space(4))
+	ui.Column().Style(style.Gap(theme.SectionGap)).Children(func() {
+		settingsCard(rows...)
+		kit.Text(i18n.T("settings.signatures.foot"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingX(ui.Untrack(c.Theme).Space(4)))
 	})
-	p.syncSettings()
-	defer p.syncSettings() // what the switch changed while building
-	settingsSection(c, i18n.T("settings.signatures.options"), "", func() {
-		kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &p.st.SignatureDelimiter}, i18n.T("settings.signatures.delimiter"), i18n.T("settings.signatures.delimiter.help"), "", nil)
+	live.Prepare(p.syncSettings) // what the controls change
+	settingsSection(i18n.T("settings.signatures.options"), "", func() {
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&p.st.SignatureDelimiter)}, i18n.T("settings.signatures.delimiter"), i18n.T("settings.signatures.delimiter.help"), "", nil)
 	})
 }
 
@@ -147,9 +150,10 @@ type sigForm struct {
 
 // signatureView is one signature: its name, its editor (the signature
 // page), the accounts using it by default and its removal.
-func (p *settingsPage) signatureView(c *ui.Context, sig core.Signature) {
+func (p *settingsPage) signatureView(sig core.Signature) {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	f := &p.sigForm
 	if f.id != sig.ID {
 		p.commitSignatureName()
@@ -160,15 +164,16 @@ func (p *settingsPage) signatureView(c *ui.Context, sig core.Signature) {
 	}
 	users := a.signatureUsers(sig.ID)
 
-	pageHeading(c, sig.Name, usedBy(len(users)))
+	pageHeading(sig.Name, usedBy(len(users)))
 
-	bad := !validSignatureName(f.name)
-	settingsSection(c, i18n.T("settings.account.basic"), "", func() {
-		settingRow(c, i18n.T("settings.signature.name"), i18n.T("settings.signature.name.help"), func() ui.Element {
-			field := kit.Input(c, &f.name, kit.InputOpts{Invalid: bad}).Width(theme.SettingsControlWidth).Label(i18n.T("settings.signature.name"))
-			if field.Changed() {
+	settingsSection(i18n.T("settings.account.basic"), "", func() {
+		settingRow(i18n.T("settings.signature.name"), i18n.T("settings.signature.name.help"), func() ui.Element {
+			field := kit.Input(live.Sig(&f.name), kit.InputOpts{InvalidIf: live.F(func() bool { return !validSignatureName(f.name) })}).Style(style.Width(theme.SettingsControlWidth)).Label(i18n.T("settings.signature.name"))
+			field.OnChange(func() {
+				live.Sync()
+				defer live.Typed() // typing: the page stays, and the field its focus
 				p.editSignatureName()
-			}
+			})
 			return field
 		})
 	})
@@ -181,17 +186,19 @@ func (p *settingsPage) signatureView(c *ui.Context, sig core.Signature) {
 	if coding {
 		help = i18n.T("settings.account.signature.html.help")
 	}
-	settingsSection(c, i18n.T("settings.signature.content"), help, func() {
+	settingsSection(i18n.T("settings.signature.content"), help, func() {
 		p.signature(sig.ID)
 		switch {
 		case coding:
-			p.codeView(c)
+			p.codeView()
 		case p.sigErr != nil:
-			settingBlock(c, func() { ui.Text(c, humanize(p.sigErr)).TextColor(t.Muted) })
+			settingBlock(func() {
+				ui.Text(humanize(p.sigErr)).Style(style.TextColor(t.Muted))
+			})
 		case p.sigView != nil:
-			kit.WebView(c, p.sigView).FillWidth().Height(theme.SignatureEditorHeight) // the page draws its toolbar and editor
+			kit.WebView(p.sigView).Style(style.Width(style.Fill)).Style(style.Height(theme.SignatureEditorHeight)) // the page draws its toolbar and editor
 		default:
-			ui.Box(c).FillWidth().Height(theme.SignatureEditorHeight)
+			ui.Box().Style(style.Width(style.Fill), style.Height(theme.SignatureEditorHeight))
 		}
 	})
 
@@ -211,33 +218,37 @@ func (p *settingsPage) signatureView(c *ui.Context, sig core.Signature) {
 			default:
 				note = i18n.T("settings.signature.uses_none")
 			}
-			ui.Row(c).FillWidth().Gap(th.Space(3)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center).Children(func() {
-				a.accountMark(c, acc)
-				ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-					kit.Text(c, acc.Email, t.Text.Sm).SingleLine()
-					kit.Text(c, note, t.Text.Xs).TextColor(t.Muted)
+			ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12)), style.Align(style.Center)).Children(func() {
+				a.accountMark(acc)
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+					kit.Text(acc.Email, t.Text.Sm).Style(style.SingleLine(true))
+					kit.Text(note, t.Text.Xs).Style(style.TextColor(t.Muted))
 				})
 				was := on
-				if kit.Switch(c, &on).Label(i18n.Tf("settings.signature.default.label", acc.Email)).Changed() && on != was {
-					id := int64(0)
-					if on {
-						id = sig.ID
+				kit.Switch(live.Sig(&on)).Label(i18n.Tf("settings.signature.default.label", acc.Email)).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if on != was {
+						id := int64(0)
+						if on {
+							id = sig.ID
+						}
+						p.setAccountSignature(acc.ID, id)
 					}
-					p.setAccountSignature(acc.ID, id)
-				}
+				})
 			})
 		})
 	}
-	settingsSection(c, i18n.T("settings.signature.default"), i18n.T("settings.signature.default.foot"), rows...)
+	settingsSection(i18n.T("settings.signature.default"), i18n.T("settings.signature.default.foot"), rows...)
 
-	settingsSection(c, i18n.T("settings.signature.delete"), "", func() {
-		settingRow(c, i18n.T("settings.signature.delete.row"), deleteHint(users), func() ui.Element {
-			kit.Button(c, i18n.T("settings.signature.delete"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).Label(i18n.Tf("settings.signature.delete.aria", sig.Name)).OnClick(func() { p.sigDelete = true })
+	settingsSection(i18n.T("settings.signature.delete"), "", func() {
+		settingRow(i18n.T("settings.signature.delete.row"), deleteHint(users), func() ui.Element {
+			kit.Button(i18n.T("settings.signature.delete"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).Label(i18n.Tf("settings.signature.delete.aria", sig.Name)).OnClick(func() { defer live.Bump(); p.sigDelete = true })
 			return ui.Element{}
 		})
 	})
-	p.deleteSignatureDialog(c, sig, users)
-	p.linkDialog(c)
+	p.deleteSignatureDialog(sig, users)
+	live.Show(func() bool { return p.sigLink != nil }, p.linkDialog)
 }
 
 // deleteHint says which accounts a deletion leaves without a signature.
@@ -252,15 +263,16 @@ func deleteHint(users []core.Account) string {
 	return i18n.Tf("settings.signature.delete.help", strings.Join(emails, i18n.T("settings.signature.list_sep")))
 }
 
-func (p *settingsPage) deleteSignatureDialog(c *ui.Context, sig core.Signature, users []core.Account) {
+func (p *settingsPage) deleteSignatureDialog(sig core.Signature, users []core.Account) {
 	if !p.sigDelete {
 		return
 	}
 	a := p.a
-	kit.Dialog(c, &p.sigDelete, i18n.Tf("settings.signature.delete.confirm", sig.Name),
+	kit.Dialog(live.Sig(&p.sigDelete), i18n.Tf("settings.signature.delete.confirm", sig.Name),
 		kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: deleteHint(users), Close: i18n.T("common.close")}, nil, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.sigDelete = false })
-			kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.sigDelete = false })
+			kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+				defer live.Bump()
 				p.sigDelete = false
 				if f := &p.sigForm; f.id == sig.ID && f.stop != nil {
 					f.stop()
@@ -380,9 +392,10 @@ func (p *settingsPage) signaturePreview(sig core.Signature) (richtext.Doc, bool)
 
 // accountSignatureView is the account page's 签名: its default signature
 // (or none), a read-only preview, and where signatures are edited.
-func (p *settingsPage) accountSignatureView(c *ui.Context, acc core.Account) {
+func (p *settingsPage) accountSignatureView(acc core.Account) {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	opts := make([]kit.Option[int64], 0, len(a.signatures)+1)
 	var cur *core.Signature
 	for i, s := range a.signatures {
@@ -393,45 +406,46 @@ func (p *settingsPage) accountSignatureView(c *ui.Context, acc core.Account) {
 	}
 	opts = append(opts, kit.Option[int64]{Value: 0, Label: i18n.T("settings.account.signature.none")})
 	rows := []func(){func() {
-		settingRow(c, i18n.T("settings.account.signature.default"), i18n.T("settings.account.signature.default.help"), func() ui.Element {
+		settingRow(i18n.T("settings.account.signature.default"), i18n.T("settings.account.signature.default.help"), func() ui.Element {
 			sel := acc.SignatureID
 			if cur == nil {
 				sel = 0
 			}
-			field := settingSelect(c, i18n.T("settings.account.signature.default"), &sel, opts)
-			if sel != acc.SignatureID && (cur != nil || sel != 0) {
-				p.setAccountSignature(acc.ID, sel)
-			}
-			return field
+			return settingPick(i18n.T("settings.account.signature.default"), &sel, opts, func() {
+				if sel != acc.SignatureID && (cur != nil || sel != 0) {
+					p.setAccountSignature(acc.ID, sel)
+				}
+			})
 		})
 	}}
 	if cur != nil {
 		rows = append(rows, func() {
-			settingBlock(c, func() {
-				kit.Text(c, i18n.T("settings.account.signature.preview"), t.Text.Xs).TextColor(t.Muted)
-				kit.Block(c, ui.Column(c), kit.ToneRaised).FillWidth().Padding(th.Space(2.5), th.Space(3)).Children(func() {
+			settingBlock(func() {
+				kit.Text(i18n.T("settings.account.signature.preview"), t.Text.Xs).Style(style.TextColor(t.Muted))
+				kit.Block(ui.Column(), kit.ToneRaised).Style(style.Width(style.Fill)).Style(style.Padding(th.Space(2.5), th.Space(3))).Children(func() {
 					if doc, ok := p.signaturePreview(*cur); ok {
-						richtext.Render(c, doc, richtext.RenderOptions{OnLink: a.openLink})
+						richtext.Render(doc, richtext.RenderOptions{OnLink: a.openLink})
 					} else {
-						kit.Text(c, " ", t.Text.Sm)
+						kit.Text(" ", t.Text.Sm)
 					}
 				})
 			})
 		})
 	}
-	ui.Column(c).Gap(theme.SectionGap).Children(func() {
-		sectionTitle(c, i18n.T("settings.account.signature"))
-		settingsCard(c, rows...)
+	ui.Column().Style(style.Gap(theme.SectionGap)).Children(func() {
+		sectionTitle(i18n.T("settings.account.signature"))
+		settingsCard(rows...)
 		// The sentence names where signatures are edited, and that name opens it.
 		where := i18n.T("settings.account.signature.where")
 		before, after, _ := strings.Cut(i18n.Tf("settings.account.signature.foot", where), where)
-		ui.RichText(c).FontSize(t.Text.Xs).TextColor(t.Muted).PaddingX(c.Theme().Space(4)).Children(func() {
-			ui.Text(c, before)
-			if ui.Link(c, where, "").TextColor(t.Muted).FontWeight(400).Clicked() {
+		ui.RichText(func() {
+			ui.Text(before)
+			ui.Link(where, "").Style(style.TextColor(t.Muted), style.FontWeight(400)).OnClick(func() {
+				defer live.Bump()
 				a.navigate(Route{Page: PageSettings, Settings: "signatures"})
-			}
-			ui.Text(c, after)
-		})
+			})
+			ui.Text(after)
+		}).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted), style.Padding(0, ui.Untrack(c.Theme).Space(4), 0, ui.Untrack(c.Theme).Space(4)))
 	})
 }
 
@@ -481,40 +495,54 @@ func (p *settingsPage) openCode() {
 
 // codeView is the HTML mode's card body: a toolbar with what Go refused
 // and the pressed 「</> HTML」 toggle, over the code editor.
-func (p *settingsPage) codeView(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *settingsPage) codeView() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	sc := p.sigCode
-	ui.Column(c).FillWidth().Height(theme.SignatureEditorHeight).Children(func() {
-		ui.Row(c).FillWidth().Gap(th.Space(2)).Padding(th.Space(1), th.Space(1.5)).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(theme.SignatureEditorHeight)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(2)), style.Padding(th.Space(1), th.Space(1.5)), style.Align(style.Center)).Children(func() {
 			if sc.refused != "" {
-				kit.Text(c, i18n.T(sc.refused), t.Text.Xs).TextColor(t.Danger).SingleLine().Shrink(1).Padding(0, 0, 0, th.Space(2))
+				kit.Text(i18n.T(sc.refused), t.Text.Xs).Style(style.TextColor(t.Danger)).Style(style.SingleLine(true)).Style(style.Shrink(1)).Style(style.Padding(0, 0, 0, th.Space(2)))
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(style.Grow(1))
 			// The page's toggle, pressed (Signature.tsx's Bar).
-			kit.Button(c, i18n.T("settings.account.signature.html"), kit.ButtonOpts{Variant: kit.Secondary, Size: kit.SizeSm, Icon: "code"}).
-				Label(i18n.T("settings.account.signature.html.label")).OnClick(p.closeCode)
+			kit.Button(i18n.T("settings.account.signature.html"), kit.ButtonOpts{Variant: kit.Secondary, Size: kit.SizeSm, Icon: "code"}).
+				Label(i18n.T("settings.account.signature.html.label")).OnClick(live.H(p.closeCode))
 		})
-		kit.Separator(c, false).Shrink(0) // the toolbar's edge, across the card as the page's
+		kit.Separator(false).Style(style.NoShrink(true)) // the toolbar's edge, across the card as the page's
 		if sc.loading {
-			ui.Box(c).FillWidth().Grow(1)
+			ui.Box().Style(style.Width(style.Fill), style.Grow(1))
 			return
 		}
 		ct := editor.DefaultTheme(th) // an input's fill under the card's toolbar, as the page's editor
 		ct.Background = t.Background
-		sc.st.Theme = ct
-		editor.View(c, &sc.st).FillWidth().Grow(1)
-		if v := sc.st.Buffer.Version(); v != sc.ver {
-			sc.ver = v
-			if sc.stop != nil {
-				sc.stop()
+		// A State of its own each time the page is made: a State holds its
+		// editor, which the one made before would take down as it goes.
+		st := &editor.State{SoftWrap: sc.st.SoftWrap, NoFolding: sc.st.NoFolding, Label: sc.st.Label, Buffer: sc.st.Buffer, Theme: ct}
+		editor.View(st).Style(style.Width(style.Fill)).Style(style.Grow(1))
+		// The editor tells of no edit: its buffer's version is looked at while it shows.
+		var cancel func()
+		var look func()
+		look = func() {
+			if v := sc.st.Buffer.Version(); v != sc.ver {
+				sc.ver = v
+				if sc.stop != nil {
+					sc.stop()
+				}
+				sc.stop = p.a.after(accountSaveDelay, func() {
+					sc.stop = nil
+					p.saveCode(sc)
+				})
 			}
-			sc.stop = p.a.after(accountSaveDelay, func() {
-				sc.stop = nil
-				p.saveCode(sc)
-			})
+			cancel = c.After(codeLook, look)
 		}
+		look()
+		ui.OnCleanup(func() { cancel() })
 	})
 }
+
+// codeLook is how often the HTML mode looks for an edit to save.
+const codeLook = 100 * time.Millisecond
 
 // saveCode stores the code as the signature: Go sanitizes it. A refusal
 // stays said until a save works.
@@ -603,6 +631,7 @@ type sigLink struct {
 // page: answer gets it (ok), "" with ok to take the link off, or ok false
 // when cancelled. current is the link's at the selection, "" none.
 func (a *App) SignatureLink(current string, answer func(url string, ok bool)) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	p := a.pages[PageSettings].(*settingsPage)
 	if l := p.sigLink; l != nil {
 		l.answer("", false) // an older ask the page gave up on
@@ -634,7 +663,7 @@ func linkHref(s string) (string, bool) {
 
 // linkDialog is the link dialog: the address, 移除链接 for a link already
 // there, 取消 and 添加链接. Closing it any other way cancels.
-func (p *settingsPage) linkDialog(c *ui.Context) {
+func (p *settingsPage) linkDialog() {
 	l := p.sigLink
 	if l == nil {
 		return
@@ -653,31 +682,36 @@ func (p *settingsPage) linkDialog(c *ui.Context) {
 		}
 		done(href, true)
 	}
-	kit.Dialog(c, &l.open, i18n.T("compose.link"), kit.DialogOpts{Size: kit.DialogSm, Close: i18n.T("common.close")}, func() {
+	kit.Dialog(live.Sig(&l.open), i18n.T("compose.link"), kit.DialogOpts{Size: kit.DialogSm, Close: i18n.T("common.close")}, func() {
 		errText := ""
 		if l.bad {
 			errText = i18n.T("settings.signature.link.invalid")
 		}
-		kit.Field(c, i18n.T("compose.link.url"), "", errText, func() {
-			in := kit.Input(c, &l.url, kit.InputOpts{Placeholder: "https://", Invalid: l.bad}).Label(i18n.T("compose.link.url"))
+		kit.Field(i18n.T("compose.link.url"), "", errText, func() {
+			in := kit.Input(live.Sig(&l.url), kit.InputOpts{Placeholder: "https://", InvalidIf: live.F(func() bool { return l.bad })})
+			in.Label(i18n.T("compose.link.url"))
 			if !l.focused {
 				l.focused = true
 				in.Focus()
 			}
-			if in.Changed() {
+			in.OnChange(func() {
+				live.Sync()
+				defer live.Typed() // typing: the page stays, and the field its focus
 				l.bad = false
-			}
-			if in.Submitted() {
+			})
+			in.OnSubmit(func() {
+				live.Sync()
+				defer live.Bump()
 				submit()
-			}
+			})
 		})
 	}, func() {
 		if l.had {
-			kit.Button(c, i18n.T("settings.signature.link.remove"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).OnClick(func() { done("", true) })
-			ui.Box(c).Grow(1)
+			kit.Button(i18n.T("settings.signature.link.remove"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).OnClick(func() { defer live.Bump(); done("", true) })
+			ui.Box().Style(style.Grow(1))
 		}
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { done("", false) })
-		kit.Button(c, i18n.T("compose.link.apply"), kit.ButtonOpts{}).OnClick(submit)
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); done("", false) })
+		kit.Button(i18n.T("compose.link.apply"), kit.ButtonOpts{}).OnClick(live.H(submit))
 	})
 	if !l.open {
 		done("", false) // Escape, a click outside, the close button

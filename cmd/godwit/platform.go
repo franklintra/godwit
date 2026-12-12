@@ -21,6 +21,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/app"
 	"github.com/godwit-email/godwit/assets"
@@ -507,8 +508,31 @@ func (p *platform) NewSignatureView() (ui.NativeWebView, func(int64), func(func(
 // view shows the window's material, not the panel. In light-dark, it follows
 // the app's theme as it changes.
 func panelBackground() string {
-	hex := func(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
-	return "light-dark(" + hex(theme.Light().Background) + ", " + hex(theme.Dark().Background) + ")"
+	return lightDark(theme.Light().Background, theme.Dark().Background)
+}
+
+// windowBackground is the window's own fill (theme Window) without a
+// material, in either appearance, as a web view's BackgroundColor.
+func windowBackground() string {
+	return lightDark(theme.Light().Window, theme.Dark().Window)
+}
+
+// lightDark is light and dark as a CSS light-dark() color.
+func lightDark(light, dark style.Color) string {
+	hex := func(c style.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+	return "light-dark(" + hex(light) + ", " + hex(dark) + ")"
+}
+
+// pageViewOptions is the web view of a page drawn on the window's own fill,
+// the compose and Wit pages, on goos. They are transparent so that the
+// material (macOS, Windows' Mica) shows through. Linux has none, and there
+// a transparent web view blinks blank as the pointer moves over it (#1005):
+// it is opaque in the window's color instead, which looks the same.
+func pageViewOptions(goos string) mygo.WebViewOptions {
+	if goos == "linux" {
+		return mygo.WebViewOptions{BackgroundColor: windowBackground()}
+	}
+	return mygo.WebViewOptions{Transparent: true}
 }
 
 // NewBirdView makes the About page's bird in the main window, kept on its
@@ -760,10 +784,10 @@ func trayIcon(box trayBox) ([]byte, error) {
 		return nil, err
 	}
 	k := box.inkW / (logoInk.x1 - logoInk.x0) // px per viewBox unit
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Icon(c, svg).Size(512*k, 512*k).TextColor(ui.Color{A: 255}).Absolute().
-			Left(box.w/2 - (logoInk.x0+logoInk.x1)/2*k).Top(box.h/2 - (logoInk.y0+logoInk.y1)/2*k)
+	img := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(style.Background(style.Transparent))
+		ui.Icon(svg).Style(style.Width(512*k), style.Height(512*k)).Style(style.TextColor(style.RGB(0, 0, 0)), style.Position(style.Absolute), style.Left(box.w/2-(logoInk.x0+logoInk.x1)/2*k), style.Top(box.h/2-(logoInk.y0+logoInk.y1)/2*k))
 	}, int(box.w), int(box.h), 1)
 	var b bytes.Buffer
 	err = png.Encode(&b, img)
@@ -914,32 +938,30 @@ func (fs *composeFrames) set(win int, f *app.ComposeFrame) {
 // frames keeps the frame while the window is open, and keys whether it is
 // the key window (the Format menu). Files dropped on it are told to pages,
 // the only paths its page may attach.
-func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, keys *composeKeys, view func(*app.ComposeFrame) func(*ui.Context)) webui.Window {
+func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, keys *composeKeys, view func(*app.ComposeFrame) func()) webui.Window {
 	opts := composeWindowOptions(runtime.GOOS, windowsBuild())
 	entry := opts.URL
 	// Set after NewWindow, which called off the main thread returns while the
-	// main thread draws the window already: an atomic, not a plain variable.
-	var draw atomic.Pointer[func(*ui.Context)]
-	opts.URL, opts.Content = "", ui.View(func(c *ui.Context) {
-		if d := draw.Load(); d != nil {
-			(*d)(c)
-		}
+	// main thread draws the window already: a signal set on the main thread
+	// (w.Update), which the view follows.
+	draw := ui.NewSignalFunc[func()](nil, nil)
+	opts.URL, opts.Content = "", ui.View(func() {
+		ui.Show(func() bool { return draw.Get() != nil }, func() { draw.Peek()() })
 	})
 	w := mygo.NewWindow(opts)
 	cas.place(w)
-	if v, err := w.NewWebView(mygo.WebViewOptions{Transparent: true}); err != nil {
+	if v, err := w.NewWebView(pageViewOptions(runtime.GOOS)); err != nil {
 		log.Printf("the compose page: %v", err) // the window stays blank
 	} else {
-		f := app.NewComposeFrame(v, w.Invalidate)
+		f := app.NewComposeFrame(v, w.Update)
 		frames.set(w.ID(), f)
 		d := view(f)
-		draw.Store(&d)
+		w.Update(func() { draw.Set(d) })
 		lockPage(v.Page())
 		if err := v.Page().LoadURL(entry); err != nil {
 			log.Printf("the compose page: %v", err)
 		}
 		v.Focus()
-		w.Invalidate()
 	}
 	w.OnFileDrop(func(e *mygo.FileDropEvent) { pages.Dropped(w.ID(), e.Paths) })
 	w.OnFocus(func() { keys.focus(w.ID(), true) })

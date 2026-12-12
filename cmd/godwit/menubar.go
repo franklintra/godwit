@@ -189,7 +189,8 @@ func (k *composeKeys) tell() {
 	}
 }
 
-// mailMenus are the menu bar's items that act on the main window.
+// mailMenus are the menu bar's items that act on the main window. All its
+// calls come on the main thread, which is the App's UI thread too.
 type mailMenus struct {
 	menu    *mygo.Menu
 	cmds    []menuCmd
@@ -347,8 +348,8 @@ func sameFolders(a, b []app.MenuFolder) bool {
 
 // update shows s, and whether the main window is the key window, in the
 // menu bar's items.
-func (m *mailMenus) update(s app.MenuState, focused bool) {
-	m.state, m.focused, m.ready = s, focused, true
+func (m *mailMenus) update(s app.MenuState) {
+	m.state, m.ready = s, true
 	m.refresh()
 }
 

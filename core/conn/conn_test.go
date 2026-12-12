@@ -523,6 +523,65 @@ func TestIMAPICloudDoubleSpace(t *testing.T) {
 	require.NoError(t, c.Noop().Wait()) // the connection stays usable
 }
 
+// TestIMAPNetEaseEmptyMultipart fakes imap.163.com: a multipart without parts
+// sent with an SP where the parts would be, ( "alternative" NIL NIL NIL)
+// (#1061). The fetch used to fail with "expected body, got \" \"" and close
+// the connection, so INBOX never synced.
+func TestIMAPNetEaseEmptyMultipart(t *testing.T) {
+	e := fake(t, func(c net.Conn) {
+		c.Write([]byte("* OK [CAPABILITY IMAP4rev1] hi\r\n"))
+		r := bufio.NewReader(c)
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			f := strings.Fields(line)
+			if len(f) < 2 {
+				return
+			}
+			switch strings.ToUpper(f[1]) {
+			case "LOGIN":
+				c.Write([]byte(f[0] + " OK [CAPABILITY IMAP4rev1] logged in\r\n"))
+			case "SELECT":
+				c.Write([]byte("* 2 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n" + f[0] + " OK [READ-ONLY] selected\r\n"))
+			case "FETCH", "UID":
+				hdr := "Subject: hi\r\n\r\n"
+				lit := " BODY[HEADER.FIELDS (SUBJECT)] {" + strconv.Itoa(len(hdr)) + "}\r\n" + hdr + ")\r\n"
+				c.Write([]byte(`* 1 FETCH (UID 1320089230 FLAGS () BODYSTRUCTURE ( "alternative" NIL NIL NIL) RFC822.SIZE 5076` + lit +
+					`* 2 FETCH (UID 1320089231 FLAGS () BODYSTRUCTURE ("text" "plain" ("charset" "UTF-8") NIL NIL "base64" 120 2 NIL NIL NIL) RFC822.SIZE 900` + lit +
+					f[0] + " OK FETCH Completed\r\n"))
+			case "LOGOUT":
+				c.Write([]byte("* BYE\r\n" + f[0] + " OK bye\r\n"))
+				return
+			default:
+				c.Write([]byte(f[0] + " OK done\r\n"))
+			}
+		}
+	})
+	c, err := conn.DialIMAP(context.Background(), e)
+	require.NoError(t, err)
+	defer c.Close()
+	_, err = c.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait()
+	require.NoError(t, err)
+	sec := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"SUBJECT"}, Peek: true}
+	msgs, err := c.Fetch(imap.SeqSetNum(1, 2), &imap.FetchOptions{
+		UID:           true,
+		Flags:         true,
+		RFC822Size:    true,
+		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
+		BodySection:   []*imap.FetchItemBodySection{sec},
+	}).Collect()
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, imap.UID(1320089230), msgs[0].UID)
+	assert.Nil(t, msgs[0].BodyStructure) // unusable, but the rest of the message is read
+	assert.Equal(t, "Subject: hi\r\n\r\n", string(msgs[0].FindBodySection(sec)))
+	assert.Equal(t, imap.UID(1320089231), msgs[1].UID)
+	assert.NotNil(t, msgs[1].BodyStructure)
+	require.NoError(t, c.Noop().Wait()) // the connection stays usable
+}
+
 // TestLogTraceOnParseError fakes the #450 failure, a "* (" line where a
 // response type belongs: the log gets the masked traffic before it, without
 // the login or the mail's words.

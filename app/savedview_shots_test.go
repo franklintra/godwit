@@ -11,6 +11,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -59,15 +60,18 @@ func TestViewShots(t *testing.T) {
 	h.click(b.Name)
 	h.waitMail("the rows", func() bool { return len(h.items()) == 4 })
 	h.app.mail.open(h.items(), 0)
+	live.Bump()
 	h.see(i18n.T("view.band.unreplied"))
 	shot("SmartMailAll")
 	h.click("2027 年续约报价")
 	h.see(i18n.T("view.follow_up"))
 	shot("SmartMailReader")
 	h.app.mail.editView(b)
+	live.Bump()
 	h.until("the preview", func() bool { h.advance(debounce); return h.app.mail.viewEdit.prev != nil })
 	shot("SmartMailEdit")
 	h.app.mail.editView(h.app.mail.views[0]) // 待处理
+	live.Bump()
 	h.until("its preview", func() bool { h.advance(debounce); return h.app.mail.viewEdit.prev != nil })
 	shot("SmartMailTodayEdit")
 	h.app.mail.closeViewEditor()

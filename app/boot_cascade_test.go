@@ -7,11 +7,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/mcpclients"
 	"github.com/godwit-email/godwit/uiclient"
 )
@@ -162,7 +162,7 @@ func bootHarness(t *testing.T, setup func(*bootSvc), emails ...string) (*harness
 	h.app.mcpEnv = func() (mcpclients.Env, error) {
 		return mcpclients.Env{Home: h.home, OS: "darwin", Temp: h.home, Run: func(string, ...string) error { return nil }}, nil
 	}
-	h.tt = ui.NewTester(h.app.View, 1280, 820)
+	h.mount()
 	ctx, stop := context.WithCancel(context.Background())
 	h.stop = stop
 	t.Cleanup(func() { svc.savedGate.open(); svc.listGate.open() }) // before the harness closes the App
@@ -204,6 +204,7 @@ func TestBootBurstSingleFlight(t *testing.T) {
 	lists, refreshes := svc.list.calls.Load(), h.app.refreshes
 	for i := range 20 {
 		h.app.onEvent(events.Event{Type: events.MessagesChanged, AccountID: accs[i%2].ID})
+		live.Bump()
 		h.advance(refreshEvery) // each event its own refresh
 		if i == 0 {
 			h.until("a list read held", func() bool { return svc.list.in.Load() == 1 })
@@ -247,9 +248,10 @@ func TestBootViewSwitchCancels(t *testing.T) {
 	h.until("the first list", func() bool { return h.app.MailReady() && h.app.mail.viewsKnown })
 	svc.listGate.close()
 	h.app.mail.reload()
+	live.Bump()
 	h.until("a list read held", func() bool { return svc.list.in.Load() == 1 })
 	svc.listGate.pass() // the held read stays held: only its context lets it go
-	h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "inbox").ID}})
+	h.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "inbox").ID}})
 	h.until("the held read cancelled", func() bool { return svc.listGate.cancelled.Load() == 1 })
 	h.until("the new view's list", h.app.MailReady)
 	if !h.tt.HasText("hello 0") {
@@ -266,6 +268,7 @@ func TestBootSyncStartedNoLoad(t *testing.T) {
 	})
 	gen, refreshes, accounts := h.app.loads.Gen(), h.app.refreshes, svc.accounts.calls.Load()
 	h.app.onEvent(events.Event{Type: events.SyncStarted, AccountID: accs[0].ID})
+	live.Bump()
 	for range 4 {
 		h.advance(refreshEvery)
 	}
@@ -295,6 +298,7 @@ func TestRefreshReusesLoadReads(t *testing.T) {
 	})
 	accounts, folders, settings := svc.accounts.calls.Load(), svc.folders.calls.Load(), svc.settings.calls.Load()
 	h.app.onEvent(events.Event{Type: events.MessagesChanged, AccountID: accs[0].ID})
+	live.Bump()
 	h.advance(refreshEvery)
 	h.until("the refresh read", func() bool {
 		return !h.app.loads.loading && !h.app.mail.waitLoad && !h.app.mail.list.loading

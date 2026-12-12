@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/godwit-email/godwit/core"
@@ -14,6 +15,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -50,15 +52,16 @@ func publicClient(p auth.Provider) *auth.PublicClient {
 }
 
 // choice picks the user's own client or pub; nothing without pub.
-func (f *clientForm) choice(c *ui.Context, pub *auth.PublicClient) {
+func (f *clientForm) choice(pub *auth.PublicClient) {
+	c := ui.Current()
 	if pub == nil {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).Gap(th.Space(4)).AlignItems(ui.Center).Wrap().Children(func() {
-		kit.Text(c, i18n.T("onboarding.own_client.choice"), t.Text.Xs).TextColor(t.Muted)
-		kit.Radio(c.Key("own"), &f.public, false, i18n.T("onboarding.own_client.choice.own"))
-		kit.Radio(c.Key("public"), &f.public, true, i18n.T("onboarding.own_client.choice.public"))
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(s.Gap(th.Space(4)), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		kit.Text(i18n.T("onboarding.own_client.choice"), t.Text.Xs).Style(s.TextColor(t.Muted))
+		kit.Radio(live.SigChoice(&f.public), false, i18n.T("onboarding.own_client.choice.own"))
+		kit.Radio(live.SigChoice(&f.public), true, i18n.T("onboarding.own_client.choice.public"))
 	})
 }
 
@@ -111,18 +114,19 @@ func (f *clientForm) importFile(a *App, path string) {
 
 // view is pub's notice when chosen, else the file's row and, unless a file is
 // imported, the typed-in fields under a disclosure.
-func (f *clientForm) view(c *ui.Context, a *App, secretHelp string, pub *auth.PublicClient) {
-	t, th := theme.Of(c), c.Theme()
+func (f *clientForm) view(a *App, secretHelp string, pub *auth.PublicClient) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if !f.ownChosen(pub) {
-		kit.Alert(c, kit.ToneWarning, i18n.T("onboarding.own_client.public.notice"), nil)
+		kit.Alert(kit.ToneWarning, i18n.T("onboarding.own_client.public.notice"), nil)
 		return
 	}
 	change := func() {
-		kit.Button(c, i18n.T("onboarding.own_client.file.change"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(f.change)
+		kit.Button(i18n.T("onboarding.own_client.file.change"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(live.H(f.change))
 	}
 	switch {
 	case f.err != nil:
-		ui.Column(c).Gap(th.Space(1.5)).Children(func() {
+		ui.Column().Style(s.Gap(th.Space(1.5))).Children(func() {
 			msg, why := i18n.T("onboarding.own_client.file.unreadable"), ""
 			switch {
 			case errors.Is(f.err, auth.ErrWebClient):
@@ -130,57 +134,60 @@ func (f *clientForm) view(c *ui.Context, a *App, secretHelp string, pub *auth.Pu
 			case errors.Is(f.err, auth.ErrNotClientFile):
 				msg = i18n.T("onboarding.own_client.file.not_client")
 			}
-			f.row(c, a, t.Danger, false, func() {
-				ui.Icon(c, icons.Get("triangle-alert")).Size(theme.IconSm, theme.IconSm).TextColor(t.Danger)
-				kit.Text(c, msg, t.Text.Xs).TextColor(t.Danger).Grow(1).Shrink(1)
+			f.row(a, t.Danger, false, func() {
+				ui.Icon(icons.Get("triangle-alert")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Danger))
+				kit.Text(msg, t.Text.Xs).Style(s.TextColor(t.Danger)).Style(s.Grow(1)).Style(s.Shrink(1))
 				change()
 			})
 			if why != "" {
-				kit.Text(c, why, t.Text.Xs).TextColor(t.Muted).LineHeight(theme.LineProse)
+				kit.Text(why, t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.LineHeight(theme.LineProse))
 			}
 		})
 	case f.imported:
-		f.row(c, a, t.Border, false, func() {
-			ui.Icon(c, icons.Get("check")).Size(theme.IconSm, theme.IconSm).TextColor(t.Success)
-			kit.Text(c, i18n.T("onboarding.own_client.file.imported"), t.Text.Xs)
-			kit.Text(c, f.id, t.Text.Xs).Font(theme.Mono).TextColor(t.Muted).MaxLines(1).Grow(1).Shrink(1)
+		f.row(a, t.Border, false, func() {
+			ui.Icon(icons.Get("check")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Success))
+			kit.Text(i18n.T("onboarding.own_client.file.imported"), t.Text.Xs)
+			kit.Text(f.id, t.Text.Xs).Style(s.Font(theme.Mono)).Style(s.TextColor(t.Muted)).Style(s.MaxLines(1)).Style(s.Grow(1)).Style(s.Shrink(1))
 			change()
 		})
 	default:
-		f.row(c, a, t.Border, true, func() {
-			ui.Icon(c, icons.Get("file-text")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
-			kit.Text(c, i18n.T("onboarding.own_client.file.drop"), t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
-			kit.Button(c, i18n.T("onboarding.own_client.file.choose"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { f.importFile(a, "") })
+		f.row(a, t.Border, true, func() {
+			ui.Icon(icons.Get("file-text")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Muted))
+			kit.Text(i18n.T("onboarding.own_client.file.drop"), t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.Grow(1)).Style(s.Shrink(1))
+			kit.Button(i18n.T("onboarding.own_client.file.choose"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); f.importFile(a, "") })
 		})
 	}
 	if !f.imported {
 		// Pulled left by its padding, so the chevron lines up with the fields (as manualView).
-		kit.Collapsible(c, &f.manual, func() { lineText(c, i18n.T("onboarding.own_client.manual"), t.Text.Xs) }, func() {
-			ui.Column(c).Gap(th.Space(4)).Children(func() {
-				ui.Field(c, i18n.T("onboarding.own_client.id"), func() {
-					kit.Input(c, &f.id, kit.InputOpts{Placeholder: "….apps.googleusercontent.com", Size: kit.SizeLg})
+		kit.Collapsible(live.Sig(&f.manual), func() { lineText(i18n.T("onboarding.own_client.manual"), t.Text.Xs) }, func() {
+			ui.Column().Style(s.Gap(th.Space(4))).Children(func() {
+				ui.Field(i18n.T("onboarding.own_client.id"), func() {
+					kit.Input(live.Sig(&f.id), kit.InputOpts{Placeholder: "….apps.googleusercontent.com", Size: kit.SizeLg})
 				})
 				label := i18n.T("onboarding.own_client.secret")
-				ui.Field(c, label, func() { secretInput(c, &f.secret, &f.showSecret) }).Description(secretHelp)
+				ui.Field(label, func() { secretInput(&f.secret, &f.showSecret) }).Description(secretHelp)
 			})
-		}).AlignSelf(ui.Start).Margin(0, 0, 0, -th.Space(2))
+		}).Style(s.AlignSelf(s.Start)).Style(s.Margin(0, 0, 0, -th.Space(2)))
 	}
 }
 
 // row is one line of the file's state, in a border of color (dashed while
 // waiting for a file), taking a file dropped on it in any state.
-func (f *clientForm) row(c *ui.Context, a *App, color ui.Color, dashed bool, children func()) {
-	t, th := theme.Of(c), c.Theme()
-	r := ui.Row(c).Gap(th.Space(2.5)).AlignItems(ui.Center).MinHeight(th.Space(11)).Padding(th.Space(1.5), th.Space(1.5), th.Space(1.5), th.Space(3)).
-		Radius(t.Radius.Lg).Border(theme.Stroke, color)
+func (f *clientForm) row(a *App, color s.Color, dashed bool, children func()) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	r := ui.Row().Style(s.Gap(th.Space(2.5)), s.Align(s.Center), s.MinHeight(th.Space(11)), s.Padding(th.Space(1.5), th.Space(1.5), th.Space(1.5), th.Space(3)), s.Radius(t.Radius.Lg), s.BorderWidth(theme.Stroke), s.BorderColor(color))
 	if dashed {
-		r.BorderStyle(ui.BorderDashed)
+		r.Style(s.BorderStyle(s.Dashed))
 	}
-	if r.FileDragOver() {
-		r.Border(theme.Stroke, t.Ring).Background(t.Sidebar)
-	}
-	if files := r.DroppedFiles(); len(files) > 0 {
-		f.importFile(a, files[0])
-	}
+	over := ui.NewSignal(false)
+	r.OnFileDragOver(over.Set).Style(s.When(over, s.BorderColor(t.Ring), s.Background(t.Sidebar)))
+	r.OnFileDrop(func(files []string) {
+		defer live.Bump()
+		over.Set(false)
+		if len(files) > 0 {
+			f.importFile(a, files[0])
+		}
+	})
 	r.Children(children)
 }

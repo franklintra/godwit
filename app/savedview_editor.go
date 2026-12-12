@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -114,20 +116,24 @@ func (p *mailPage) askToLeave(then func()) bool {
 }
 
 // viewLeaveDialog asks before giving up the editor's changes.
-func (p *mailPage) viewLeaveDialog(c *ui.Context) {
-	p.viewLeaveOpen = p.viewLeave != nil
-	kit.Dialog(c, &p.viewLeaveOpen, i18n.T("close.unsaved.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("view.leave.desc"), Close: i18n.T("common.close")}, nil, func() {
-		kit.Button(c, i18n.T("view.leave.keep"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.viewLeave = nil })
-		kit.Button(c, i18n.T("view.leave.discard"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+func (p *mailPage) viewLeaveDialog() {
+	p.viewLeaveOpen = true // made while it is asked
+	ui.Watch(live.F(func() bool { return p.viewLeaveOpen }), func(on, _ bool) {
+		if !on { // closed: no longer asked
+			p.viewLeave = nil
+			live.Bump()
+		}
+	})
+	kit.Dialog(live.Sig(&p.viewLeaveOpen), i18n.T("close.unsaved.title"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("view.leave.desc"), Close: i18n.T("common.close")}, nil, func() {
+		kit.Button(i18n.T("view.leave.keep"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.viewLeave = nil })
+		kit.Button(i18n.T("view.leave.discard"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			defer live.Bump()
 			then := p.viewLeave
 			p.viewLeave = nil
 			p.closeViewEditor()
 			then()
 		})
 	})
-	if !p.viewLeaveOpen {
-		p.viewLeave = nil
-	}
 }
 
 // closeViewEditor goes back to the list.
@@ -262,89 +268,89 @@ func (e *viewEditor) save() {
 
 // view is the page: its heading, buttons and form, which scroll, and the
 // live preview the panel's height at its end, as the list it previews.
-func (e *viewEditor) view(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (e *viewEditor) view() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	title, sub, primary := i18n.T("view.new"), i18n.T("view.editor.sub.new"), i18n.T("view.editor.create")
 	if e.box.ID != 0 {
 		title, sub, primary = i18n.Tf("view.editor.edit", e.box.Name), i18n.T("view.editor.sub.edit"), i18n.T("common.save")
 	}
-	e.schedulePreview()
-	problem := e.problem()
-	ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Children(func() {
-		ui.Scroll(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(theme.ContentMaxWidth).Padding(th.Space(8)).Gap(th.Space(6)).Children(func() {
-				pageHeading(c, title, sub, func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(th.Space(2)).Children(func() {
-						if problem != "" {
-							kit.Text(c, problem, t.Text.Xs).TextColor(t.Muted)
-						}
-						settingButton(c, i18n.T("common.cancel"), kit.Outline, false).OnClick(e.p.closeViewEditor)
-						settingButton(c, primary, kit.Default, problem != "").OnClick(e.save)
+	live.Prepare(e.schedulePreview) // typing too: the preview follows as it pauses
+	problem := live.F(e.problem)
+	ui.Row().Style(style.Grow(1), style.Width(style.Fill), style.Align(style.Stretch)).Children(func() {
+		ui.ScrollView().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(theme.ContentMaxWidth), style.Padding(th.Space(8)), style.Gap(th.Space(6))).Children(func() {
+				pageHeading(title, sub, func() {
+					ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(2))).Children(func() {
+						ui.Show(func() bool { return problem() != "" }, func() { kit.Text(problem, t.Text.Xs).Style(style.TextColor(t.Muted)) })
+						settingButton(i18n.T("common.cancel"), kit.Outline, false).OnClick(live.H(e.p.closeViewEditor))
+						settingButton(primary, kit.Default, false).Disabled(live.F(func() bool { return problem() != "" })).OnClick(live.H(e.save))
 					})
 				})
-				e.form(c)
+				e.form()
 			})
 		})
-		ui.Column(c).Width(theme.RuleAsideWidth).Shrink(0).Label(i18n.T("view.preview")).Children(func() { e.preview(c) })
+		ui.Column().Style(style.Width(theme.RuleAsideWidth), style.NoShrink(true)).Label(i18n.T("view.preview")).Children(func() { e.preview() })
 	})
 }
 
 // form is 名称, 图标 and 账户, then 条件, 分组, 从模板创建, 例外 and the rest.
-func (e *viewEditor) form(c *ui.Context) {
+func (e *viewEditor) form() {
+	c := ui.Current()
 	a := e.p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	d := &e.box.Doc
 	if e.note != "" {
-		kit.Block(c, ui.Row(c), kit.ToneTint).FillWidth().AlignItems(ui.Center).Gap(th.Space(2.5)).Padding(th.Space(2.5), th.Space(3.5)).Children(func() {
-			ui.Icon(c, icons.Get("mail")).Size(theme.Icon, theme.Icon).TextColor(t.Muted).Shrink(0)
-			kit.Text(c, e.note, t.Text.Sm).Grow(1).Shrink(1)
+		kit.Block(ui.Row(), kit.ToneTint).Style(style.Width(style.Fill)).Style(style.Align(style.Center)).Style(style.Gap(th.Space(2.5))).Style(style.Padding(th.Space(2.5), th.Space(3.5))).Children(func() {
+			ui.Icon(icons.Get("mail")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted), style.NoShrink(true))
+			kit.Text(e.note, t.Text.Sm).Style(style.Grow(1)).Style(style.Shrink(1))
 		})
 	}
-	settingsCard(c, func() { // the icon and the name, in one row as a label's
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(2)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).Children(func() {
-			e.iconButton(c)
-			kit.Input(c, &e.box.Name, kit.InputOpts{Placeholder: i18n.T("view.editor.name.placeholder")}).Label(i18n.T("view.editor.name")).Grow(1)
+	settingsCard(func() { // the icon and the name, in one row as a label's
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(2)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12))).Children(func() {
+			e.iconButton()
+			kit.Input(live.Sig(&e.box.Name), kit.InputOpts{Placeholder: i18n.T("view.editor.name.placeholder")}).Label(i18n.T("view.editor.name")).Style(style.Grow(1))
 		})
 	}, func() {
-		settingRow(c, i18n.T("view.editor.account"), "", func() ui.Element {
+		settingRow(i18n.T("view.editor.account"), "", func() ui.Element {
 			accts := []kit.Option[int64]{{Value: 0, Label: i18n.T("settings.rules.account.all")}}
 			for _, acc := range a.accounts {
 				accts = append(accts, kit.Option[int64]{Value: acc.ID, Label: accountName(acc)})
 			}
-			return settingSelect(c, i18n.T("view.editor.account"), &d.Account, accts)
+			return settingSelect(i18n.T("view.editor.account"), &d.Account, accts)
 		})
 	})
-	condEditor(c, &d.Conditions, &d.Match, condEditorOpts{
+	condEditor(&d.Conditions, &d.Match, condEditorOpts{
 		title:     i18n.T("view.editor.conditions"),
 		emptyText: i18n.T("view.editor.conditions.empty"),
 		footnote:  e.conditionsNote(),
-		row:       func(cd *core.RuleCondition) { e.condRow(c, cd) },
+		row:       func(cd *core.RuleCondition) { e.condRow(cd) },
 	})
-	ui.Column(c).FillWidth().Gap(theme.SectionGap).Children(func() {
-		sectionTitle(c, i18n.T("view.editor.groups"))
+	ui.Column().Style(style.Width(style.Fill), style.Gap(theme.SectionGap)).Children(func() {
+		sectionTitle(i18n.T("view.editor.groups"))
 		for i := range d.Groups {
-			e.groupCard(c.Key(d.Groups[i].ID), i)
+			e.groupCard(i)
 		}
-		kit.Button(c, i18n.T("view.editor.group.add"), kit.ButtonOpts{Variant: kit.Outline, Flat: true, Icon: "plus", Disabled: len(d.Groups) >= core.MaxViewGroups}).
-			AlignSelf(ui.Start).OnClick(e.addGroup)
-		kit.Text(c, e.groupsNote(), t.Text.Xs).TextColor(t.Muted).PaddingX(th.Space(4))
+		kit.Button(i18n.T("view.editor.group.add"), kit.ButtonOpts{Variant: kit.Outline, Flat: true, Icon: "plus", Disabled: len(d.Groups) >= core.MaxViewGroups}).
+			Style(style.AlignSelf(style.Start)).OnClick(live.H(e.addGroup))
+		kit.Text(e.groupsNote(), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingX(th.Space(4)))
 	})
 	if len(e.templates) > 0 {
-		ui.Column(c).FillWidth().Gap(theme.SectionGap).Children(func() {
-			sectionTitle(c, i18n.T("view.editor.templates"))
-			ui.Row(c).FillWidth().Wrap().Gap(th.Space(2)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(theme.SectionGap)).Children(func() {
+			sectionTitle(i18n.T("view.editor.templates"))
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(th.Space(2))).Children(func() {
 				for _, tpl := range e.templates {
-					kit.Button(c.Key(tpl.ID), tpl.Name, kit.ButtonOpts{Variant: kit.Outline, Flat: true, Icon: labelIcon(tpl.Icon)}).OnClick(func() { e.useTemplate(tpl) })
+					kit.Button(tpl.Name, kit.ButtonOpts{Variant: kit.Outline, Flat: true, Icon: labelIcon(tpl.Icon)}).OnClick(func() { defer live.Bump(); e.useTemplate(tpl) })
 				}
 			})
 		})
 	}
 	if len(e.exceptions) > 0 {
-		e.exceptionsCard(c)
+		e.exceptionsCard()
 	}
 	if e.box.ID != 0 {
-		ui.Row(c).FillWidth().Gap(th.Space(2)).Children(func() {
-			kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() { b := e.box; e.p.viewDelete = &b })
+		ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(2))).Children(func() {
+			kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() { defer live.Bump(); b := e.box; e.p.viewDelete = &b })
 		})
 	}
 }
@@ -379,26 +385,27 @@ func (e *viewEditor) groupsNote() string {
 }
 
 // iconButton is the icon chosen, opening the grid of the icons labels use.
-func (e *viewEditor) iconButton(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
-	b := kit.IconButton(c, labelIcon(e.box.Icon), i18n.T("view.editor.icon"), kit.ButtonOpts{Variant: kit.Outline, Flat: true}).
-		OnClick(func() { e.iconOpen = !e.iconOpen })
+func (e *viewEditor) iconButton() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	b := kit.IconButton(labelIcon(e.box.Icon), i18n.T("view.editor.icon"), kit.ButtonOpts{Variant: kit.Outline, Flat: true}).
+		OnClick(func() { defer live.Bump(); e.iconOpen = !e.iconOpen })
 	if !e.iconOpen {
 		return
 	}
 	const perRow = 8
-	kit.MenuAt(c, b, &e.iconOpen, ui.AnchorBottomRight, ui.AnchorTopRight, theme.PopupOffset, i18n.T("view.editor.icon"), func() {
-		ui.Column(c).Gap(th.Space(1)).Children(func() {
+	kit.MenuAt(b, live.Sig(&e.iconOpen), kit.Below(style.End), i18n.T("view.editor.icon"), func() {
+		ui.Column().Style(style.Gap(th.Space(1))).Children(func() {
 			for start := 0; start < len(core.LabelIcons); start += perRow {
-				ui.Row(c.Key(start)).Gap(th.Space(1)).Children(func() {
+				ui.Row().Key(start).Style(style.Gap(th.Space(1))).Children(func() {
 					for _, name := range core.LabelIcons[start:min(start+perRow, len(core.LabelIcons))] {
 						on := name == e.box.Icon
-						cell := kit.Pressable(c.Key(name), kit.PressableOpts{Bare: true, Selected: on, OnClick: func() { e.box.Icon, e.iconOpen = name, false }}).
-							Label(name).Checked(on).Size(theme.LabelIconCell, theme.LabelIconCell).Radius(t.Radius.Lg).Justify(ui.Center).AlignItems(ui.Center).TextColor(t.Foreground)
+						cell := kit.Pressable(kit.PressableOpts{Bare: true, Selected: on, OnClick: func() { defer live.Bump(); e.box.Icon, e.iconOpen = name, false }}).
+							Label(name).Checked(on).Style(style.Width(theme.LabelIconCell), style.Height(theme.LabelIconCell)).Style(style.Radius(t.Radius.Lg)).Style(style.Justify(style.Center)).Style(style.Align(style.Center)).Style(style.TextColor(t.Foreground))
 						if on {
-							cell.Background(t.Hover)
+							cell.Style(style.Background(t.Hover))
 						}
-						cell.Children(func() { ui.Icon(c, icons.Get("label-"+name)).Size(theme.IconLg, theme.IconLg) })
+						cell.Children(func() { ui.Icon(icons.Get("label-"+name)).Style(style.Width(theme.IconLg), style.Height(theme.IconLg)) })
 					}
 				})
 			}
@@ -440,9 +447,10 @@ func (e *viewEditor) fieldChanged(cd *core.RuleCondition, was string) {
 }
 
 // condRow is one condition's controls.
-func (e *viewEditor) condRow(c *ui.Context, cd *core.RuleCondition) {
+func (e *viewEditor) condRow(cd *core.RuleCondition) {
+	c := ui.Current()
 	a := e.p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	var fields []kit.Option[string]
 	for _, f := range []string{core.FieldFrom, core.FieldTo, core.FieldSubject, core.FieldBody, core.FieldAny, core.FieldAttachments, core.FieldLabel, core.FieldFolder, core.FieldDate, core.FieldStarred, core.FieldWrote, core.FieldReply, core.FieldDeadline, core.FieldRead} {
 		fields = append(fields, kit.Option[string]{Value: f, Label: i18n.T("settings.rules.field." + f)})
@@ -456,36 +464,37 @@ func (e *viewEditor) condRow(c *ui.Context, cd *core.RuleCondition) {
 	}
 	roles := folderOptions(a, e.p.folders, e.box.Doc.Account)
 	was := cd.Field
-	ruleSelect(c, i18n.T("settings.rules.field"), &cd.Field, fields, theme.RuleFieldWidth)
-	if cd.Field != was {
+	ruleSelect(i18n.T("settings.rules.field"), &cd.Field, fields, theme.RuleFieldWidth).OnChange(func() {
+		live.Sync()
+		defer live.Bump()
 		e.fieldChanged(cd, was)
-	}
+	})
 	switch cd.Field {
 	case core.FieldAttachments:
-		ruleSelect(c, i18n.T("settings.rules.value"), &cd.Value, []kit.Option[string]{
+		ruleSelect(i18n.T("settings.rules.value"), &cd.Value, []kit.Option[string]{
 			{Value: core.RuleYes, Label: i18n.T("settings.rules.attachments.yes")}, {Value: core.RuleNo, Label: i18n.T("settings.rules.attachments.no")}}, 0)
 	case core.FieldLabel:
-		ruleSelect(c, i18n.T("settings.rules.op"), &cd.Op, []kit.Option[string]{is, notContains}, theme.RuleOpWidth)
-		ruleSelect(c, i18n.T("settings.rules.label"), &cd.Value, labels, 0)
+		ruleSelect(i18n.T("settings.rules.op"), &cd.Op, []kit.Option[string]{is, notContains}, theme.RuleOpWidth)
+		ruleSelect(i18n.T("settings.rules.label"), &cd.Value, labels, 0)
 	case core.FieldFolder:
-		ruleSelect(c, i18n.T("settings.rules.op"), &cd.Op, []kit.Option[string]{is, notContains}, theme.RuleOpWidth)
-		ruleSelect(c, i18n.T("settings.rules.folder"), &cd.Value, roles, 0)
+		ruleSelect(i18n.T("settings.rules.op"), &cd.Op, []kit.Option[string]{is, notContains}, theme.RuleOpWidth)
+		ruleSelect(i18n.T("settings.rules.folder"), &cd.Value, roles, 0)
 	case core.FieldReply:
-		op := cd.Op
-		ruleSelect(c, i18n.T("settings.rules.field.reply"), &cd.Op, []kit.Option[string]{
-			{Value: core.OpIs, Label: i18n.T("view.field.reply.unreplied")}, {Value: core.OpOlderThan, Label: i18n.T("view.field.reply.waiting")}}, 0)
-		if cd.Op != op {
-			cd.Value = core.ViewReplyUnreplied
+		ruleSelect(i18n.T("settings.rules.field.reply"), &cd.Op, []kit.Option[string]{
+			{Value: core.OpIs, Label: i18n.T("view.field.reply.unreplied")}, {Value: core.OpOlderThan, Label: i18n.T("view.field.reply.waiting")}}, 0).OnChange(func() {
+			live.Sync() // the choice in cd.Op
+			defer live.Bump()
+			cd.Value = core.ViewReplyUnreplied // the value each kind wants
 			if cd.Op == core.OpOlderThan {
 				cd.Value = "3"
 			}
-		}
+		})
 		if cd.Op == core.OpOlderThan {
-			kit.Input(c, &cd.Value, kit.InputOpts{Placeholder: "3"}).Label(i18n.T("settings.rules.days")).Width(th.Space(16))
-			kit.Text(c, i18n.T("view.field.reply.days"), t.Text.Xs).Shrink(0)
+			kit.Input(live.Sig(&cd.Value), kit.InputOpts{Placeholder: "3"}).Label(i18n.T("settings.rules.days")).Style(style.Width(th.Space(16)))
+			kit.Text(i18n.T("view.field.reply.days"), t.Text.Xs).Style(style.NoShrink(true))
 		}
 	case core.FieldDate:
-		ruleSelect(c, i18n.T("settings.rules.op"), &cd.Op, []kit.Option[string]{is, {Value: core.OpNotContains, Label: i18n.T("view.op.not")}}, theme.RuleOpWidth)
+		ruleSelect(i18n.T("settings.rules.op"), &cd.Op, []kit.Option[string]{is, {Value: core.OpNotContains, Label: i18n.T("view.op.not")}}, theme.RuleOpWidth)
 		days := cd.Value // the 最近几天 option is whatever number is there
 		var dates []kit.Option[string]
 		for _, d := range viewDateNames {
@@ -495,43 +504,43 @@ func (e *viewEditor) condRow(c *ui.Context, cd *core.RuleCondition) {
 			}
 		}
 		dates = append(dates, kit.Option[string]{Value: days, Label: i18n.T("view.date.days")})
-		ruleSelect(c, i18n.T("settings.rules.field.date"), &cd.Value, dates, 0)
+		ruleSelect(i18n.T("settings.rules.field.date"), &cd.Value, dates, 0)
 		if days == cd.Value {
-			kit.Input(c, &cd.Value, kit.InputOpts{Placeholder: "7"}).Label(i18n.T("settings.rules.days")).Width(th.Space(16))
-			kit.Text(c, i18n.T("view.field.reply.days"), t.Text.Xs).Shrink(0)
+			kit.Input(live.Sig(&cd.Value), kit.InputOpts{Placeholder: "7"}).Label(i18n.T("settings.rules.days")).Style(style.Width(th.Space(16)))
+			kit.Text(i18n.T("view.field.reply.days"), t.Text.Xs).Style(style.NoShrink(true))
 		}
 	case core.FieldDeadline:
 		days := cd.Value // the N 天内到期 option is whatever number is there
 		if slices.Contains(viewDeadlineNames, cd.Value) {
 			days = "7"
 		}
-		ruleSelect(c, i18n.T("settings.rules.field.deadline"), &cd.Value, []kit.Option[string]{
+		ruleSelect(i18n.T("settings.rules.field.deadline"), &cd.Value, []kit.Option[string]{
 			{Value: core.RuleYes, Label: i18n.T("view.deadline.yes")}, {Value: core.RuleNo, Label: i18n.T("view.deadline.no")},
 			{Value: days, Label: i18n.T("view.deadline.days")}, {Value: core.ViewDeadlineOverdue, Label: i18n.T("view.deadline.overdue")}}, 0)
 		if days == cd.Value {
-			kit.Input(c, &cd.Value, kit.InputOpts{Placeholder: "7"}).Label(i18n.T("settings.rules.days")).Width(th.Space(16))
-			kit.Text(c, i18n.T("view.deadline.unit"), t.Text.Xs).Shrink(0)
+			kit.Input(live.Sig(&cd.Value), kit.InputOpts{Placeholder: "7"}).Label(i18n.T("settings.rules.days")).Style(style.Width(th.Space(16)))
+			kit.Text(i18n.T("view.deadline.unit"), t.Text.Xs).Style(style.NoShrink(true))
 		}
 	case core.FieldStarred:
-		ruleSelect(c, i18n.T("settings.rules.field.starred"), &cd.Value, []kit.Option[string]{
+		ruleSelect(i18n.T("settings.rules.field.starred"), &cd.Value, []kit.Option[string]{
 			{Value: core.RuleYes, Label: i18n.T("view.starred.yes")}, {Value: core.RuleNo, Label: i18n.T("view.starred.no")}}, 0)
 	case core.FieldWrote:
-		ruleSelect(c, i18n.T("settings.rules.field.wrote"), &cd.Value, []kit.Option[string]{
+		ruleSelect(i18n.T("settings.rules.field.wrote"), &cd.Value, []kit.Option[string]{
 			{Value: core.RuleYes, Label: i18n.T("view.wrote.yes")}, {Value: core.RuleNo, Label: i18n.T("view.wrote.no")}}, 0)
 	case core.FieldRead:
-		ruleSelect(c, i18n.T("settings.rules.field.read"), &cd.Value, []kit.Option[string]{
+		ruleSelect(i18n.T("settings.rules.field.read"), &cd.Value, []kit.Option[string]{
 			{Value: core.ViewReadUnread, Label: i18n.T("view.field.read.unread")}, {Value: core.ViewReadRead, Label: i18n.T("view.field.read.read")}}, 0)
 	default:
 		ops := []kit.Option[string]{contains, notContains, is}
 		if cd.Field == core.FieldAny {
 			ops = ops[:2]
 		}
-		ruleSelect(c, i18n.T("settings.rules.op"), &cd.Op, ops, theme.RuleOpWidth)
+		ruleSelect(i18n.T("settings.rules.op"), &cd.Op, ops, theme.RuleOpWidth)
 		ph := "settings.rules.value.text"
 		if cd.Field == core.FieldFrom || cd.Field == core.FieldTo {
 			ph = "settings.rules.value.addr"
 		}
-		kit.Input(c, &cd.Value, kit.InputOpts{Placeholder: i18n.T(ph)}).Label(i18n.T("settings.rules.value")).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+		kit.Input(live.Sig(&cd.Value), kit.InputOpts{Placeholder: i18n.T(ph)}).Label(i18n.T("settings.rules.value")).Style(style.Grow(1)).Style(style.Shrink(1)).Style(style.Basis(0)).Style(style.MinWidth(0))
 	}
 }
 
@@ -540,45 +549,35 @@ type viewGroupDrag int
 
 // groupCard is conversation group i: drag grip, name input, × remove, and its
 // conditions rendered inline inside the card.
-func (e *viewEditor) groupCard(c *ui.Context, i int) {
-	t, th := theme.Of(c), c.Theme()
+func (e *viewEditor) groupCard(i int) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	d := &e.box.Doc
 	g := &d.Groups[i]
-	wrap := ui.Column(c).FillWidth()
-	if from, ok := ui.DragOver[viewGroupDrag](wrap); ok && int(from) != i {
-		drawDropLine(wrap, int(from) < i, th.Accent)
-	}
-	if from, ok := ui.Drop[viewGroupDrag](wrap); ok && int(from) != i && int(from) >= 0 && int(from) < len(d.Groups) {
-		f := int(from)
-		moved := d.Groups[f]
-		next := slices.Delete(slices.Clone(d.Groups), f, f+1)
-		d.Groups = slices.Insert(next, i, moved)
-	}
+	wrap := ui.Column().Style(style.Width(style.Fill))
 	wrap.Children(func() {
-		settingsCard(c, func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(2)).Padding(th.Space(2), th.Space(4), th.Space(2), th.Space(2.5)).Children(func() {
-				grip := ui.Box(c).Size(th.Space(5), th.Space(8)).Center().Shrink(0).Drag(viewGroupDrag(i))
-				if grip.Dragging() {
-					wrap.Opacity(0.4)
-				}
+		settingsCard(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(2)), style.Padding(th.Space(2), th.Space(4), th.Space(2), th.Space(2.5))).Children(func() {
+				grip := ui.Box().Style(style.Width(th.Space(5)), style.Height(th.Space(8)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true))
+				dragReorder[viewGroupDrag](wrap, grip, i, func(from int) { d.Groups = moveTo(d.Groups, from, i) })
 				grip.Children(func() {
-					ui.Icon(c, icons.Get("grip")).Size(theme.Icon, theme.Icon).TextColor(t.Idle)
+					ui.Icon(icons.Get("grip")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Idle))
 				})
-				kit.Input(c, &g.Name, kit.InputOpts{Placeholder: i18n.T("view.editor.group.name")}).Label(i18n.T("view.editor.group.name")).Width(theme.ViewGroupNameWidth)
-				ui.Spacer(c)
+				kit.Input(live.Sig(&g.Name), kit.InputOpts{Placeholder: i18n.T("view.editor.group.name")}).Label(i18n.T("view.editor.group.name")).Style(style.Width(theme.ViewGroupNameWidth))
+				ui.Spacer()
 				// the grip is the pointer's; these move a group from the keyboard and screen readers
-				kit.IconButton(c, "arrow-up", i18n.T("view.editor.group.up"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs, Disabled: i == 0}).
-					Shrink(0).OnClick(func() { d.Groups[i-1], d.Groups[i] = d.Groups[i], d.Groups[i-1] })
-				kit.IconButton(c, "arrow-down", i18n.T("view.editor.group.down"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs, Disabled: i == len(d.Groups)-1}).
-					Shrink(0).OnClick(func() { d.Groups[i], d.Groups[i+1] = d.Groups[i+1], d.Groups[i] })
-				kit.IconButton(c, "x", i18n.T("view.editor.group.remove"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).
-					Shrink(0).OnClick(func() { d.Groups = slices.Delete(slices.Clone(d.Groups), i, i+1) })
+				kit.IconButton("arrow-up", i18n.T("view.editor.group.up"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs, Disabled: i == 0}).
+					Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); d.Groups[i-1], d.Groups[i] = d.Groups[i], d.Groups[i-1] })
+				kit.IconButton("arrow-down", i18n.T("view.editor.group.down"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs, Disabled: i == len(d.Groups)-1}).
+					Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); d.Groups[i], d.Groups[i+1] = d.Groups[i+1], d.Groups[i] })
+				kit.IconButton("x", i18n.T("view.editor.group.remove"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).
+					Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); d.Groups = slices.Delete(slices.Clone(d.Groups), i, i+1) })
 			})
 		}, func() {
-			condEditor(c, &g.Conditions, &g.Match, condEditorOpts{
+			condEditor(&g.Conditions, &g.Match, condEditorOpts{
 				inline:    true,
 				emptyText: i18n.T("view.editor.group.empty"),
-				row:       func(cd *core.RuleCondition) { e.condRow(c, cd) },
+				row:       func(cd *core.RuleCondition) { e.condRow(cd) },
 			})
 		})
 	})
@@ -604,23 +603,24 @@ func (e *viewEditor) useTemplate(tpl core.ViewTemplate) {
 }
 
 // exceptionsCard lists what was added or removed by hand, each to take back.
-func (e *viewEditor) exceptionsCard(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (e *viewEditor) exceptionsCard() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	rows := make([]func(), len(e.exceptions))
 	for i, x := range e.exceptions {
 		rows[i] = func() {
-			ui.Row(c.Key(x.ThreadID)).FillWidth().AlignItems(ui.Center).Gap(th.Space(3)).Padding(th.Space(2.5), th.Space(4)).Children(func() {
+			ui.Row().Key(x.ThreadID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(3)), style.Padding(th.Space(2.5), th.Space(4))).Children(func() {
 				word := i18n.T("view.exception.added")
 				if x.Kind == core.ViewExceptionRemoved {
 					word = i18n.T("view.exception.removed")
 				}
-				kit.Text(c, word, t.Text.Xs).TextColor(t.Muted).Shrink(0)
-				kit.Text(c, i18n.Tf("view.exception.row", x.From, cmpSubject(x.Subject)), t.Text.Sm).SingleLine().Grow(1).Shrink(1)
-				settingButton(c, i18n.T("compose.undo"), kit.Ghost, false).OnClick(func() { e.undoException(x.ThreadID) })
+				kit.Text(word, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
+				kit.Text(i18n.Tf("view.exception.row", x.From, cmpSubject(x.Subject)), t.Text.Sm).Style(style.SingleLine(true)).Style(style.Grow(1)).Style(style.Shrink(1))
+				settingButton(i18n.T("compose.undo"), kit.Ghost, false).OnClick(func() { defer live.Bump(); e.undoException(x.ThreadID) })
 			})
 		}
 	}
-	settingsSection(c, i18n.T("view.editor.exceptions"), "", rows...)
+	settingsSection(i18n.T("view.editor.exceptions"), "", rows...)
 }
 
 func cmpSubject(s string) string {
@@ -639,25 +639,26 @@ func (e *viewEditor) undoException(thread int64) {
 }
 
 // preview is 实时预览: what the document shows, as the list will show it.
-func (e *viewEditor) preview(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (e *viewEditor) preview() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	total := 0
 	if e.prev != nil {
 		for _, g := range e.prev.Groups {
 			total += g.Total
 		}
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Baseline).Gap(th.Space(2)).Padding(th.Space(8), th.Space(6), th.Space(2), th.Space(4)).Children(func() {
-		kit.Text(c, i18n.T("view.preview"), t.Text.Sm).FontWeight(500).Grow(1)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Baseline), style.Gap(th.Space(2)), style.Padding(th.Space(8), th.Space(6), th.Space(2), th.Space(4))).Children(func() {
+		kit.Text(i18n.T("view.preview"), t.Text.Sm).Style(style.FontWeight(500)).Style(style.Grow(1))
 		if e.prev != nil {
-			kit.Text(c, i18n.Tf("view.count", total), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(i18n.Tf("view.count", total), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 	note := func(title, desc string) {
-		kit.Block(c, ui.Column(c), kit.ToneOutline).Margin(0, th.Space(6), 0, th.Space(4)).Gap(th.Space(1)).Padding(th.Space(4), th.Space(3)).
-			AlignItems(ui.Center).Children(func() {
-			kit.Text(c, title, t.Text.Xs).FontWeight(500).TextAlign(ui.Center)
-			kit.Text(c, desc, t.Text.Xs).TextColor(t.Muted).TextAlign(ui.Center)
+		kit.Block(ui.Column(), kit.ToneOutline).Style(style.Margin(0, th.Space(6), 0, th.Space(4))).Style(style.Gap(th.Space(1))).Style(style.Padding(th.Space(4), th.Space(3))).
+			Style(style.Align(style.Center)).Children(func() {
+			kit.Text(title, t.Text.Xs).Style(style.FontWeight(500)).Style(style.TextAlign(style.Center))
+			kit.Text(desc, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.TextAlign(style.Center))
 		})
 	}
 	switch {
@@ -668,15 +669,15 @@ func (e *viewEditor) preview(c *ui.Context) {
 	case total == 0:
 		note(i18n.T("view.empty"), i18n.T("view.preview.empty.desc"))
 	default: // the list's own group headings and rows
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(0, th.Space(4), th.Space(6), th.Space(2)).Children(func() {
+		ui.ScrollView().Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(0, th.Space(4), th.Space(6), th.Space(2))).Children(func() {
 				grouped := len(e.box.Doc.Groups) > 0
 				for _, g := range e.prev.Groups {
 					if grouped {
-						viewHeading(c.Key("head:"+g.ID), listEntry{head: cmp.Or(g.Name, i18n.T("view.other")), group: g.ID, count: g.Total})
+						viewHeading(listEntry{head: cmp.Or(g.Name, i18n.T("view.other")), group: g.ID, count: g.Total})
 					}
 					for _, r := range g.Items {
-						e.p.row(c.Key(r.ID), viewItem(r, g.ID), nil) // a preview: no star to toggle
+						e.p.row(viewItem(r, g.ID), nil) // a preview: no star to toggle
 					}
 				}
 			})

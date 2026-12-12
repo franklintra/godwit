@@ -9,6 +9,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // reads is how many times each of the refresh's reads ran so far.
@@ -35,6 +36,7 @@ func idle(h *harness) bool {
 func mailEvent(h *harness, acc int64) {
 	h.t.Helper()
 	h.app.onEvent(events.Event{Type: events.MessagesChanged, AccountID: acc})
+	live.Bump()
 	h.advance(refreshEvery)
 	h.until("the refresh read", func() bool { return idle(h) })
 }
@@ -73,6 +75,7 @@ func TestCountsWaitDuringSyncBurst(t *testing.T) {
 	h.until("the refresh read", func() bool { return idle(h) })
 	for range 10 {
 		h.app.onEvent(events.Event{Type: events.MessageReceived, AccountID: acc.ID})
+		live.Bump()
 		h.advance(time.Second)
 		h.until("the refresh read", func() bool { return idle(h) })
 	}
@@ -115,6 +118,7 @@ func TestCountsEveryDuringLongBurst(t *testing.T) {
 	before := svc.reads()
 	for range 60 { // a minute of events, one a second
 		h.app.onEvent(events.Event{Type: events.MessagesChanged, AccountID: acc.ID})
+		live.Bump()
 		h.advance(time.Second)
 		h.until("the refresh read", func() bool { return idle(h) })
 	}
@@ -207,6 +211,7 @@ func TestSyncRoundsReadCountsEvery(t *testing.T) {
 	before := svc.reads()
 	for range 12 { // a minute of rounds, one every 5 s
 		h.app.onEvent(events.Event{Type: events.SyncFinished, AccountID: acc.ID})
+		live.Bump()
 		h.advance(5 * time.Second)
 		h.until("the refresh read", func() bool { return idle(h) })
 	}
@@ -227,10 +232,12 @@ func TestSyncRoundsReadCountsEvery(t *testing.T) {
 func TestSyncFinishedAfterFailureReadsAtOnce(t *testing.T) {
 	h, svc, acc := countsHarness(t)
 	h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: acc.ID, Error: "dial tcp: connection refused", Kind: "connect"})
+	live.Bump()
 	h.advance(refreshEvery)
 	h.until("the refresh read", func() bool { return idle(h) })
 	before := svc.reads()
 	h.app.onEvent(events.Event{Type: events.SyncFinished, AccountID: acc.ID})
+	live.Bump()
 	h.advance(refreshEvery)
 	h.until("the refresh read", func() bool { return idle(h) })
 	if got := svc.reads().since(before); got.accounts != 1 {
@@ -254,7 +261,7 @@ func TestCountsAtOnceForNewAccount(t *testing.T) {
 func TestViewSwitchCounts(t *testing.T) {
 	h, svc, acc := countsHarness(t)
 	before := svc.reads()
-	h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(acc, "inbox").ID}})
+	h.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(acc, "inbox").ID}})
 	h.until("the folder's list", func() bool { return idle(h) })
 	if got := svc.reads().since(before); got != (reads{list: 1}) {
 		t.Fatalf("a folder switch read %+v, want the list alone", got)
@@ -272,7 +279,7 @@ func TestViewSwitchCounts(t *testing.T) {
 		return idle(h) && slices.ContainsFunc(h.app.mail.views, func(b core.SavedView) bool { return b.ID == id })
 	})
 	before = svc.reads()
-	h.app.navigate(Route{Page: PageMail, View: savedRoute(id)})
+	h.navigate(Route{Page: PageMail, View: savedRoute(id)})
 	h.until("the view's rows", func() bool { return idle(h) })
 	if got := svc.reads().since(before); got.saved != 1 {
 		t.Fatalf("a saved view's switch read %+v, want the views at once", got)
@@ -281,14 +288,14 @@ func TestViewSwitchCounts(t *testing.T) {
 		t.Fatalf("the view lists %+v", h.app.mail.items)
 	}
 
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
 	h.until("the inbox", func() bool { return idle(h) })
 	mailEvent(h, acc.ID) // within countsEvery of the last read: owed
 	if !h.app.countsOwed {
 		t.Fatal("the counts did not wait")
 	}
 	before = svc.reads()
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "starred"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "starred"}})
 	h.until("starred", func() bool { return idle(h) })
 	if got := svc.reads().since(before); got.starred != 1 || got.saved != 1 {
 		t.Fatalf("a switch with counts owed read %+v, want them", got)
@@ -314,7 +321,7 @@ func TestViewSwitchKeepsCountsInFlight(t *testing.T) {
 		t.Fatal("the refresh did not read the counts")
 	}
 
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "starred"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "starred"}})
 	h.until("the held read cancelled", func() bool { return svc.listGate.cancelled.Load() == 1 })
 	svc.listGate.open()
 	h.until("starred", func() bool { return idle(h) })
@@ -345,7 +352,7 @@ func TestViewSwitchKeepsViewsInFlight(t *testing.T) {
 	h.waitMail("the view", func() bool {
 		return idle(h) && slices.ContainsFunc(h.app.mail.views, func(b core.SavedView) bool { return b.ID == id })
 	})
-	h.app.navigate(Route{Page: PageMail, View: savedRoute(id)})
+	h.navigate(Route{Page: PageMail, View: savedRoute(id)})
 	h.until("the view's rows", func() bool { return idle(h) && len(h.app.mail.items) == 1 })
 	unread := func() int {
 		i := slices.IndexFunc(h.app.mail.views, func(b core.SavedView) bool { return b.ID == id })
@@ -368,7 +375,7 @@ func TestViewSwitchKeepsViewsInFlight(t *testing.T) {
 	h.advance(refreshEvery)
 	h.until("the views' read held", func() bool { return svc.saved.in.Load() == 1 && h.app.mail.listViews })
 
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
 	h.until("the held read cancelled", func() bool { return svc.savedGate.cancelled.Load() == 1 })
 	svc.savedGate.open()
 	h.until("the inbox", func() bool { return idle(h) })
@@ -392,7 +399,7 @@ func TestSavedViewRowsDuringBurst(t *testing.T) {
 	h.waitMail("the view", func() bool {
 		return idle(h) && slices.ContainsFunc(h.app.mail.views, func(b core.SavedView) bool { return b.ID == id })
 	})
-	h.app.navigate(Route{Page: PageMail, View: savedRoute(id)})
+	h.navigate(Route{Page: PageMail, View: savedRoute(id)})
 	h.until("the view's rows", func() bool { return idle(h) && len(h.app.mail.items) == 1 })
 	if h.app.mail.items[0].Unread != 1 {
 		t.Fatalf("the view lists %+v", h.app.mail.items)
@@ -446,7 +453,7 @@ func TestSavedViewRowsWhileLoadWaits(t *testing.T) {
 	h.waitMail("the view", func() bool {
 		return idle(h) && slices.ContainsFunc(h.app.mail.views, func(b core.SavedView) bool { return b.ID == id })
 	})
-	h.app.navigate(Route{Page: PageMail, View: savedRoute(id)})
+	h.navigate(Route{Page: PageMail, View: savedRoute(id)})
 	h.until("the view's rows", func() bool { return idle(h) && len(h.app.mail.items) == 1 })
 	mailEvent(h, acc.ID) // the counts were read at the switch: the next ones wait
 
@@ -457,6 +464,7 @@ func TestSavedViewRowsWhileLoadWaits(t *testing.T) {
 		return fetch(ctx)
 	}
 	h.app.onEvent(events.Event{Type: events.SettingsChanged}) // a load, and the list waits for it
+	live.Bump()
 	h.advance(refreshEvery)
 	h.until("the list waits", func() bool { return h.app.mail.waitLoad })
 
@@ -480,6 +488,7 @@ func TestCountsAfterWriteDuringSkillsRefresh(t *testing.T) {
 	h.advance(writeCountsEvery) // the next write reads the counts at once
 	before := svc.reads()
 	h.app.onEvent(events.Event{Type: events.SkillsChanged})
+	live.Bump()
 	h.app.mailWritten()
 	h.advance(refreshEvery)
 	h.until("the counts", func() bool { return idle(h) && svc.reads().since(before).accounts == 1 })

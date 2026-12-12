@@ -19,8 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
@@ -29,6 +29,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -117,18 +118,11 @@ type session struct {
 	historyOpen  map[int64]bool      // folded messages shown though the history is collapsed: ones the reader folded
 	revealID     int64               // a message to scroll to once it is laid out (a digest's source); 0 for none
 	bodies       map[int64]*msgBody
-	scroll       ui.ScrollState // the messages' scrolling: the wheel and touchpad over a body's page scroll it (ScrollToContainer)
-	headerH      float32        // the expanded top header's height (at scroll 0): the scroll keeps a compensating spacer so collapsing never jitters
-	subjText     string         // subject string last shaped for subjW / subjLine1
-	subjSize     float32        // title font size last shaped (refreshes if settings font size changes)
-	subjBarW     float32        // header width when subjLine1/subjRest were last split (resets on resize)
-	subjW        float32        // the 20 px semibold subject's natural single-line width
-	subjLine1    string         // first wrapped line of the 20 px subject (non-empty only when wrapped)
-	subjRest     string         // remaining text after subjLine1 (trimmed of leading newlines)
-	subjLine1W   float32        // natural advance of subjLine1 (including trailing space) so the inline tail joins seamlessly
-	barTop       float32        // the collapsing top header's current height (headerH down to 44)
-	replyCard    ui.Rect        // the floating reply card's bounds in the window, for BodyGlass
-	replyRadius  float32        // the floating reply card's corner radius (Radius.X2l)
+	scroll       *ui.ScrollState // the messages' scrolling: the wheel and touchpad over a body's page scroll it (ScrollToContainer); nil until drawn
+	headerH      float32         // the expanded top header's height (at scroll 0): the scroll keeps a compensating spacer so collapsing never jitters
+	barTop       float32         // the collapsing top header's current height (headerH down to 44)
+	replyCard    ui.Rect         // the floating reply card's bounds in the window, for BodyGlass
+	replyRadius  float32         // the floating reply card's corner radius (Radius.X2l)
 
 	aiCtx          context.Context    // its AI work; nil until some starts, cancelled as it goes (stopAI)
 	aiStop         context.CancelFunc // cancels aiCtx
@@ -1366,134 +1360,197 @@ func (r *reader) printMail() {
 
 // view is the reading pane: the subject and the messages under the reply bar;
 // while a switch's body builds, the thread before it, the new body under.
-func (r *reader) view(c *ui.Context) {
-	if r.prev != nil && !r.waiting() {
-		r.dropPrev()
-	}
-	if r.prev != nil {
-		r.on(r.prev).draw(c, r.session)
-		return
-	}
-	r.draw(c, nil)
+func (r *reader) view() {
+	live.Prepare(func() {
+		if r.prev != nil && !r.waiting() {
+			r.dropPrev()
+		}
+	})
+	live.On(func() [2]*session { return [2]*session{r.prev, r.session} }, func(k [2]*session) {
+		if k[0] != nil {
+			r.on(k[0]).draw(k[1])
+			return
+		}
+		r.draw(nil)
+	})
 }
 
 // unseenBody keeps the rendering surface live at its eventual size. Never use
 // the modal snapshot here: a still cannot lay out or paint the new document.
-func (r *reader) unseenBody(c *ui.Context, s *session) {
-	if len(s.msgs) == 0 {
-		return
-	}
-	if b := s.bodies[s.msgs[len(s.msgs)-1].ID]; b != nil && b.err == nil {
-		b.awaitPaint(r.p.a)
-		if b.view == nil {
+func (r *reader) unseenBody(s *session) {
+	c := ui.Current()
+	live.On(func() ui.NativeWebView {
+		if len(s.msgs) == 0 {
+			return nil
+		}
+		if b := s.bodies[s.msgs[len(s.msgs)-1].ID]; b != nil && b.err == nil {
+			b.awaitPaint(r.p.a)
+			return b.view
+		}
+		return nil
+	}, func(v ui.NativeWebView) {
+		if v == nil {
 			return
 		}
-		sized := b.height >= 0
-		page := kit.PreparingWebView(c.Key(b.view).Key(sized), b.view).Height(max(float32(b.height), c.Theme().Space(6)))
-		if !b.staged && sized {
-			// A click can build twice before presenting. Only the measured slot's
-			// previous bounds prove it was placed (not its 24 px placeholder).
-			box := page.LayoutBounds()
-			b.staged = box.W > 0 && box.H > 0
-			c.Invalidate()
-		}
-	}
+		b := s.bodies[s.msgs[len(s.msgs)-1].ID]
+		page := kit.PreparingWebView(v).Style(style.Height(live.F(func() float32 { return max(float32(b.height), c.Theme().Space(6)) })))
+		// Only the measured slot's bounds prove it was placed (not its 24 px placeholder).
+		pageSize := page.Size()
+		ui.Watch(live.F(func() bool { // placed, and its height reported, whichever comes last
+			sz := pageSize.Get()
+			return sz.Width > 0 && sz.Height > 0 && b.height >= 0
+		}), func(placed, _ bool) {
+			if placed && !b.staged {
+				b.staged = true
+				live.Bump()
+			}
+		})
+	})
 }
 
 // draw is view's pane of r, under it next's unseen body when not nil.
-func (r *reader) draw(c *ui.Context, next *session) {
-	t, th := theme.Of(c), c.Theme()
-	col := ui.Column(c).Grow(1).Shrink(1)
-	if r.key[0] == 0 { // nothing chosen: the bird
-		col.Center().Children(func() {
-			ui.Icon(c, icons.Bird).Size(theme.Watermark, theme.Watermark).TextColor(t.Border)
+func (r *reader) draw(next *session) {
+	t := theme.Of()
+	col := ui.Column().Style(style.Grow(1), style.Shrink(1))
+	col.Children(func() {
+		live.On(func() int {
+			switch {
+			case r.key[0] == 0:
+				return 0
+			case r.loadErr != nil:
+				return 1
+			case !r.loaded || len(r.msgs) == 0:
+				return 2
+			}
+			return 3
+		}, func(state int) {
+			switch state {
+			case 0: // nothing chosen: the bird
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(icons.Bird).Style(style.Width(theme.Watermark), style.Height(theme.Watermark), style.TextColor(t.Border))
+				})
+			case 1:
+				live.Page(func() {
+					kit.Alert(kit.ToneDanger, humanize(r.loadErr), func() {
+						kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { defer live.Bump(); r.sync(true) })
+						r.p.a.reportButton(r.loadErr, kit.ToneDanger)
+					})
+				})
+			case 3:
+				r.threadPane(next)
+			}
 		})
-		return
-	}
-	if r.loadErr != nil {
-		col.Children(func() {
-			kit.Alert(c, kit.ToneDanger, humanize(r.loadErr), func() {
-				kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() { r.sync(true) })
-				r.p.a.reportButton(c, r.loadErr, kit.ToneDanger)
-			})
-		})
-		return
-	}
-	if !r.loaded || len(r.msgs) == 0 {
-		return
-	}
+	})
+}
+
+// threadPane is the subject and the messages under the reply bar.
+func (r *reader) threadPane(next *session) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	wrap := ui.Column().Style(style.Grow(1), style.Shrink(1))
 	if next != nil {
 		// Kept on screen only while next's body builds: what it would start
 		// (a dialog, a read) would outlive it. Its pages still take clicks
 		// (readerOf).
-		col.IgnoreInput(true)
+		wrap.IgnoreInput(true)
 	} else {
-		a := r.p.a
-		menu := !a.palette.open
-		a.menu.state.Document = menu
-		if c.Shortcut(ui.Cmd, ui.KeyS) || menu && a.menuCmd(MenuSave) {
+		ui.Shortcut(ui.Cmd, ui.KeyS, func() {
+			defer live.Bump()
 			r.saveMail()
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyP) || menu && a.menuCmd(MenuPrint) {
+		})
+		ui.Shortcut(ui.Cmd, ui.KeyP, func() {
+			defer live.Bump()
 			r.printMail()
-		}
+		})
 	}
 	// The reply bar floats over the messages, which scroll under it: one
 	// sheet, the bar frosted over it.
-	col.Children(func() {
-		// next's unseen body, placed first so it stacks under r's pages, in a
-		// slot always there: what follows keeps its place in the tree, or it
-		// would go and come again with its motion (a grey block, a fade).
-		ui.Column(c).Absolute().Left(th.Space(7)).Right(th.Space(7)).Top(0).Children(func() {
+	wrap.Children(func() {
+		// next's unseen body, placed first so it stacks under r's pages.
+		ui.Column().Style(style.Position(style.Absolute), style.Left(th.Space(7)), style.Right(th.Space(7)), style.Top(0)).Children(func() {
 			if next != nil {
-				r.column(c).Padding(0, th.Space(3)).Children(func() { r.unseenBody(c, next) }) // inside a message's paper
+				r.column().Style(style.Padding(0, th.Space(3))).Children(func() { r.unseenBody(next) }) // inside a message's paper
 			}
 		})
-		hasSum := r.hasThreadSummary()
-		p := r.headerCollapse(c)
+		scroll := ui.NewScrollState()
+		r.scroll = scroll
+		headerH, bottom := ui.NewSignal(float32(0)), ui.NewSignal(float32(0))
 		slimH := th.Space(11)
-		curH := r.headerH
-		if p > 0 && r.headerH > slimH {
-			curH = r.headerH + (slimH-r.headerH)*p
+		// p is the continuous scroll-linked collapse progress in [0, 1] as the
+		// user scrolls from 0 down to headerH - slimH.
+		p := func() float32 {
+			h, y := headerH.Get(), scroll.Y()
+			if h <= slimH || y <= 0 {
+				return 0
+			}
+			return min(1, y/(h-slimH))
 		}
-		r.barTop = curH
-		r.pane = ui.Scroll(c).Grow(1).TrackScroll(&r.scroll).ScrollbarInsets(r.barTop, 0, r.barBottom).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				head := r.readerHeader(c, p, curH).Sticky().Top(0)
-				if p == 0 {
-					r.headerH = r.measured(c, head, r.headerH)
-					r.barTop = r.headerH
-				}
+		curH := func() float32 {
+			h := headerH.Get()
+			if k := p(); k > 0 && h > slimH {
+				return h + (slimH-h)*k
+			}
+			return h
+		}
+		pane := ui.ScrollView().Style(style.Grow(1)).TrackScroll(scroll)
+		ui.Watch(func() [2]float32 { return [2]float32{curH(), bottom.Get()} }, func(v, _ [2]float32) {
+			pane.ScrollbarInsets(style.Pad(v[0], 0, v[1], 0))
+		})
+		paneSize := pane.Size()
+		ui.Effect(func() {
+			paneSize.Get()
+			scroll.Y()
+			r.pane, r.barTop = pane.Bounds(), curH()
+		})
+		pane.Children(func() {
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
+				head := r.readerHeader(p, curH).Style(style.Position(style.Sticky), style.Top(0))
+				headSize := head.Size()
+				ui.Watch(func() float32 { return headSize.Get().Height }, func(h, _ float32) {
+					if ui.Untrack(p) == 0 && math.Abs(float64(h-headerH.Peek())) >= 0.5 { // rounding flips a height by 1e-5
+						headerH.Set(h)
+						r.headerH = h
+					}
+				})
 				// Compensate for the shrunk sticky header so total scroll height
 				// stays constant across p ∈ [0, 1] with zero clamp oscillation.
-				ui.Box(c).FillWidth().Height(max(0, r.headerH-curH))
-				ui.Column(c).FillWidth().Children(func() {
-					// a message alone has it here too, unless its summary under the sender carries it
-					if !hasSum && (len(r.msgs) > 1 || len(r.msgs) == 1 && !r.summaryOn(r.ai[r.msgs[0].ID])) && r.todoShown() {
-						ui.Column(c).FillWidth().Padding(th.Space(4), th.Space(7), 0).Children(func() {
-							r.column(c).Children(func() { r.deadlineCard(c) }) // in the summary's place
-						})
-					}
-					if hasSum {
-						if m, ok := r.last(); ok {
-							// Thread summary scrolls with the content below the header's
-							// full-width hairline as a 720px ToneCard flush with message cards.
-							ui.Column(c).FillWidth().Padding(th.Space(4), th.Space(7), 0).Children(func() {
-								r.column(c).Children(func() {
-									r.summaryPanel(c, m)
-								})
+				ui.Box().Style(style.Width(style.Fill), style.Height(func() float32 { return max(0, headerH.Get()-curH()) }))
+				ui.Column().Style(style.Width(style.Fill)).Children(func() {
+					live.Page(func() {
+						hasSum := r.hasThreadSummary()
+						// a message alone has it here too, unless its summary under the sender carries it
+						if !hasSum && (len(r.msgs) > 1 || len(r.msgs) == 1 && !r.summaryOn(r.ai[r.msgs[0].ID])) && r.todoShown() {
+							ui.Column().Style(style.Width(style.Fill), style.Padding(th.Space(4), th.Space(7), 0)).Children(func() {
+								r.column().Children(func() { r.deadlineCard() }) // in the summary's place
 							})
 						}
-					}
+						if hasSum {
+							if m, ok := r.last(); ok {
+								// Thread summary scrolls with the content below the header's
+								// full-width hairline as a 720px ToneCard flush with message cards.
+								ui.Column().Style(style.Width(style.Fill), style.Padding(th.Space(4), th.Space(7), 0)).Children(func() {
+									r.column().Children(func() { r.summaryPanel(m) })
+								})
+							}
+						}
+					})
 				})
-				ui.Column(c).FillWidth().Padding(th.Space(4), th.Space(7), r.barBottom+th.Space(8)).Gap(th.Space(2)).Children(func() {
-					r.viewBand(c) // a view's status heads the conversation below the header hairline
-					ui.Column(c).FillWidth().Gap(th.Space(2)).Children(func() { r.renderMessages(c) })
-					r.viewWhyLine(c)
+				ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2)), style.PaddingTop(th.Space(4)), style.PaddingX(th.Space(7)),
+					style.PaddingBottom(func() float32 { return bottom.Get() + th.Space(8) })).Children(func() {
+					live.Page(r.viewBand) // a view's status heads the conversation below the header hairline
+					ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2))).Children(func() { r.renderMessages() })
+					live.Page(r.viewWhyLine)
 				})
 			})
-		}).LayoutBounds()
-		r.barBottom = r.measured(c, r.replyBar(c).Absolute().Left(0).Right(0).Bottom(0).ZIndex(2), r.barBottom)
+		})
+		bar := r.replyBar().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.ZIndex(2))
+		barSize := bar.Size()
+		ui.Watch(func() float32 { return barSize.Get().Height }, func(h, _ float32) {
+			if math.Abs(float64(h-bottom.Peek())) >= 0.5 {
+				bottom.Set(h)
+				r.barBottom = h
+			}
+		})
 	})
 }
 
@@ -1510,171 +1567,177 @@ func (r *reader) hasThreadSummary() bool {
 	return r.summaryOn(r.ai[m.ID])
 }
 
-// headerCollapse returns the continuous scroll-linked collapse progress in [0, 1]
-// as the user scrolls from 0 down to headerH - slimH.
-func (r *reader) headerCollapse(c *ui.Context) float32 {
-	slimH := c.Theme().Space(11)
-	if r.headerH <= slimH || r.scroll.Y <= 0 {
-		return 0
-	}
-	return min(1, r.scroll.Y/(r.headerH-slimH))
-}
-
-// utf16ToByte converts a UTF-16 code-unit offset (from ui.TextLayout.Lines) to a byte index in s.
-func utf16ToByte(s string, u16 int) int {
-	off := 0
-	for i, r := range s {
-		if off >= u16 {
-			return i
-		}
-		off += utf16.RuneLen(r)
-	}
-	return len(s)
-}
-
 // readerHeader is the scroll-linked collapsing header pinned at the reading
 // pane's top: at p=0 it shows the full 20 px subject (wrapping naturally across
 // lines when long), tags and label/AI row; as p goes 0→1 with scrolling, the
 // first line smoothly GPU-scales 20→14 px (zero text re-shaping, zero blank
 // frames, zero double-vision), any wrapped continuation fades out below and
 // rejoins inline at the end of line 1 as horizontal room opens up, and the
-// thread count fades in beside it in a 44 px frosted slim bar.
-func (r *reader) readerHeader(c *ui.Context, p, curH float32) ui.Element {
-	t, th := theme.Of(c), c.Theme()
+// thread count fades in beside it in a 44 px frosted slim bar. p and curH
+// are followed: the header's parts move by bindings as the pane scrolls.
+func (r *reader) readerHeader(p, curH func() float32) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	slimH := th.Space(11)
-	subject := cmp.Or(r.subject, i18n.T("mail.no_subject"))
 	padTopFull := th.Space(6.5)
 	padTopSlim := max(0, (slimH-t.Text.Sm*theme.LineUI)/2)
 	padBotFull := th.Space(3.5)
+	pr := panelRadius()
+	collapsing := func() bool { return p() > 0 && r.headerH > slimH }
 	// Keep padding and child layout constant across p ∈ [0, 1] and animate the
-	// header via height clip + GPU Transform/Opacity so scrolling never re-shapes
-	// glyphs, snaps font weight, or triggers layout jitter.
-	bar := ui.Column(c).FillWidth().
-		Padding(padTopFull, th.Space(7), padBotFull).
-		BorderWidth(0, 0, theme.Hairline, 0).BorderColor(t.Border)
-	if p > 0 && r.headerH > slimH {
-		pr := panelRadius(c)
-		bar.Radius(pr, pr, 0, 0).Material(kit.Bar(t.Background.Mix(t.MaterialBar, p))).Height(curH).Clip()
-	} else {
-		bar.Background(t.Background)
+	// header via height clip + GPU transforms and opacity so scrolling never
+	// re-shapes glyphs, snaps font weight, or triggers layout jitter.
+	bar := ui.Column().Style(style.Width(style.Fill), style.BorderColor(t.Border), style.BorderWidth(0, 0, theme.Hairline, 0), style.Padding(padTopFull, th.Space(7), padBotFull),
+		style.Background(t.Background), style.When(collapsing, style.Radius(pr, pr, 0, 0), style.Overflow(style.Clip)),
+		style.Height(func() style.Length {
+			if collapsing() {
+				return style.Px(curH())
+			}
+			return style.Auto
+		}))
+	bar.MaterialFunc(func() ui.Material {
+		if collapsing() {
+			return kit.BarMix(t.Background, t.MaterialBar, p())
+		}
+		return nil
+	})
+	titleFont := style.Of(style.Font(th.Font), style.FontSize(t.Text.Xl), style.FontWeight(600), style.LineHeight(theme.LineUI))
+	// title is the subject as the header's width shapes it: its single-line
+	// width, and when it wraps, its first line and the rest.
+	type title struct {
+		subject, line1, rest string
+		w, line1W            float32
+		avail                float32
 	}
-	barW := bar.LayoutBounds().W
-	if barW <= 0 {
-		barW = r.pane.W
-	}
-	colW := min(max(0, barW-2*th.Space(7)), r.p.a.readerMaxWidth())
-	availW := max(0, colW-2*th.Space(3))
-	titleFont := ui.Font{Family: th.Font, Size: t.Text.Xl, Weight: 600, LineHeight: theme.LineUI}
-	if r.subjText != subject || r.subjSize != t.Text.Xl || (barW > 0 && math.Abs(float64(barW-r.subjBarW)) > 1) {
-		r.subjText, r.subjSize, r.subjBarW = subject, t.Text.Xl, barW
-		r.subjW, _ = ui.ShapeText(subject, titleFont, 0).Size()
-		r.subjLine1, r.subjRest, r.subjLine1W = "", "", 0
-		if availW > 0 {
-			lines := ui.ShapeText(subject, titleFont, availW).Lines()
-			if len(lines) > 1 {
-				split := utf16ToByte(subject, lines[0].End)
-				if split > 0 && split < len(subject) {
-					r.subjLine1 = subject[:split]
-					r.subjRest = strings.TrimLeft(subject[split:], "\r\n")
-					r.subjLine1W = lines[0].Rect.W
+	width := bar.Size()
+	shaped := ui.NewMemo(func() title {
+		subject := live.F(func() string { return cmp.Or(r.subject, i18n.T("mail.no_subject")) })()
+		barW := width.Get().Width
+		if barW <= 0 {
+			barW = r.pane.W
+		}
+		colW := min(max(0, barW-2*th.Space(7)), r.p.a.readerMaxWidth())
+		tt := title{subject: subject, avail: max(0, colW-2*th.Space(3))}
+		tt.w = ui.ShapeText(subject, titleFont, 0).Width
+		if tt.avail > 0 {
+			if lines := ui.ShapeText(subject, titleFont, tt.avail).Lines; len(lines) > 1 {
+				runes := []rune(subject)
+				if split := lines[0].End; split > 0 && split < len(runes) {
+					tt.line1 = string(runes[:split])
+					tt.rest = strings.TrimLeft(string(runes[split:]), "\r\n")
+					tt.line1W = lines[0].Width
 				}
 			}
 		}
-	}
-	multi := r.subjLine1 != "" && r.subjRest != ""
+		return tt
+	})
 	minScale := t.Text.Sm / t.Text.Xl // 14 / 20 = 0.7
-	s := 1 + (minScale-1)*p
-	dy := (padTopSlim - padTopFull) * p
+	scale := func() float32 { return 1 + (minScale-1)*p() }
+	dy := func() float32 { return (padTopSlim - padTopFull) * p() }
 	lineH := t.Text.Xl * theme.LineUI
-	tagFade := max(0, 1-p/0.5)
-	tagAlpha := tagFade * tagFade
-	showTags := r.hasTags() && tagAlpha > 0
-	countAlpha := float32(0)
-	var countText string
-	var countW float32
-	if len(r.msgs) > 1 {
-		countText = i18n.Tf("reader.thread.count", len(r.msgs))
-		countW, _ = ui.ShapeText(countText, ui.Font{Family: th.Font, Size: t.Text.Xs}, 0).Size()
-		if p > 0.55 {
-			u := min(1, (p-0.55)/0.45)
-			countAlpha = u * u * (3 - 2*u)
+	fade := func(until float32) func() float32 { // 1 down to 0 as p goes to until, eased
+		return func() float32 { f := max(0, 1-p()/until); return f * f }
+	}
+	rise := func(from, span float32) func() float32 { // 0 up to 1 as p goes from from on span, eased
+		return func() float32 {
+			if p() <= from {
+				return 0
+			}
+			u := min(1, (p()-from)/span)
+			return u * u * (3 - 2*u)
 		}
 	}
-	slimAvail := availW
-	if countW > 0 {
-		slimAvail = max(0, availW-countW-th.Space(2.5))
+	scaled := func(k float32) style.Attr { // scaled by the collapse about the top left, then moved up by k of dy
+		return style.Of(style.Origin(0, 0), style.Dynamic(func() style.Attr {
+			sc := scale()
+			return ui.Transforms([]style.Transform{{ScaleX: sc, ScaleY: sc}, {Y: dy() * k}})
+		}))
 	}
-	metaFade := max(0, 1-p/0.55)
-	metaAlpha := metaFade * metaFade
+	countText := live.F(func() string { return i18n.Tf("reader.thread.count", len(r.msgs)) })
+	countW := func() float32 {
+		if len(r.msgs) <= 1 {
+			return 0
+		}
+		return ui.ShapeText(countText(), style.Of(style.Font(th.Font), style.FontSize(t.Text.Xs)), 0).Width
+	}
+	slimAvail := func() float32 {
+		a := shaped.Get().avail
+		if w := countW(); w > 0 {
+			return max(0, a-w-th.Space(2.5))
+		}
+		return a
+	}
+	type shape struct {
+		multi, moving, tags, thread bool
+		line1                       string // the collapsed split, which the pane's width moves
+	}
 	return bar.Children(func() {
-		r.column(c).Padding(0, th.Space(3)).Gap(th.Space(2)).Children(func() {
-			row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(1.5))
-			if showTags || (multi && p == 0) {
-				row.Wrap()
-			}
-			row.Children(func() {
-				if multi && p > 0 {
-					// Multi-line collapse: line 1 stays 100% opaque and GPU-scales smoothly
-					// 20→14 px just like single-line titles; lines 2+ fade out cleanly below
-					// while the inline continuation joins right at the end of line 1 as space opens.
-					ui.Column(c).FillWidth().Children(func() {
-						kit.Text(c, r.subjLine1, t.Text.Xl).FontWeight(600).SingleLine().Selectable().
-							TransformOrigin(0, 0).Transform(ui.Scaling(s, s).Then(ui.Translation(0, dy)))
-						restFade := max(0, 1-p/0.45)
-						if restAlpha := restFade * restFade; restAlpha > 0 {
-							kit.Text(c, r.subjRest, t.Text.Xl).FontWeight(600).FillWidth().
-								Opacity(restAlpha).Translate(0, dy*0.45).IgnoreInput(true)
+		r.column().Style(style.Padding(0, th.Space(3)), style.Gap(th.Space(2))).Children(func() {
+			live.On(func() shape {
+				tt := shaped.Get()
+				k := shape{multi: tt.line1 != "" && tt.rest != "", moving: p() > 0, tags: r.hasTags(), thread: len(r.msgs) > 1}
+				if k.multi && k.moving { // expanded, the title wraps by itself: keep it, and its selection, across resizes
+					k.line1 = tt.line1
+				}
+				return k
+			}, func(k shape) {
+				tt := shaped.Peek()
+				row := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(1.5)))
+				if k.tags || (k.multi && !k.moving) {
+					row.Style(style.Wrap(true))
+				}
+				row.Children(func() {
+					if k.multi && k.moving {
+						// Multi-line collapse: line 1 stays 100% opaque and GPU-scales smoothly
+						// 20→14 px just like single-line titles; lines 2+ fade out cleanly below
+						// while the inline continuation joins right at the end of line 1 as space opens.
+						ui.Column().Style(style.Width(style.Fill)).Children(func() {
+							kit.Text(tt.line1, t.Text.Xl).Style(style.FontWeight(600), style.SingleLine(true), scaled(1)).Selectable()
+							kit.Text(tt.rest, t.Text.Xl).Style(style.FontWeight(600), style.Width(style.Fill), style.Opacity(fade(0.45)), style.Y(func() float32 { return dy() * 0.45 })).IgnoreInput(true)
+						})
+						// Same 20 px weight 600 scaled: identical weight, size & baseline as line 1.
+						tailAvail := func() float32 { return slimAvail() - tt.line1W*scale() }
+						kit.Text(tt.rest, t.Text.Xl).Style(style.FontWeight(600), style.SingleLine(true), style.Position(style.Absolute),
+							style.Left(func() float32 { return tt.line1W * scale() }), style.Top(0), style.Width(func() float32 { return max(0, tailAvail()) / scale() }),
+							style.Opacity(func() float32 {
+								if tailAvail() <= th.Space(2) {
+									return 0
+								}
+								return rise(0.35, 0.45)()
+							}), scaled(1)).IgnoreInput(true)
+						if tt.w*minScale > ui.Untrack(slimAvail) { // as tt is shaped
+							tipHit := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(slimAvail), style.Height(lineH),
+								style.Y(dy)).IgnoreInput(func() bool { return p() <= 0.70 })
+							kit.Tooltip(tipHit, tt.subject)
 						}
-					})
-					if p > 0.35 {
-						tailX := r.subjLine1W * s
-						if tailAvail := slimAvail - tailX; tailAvail > th.Space(2) {
-							u := min(1, (p-0.35)/0.45)
-							tailAlpha := u * u * (3 - 2*u)
-							// Same 20 px weight 600 scaled by s: identical weight, size & baseline as line 1.
-							kit.Text(c, r.subjRest, t.Text.Xl).FontWeight(600).SingleLine().
-								Absolute().Left(tailX).Top(0).Width(tailAvail/s).
-								Opacity(tailAlpha).
-								TransformOrigin(0, 0).Transform(ui.Scaling(s, s).Then(ui.Translation(0, dy))).
-								IgnoreInput(true)
+					} else {
+						// Expanded view (p==0) or single-line subject: never SingleLine at p==0 so
+						// long titles wrap naturally; single-line titles GPU-scale smoothly for p>0.
+						tx := kit.Text(tt.subject, t.Text.Xl).Style(style.FontWeight(600), style.Shrink(1), scaled(1)).Selectable()
+						if !k.tags {
+							// shortcut: MyGo measures large semibold text too narrow in a row, so it wraps early; with nothing following it, take the row.
+							tx.Style(style.Grow(1))
 						}
 					}
-					if p > 0.70 && slimAvail > 0 && r.subjW*minScale > slimAvail {
-						tipHit := ui.Box(c).Absolute().Left(0).Top(0).Width(slimAvail).Height(lineH).
-							Translate(0, dy)
-						kit.Tooltip(c, tipHit, subject)
+					if k.tags {
+						ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center), style.Opacity(fade(0.5)), style.Y(func() float32 { return dy() * 0.6 })).
+							IgnoreInput(func() bool { return p() > 0.2 }).Children(func() { live.Page(r.tagChips) })
 					}
-				} else {
-					// Expanded view (p==0) or single-line subject: never SingleLine() at p==0 so
-					// long titles wrap naturally; single-line titles GPU-scale smoothly for p>0.
-					tx := kit.Text(c, subject, t.Text.Xl).FontWeight(600).Shrink(1).Selectable()
-					if !showTags {
-						// shortcut: MyGo measures large semibold text too narrow in a row, so it wraps early; with nothing following it, take the row.
-						tx.Grow(1)
+					if k.thread {
+						countLeft := func() float32 { return min(tt.w*scale(), slimAvail()) + th.Space(2.5) }
+						countDY := func() float32 { return dy() - lineH*(1-scale())/2 }
+						ui.Row().Style(style.Position(style.Absolute), style.Left(countLeft), style.Top(0), style.Height(lineH), style.Align(style.Center),
+							style.Opacity(rise(0.55, 0.45)), style.Y(countDY)).Children(func() {
+							kit.Text(countText, t.Text.Xs).Style(style.TextColor(t.Muted), style.SingleLine(true), style.NoShrink(true))
+						})
 					}
-					if p > 0 {
-						tx.TransformOrigin(0, 0).Transform(ui.Scaling(s, s).Then(ui.Translation(0, dy)))
-					}
-				}
-				if showTags {
-					ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Opacity(tagAlpha).Translate(0, dy*0.6).IgnoreInput(p > 0.2).Children(func() {
-						r.tagChips(c)
-					})
-				}
-				if countAlpha > 0 {
-					countLeft := min(r.subjW*s, slimAvail) + th.Space(2.5)
-					countDY := dy - lineH*(1-s)/2
-					ui.Row(c).Absolute().Left(countLeft).Top(0).Height(lineH).AlignItems(ui.Center).
-						Opacity(countAlpha).Translate(0, countDY).Children(func() {
-						kit.Text(c, countText, t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
-					})
-				}
-			})
-			if metaAlpha > 0 {
-				ui.Column(c).FillWidth().Opacity(metaAlpha).Translate(0, dy*0.5).IgnoreInput(p > 0.2).Children(func() {
-					r.headerRow(c)
 				})
-			}
+			})
+			meta := fade(0.55)
+			ui.Show(func() bool { return meta() > 0 }, func() { // faded out, gone: from the keys and screen readers too
+				ui.Column().Style(style.Width(style.Fill), style.Opacity(meta), style.Y(func() float32 { return dy() * 0.5 })).
+					IgnoreInput(func() bool { return p() > 0.2 }).Children(func() { live.Page(r.headerRow) })
+			})
 		})
 	})
 }
@@ -1688,7 +1751,7 @@ type bodyGlass struct {
 // system native glass (NSGlassEffectView) is unavailable.
 func (r *reader) glass(b *msgBody, box ui.Rect) {
 	var top BodyGlassRect
-	if r.scroll.Y > 0 && r.barTop > 0 {
+	if r.scroll != nil && r.scroll.Y() > 0 && r.barTop > 0 {
 		y0 := max(float32(0), r.pane.Y-box.Y)
 		y1 := min(box.H, r.pane.Y+r.barTop-box.Y)
 		if y1 > y0 {
@@ -1726,20 +1789,6 @@ func (r *reader) clearGlass(b *msgBody) {
 	}
 }
 
-// measured is e's height as the last frame laid it out, asking for another
-// frame when it differs from was: what floats over the messages keeps them
-// clear of itself. Less than half a pixel keeps was: the layout's float
-// rounding can flip a height by 1e-5 each frame, which would ask for frames
-// forever.
-func (r *reader) measured(c *ui.Context, e ui.Element, was float32) float32 {
-	h := e.LayoutBounds().H
-	if math.Abs(float64(h-was)) < 0.5 {
-		return was
-	}
-	c.Invalidate()
-	return h
-}
-
 // openReader is the reader whose message the title bar's actions act on: the
 // thread shown (the one before it while a switch builds), when there is one.
 // None when the list is empty, a draft or the outbox shows, or a view is edited.
@@ -1763,33 +1812,37 @@ func (p *mailPage) openReader() (*reader, bool) {
 // titleActions are the mail page's actions at the title bar's right end: the
 // reply group and the archive group as icon buttons, and a menu of the rarer
 // save and print. Neither group shows while no message is open.
-func (p *mailPage) titleActions(c *ui.Context) {
+func (p *mailPage) titleActions() {
+	// ⌘R and ⇧⌘R are the reply group's first two buttons; a held key drafts once.
+	reply := func(mode string) func() {
+		return func() {
+			r, ok := p.openReader()
+			if !ok || p.reader.prev != nil || ui.Current().ShortcutRepeated() {
+				return
+			}
+			defer live.Bump()
+			r.draft(mode)
+		}
+	}
+	ui.Shortcut(ui.Cmd, ui.KeyR, reply("reply"))
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyR, reply("reply_all"))
+	live.Page(p.titleButtons)
+}
+
+// titleButtons are the title bar's actions on the open thread.
+func (p *mailPage) titleButtons() {
+	c := ui.Current()
 	r, ok := p.openReader()
 	if !ok {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	// ⌘R and ⇧⌘R are the reply group's first two buttons; a held key drafts once.
-	if p.reader.prev == nil {
-		a := p.a
-		menu := !a.palette.open // the menu's commands act on the window, not under the palette
-		a.menu.state.Reply = menu
-		if c.Shortcut(ui.Cmd, ui.KeyR) && !c.ShortcutRepeated() || menu && a.menuCmd(MenuReply) {
-			r.draft("reply")
-		}
-		if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyR) && !c.ShortcutRepeated() || menu && a.menuCmd(MenuReplyAll) {
-			r.draft("reply_all")
-		}
-		if menu && a.menuCmd(MenuForward) {
-			r.draft("forward")
-		}
-	}
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	// While a switch builds, the pane keeps the thread before it and ignores input; so do its actions.
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).IgnoreInput(p.reader.prev != nil).Children(func() {
-		kit.ButtonGroup(c,
-			kit.GroupItem{Icon: "reply", Tip: i18n.T("reader.reply"), OnClick: func() { r.draft("reply") }},
-			kit.GroupItem{Icon: "reply-all", Tip: i18n.T("reader.reply_all"), OnClick: func() { r.draft("reply_all") }},
-			kit.GroupItem{Icon: "forward", Tip: i18n.T("reader.forward"), OnClick: func() { r.draft("forward") }},
+	ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).IgnoreInput(p.reader.prev != nil).Children(func() {
+		kit.ButtonGroup(
+			kit.GroupItem{Icon: "reply", Tip: i18n.T("reader.reply"), OnClick: func() { defer live.Bump(); r.draft("reply") }},
+			kit.GroupItem{Icon: "reply-all", Tip: i18n.T("reader.reply_all"), OnClick: func() { defer live.Bump(); r.draft("reply_all") }},
+			kit.GroupItem{Icon: "forward", Tip: i18n.T("reader.forward"), OnClick: func() { defer live.Bump(); r.draft("forward") }},
 		)
 		starIcon, starTip := "star", i18n.T("mail.action.star")
 		if r.starred() {
@@ -1800,7 +1853,7 @@ func (p *mailPage) titleActions(c *ui.Context) {
 			if why := r.p.cannot(r.items(), act); why != "" {
 				return kit.GroupItem{Icon: icon, Tip: why, Disabled: true}
 			}
-			return kit.GroupItem{Icon: icon, Tip: tip, OnClick: func() { r.act(act) }}
+			return kit.GroupItem{Icon: icon, Tip: tip, OnClick: func() { defer live.Bump(); r.act(act) }}
 		}
 		file := []kit.GroupItem{item(starIcon, starTip, "toggle_star")}
 		role := r.p.currentFolderRole()
@@ -1814,33 +1867,30 @@ func (p *mailPage) titleActions(c *ui.Context) {
 			file = append(file, item("spam", i18n.T("mail.action.junk"), "junk"))
 		}
 		file = append(file, item("trash-2", i18n.T("mail.action.delete"), "delete"))
-		kit.GroupDivider(c).Margin(0, th.Space(1.5))
-		ui.Row(c).Gap(th.Space(0.5)).AlignItems(ui.Center).Children(func() {
-			kit.ButtonGroup(c, file...)
-			kit.IconButton(c, "sparkles", i18n.T("reader.agents"), kit.ButtonOpts{Variant: kit.Ghost}).TextColor(t.Foreground).Menu(func(m *ui.Menu) {
+		kit.GroupDivider().Style(style.Margin(0, th.Space(1.5)))
+		ui.Row().Style(style.Gap(th.Space(0.5)), style.Align(style.Center)).Children(func() {
+			kit.ButtonGroup(file...)
+			kit.IconButton("sparkles", i18n.T("reader.agents"), kit.ButtonOpts{Variant: kit.Ghost}).Style(style.TextColor(t.Foreground)).Menu(func(m *ui.Menu) {
 				if len(r.msgs) == 0 {
 					return
 				}
 				msg := r.msgs[len(r.msgs)-1]
-				link := ""
-				if m.Item(i18n.T("reader.agents.claude")).Icon(menuIcon("sparkles")).Chosen() {
-					link = claudeLink(msg)
-				}
-				if m.Item(i18n.T("reader.agents.codex")).Icon(menuIcon("sparkles")).Chosen() {
-					link = codexLink(msg)
-				}
-				if link != "" {
+				open := func(link string) {
 					a := r.p.a
 					a.do(func(context.Context) error { return a.plat.OpenURL(link) }, a.toastErr)
 				}
+				m.Item(i18n.T("reader.agents.claude")).Icon(menuIcon("sparkles")).OnClick(func() { defer live.Bump(); open(claudeLink(msg)) })
+				m.Item(i18n.T("reader.agents.codex")).Icon(menuIcon("sparkles")).OnClick(func() { defer live.Bump(); open(codexLink(msg)) })
 			})
-			kit.IconButton(c, "ellipsis", i18n.T("reader.more"), kit.ButtonOpts{Variant: kit.Ghost}).TextColor(t.Foreground).Menu(func(m *ui.Menu) {
-				if m.Item(i18n.T("reader.save")).Icon(menuIcon("save")).Chosen() {
+			kit.IconButton("ellipsis", i18n.T("reader.more"), kit.ButtonOpts{Variant: kit.Ghost}).Style(style.TextColor(t.Foreground)).Menu(func(m *ui.Menu) {
+				m.Item(i18n.T("reader.save")).Icon(menuIcon("save")).OnClick(func() {
+					defer live.Bump()
 					r.saveMail()
-				}
-				if m.Item(i18n.T("reader.print")).Icon(menuIcon("printer")).Chosen() {
+				})
+				m.Item(i18n.T("reader.print")).Icon(menuIcon("printer")).OnClick(func() {
+					defer live.Bump()
 					r.printMail()
-				}
+				})
 			})
 		})
 	})
@@ -1848,11 +1898,12 @@ func (p *mailPage) titleActions(c *ui.Context) {
 
 // headerRow is the label row under the subject with the AI buttons at its
 // right end; they wrap under it when the pane is narrow.
-func (r *reader) headerRow(c *ui.Context) {
-	th := c.Theme()
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(th.Space(2)).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() { r.labelRow(c) })
-		ui.Row(c).Wrap().Gap(th.Space(1)).AlignItems(ui.Center).Children(func() { r.aiTools(c) })
+func (r *reader) headerRow() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(th.Space(2))).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() { r.labelRow() })
+		ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1)), style.Align(style.Center)).Children(func() { r.aiTools() })
 	})
 }
 
@@ -1874,67 +1925,136 @@ func (r *reader) starred() bool {
 // or more folded collapses into a card. A card shows the whole history,
 // under one card that collapses it again, open ones and all. A message the
 // reader folds stays in sight (historyOpen), not taken into the history.
-func (r *reader) renderMessages(c *ui.Context) {
-	th, st := c.Theme(), r.p.a.settings
-	history := 0 // the messages before the newest kept in sight
-	if st.ThreadCollapse {
-		history = max(0, len(r.msgs)-st.ThreadCollapseThreshold)
+func (r *reader) renderMessages() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	type piece struct {
+		history bool // a history card: of msgs[i:j], or, when j is 0, the one that collapses the history
+		open    bool // msgs[i] open
+		i, j    int
+		id      int64 // msgs[i]'s
 	}
-	hidden := func(i int) bool { return i < history && !r.historyShown && !r.historyOpen[r.msgs[i].ID] }
-	enter := func(m ui.ElementTransition) ui.ElementTransition {
-		if !r.entered {
-			m.Enter = nil
+	// layout is the thread's parts in order, and how many messages before
+	// the newest are its history.
+	layout := func() ([]piece, int) {
+		st := r.p.a.settings
+		history := 0 // the messages before the newest kept in sight
+		if st.ThreadCollapse {
+			history = max(0, len(r.msgs)-st.ThreadCollapseThreshold)
 		}
-		return m
-	}
-	defer func() { r.entered = true }()
-	// part renders one part of the thread under key, with motion.
-	part := func(key any, motion ui.ElementTransition, f func()) ui.Element {
-		motion = enter(motion)
-		// Clipped, a little larger than its content for the hovers that reach
-		// past it (the sender's): it grows and shrinks as the message opens,
-		// folds or its body reports.
-		// Stretched, not FillWidth: its negative margins widen it, keeping its content where the subject is.
-		return ui.Column(c).AlignSelf(ui.Stretch).Margin(-th.Space(1), -th.Space(2)).Padding(th.Space(1), th.Space(2)).Clip().Key(key).Transition(motion).Children(f)
-	}
-	if history > 0 && r.historyShown {
-		part(threadHistory{0}, threadMotion, func() { r.historyToggle(c, nil, history) })
-	}
-	for i := 0; i < len(r.msgs); {
-		m := r.msgs[i]
-		if r.open[m.ID] {
-			r.revealAt(c, m.ID, part(threadPart{m.ID}, openMotion, func() { r.message(c, m) }))
-			i++
-			continue
+		hidden := func(i int) bool { return i < history && !r.historyShown && !r.historyOpen[r.msgs[i].ID] }
+		var out []piece
+		if history > 0 && r.historyShown {
+			out = append(out, piece{history: true, i: 0, j: 0})
 		}
-		j := i + 1
-		for hidden(i) && j < len(r.msgs) && !r.open[r.msgs[j].ID] && hidden(j) {
-			j++
+		for i := 0; i < len(r.msgs); {
+			m := r.msgs[i]
+			if r.open[m.ID] {
+				out = append(out, piece{open: true, i: i, id: m.ID})
+				i++
+				continue
+			}
+			j := i + 1
+			for hidden(i) && j < len(r.msgs) && !r.open[r.msgs[j].ID] && hidden(j) {
+				j++
+			}
+			if j-i >= 2 {
+				out = append(out, piece{history: true, i: i, j: j, id: m.ID})
+			} else { // in sight, or alone in the history: a card would hide no line
+				out = append(out, piece{i: i, id: m.ID})
+			}
+			i = j
 		}
-		if n := j - i; n >= 2 {
-			part(threadHistory{m.ID}, threadMotion, func() { r.historyToggle(c, r.msgs[i:j], history) })
-		} else { // in sight, or alone in the history: a card would hide no line
-			part(threadPart{m.ID}, threadMotion, func() { r.folded(c, m) })
-		}
-		i = j
+		return out, history
 	}
+	keyOf := func(p piece) any {
+		if p.history {
+			return threadHistory{p.id} // 0: the card that collapses the history
+		}
+		return threadPart{p.id}
+	}
+	keys := live.F(func() []any {
+		pieces, _ := layout()
+		ks := make([]any, len(pieces))
+		for i, p := range pieces {
+			ks[i] = keyOf(p)
+		}
+		return ks
+	})
+	entered := false // the parts the thread opens with come at once (#667)
+	motion := ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: theme.MotionBase}, Height: true})
+	// Each part is kept by its key, a message's open or folded alike, so it
+	// grows and shrinks as the message opens, folds or its body reports. A
+	// part that comes after the thread opened grows in, and one that goes
+	// shrinks away, but an open message's, whose copy of the last frame
+	// cannot hold its body's native page. Clipped, a little larger than its
+	// content for the hovers that reach past it (the sender's); stretched,
+	// not filling the width: its negative margins widen it, keeping its
+	// content where the subject is.
+	ui.For(keys, func(k any) any { return k }, func(k any) {
+		at := func() (piece, int, bool) {
+			pieces, history := layout()
+			for _, p := range pieces {
+				if keyOf(p) == k {
+					return p, history, true
+				}
+			}
+			return piece{}, history, false
+		}
+		open := false
+		part := ui.Column().Style(style.AlignSelf(style.Stretch), style.Margin(-th.Space(1), -th.Space(2)), style.Padding(th.Space(1), th.Space(2)), style.Overflow(style.Clip), motion,
+			style.When(live.F(func() bool {
+				if p, _, ok := at(); ok { // gone, it stays as it was: an open message leaves at once
+					open = p.open
+				}
+				return !open
+			}), style.Exit(style.Height(0))))
+		if entered {
+			part.Style(style.Enter(style.Height(0)))
+		}
+		part.Children(func() {
+			type shown struct {
+				p       piece
+				history int
+			}
+			live.On(func() shown { p, history, _ := at(); return shown{p, history} }, func(s shown) {
+				p := s.p
+				if p.id == 0 && !p.history || p.i >= len(r.msgs) {
+					return // gone: the part leaves
+				}
+				m := r.msgs[p.i]
+				switch {
+				case p.history && p.j == 0:
+					live.Page(func() { r.historyToggle(nil, s.history) })
+				case p.history:
+					live.Page(func() { r.historyToggle(r.msgs[p.i:p.j], s.history) })
+				case p.open:
+					r.revealAt(m.ID, part)
+					r.message(m)
+				default:
+					live.Page(func() { r.folded(r.now(m)) })
+				}
+			})
+		})
+	})
+	entered = true
 }
 
 // revealAt scrolls the messages to message id's top, at the pane's top, once
 // e, its part, has been laid out, when it is the one to reveal.
-func (r *reader) revealAt(c *ui.Context, id int64, e ui.Element) {
-	if id != r.revealID {
-		return
-	}
-	b := e.LayoutBounds()
-	if b.H == 0 { // not laid out yet: the next frame
-		c.Invalidate()
-		return
-	}
-	th := c.Theme()
-	slimH := th.Space(11)
-	r.scroll.Y = max(0, r.scroll.Y+b.Y-(r.pane.Y+slimH+th.Space(2)))
-	r.revealID = 0
+func (r *reader) revealAt(id int64, e ui.Element) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	size := e.Size()
+	ui.Watch(func() bool { return size.Get().Height > 0 && live.F(func() bool { return r.revealID == id })() }, func(ready, _ bool) {
+		if !ready || r.scroll == nil {
+			return
+		}
+		b := e.LayoutBounds()
+		slimH := th.Space(11)
+		r.scroll.ScrollTo(0, max(0, r.scroll.Y()+b.Y-(r.pane.Y+slimH+th.Space(2))))
+		r.revealID = 0
+	})
 }
 
 // The keys of a thread's parts (renderMessages): a message, open or folded
@@ -1946,33 +2066,23 @@ type (
 	threadHistory struct{ first int64 }
 )
 
-// threadMotion is how a thread's parts come, go, move and resize.
-var threadMotion = ui.ElementTransition{
-	Duration: theme.MotionBase,
-	Enter:    &ui.Motion{Collapse: true},
-	Exit:     &ui.Motion{Collapse: true},
-}
-
 // nameMotion moves a message's sender name from its folded row to its
 // open header, and back.
-func nameMotion(id int64) ui.ElementTransition {
-	return ui.ElementTransition{Duration: theme.MotionBase, Match: senderName{id}}
+func nameMotion(id int64) style.Attr {
+	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: theme.MotionBase}, Position: true, Match: senderName{id}})
 }
 
 type senderName struct{ id int64 }
-
-// openMotion is an open message's: no Exit, whose copy of the last frame
-// cannot hold its body's native page (it showed as a grey block).
-var openMotion = ui.ElementTransition{Duration: theme.MotionBase, Enter: &ui.Motion{Collapse: true}}
 
 // historyToggle is a history card: when hidden is non-empty, a stacked-paper
 // card summarizing those hidden messages (up to three participant avatars,
 // count, date range and Expand); when hidden is empty, a single paper card
 // that collapses the history (its first history messages), folding open ones too.
-func (r *reader) historyToggle(c *ui.Context, hidden []core.MessageSummary, history int) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) historyToggle(hidden []core.MessageSummary, history int) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if len(hidden) == 0 {
-		paperButton(c, func() {
+		paperButton(func() {
 			r.historyShown = false
 			clear(r.historyOpen)
 			for _, m := range r.msgs[:history] {
@@ -1983,23 +2093,23 @@ func (r *reader) historyToggle(c *ui.Context, hidden []core.MessageSummary, hist
 					}
 				}
 			}
-		}).FillWidth().MaxWidth(r.p.a.readerMaxWidth()).AlignSelf(ui.Center).Height(th.Space(11)).Gap(th.Space(2.5)).Padding(th.Space(2), th.Space(3)).Justify(ui.Center).Children(func() {
-			foldArrow(c, 180)
-			kit.Text(c, i18n.T("reader.thread.collapse"), t.Text.Xs).FontWeight(500).TextColor(t.Foreground)
+		}).Style(style.Width(style.Fill), style.MaxWidth(r.p.a.readerMaxWidth()), style.AlignSelf(style.Center), style.Height(th.Space(11)), style.Gap(th.Space(2.5)), style.Padding(th.Space(2), th.Space(3)), style.Justify(style.Center)).Children(func() {
+			foldArrow(180)
+			kit.Text(i18n.T("reader.thread.collapse"), t.Text.Xs).Style(style.FontWeight(500)).Style(style.TextColor(t.Foreground))
 		})
 		return
 	}
 	avatars := r.historyAvatars(hidden)
 	span := historyDateRange(r.p.a.clock.Now(), hidden)
-	r.column(c).Padding(0, 0, th.Space(2), 0).Children(func() {
-		kit.Card(c, ui.Box(c).Absolute().Left(th.Space(6)).Right(th.Space(6)).Top(th.Space(2)).Height(th.Space(11)).ZIndex(-2).PassThrough(), kit.ToneOutline)
-		kit.Card(c, ui.Box(c).Absolute().Left(th.Space(3)).Right(th.Space(3)).Top(th.Space(1)).Height(th.Space(11)).ZIndex(-1).PassThrough(), kit.ToneOutline)
-		paperButton(c, func() { r.historyShown = true }).ZIndex(1).AlignSelf(ui.Stretch).Height(th.Space(11)).Gap(th.Space(2.5)).Padding(0, th.Space(3)).Children(func() {
-			kit.AvatarStack(c, avatars, th.Space(6))
-			kit.Text(c, i18n.Plural("reader.thread.earlier", len(hidden)), t.Text.Sm).FontWeight(500).TextColor(t.Foreground).SingleLine().Shrink(0)
-			kit.Text(c, span, t.Text.Xs).TextColor(t.Muted).SingleLine().Grow(1).Shrink(1)
-			kit.Text(c, i18n.T("reader.thread.expand_action"), t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(0)
-			foldArrow(c, 0)
+	r.column().Style(style.Padding(0, 0, th.Space(2), 0)).Children(func() {
+		kit.Card(ui.Box().Style(style.Position(style.Absolute), style.Left(th.Space(6)), style.Right(th.Space(6)), style.Top(th.Space(2)), style.Height(th.Space(11)), style.ZIndex(-2)).PassThrough(true), kit.ToneOutline)
+		kit.Card(ui.Box().Style(style.Position(style.Absolute), style.Left(th.Space(3)), style.Right(th.Space(3)), style.Top(th.Space(1)), style.Height(th.Space(11)), style.ZIndex(-1)).PassThrough(true), kit.ToneOutline)
+		paperButton(func() { r.historyShown = true }).Style(style.ZIndex(1), style.AlignSelf(style.Stretch), style.Height(th.Space(11)), style.Gap(th.Space(2.5)), style.Padding(0, th.Space(3))).Children(func() {
+			kit.AvatarStack(avatars, th.Space(6))
+			kit.Text(i18n.Plural("reader.thread.earlier", len(hidden)), t.Text.Sm).Style(style.FontWeight(500)).Style(style.TextColor(t.Foreground)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
+			kit.Text(span, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Grow(1)).Style(style.Shrink(1))
+			kit.Text(i18n.T("reader.thread.expand_action"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true))
+			foldArrow(0)
 		})
 	})
 }
@@ -2037,51 +2147,50 @@ func historyDateRange(now time.Time, hidden []core.MessageSummary) string {
 }
 
 // paperButton is a paper that clicks: the tint of a hover over its hairline box.
-func paperButton(c *ui.Context, onClick func()) ui.Element {
-	b := kit.Card(c, kit.Pressable(c, kit.PressableOpts{OnClick: onClick}), kit.ToneOutline)
-	if b.Hovered() {
-		b.Background(theme.Of(c).HoverTint)
-	}
-	return b.AlignItems(ui.Center)
+func paperButton(onClick func()) ui.Element {
+	b := kit.Card(kit.Pressable(kit.PressableOpts{OnClick: live.H(onClick)}), kit.ToneOutline)
+	return b.Style(style.Align(style.Center), style.Hover(style.Background(theme.Of().HoverTint)))
 }
 
 // foldArrow is the chevron in the slot a folded row gives it, as wide as an
 // open message's fold button: the chevrons line up.
-func foldArrow(c *ui.Context, rot float32) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Box(c).Size(th.Space(7), th.Space(7)).Center().Shrink(0).Children(func() {
-		ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted).Rotate(rot)
+func foldArrow(rot float32) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Box().Style(style.Width(th.Space(7)), style.Height(th.Space(7))).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.TextColor(t.Muted)).Style(style.Rotate(rot))
 	})
 }
 
 // folded is a message as one line on a paper: avatar, sender, the start of
 // its text, time, and the chevron that expands it.
-func (r *reader) folded(c *ui.Context, m core.MessageSummary) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) folded(m core.MessageSummary) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name, _ := senderOf(m)
 	avatar := r.shownAvatar(m) // else its initial
-	r.column(c).Children(func() {
+	r.column().Children(func() {
 		// 44 high from its content: the paper's 2 and the avatar's 4 above it, as an open message's header has them, so its avatar stays exactly where it was.
-		paperButton(c, func() { r.toggle(m.ID) }).AlignSelf(ui.Stretch).Gap(th.Space(2.5)).Padding(th.Space(0.5), th.Space(3)).Children(func() {
-			kit.AvatarImage(c, name, avatar).Margin(th.Space(1), 0)
-			ui.Text(c, name).FontWeight(500).SingleLine().Shrink(0).Transition(nameMotion(m.ID))
+		paperButton(func() { r.toggle(m.ID) }).Style(style.AlignSelf(style.Stretch), style.Gap(th.Space(2.5)), style.Padding(th.Space(0.5), th.Space(3))).Children(func() {
+			kit.AvatarImage(name, avatar).Style(style.Margin(th.Space(1), 0))
+			ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.NoShrink(true), nameMotion(m.ID))
 			if r.isBlocked(m.From) {
-				kit.Badge(c, i18n.T("reader.blocked_badge"))
+				kit.Badge(i18n.T("reader.blocked_badge"))
 			}
-			r.securityBadge(c, m.ID, m.Security)
+			r.securityBadge(m.ID, m.Security)
 			if g := r.gist(m.ID); g != "" { // a step darker than the text it stands for, and marked the AI's
-				ui.Row(c).Grow(1).Shrink(1).Gap(th.Space(1)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, g).TextColor(t.Subdued).SingleLine().Shrink(1)
-					mark := ui.Box(c).Shrink(0).Label(i18n.T("reader.gist")).Children(func() {
-						ui.Icon(c, icons.Get("sparkles")).Size(theme.IconXs, theme.IconXs).TextColor(t.Idle)
+				ui.Row().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(1)), style.Align(style.Center)).Children(func() {
+					ui.Text(g).Style(style.TextColor(t.Subdued), style.SingleLine(true), style.Shrink(1))
+					mark := ui.Box().Style(style.NoShrink(true)).Label(i18n.T("reader.gist")).Children(func() {
+						ui.Icon(icons.Get("sparkles")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.TextColor(t.Idle))
 					})
-					kit.TooltipLabelled(c, mark, i18n.T("reader.gist"))
+					kit.TooltipLabelled(mark, i18n.T("reader.gist"))
 				})
 			} else {
-				ui.Text(c, m.Snippet).TextColor(t.Muted).SingleLine().Grow(1).Shrink(1)
+				ui.Text(m.Snippet).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 			}
-			kit.Text(c, listTime(r.p.a.clock.Now(), m.Date), t.Text.Xs).TextColor(t.Muted).Shrink(0)
-			foldArrow(c, 0)
+			kit.Text(listTime(r.p.a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
+			foldArrow(0)
 		})
 	})
 }
@@ -2215,42 +2324,44 @@ func (r *reader) accountOf(m core.MessageSummary) string {
 
 // recipientsLine is recipients, which opens the message's details: every
 // address, its date and the account it is in.
-func (r *reader) recipientsLine(c *ui.Context, m core.MessageSummary, b *msgBody) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) recipientsLine(m core.MessageSummary, b *msgBody) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	text := r.recipients(m)
 	open := r.detailsOpen && r.detailsID == m.ID
 	// Its hover clears the text by its padding; the margin keeps the text where it was.
-	e := kit.Pressable(c, kit.PressableOpts{OnClick: func() { r.detailsOpen, r.detailsID = !open, m.ID }}).
-		Gap(th.Space(0.5)).AlignItems(ui.Center).Padding(0, th.Space(1)).Margin(0, -th.Space(1)).Radius(t.Radius.Sm).
-		Label(text).Expanded(open).Shrink(1)
+	e := kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); r.detailsOpen, r.detailsID = !open, m.ID }}).
+		Style(style.Gap(th.Space(0.5))).Style(style.Align(style.Center)).Style(style.Padding(0, th.Space(1))).Style(style.Margin(0, -th.Space(1))).Style(style.Radius(t.Radius.Sm)).
+		Label(text).Expanded(open).Style(style.Shrink(1))
 	fg := t.Muted
 	if open {
-		e.Background(t.Hover)
+		e.Style(style.Background(t.Hover))
 		fg = t.Foreground
 	}
 	e.Children(func() {
-		kit.Text(c, text, t.Text.Xs).TextColor(fg).Shrink(1)
-		chev := ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).TextColor(t.Muted).Shrink(0)
+		kit.Text(text, t.Text.Xs).Style(style.TextColor(fg)).Style(style.Shrink(1))
+		chev := ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.TextColor(t.Muted), style.NoShrink(true))
 		if open {
-			chev.Rotate(180)
+			chev.Style(style.Rotate(180))
 		}
 	})
 	if open {
-		r.details(c, e, m, b)
+		r.details(e, m, b)
 	}
 }
 
 // details lists who sent message m and to whom, its reply-to, date and,
 // with more than one account, the account; the values select to copy.
-func (r *reader) details(c *ui.Context, anchor ui.Element, m core.MessageSummary, b *msgBody) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) details(anchor ui.Element, m core.MessageSummary, b *msgBody) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	now := r.p.a.clock.Now()
 	var replyTo []string
 	if b != nil && b.msg.ReplyTo != "" {
 		replyTo = splitAddresses(b.msg.ReplyTo)
 	}
 	date := m.Date.In(now.Location())
-	kit.PopoverAt(c, anchor, &r.detailsOpen, ui.AnchorBottomLeft, ui.AnchorTopLeft, theme.PopupOffset, func() {
+	kit.PopoverAt(anchor, live.Sig(&r.detailsOpen), kit.Below(style.Start), func() {
 		cut := map[string]bool{} // values cut to fit, by their text
 		// A value cut to fit copies whole: a selection there holds only what shows.
 		copyWhole := func(parts []ui.SelectedText) transfer.Data {
@@ -2264,16 +2375,16 @@ func (r *reader) details(c *ui.Context, anchor ui.Element, m core.MessageSummary
 			}
 			return transfer.TextData(strings.Join(out, "\n"))
 		}
-		ui.Column(c).Width(theme.DetailsWidth).Gap(th.Space(2)).Label(i18n.T("reader.details")).Selectable().CopyData(copyWhole).Children(func() {
+		ui.Column().Style(style.Width(theme.DetailsWidth), style.Gap(th.Space(2))).Label(i18n.T("reader.details")).Selectable().CopyData(copyWhole).Children(func() {
 			row := func(key int, label, fallbackName string, values []string) {
 				if len(values) == 0 {
 					return
 				}
-				ui.Row(c.Key(key)).Gap(th.Space(3)).AlignItems(ui.Start).Children(func() {
-					kit.Text(c, label, t.Text.Xs).TextColor(t.Muted).Width(theme.DetailsLabel).Shrink(0).Unselectable()
-					ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(1)).Children(func() {
-						for i, v := range values {
-							r.detailsValue(c.Key(i), v, fallbackName, cut)
+				ui.Row().Key(key).Style(style.Gap(th.Space(3)), style.Align(style.Start)).Children(func() {
+					kit.Text(label, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Width(theme.DetailsLabel)).Style(style.NoShrink(true)).Unselectable()
+					ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(1))).Children(func() {
+						for _, v := range values {
+							r.detailsValue(v, fallbackName, cut)
 						}
 					})
 				})
@@ -2293,25 +2404,26 @@ func (r *reader) details(c *ui.Context, anchor ui.Element, m core.MessageSummary
 // detailsValue is a value of details: an address as Name <address>, the
 // address quieter, anything else (the date) as it is. One line, cut to fit
 // (noted in cut), whole on hover.
-func (r *reader) detailsValue(c *ui.Context, raw, fallbackName string, cut map[string]bool) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) detailsValue(raw, fallbackName string, cut map[string]bool) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name, addr := sender(raw)
 	if fallbackName != "" {
 		name = fallbackName
 	}
 	spans := []ui.Span{{Text: name}}
 	if addr != "" && addr != name {
-		spans = append(spans, ui.Span{Text: " <" + addr + ">", Color: t.Muted})
+		spans = append(spans, ui.Span{Text: " <" + addr + ">", Style: style.TextColor(t.Muted)})
 	}
-	e := ui.RichText(c, spans...).FontSize(t.Text.Xs).SingleLine()
-	text := ui.ShapeRichText(spans, ui.Font{Size: t.Text.Xs}, 0)
-	if w, _ := text.Size(); w > theme.DetailsWidth-theme.DetailsLabel-th.Space(3) {
+	e := ui.Spans(spans).Style(style.FontSize(t.Text.Xs), style.SingleLine(true))
+	text := ui.ShapeRichText(spans, style.FontSize(t.Text.Xs), 0)
+	if text.Width > theme.DetailsWidth-theme.DetailsLabel-th.Space(3) {
 		var b strings.Builder
 		for _, sp := range spans {
 			b.WriteString(sp.Text)
 		}
 		cut[b.String()] = true
-		kit.Tooltip(c, e, b.String())
+		kit.Tooltip(e, b.String())
 	}
 }
 
@@ -2332,8 +2444,35 @@ func splitAddresses(header string) []string {
 // message is a message in full: who, to whom (with the remote images that
 // wait) and when, the fold button when the thread has others, the AI area
 // and plugin cards, the body (or its translation) and the attachments.
-func (r *reader) message(c *ui.Context, m core.MessageSummary) {
-	t, th := theme.Of(c), c.Theme()
+func (r *reader) message(m core.MessageSummary) {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	// An expanded message sits directly on the reading sheet (no outer card border),
+	// indented 12 each side so its avatar lines up with the subject and folded rows.
+	r.column().Style(style.Padding(th.Space(2), th.Space(3), th.Space(2.5)), style.Gap(th.Space(3.5))).Children(func() {
+		// the header, 14 above what follows; the AI parts, alerts and body in a column of their own 10 apart
+		ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2.5))).Children(func() {
+			live.Page(func() { r.messageHead(r.now(m)) })
+			r.messageBody(m)
+		})
+		live.Page(func() { r.messageFoot(r.now(m)) })
+	})
+}
+
+// now is m as the thread has it now: a part stays while its message's
+// flags or security change, so what its Pages show reads them here.
+func (r *reader) now(m core.MessageSummary) core.MessageSummary {
+	for _, x := range r.msgs {
+		if x.ID == m.ID {
+			return x
+		}
+	}
+	return m
+}
+
+// messageSecurity is what m's sender checks say: the body's once read, the
+// listed warning before.
+func (r *reader) messageSecurity(m core.MessageSummary) gomail.SecurityReport {
 	b := r.bodies[m.ID]
 	var sec gomail.SecurityReport
 	if b != nil && b.ready {
@@ -2344,164 +2483,223 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 	if gomail.SecurityRank(m.Security.Status) > gomail.SecurityRank(sec.Status) { // the listed warning, before the body loads
 		sec = m.Security
 	}
-	// An expanded message sits directly on the reading sheet (no outer card border),
-	// indented 12 each side so its avatar lines up with the subject and folded rows.
-	r.column(c).Padding(th.Space(2), th.Space(3), th.Space(2.5)).Gap(th.Space(3.5)).Children(func() {
-		name, addr := senderOf(m)
-		// the header, 14 above what follows; the AI parts, alerts and body in a column of their own 10 apart
-		head := ui.Column(c).FillWidth().Gap(th.Space(2.5))
-		var bodyReady bool
-		head.Children(func() {
-			// The sender, its avatar or name, opens its actions (block, copy,
-			// mail from them); it no longer folds.
-			target := cmp.Or(addr, m.From)
-			senderActions := func(e ui.Element) {
-				if target != "" {
-					e.Menu(func(menu *ui.Menu) { r.senderMenu(c, menu, addr, target, m.ID, sec) })
-				}
-			}
-			ui.Row(c).Gap(th.Space(2.5)).AlignItems(ui.Center).Margin(0, 0, th.Space(1.5), 0).Children(func() {
-				// At its folded row's place (the paper's padding and this margin), so it stays still as the message opens.
-				avatar := kit.Pressable(c, kit.PressableOpts{}).Shrink(0).Radius(t.Radius.Lg).Label(target).
-					AlignSelf(ui.Start).Margin(th.Space(1), 0, 0, 0)
-				senderActions(avatar)
-				avatar.Children(func() {
-					// Until the avatar is fetched or refused, a pulse, or in a thread what
-					// its folded row showed (no grey flash as it opens); then the image or
-					// the initial.
-					switch loading := b == nil || b.err == nil && !b.ready || b.avatarRun.loading; {
+	return sec
+}
 
-					case loading && len(r.msgs) == 1:
-						kit.Skeleton(c, th.Space(8), th.Space(8)).Radius(t.Radius.Lg).Shrink(0).Label(name)
-					case loading:
-						kit.AvatarImage(c, name, r.shownAvatar(m))
-					default:
-						kit.AvatarImage(c, name, b.avatar)
-					}
-				})
-				// The name's line tops the avatar, whose margin keeps it where its folded row had it.
-				ui.Column(c).Shrink(1).Gap(th.Space(0.5)).AlignSelf(ui.Start).Margin(th.Space(1), 0, 0, 0).Children(func() {
-					ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						// Its hover clears the text by its padding; the margin keeps the text where it was.
-						who := kit.Pressable(c, kit.PressableOpts{}).Gap(th.Space(1)).AlignItems(ui.Center).Label(target).
-							Padding(th.Space(0.5), th.Space(1.5)).Margin(-th.Space(0.5), -th.Space(1.5)).Radius(t.Radius.Md)
-						senderActions(who)
-						who.Children(func() {
-							ui.Text(c, name).FontWeight(500).SingleLine().Transition(nameMotion(m.ID))
-							shown := addr
-							if m.Via != nil && m.Via.SenderEmail != "" { // SimpleLogin's real sender; From stays its reverse alias (ADR 0053)
-								shown = m.Via.SenderEmail
-							}
-							if shown != "" && shown != name { // Name <address>, the address quieter
-								kit.Text(c, "<"+shown+">", t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
-							}
-							ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconXs, theme.IconXs).TextColor(t.Muted)
-						})
-						if r.isBlocked(m.From) {
-							badge := kit.Pressable(c, kit.PressableOpts{})
-							senderActions(badge)
-							badge.Children(func() {
-								kit.Badge(c, i18n.T("reader.blocked_badge"))
-							})
-						}
-						if m.Via != nil {
-							via := kit.Badge(c, i18n.Tf("reader.simplelogin.via", m.Via.Alias))
-							kit.TooltipLabelled(c, via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))
-						}
-						r.securityBadge(c, m.ID, sec)
-						r.unsubInline(c, m.ID, b)
-					})
-					ui.Row(c).Wrap().Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						r.recipientsLine(c, m, b)
-						r.trackersNote(c, b)
-						r.imagesNote(c, m, b, addr)
-					})
-				})
-				ui.Spacer(c)
-				// on the name's line: its middle, a smaller text's and the chevron's
-				kit.Text(c, senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).TextColor(t.Muted).Shrink(0).AlignSelf(ui.Start).Margin(th.Space(1.5), 0, 0, 0)
-				if len(r.msgs) > 1 { // only a thread of more than one message folds
-					fold := kit.Pressable(c, kit.PressableOpts{OnClick: func() { r.toggle(m.ID) }}).
-						Size(th.Space(7), th.Space(7)).Radius(t.Radius.Md).Center().Shrink(0).Label(i18n.T("reader.fold")).
-						AlignSelf(ui.Start)
-					fold.Children(func() {
-						ui.Icon(c, icons.Get("chevron-down")).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted).Rotate(180)
-					})
-					kit.TooltipLabelled(c, fold, i18n.T("reader.fold"))
-				}
-			})
-			r.aiArea(c, m)
-			r.cards(c, m)
-			switch {
-			case b != nil && b.err != nil && !b.read.loading:
-				kit.Alert(c, kit.ToneDanger, humanize(b.err), func() {
-					kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(func() { r.loadBody(m.ID) })
-					r.p.a.reportButton(c, b.err, kit.ToneDanger)
-				})
-				return
-			case b == nil || !b.ready:
-				kit.Spinner(c)
-				return
-			}
-			bodyReady = true
-			bodyBlocked := b.msg.RemoteImagesBlocked > 0 && !b.remote && !b.trusted
-			if b.imageErr != nil {
-				kit.Alert(c, kit.ToneDanger, humanize(b.imageErr), func() {
-					kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Shrink(0).OnClick(func() { r.loadImages(m.ID, false) })
-				})
-			}
-			if b.imgFailed > 0 && !bodyBlocked {
-				kit.Alert(c, kit.ToneWarning, i18n.Tf("reader.images_failed", b.imgFailed), func() {
-					kit.Button(c, i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Shrink(0).OnClick(func() {
-						b.imgFailed = 0
-						r.p.a.plat.ReloadImages(m.ID, false)
-					})
-				})
-			}
-			r.translationState(c, m)
-			if b.view != nil { // the body takes the paper's width
-				// a line until the page reports; rounded, so a mail filled edge to edge
-				// with its own color sits as a card; Draw's box is where the web view goes this frame.
-				// On Linux, GTK3's X11 shape-mask clipping leaves stair-stepped corner fringes, so
-				// Body.tsx rounds the iframe with CSS instead.
-				var wv ui.Element
-				if !b.drawable() {
-					wv = kit.PreparingWebView(c.Key(b.view), b.view)
-					box := wv.LayoutBounds()
-					if box.W > 0 && box.H > 0 && r.pane.H > 0 && box.Y < r.pane.Y+r.pane.H && box.Y+box.H > r.pane.Y {
-						b.awaitPaint(r.p.a)
-					} else {
-						b.stopAwaitingPaint()
-					}
-				} else {
-					wv = kit.WebView(c, b.view)
-				}
-				wv.Height(max(float32(b.height), th.Space(6)))
-				if goos != "linux" {
-					wv.Radius(t.Radius.Xl).Clip()
-				}
-				wv.Draw(func(p *ui.Painter, box ui.Rect) {
-					if p.NativeGlassSupported() || p.Preferences().ReduceTransparency {
-						r.clearGlass(b)
-						return
-					}
-					r.glass(b, box)
-				})
+// messageHead is an open message's sender, its AI parts and cards, and what
+// stands for its body until it is ready, or the alerts over it.
+func (r *reader) messageHead(m core.MessageSummary) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	b := r.bodies[m.ID]
+	sec := r.messageSecurity(m)
+	name, addr := senderOf(m)
+	// The sender, its avatar or name, opens its actions (block, copy,
+	// mail from them); it no longer folds.
+	target := cmp.Or(addr, m.From)
+	senderActions := func(e ui.Element) {
+		if target != "" {
+			e.Menu(func(menu *ui.Menu) { r.senderMenu(menu, addr, target, m.ID, sec) })
+		}
+	}
+	ui.Row().Style(style.Gap(th.Space(2.5)), style.Align(style.Center), style.Margin(0, 0, th.Space(1.5), 0)).Children(func() {
+		// At its folded row's place (the paper's padding and this margin), so it stays still as the message opens.
+		avatar := kit.Pressable(kit.PressableOpts{}).Style(style.NoShrink(true)).Style(style.Radius(t.Radius.Lg)).Label(target).
+			Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1), 0, 0, 0))
+		senderActions(avatar)
+		avatar.Children(func() {
+			// Until the avatar is fetched or refused, a pulse, or in a thread what
+			// its folded row showed (no grey flash as it opens); then the image or
+			// the initial.
+			switch loading := b == nil || b.err == nil && !b.ready || b.avatarRun.loading; {
+			case loading && len(r.msgs) == 1:
+				kit.Skeleton(th.Space(8), th.Space(8)).Style(style.Radius(t.Radius.Lg)).Style(style.NoShrink(true)).Label(name)
+			case loading:
+				kit.AvatarImage(name, r.shownAvatar(m))
+			default:
+				kit.AvatarImage(name, b.avatar)
 			}
 		})
-		if !bodyReady {
+		// The name's line tops the avatar, whose margin keeps it where its folded row had it.
+		ui.Column().Style(style.Shrink(1), style.Gap(th.Space(0.5)), style.AlignSelf(style.Start), style.Margin(th.Space(1), 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				// Its hover clears the text by its padding; the margin keeps the text where it was.
+				who := kit.Pressable(kit.PressableOpts{}).Style(style.Gap(th.Space(1))).Style(style.Align(style.Center)).Label(target).
+					Style(style.Padding(th.Space(0.5), th.Space(1.5))).Style(style.Margin(-th.Space(0.5), -th.Space(1.5))).Style(style.Radius(t.Radius.Md))
+				senderActions(who)
+				who.Children(func() {
+					ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), nameMotion(m.ID))
+					shown := addr
+					if m.Via != nil && m.Via.SenderEmail != "" { // SimpleLogin's real sender; From stays its reverse alias (ADR 0053)
+						shown = m.Via.SenderEmail
+					}
+					if shown != "" && shown != name { // Name <address>, the address quieter
+						kit.Text("<"+shown+">", t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Shrink(1))
+					}
+					ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.TextColor(t.Muted))
+				})
+				if r.isBlocked(m.From) {
+					badge := kit.Pressable(kit.PressableOpts{})
+					senderActions(badge)
+					badge.Children(func() {
+						kit.Badge(i18n.T("reader.blocked_badge"))
+					})
+				}
+				if m.Via != nil {
+					via := kit.Badge(i18n.Tf("reader.simplelogin.via", m.Via.Alias))
+					kit.TooltipLabelled(via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))
+				}
+				r.securityBadge(m.ID, sec)
+				r.unsubInline(m.ID, b)
+			})
+			ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				r.recipientsLine(m, b)
+				r.trackersNote(b)
+				r.imagesNote(m, b, addr)
+			})
+		})
+		ui.Spacer()
+		// on the name's line: its middle, a smaller text's and the chevron's
+		kit.Text(senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1.5), 0, 0, 0))
+		if len(r.msgs) > 1 { // only a thread of more than one message folds
+			fold := kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); r.toggle(m.ID) }}).
+				Style(style.Width(th.Space(7)), style.Height(th.Space(7))).Style(style.Radius(t.Radius.Md)).Style(style.Align(style.Center), style.Justify(style.Center)).Style(style.NoShrink(true)).Label(i18n.T("reader.fold")).
+				Style(style.AlignSelf(style.Start))
+			fold.Children(func() {
+				ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm), style.TextColor(t.Muted), style.Rotate(180))
+			})
+			kit.TooltipLabelled(fold, i18n.T("reader.fold"))
+		}
+	})
+	r.aiArea(m)
+	r.cards(m)
+	switch {
+	case b != nil && b.err != nil && !b.read.loading:
+		kit.Alert(kit.ToneDanger, humanize(b.err), func() {
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); r.loadBody(m.ID) })
+			r.p.a.reportButton(b.err, kit.ToneDanger)
+		})
+		return
+	case b == nil || !b.ready:
+		kit.Spinner()
+		return
+	}
+	bodyBlocked := b.msg.RemoteImagesBlocked > 0 && !b.remote && !b.trusted
+	if b.imageErr != nil {
+		kit.Alert(kit.ToneDanger, humanize(b.imageErr), func() {
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneDanger}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); r.loadImages(m.ID, false) })
+		})
+	}
+	if b.imgFailed > 0 && !bodyBlocked {
+		kit.Alert(kit.ToneWarning, i18n.Tf("reader.images_failed", b.imgFailed), func() {
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Style(style.NoShrink(true)).OnClick(func() {
+				defer live.Bump()
+				b.imgFailed = 0
+				r.p.a.plat.ReloadImages(m.ID, false)
+			})
+		})
+	}
+	r.translationState(m)
+}
+
+// messageBody is an open message's body page, once read: laid out unseen
+// until it paints, then shown. It is made anew only as the page or its
+// readiness changes, not with what is around it.
+func (r *reader) messageBody(m core.MessageSummary) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	type state struct {
+		view     ui.NativeWebView
+		drawable bool
+	}
+	live.On(func() state {
+		if b := r.bodies[m.ID]; b != nil && b.ready && b.err == nil && b.view != nil {
+			return state{b.view, b.drawable()}
+		}
+		return state{}
+	}, func(st state) {
+		if st.view == nil {
 			return
 		}
-		ui.Column(c).FillWidth().Gap(th.Space(3.5)).Children(func() {
-			if b.cut {
-				ui.Row(c).Wrap().Gap(th.Space(3)).Children(func() {
-					kit.Text(c, i18n.T("reader.truncated"), t.Text.Xs).TextColor(t.Muted)
-					kit.Button(c, i18n.T("reader.open_in_browser"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
-						OnClick(func() { r.viewInBrowser(m.ID) })
-				})
+		b := r.bodies[m.ID]
+		// a line until the page reports; rounded, so a mail filled edge to edge
+		// with its own color sits as a card. On Linux, GTK3's X11 shape-mask
+		// clipping leaves stair-stepped corner fringes, so Body.tsx rounds the
+		// iframe with CSS instead.
+		var wv ui.Element
+		if !st.drawable {
+			wv = kit.PreparingWebView(st.view)
+			size := wv.Size()
+			// it paints once it is in sight
+			ui.Watch(func() bool {
+				size.Get()
+				if r.scroll != nil {
+					r.scroll.Y()
+				}
+				box := wv.Bounds()
+				return box.W > 0 && box.H > 0 && r.pane.H > 0 && box.Y < r.pane.Y+r.pane.H && box.Y+box.H > r.pane.Y
+			}, func(seen, _ bool) {
+				if seen {
+					b.awaitPaint(r.p.a)
+				} else {
+					b.stopAwaitingPaint()
+				}
+			})
+		} else {
+			wv = kit.WebView(st.view)
+		}
+		wv.Style(style.Height(live.F(func() float32 { // the body read now: a session's switch gives it anew
+			if b := r.bodies[m.ID]; b != nil {
+				return max(float32(b.height), th.Space(6))
 			}
-			r.attachments(c, b)
+			return th.Space(6)
+		})))
+		if goos != "linux" {
+			wv.Style(style.Radius(t.Radius.Xl), style.Overflow(style.Clip))
+		}
+		// Where native glass draws (or Reduce Transparency), the page needs no
+		// blur of its own; elsewhere it is told what the bars cover of it as
+		// the pane scrolls.
+		native := ui.NewSignal(false)
+		wv.Draw(func(p *ui.Painter, _ ui.Rect) {
+			if on := p.NativeGlassSupported() || p.Preferences().ReduceTransparency; on != native.Peek() {
+				c.Post(func() { native.Set(on) })
+			}
 		})
+		wvSize := wv.Size()
+		ui.Effect(func() {
+			wvSize.Get()
+			if r.scroll != nil {
+				r.scroll.Y()
+			}
+			live.Rev() // the reply card moves
+			if native.Get() {
+				r.clearGlass(b)
+				return
+			}
+			r.glass(b, wv.Bounds())
+		})
+	})
+}
+
+// messageFoot is what follows an open message's body: a note that it was cut,
+// and its attachments.
+func (r *reader) messageFoot(m core.MessageSummary) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	b := r.bodies[m.ID]
+	if b == nil || !b.ready || b.err != nil {
+		return
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(3.5))).Children(func() {
+		if b.cut {
+			ui.Row().Style(style.Wrap(true), style.Gap(th.Space(3))).Children(func() {
+				kit.Text(i18n.T("reader.truncated"), t.Text.Xs).Style(style.TextColor(t.Muted))
+				kit.Button(i18n.T("reader.open_in_browser"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
+					OnClick(func() { defer live.Bump(); r.viewInBrowser(m.ID) })
+			})
+		}
+		r.attachments(b)
 	})
 }
 
@@ -2511,38 +2709,39 @@ func (r *reader) message(c *ui.Context, m core.MessageSummary) {
 // unsubInline shows 退订 beside the sender on the thread's newest open
 // message whose headers allow unsubscribing, matching the link grammar of
 // imagesNote and keeping the top header row dedicated to labels and AI tools.
-func (r *reader) unsubInline(c *ui.Context, id int64, b *msgBody) {
+func (r *reader) unsubInline(id int64, b *msgBody) {
 	if id != r.unsubMessage() || b == nil {
 		return
 	}
 	if r.isUnsubscribing(id, b) {
-		kit.Spinner(c)
+		kit.Spinner()
 		return
 	}
-	kit.Button(c, i18n.T("reader.unsubscribe"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).
-		OnClick(func() { r.unsubscribe(id) })
+	kit.Button(i18n.T("reader.unsubscribe"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).
+		OnClick(func() { defer live.Bump(); r.unsubscribe(id) })
 }
 
 // trackersNote is, in the header's second line, the tracking pixels the
 // body's page left out: always, trusted sender or not, so it offers nothing.
-func (r *reader) trackersNote(c *ui.Context, b *msgBody) {
+func (r *reader) trackersNote(b *msgBody) {
+	c := ui.Current()
 	if b == nil || !b.ready || b.msg.TrackersBlocked == 0 {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	kit.Text(c, "·", t.Text.Xs).TextColor(t.Muted)
-	note := ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).TextColor(t.Muted).Children(func() {
-		ui.Icon(c, icons.Get("shield")).Size(theme.IconXs, theme.IconXs)
-		kit.Text(c, i18n.Tf("reader.trackers_blocked", b.msg.TrackersBlocked), t.Text.Xs)
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	kit.Text("·", t.Text.Xs).Style(style.TextColor(t.Muted))
+	note := ui.Row().Style(style.Gap(th.Space(1)), style.Align(style.Center), style.TextColor(t.Muted)).Children(func() {
+		ui.Icon(icons.Get("shield")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs))
+		kit.Text(i18n.Tf("reader.trackers_blocked", b.msg.TrackersBlocked), t.Text.Xs)
 	})
-	kit.Tooltip(c, note, i18n.T("reader.trackers_tip"))
+	kit.Tooltip(note, i18n.T("reader.trackers_tip"))
 }
 
-func (r *reader) imagesNote(c *ui.Context, m core.MessageSummary, b *msgBody, addr string) {
+func (r *reader) imagesNote(m core.MessageSummary, b *msgBody, addr string) {
 	if b == nil || !b.ready || b.imageErr != nil {
 		return
 	}
-	t := theme.Of(c)
+	t := theme.Of()
 	bodyBlocked := b.msg.RemoteImagesBlocked > 0 && !b.remote && !b.trusted
 	avatarBlocked := addr != "" && b.avatarBlocked && !b.avatarAllow
 	if !bodyBlocked && !avatarBlocked {
@@ -2552,28 +2751,29 @@ func (r *reader) imagesNote(c *ui.Context, m core.MessageSummary, b *msgBody, ad
 	if !bodyBlocked { // only the avatar waits
 		n, tip = 1, i18n.T("reader.avatar_blocked")
 	}
-	kit.Text(c, "·", t.Text.Xs).TextColor(t.Muted)
-	kit.Tooltip(c, kit.Text(c, i18n.Tf("reader.images_not_loaded", n), t.Text.Xs).TextColor(t.Muted), tip)
+	kit.Text("·", t.Text.Xs).Style(style.TextColor(t.Muted))
+	kit.Tooltip(kit.Text(i18n.Tf("reader.images_not_loaded", n), t.Text.Xs).Style(style.TextColor(t.Muted)), tip)
 	if bodyBlocked && b.imagesLoading {
-		kit.Spinner(c)
+		kit.Spinner()
 		return
 	}
-	kit.Button(c, i18n.T("reader.load"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { r.loadImages(m.ID, true) })
+	kit.Button(i18n.T("reader.load"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { defer live.Bump(); r.loadImages(m.ID, true) })
 	if addr != "" && !b.read.loading && !b.msg.InJunk && r.p.a.settings.RemoteImages != "ask" { // core never trusts junk, and "ask" ignores trust
-		kit.Button(c, i18n.T("reader.trust"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { r.trustSender(b.msg.From, addr) })
+		kit.Button(i18n.T("reader.trust"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { defer live.Bump(); r.trustSender(b.msg.From, addr) })
 	}
 }
 
 // column is the reading pane's centred column for all but a message's
 // body: the subject, its tags and labels, the sender, the AI's parts and
 // what follows the body, never wider than ReaderMaxWidth.
-func (r *reader) column(c *ui.Context) ui.Element {
-	return ui.Column(c).FillWidth().MaxWidth(r.p.a.readerMaxWidth()).AlignSelf(ui.Center)
+func (r *reader) column() ui.Element {
+	return ui.Column().Style(style.Width(style.Fill), style.MaxWidth(r.p.a.readerMaxWidth()), style.AlignSelf(style.Center))
 }
 
 // attachments lists the files attached: a click opens one, Save as copies it;
 // when several files are attached, they can be selected and saved together.
-func (r *reader) attachments(c *ui.Context, b *msgBody) {
+func (r *reader) attachments(b *msgBody) {
+	c := ui.Current()
 	var files []core.AttachmentInfo
 	for _, att := range b.msg.Attachments {
 		if !att.Inline {
@@ -2583,9 +2783,9 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 	if len(files) == 0 {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	multi := len(files) >= 2
-	ui.Column(c).FillWidth().Gap(th.Space(2)).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2))).Children(func() {
 		if multi {
 			var selCount, selSize, totalSize int
 			var selected []core.AttachmentInfo
@@ -2597,9 +2797,11 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 					selected = append(selected, att)
 				}
 			}
-			ui.Row(c).FillWidth().Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
 				all := selCount == len(files)
-				if kit.Checkbox(c.Key("select-all"), &all, i18n.T("reader.attachments.select_all")).Changed() {
+				kit.Checkbox(live.Sig(&all), i18n.T("reader.attachments.select_all")).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					if all {
 						if b.attSel == nil {
 							b.attSel = map[int64]bool{}
@@ -2610,29 +2812,27 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 					} else {
 						clear(b.attSel)
 					}
-				}
+				})
 				summary := i18n.Plural("reader.attachments.count", len(files)) + " · " + byteSize(totalSize)
 				if selCount > 0 {
 					summary = i18n.Tf("reader.attachments.selected", selCount, len(files)) + " · " + byteSize(selSize)
 				}
-				kit.Text(c, summary, t.Text.Xs).TextColor(t.Muted)
-				ui.Spacer(c)
+				kit.Text(summary, t.Text.Xs).Style(style.TextColor(t.Muted))
+				ui.Spacer()
 				if selCount > 0 {
-					kit.Button(c, i18n.T("reader.attachments.save_selected"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "download"}).
-						OnClick(func() { r.saveAttachments(b.msg.ID, selected) })
+					kit.Button(i18n.T("reader.attachments.save_selected"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "download"}).
+						OnClick(func() { defer live.Bump(); r.saveAttachments(b.msg.ID, selected) })
 				} else {
-					kit.Button(c, i18n.T("reader.attachments.save_all"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "download"}).
-						OnClick(func() { r.saveAttachments(b.msg.ID, files) })
+					kit.Button(i18n.T("reader.attachments.save_all"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "download"}).
+						OnClick(func() { defer live.Bump(); r.saveAttachments(b.msg.ID, files) })
 				}
 			})
 		}
-		ui.Row(c).FillWidth().Wrap().Gap(th.Space(2)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(th.Space(2))).Children(func() {
 			for _, att := range files {
-				c := c.Key(att.ID)
 				name := att.Name()
 				checked := multi && b.attSel[att.ID]
-				chip := ui.Row(c).Width(theme.AttachmentWidth).Gap(th.Space(1.5)).Padding(th.Space(2), th.Space(2.5)).
-					Radius(t.Radius.Lg).AlignItems(ui.Center)
+				chip := ui.Row().Group().Style(style.Width(theme.AttachmentWidth), style.Gap(th.Space(1.5)), style.Padding(th.Space(2), th.Space(2.5)), style.Radius(t.Radius.Lg), style.Align(style.Center))
 				dragged := false
 				// shortcut: a copy the system removed still drags (a dead file URL), as DragDataFrom cannot decline a drag; stat at drag start once mygo can.
 				if path, ok := r.p.a.staged[att.ID]; ok { // dragging it out hands over its copy
@@ -2642,11 +2842,13 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 					}
 				}
 				if !dragged && r.p.a.downloadState(att.ID) == downloadNone {
-					kit.Tooltip(c, chip, i18n.T("reader.attachments.drag_hint"))
+					kit.Tooltip(chip, i18n.T("reader.attachments.drag_hint"))
 				}
-				kit.ChoiceCard(c, chip, kit.ChoiceCardOpts{Selected: checked}, func() {
+				kit.ChoiceCard(chip, kit.ChoiceCardOpts{Selected: checked}, func() {
 					if multi {
-						if kit.Checkbox(c.Key("sel"), &checked, "").Shrink(0).Label(i18n.Tf("reader.attachments.select_item", name)).Changed() {
+						kit.Checkbox(live.Sig(&checked), "").Style(style.NoShrink(true)).Label(i18n.Tf("reader.attachments.select_item", name)).OnChange(func() {
+							live.Sync()
+							defer live.Bump()
 							if checked {
 								if b.attSel == nil {
 									b.attSel = map[int64]bool{}
@@ -2655,36 +2857,35 @@ func (r *reader) attachments(c *ui.Context, b *msgBody) {
 							} else {
 								delete(b.attSel, att.ID)
 							}
-						}
+						})
 					}
-					kit.Pressable(c, kit.PressableOpts{OnClick: func() { r.p.a.openAttachment(att) }}).Grow(1).Shrink(1).Gap(th.Space(2.5)).Children(func() {
+					kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); r.p.a.openAttachment(att) }}).Style(style.Grow(1)).Style(style.Shrink(1)).Style(style.Gap(th.Space(2.5))).Children(func() {
 						if img := r.p.a.typeIcon(iconExt(name)); img != nil {
-							ui.Image(c, img).Size(th.Space(8.5), th.Space(8.5)).Fit(ui.Contain).Shrink(0)
+							ui.Image(func() ui.ImageSource { return img }).Fit(ui.Contain).Style(style.Width(th.Space(8.5)), style.Height(th.Space(8.5))).Style(style.NoShrink(true))
 						} else {
-							kit.Tile(c, th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
-								kit.Text(c, fileKind(att), t.Text.Xs).TextColor(t.Muted)
+							kit.Tile(th.Space(7), th.Space(8.5), kit.ToneTint).Children(func() {
+								kit.Text(fileKind(att), t.Text.Xs).Style(style.TextColor(t.Muted))
 							})
 						}
-						ui.Column(c).Shrink(1).Children(func() {
-							ui.Text(c, name).SingleLine() // the name it opens and saves under
-							kit.Text(c, byteSize(att.Size), t.Text.Xs).TextColor(t.Muted)
+						ui.Column().Style(style.Shrink(1)).Children(func() {
+							ui.Text(name).Style(style.SingleLine(true)) // the name it opens and saves under
+							kit.Text(byteSize(att.Size), t.Text.Xs).Style(style.TextColor(t.Muted))
 						})
 					})
 					if r.p.a.downloadState(att.ID) == downloadNone {
-						kit.IconButton(c, "download", i18n.T("reader.save_as"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-							OnClick(func() { r.p.a.saveAttachment(att) })
+						kit.IconButton("download", i18n.T("reader.save_as"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
+							OnClick(func() { defer live.Bump(); r.p.a.saveAttachment(att) })
 						return
 					}
 					// Queued or downloading: a spinner that turns into the cancel under the pointer or keyboard focus.
-					ui.Box(c).Shrink(0).Children(func() {
-						cancel := kit.IconButton(c.Key("cancel"), "x", i18n.Tf("reader.attachments.cancel_download", name), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
-							OnClick(func() { r.p.a.cancelDownload(att.ID) })
-						if chip.Hovered() || cancel.FocusVisible() {
-							return
-						}
-						cancel.Opacity(0)
-						ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-							kit.Spinner(c).Size(theme.IconSm, theme.IconSm).Label(i18n.Tf("reader.attachments.downloading", name))
+					ui.Box().Style(style.NoShrink(true)).Children(func() {
+						cancel := kit.IconButton("x", i18n.Tf("reader.attachments.cancel_download", name), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).
+							OnClick(func() { defer live.Bump(); r.p.a.cancelDownload(att.ID) })
+						// the cancel shows as the chip is hovered or the cancel has the keyboard's focus; the spinner otherwise
+						cancel.Style(style.Opacity(0), style.GroupHover(style.Opacity(1)), style.FocusVisible(style.Opacity(1)))
+						ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center),
+							style.GroupHover(style.Opacity(0))).PassThrough(true).Children(func() {
+							kit.Spinner().Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Label(i18n.Tf("reader.attachments.downloading", name))
 						})
 					})
 				})
@@ -2995,78 +3196,89 @@ func (a *App) unsubscribed(u core.Unsubscribe, res core.UnsubscribeResult, err e
 	default:
 		msg := i18n.Tf("reader.unsubscribe.failed."+res.Failure, res.Host, strconv.Itoa(res.Status))
 		a.toasts = append(a.toasts, ui.Toast{ID: msg, Title: msg, Type: kit.ToastError,
-			Action: i18n.T("reader.unsubscribe.open"), OnAction: func() { a.openLink(u.URL) }})
+			Action: i18n.T("reader.unsubscribe.open"), OnAction: func() { defer live.Bump(); a.openLink(u.URL) }})
 	}
 }
 
 // unsubscribeDialog confirms a one-click unsubscribe: the host the request
 // goes to in bold, and the list's name; 退订 sends it.
-func (r *reader) unsubscribeDialog(c *ui.Context) {
+func (r *reader) unsubscribeDialog() {
 	if !r.unsubDlg {
 		return
 	}
 	id, b := r.unsubAsk, r.bodies[r.unsubAsk]
-	if b == nil || b.unsub.Method != core.UnsubscribeOneClick {
-		r.unsubDlg = false
-		return
-	}
-	unsubscribeDialog(c, &r.unsubDlg, b.unsub, func() { r.sendUnsubscribe(id) })
+	unsubscribeDialog(&r.unsubDlg, b.unsub, func() { r.sendUnsubscribe(id) })
+}
+
+// unsubAsked is whether the one-click unsubscribe dialog shows: asked, for a
+// body that offers it.
+func (r *reader) unsubAsked() bool {
+	b := r.bodies[r.unsubAsk]
+	return r.unsubDlg && b != nil && b.unsub.Method == core.UnsubscribeOneClick
 }
 
 // attachmentConflictDialog asks what to do when batch-saving attachments into
 // a directory that already holds files of the same name.
-func (r *reader) attachmentConflictDialog(c *ui.Context) {
-	if !r.attConflictDlg {
-		r.attConflict = attConflictAsk{}
-		return
-	}
-	if len(r.attConflict.conflicts) == 0 {
-		r.attConflict, r.attConflictDlg = attConflictAsk{}, false
-		return
-	}
-	th := c.Theme()
+// It is made as it opens; the ask is forgotten as it closes.
+func (r *reader) attachmentConflictDialog() {
+	ui.Watch(live.F(func() bool { return r.attConflictDlg }), func(on, was bool) {
+		if was && !on {
+			r.attConflict = attConflictAsk{}
+		}
+	})
+	live.Show(func() bool { return r.attConflictDlg && len(r.attConflict.conflicts) > 0 }, r.attachmentConflictView)
+}
+
+func (r *reader) attachmentConflictView() {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	opts := kit.DialogOpts{
 		Alert: true,
 		Desc:  i18n.Plural("reader.attachments.conflict_desc", len(r.attConflict.conflicts)),
 		Close: i18n.T("common.close"),
 	}
-	kit.Dialog(c, &r.attConflictDlg, i18n.T("reader.attachments.conflict_title"), opts, func() {
-		ui.Column(c).Gap(th.Space(1)).Children(func() {
+	kit.Dialog(live.Sig(&r.attConflictDlg), i18n.T("reader.attachments.conflict_title"), opts, func() {
+		ui.Column().Style(style.Gap(th.Space(1))).Children(func() {
 			for _, name := range r.attConflict.conflicts {
-				ui.Text(c, name).FontWeight(500).SingleLine()
+				ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true))
 			}
 		})
 	}, func() { // the design's three choices; Esc and the close button cancel
-		if kit.Button(c, i18n.T("reader.attachments.conflict_skip"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+		kit.Button(i18n.T("reader.attachments.conflict_skip"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			r.resolveAttachmentConflict(attConflictSkip)
-		}
-		if kit.Button(c, i18n.T("reader.attachments.conflict_replace"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).Clicked() {
+		})
+		kit.Button(i18n.T("reader.attachments.conflict_replace"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).OnClick(func() {
+			defer live.Bump()
 			r.resolveAttachmentConflict(attConflictReplace)
-		}
-		if kit.Button(c, i18n.T("reader.attachments.conflict_keep_both"), kit.ButtonOpts{}).AutoFocus().Clicked() {
+		})
+		kit.Button(i18n.T("reader.attachments.conflict_keep_both"), kit.ButtonOpts{}).AutoFocus().OnClick(func() {
+			defer live.Bump()
 			r.resolveAttachmentConflict(attConflictKeepBoth)
-		}
+		})
 	})
 }
 
 // unsubscribeDialog confirms a one-click unsubscribe by u while open: the
 // host the request goes to in bold, and the list's name; 退订 runs send.
-func unsubscribeDialog(c *ui.Context, open *bool, u core.Unsubscribe, send func()) {
-	t := theme.Of(c)
+func unsubscribeDialog(open *bool, u core.Unsubscribe, send func()) {
+	t := theme.Of()
 	opts := kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("reader.unsubscribe.desc"), Close: i18n.T("common.close")}
-	kit.Dialog(c, open, i18n.T("reader.unsubscribe.title"), opts, func() {
-		ui.Text(c, u.Host).FontWeight(500)
+	kit.Dialog(live.Sig(open), i18n.T("reader.unsubscribe.title"), opts, func() {
+		ui.Text(u.Host).Style(style.FontWeight(500))
 		if u.List != "" {
-			kit.Text(c, i18n.Tf("reader.unsubscribe.list", u.List), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(i18n.Tf("reader.unsubscribe.list", u.List), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	}, func() {
-		if kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).Clicked() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+			defer live.Bump()
 			*open = false
-		}
-		if kit.Button(c, i18n.T("reader.unsubscribe"), kit.ButtonOpts{}).AutoFocus().Clicked() {
+		})
+		kit.Button(i18n.T("reader.unsubscribe"), kit.ButtonOpts{}).AutoFocus().OnClick(func() {
+			defer live.Bump()
 			*open = false
 			send()
-		}
+		})
 	})
 }
 
@@ -3101,30 +3313,60 @@ func (a *App) setBlocked(from string, block bool, done func()) {
 	})
 }
 
-// senderMenu is the sender's actions: view them in contacts, copy the address,
-// block or unblock the sender, edit labels, or adjust security classification.
-func (r *reader) senderMenu(c *ui.Context, m *ui.Menu, addr, target string, msgID int64, sec gomail.SecurityReport) {
-	if addr != "" && m.Item(i18n.T("reader.view_contact")).Icon(menuIcon("contacts")).Chosen() {
-		r.p.a.openContact(addr)
+// replyItems puts Reply, Reply all and Forward of message msgID at the top of
+// its sender's menu. They answer that message, where the title bar answers the
+// conversation's newest; none in Junk or Trash, as canReply decides.
+func (r *reader) replyItems(m *ui.Menu, msgID int64) {
+	i := slices.IndexFunc(r.msgs, func(s core.MessageSummary) bool { return s.ID == msgID })
+	if i < 0 || !r.p.canReply(messageItem(r.msgs[i])) {
+		return
 	}
-	if m.Item(i18n.T("reader.copy_address")).Icon(menuIcon("copy")).Chosen() {
-		c.WriteClipboard(target)
-		r.p.a.toast(i18n.T("reader.address_copied"))
-	}
-	if b := r.bodies[msgID]; b != nil && b.unsub.Method != "" && !r.isUnsubscribing(msgID, b) {
-		if m.Item(i18n.T("reader.unsubscribe")).Icon(menuIcon("mail-forbid")).Chosen() {
-			r.unsubscribe(msgID)
-		}
-	}
-	if r.isBlocked(target) {
-		if m.Item(i18n.T("reader.unblock_sender")).Icon(menuIcon("shield")).Chosen() {
-			r.p.a.setBlocked(target, false, func() { r.p.a.toast(i18n.T("reader.sender_unblocked")) })
-		}
-	} else if m.Item(i18n.T("reader.block_sender")).Icon(menuIcon("spam")).Chosen() {
-		r.p.a.setBlocked(target, true, func() { r.p.a.toast(i18n.T("reader.sender_blocked")) })
+	msg := r.msgs[i]
+	for _, mode := range []string{"reply", "reply_all", "forward"} {
+		m.Item(i18n.T("reader." + mode)).Icon(menuIcon(mailActionIcons[mode])).OnClick(func() {
+			defer live.Bump()
+			r.p.a.draft(msg, r.p.accountOf(msg.FolderID), mode)
+		})
 	}
 	m.Separator()
-	labelSubmenu(m, theme.Of(c), r.p.a.labels, r.labelState, r.setLabel)
+}
+
+// senderMenu is the sender's actions: reply to, reply to all of or forward
+// this message, view them in contacts, copy the address, block or unblock the
+// sender, edit labels, or adjust security classification.
+func (r *reader) senderMenu(m *ui.Menu, addr, target string, msgID int64, sec gomail.SecurityReport) {
+	c := ui.Current()
+	r.replyItems(m, msgID)
+	if addr != "" {
+		m.Item(i18n.T("reader.view_contact")).Icon(menuIcon("contacts")).OnClick(func() {
+			defer live.Bump()
+			r.p.a.openContact(addr)
+		})
+	}
+	m.Item(i18n.T("reader.copy_address")).Icon(menuIcon("copy")).OnClick(func() {
+		defer live.Bump()
+		c.WriteClipboard(target)
+		r.p.a.toast(i18n.T("reader.address_copied"))
+	})
+	if b := r.bodies[msgID]; b != nil && b.unsub.Method != "" && !r.isUnsubscribing(msgID, b) {
+		m.Item(i18n.T("reader.unsubscribe")).Icon(menuIcon("mail-forbid")).OnClick(func() {
+			defer live.Bump()
+			r.unsubscribe(msgID)
+		})
+	}
+	if r.isBlocked(target) {
+		m.Item(i18n.T("reader.unblock_sender")).Icon(menuIcon("shield")).OnClick(func() {
+			defer live.Bump()
+			r.p.a.setBlocked(target, false, func() { r.p.a.toast(i18n.T("reader.sender_unblocked")) })
+		})
+	} else {
+		m.Item(i18n.T("reader.block_sender")).Icon(menuIcon("spam")).OnClick(func() {
+			defer live.Bump()
+			r.p.a.setBlocked(target, true, func() { r.p.a.toast(i18n.T("reader.sender_blocked")) })
+		})
+	}
+	m.Separator()
+	labelSubmenu(m, theme.Of(), r.p.a.labels, r.labelState, r.setLabel)
 	securitySubmenu(m, r.securityChecked(sec), func(reason string) { r.applySecurity(msgID, reason) })
 }
 
@@ -3204,9 +3446,10 @@ func (r *reader) applySecurity(msgID int64, reason string) {
 // menus and a mail row's; checked says which one it has.
 func securityItems(m *ui.Menu, checked func(reason string) bool, apply func(reason string)) {
 	item := func(label, icon, reason string) {
-		if m.Item(i18n.T(label)).Icon(menuIcon(icon)).Checked(checked(reason)).Chosen() {
+		m.Item(i18n.T(label)).Icon(menuIcon(icon)).Checked(checked(reason)).OnClick(func() {
+			defer live.Bump()
 			apply(reason)
-		}
+		})
 	}
 	item("mail.security.mark_safe", "circle-check", "manual_safe")
 	item("mail.security.mark_suspicious", "triangle-alert", "manual_suspicious")
@@ -3226,41 +3469,42 @@ func (r *reader) securityChecked(sec gomail.SecurityReport) func(string) bool {
 
 // securityBadge is the sender's verdict as an icon by the name; hovering it
 // explains the verdict, and clicking it opens a menu to adjust the classification.
-func (r *reader) securityBadge(c *ui.Context, msgID int64, sec gomail.SecurityReport) {
+func (r *reader) securityBadge(msgID int64, sec gomail.SecurityReport) {
+	c := ui.Current()
 	isManual := gomail.IsManualSecurity(sec.Reason)
 	if !isManual && !showSecurity(r.p.a.settings, sec.Status) {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	iconName, label, color := secVisual(t, sec)
-	mark := kit.Pressable(c, kit.PressableOpts{}).Shrink(0).Label(label).Radius(t.Radius.Sm).Padding(th.Space(0.5), th.Space(1))
+	mark := kit.Pressable(kit.PressableOpts{}).Style(style.NoShrink(true)).Label(label).Style(style.Radius(t.Radius.Sm)).Style(style.Padding(th.Space(0.5), th.Space(1)))
 	mark.Menu(func(m *ui.Menu) {
 		securityItems(m, r.securityChecked(sec), func(reason string) { r.applySecurity(msgID, reason) })
 	})
 	mark.Children(func() {
-		ui.Icon(c, icons.Fill(iconName)).Size(theme.IconXs, theme.IconXs).TextColor(color)
+		ui.Icon(icons.Fill(iconName)).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.TextColor(color))
 	})
-	kit.HoverCard(c, mark, theme.SecurityCardWidth, func() {
-		ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Fill(iconName)).Size(theme.Icon, theme.Icon).TextColor(color)
-			kit.Text(c, label, t.Text.Sm).FontWeight(500).TextColor(color)
+	kit.HoverCard(mark, label, theme.SecurityCardWidth, func() {
+		ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+			ui.Icon(icons.Fill(iconName)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(color))
+			kit.Text(label, t.Text.Sm).Style(style.FontWeight(500)).Style(style.TextColor(color))
 		})
-		kit.Text(c, r.secExplanation(sec), t.Text.Xs).TextColor(t.Foreground)
-		kit.Separator(c, false)
-		kit.Text(c, i18n.T("reader.security.click_to_edit"), t.Text.Xs).TextColor(t.Muted)
+		kit.Text(r.secExplanation(sec), t.Text.Xs).Style(style.TextColor(t.Foreground))
+		kit.Separator(false)
+		kit.Text(i18n.T("reader.security.click_to_edit"), t.Text.Xs).Style(style.TextColor(t.Muted))
 	})
 }
 
 // securityIcon is a mail list row's warning, after the sender's name. Verified
 // senders show theirs in the reader only: most rows would carry one.
-func securityIcon(c *ui.Context, st core.Settings, sec gomail.SecurityReport) {
+func securityIcon(st core.Settings, sec gomail.SecurityReport) {
 	status := sec.Status
 	isManual := sec.Reason == "manual_warning" || sec.Reason == "manual_suspicious"
 	if !isManual && (status != gomail.SecurityFraud && status != gomail.SecurityNeedsReview || !showSecurity(st, status)) {
 		return
 	}
-	iconName, label, color := secVisual(theme.Of(c), sec)
-	ui.Icon(c, icons.Fill(iconName)).Size(theme.IconXs, theme.IconXs).Shrink(0).TextColor(color).Label(label)
+	iconName, label, color := secVisual(theme.Of(), sec)
+	ui.Icon(icons.Fill(iconName)).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true), style.TextColor(color)).Label(label)
 }
 
 // showSecurity reports whether the settings show a sender verdict: warnings
@@ -3276,7 +3520,7 @@ func showSecurity(st core.Settings, status gomail.SecurityStatus) bool {
 }
 
 // secVisual returns the icon, translated label, and theme color for a security status or manual classification.
-func secVisual(t theme.Tokens, sec gomail.SecurityReport) (iconName string, label string, color ui.Color) {
+func secVisual(t theme.Tokens, sec gomail.SecurityReport) (iconName string, label string, color style.Color) {
 	switch sec.Reason {
 	case "manual_safe":
 		return "circle-check-fill", i18n.T("reader.security.manual_safe_badge"), t.Muted
