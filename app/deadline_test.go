@@ -14,6 +14,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -269,6 +270,7 @@ func TestReaderBandReplyDateOutsideView(t *testing.T) {
 	}
 	day := time.Now().AddDate(0, 0, 3)
 	h.app.setReplyDate(tid, core.Deadline{Date: day.Format(time.DateOnly)})
+	live.Bump()
 	h.seeRefreshed("你设的：" + weekdayDay(day) + "前回复")
 	h.see(i18n.Tf("view.band.waiting", 4))
 	h.see(i18n.T("view.follow_up"))
@@ -336,8 +338,10 @@ func TestViewBandReplyDate(t *testing.T) {
 	tid := h.items()[0].ID
 	day := time.Now().AddDate(0, 0, 3)
 	h.app.setReplyDate(tid, core.Deadline{Date: day.Format(time.DateOnly)})
+	live.Bump()
 	h.until("the user's date", func() bool { d := h.replyDateIn(tid); return d != nil && d.Source == core.DeadlineManual })
 	h.app.mail.open(h.items(), 0)
+	live.Bump()
 	h.see(i18n.Tf("view.band.waiting", 4))
 	h.seeRefreshed("你设的：" + weekdayDay(day) + "前回复")
 	h.see(i18n.T("view.follow_up"))
@@ -455,7 +459,7 @@ func TestReplyDateDialogLanguage(t *testing.T) {
 	if sun.X >= mon.X {
 		t.Errorf("周日 at %v, 周一 at %v: the week does not start on the region's Sunday", sun.X, mon.X)
 	}
-	if _, ok := h.tt.Access(dayCell(time.Date(2027, 1, 12, 0, 0, 0, 0, time.Local))); !ok {
+	if _, ok := h.tt.AccessNamed(dayCell(time.Date(2027, 1, 12, 0, 0, 0, 0, time.Local))); !ok {
 		t.Errorf("the days are not named in the interface language: %q", h.tt.Texts())
 	}
 }
@@ -500,6 +504,7 @@ func TestReaderPickReplyDate(t *testing.T) {
 	h.click("改日期")
 	h.click("选日期…")
 	h.click("不限时间")
+	h.see(weekdayDay(later) + "18:00 前回复") // the readout follows the switch, the day unchanged
 	if later.Month() != today.Month() {
 		h.click("上个月") // the calendar opens on the day set, a month past today's at a month's end
 	}

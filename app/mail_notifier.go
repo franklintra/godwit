@@ -13,6 +13,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // NotifyWait is how long new mail gathers per account before reading it for notifications.
@@ -135,7 +136,7 @@ func (n *MailNotifier) HandleEvent(ev events.Event) {
 		got = &arrivals{}
 		n.newMail[acc] = got
 		n.timers[acc] = n.clock.AfterFunc(NotifyWait, func() {
-			n.post(func() { n.flush(acc, got) })
+			n.post(func() { defer live.Bump(); n.flush(acc, got) })
 		})
 	}
 	got.msgs = append(got.msgs, ev.MessageIDs...)

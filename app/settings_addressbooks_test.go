@@ -7,9 +7,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 func (h *harness) addressBooks() []core.AddressBook {
@@ -110,6 +112,7 @@ func TestSettingsStandaloneAddressBook(t *testing.T) {
 
 	h.openSettings("general")
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("CardDAV 通讯录")
 	h.see("添加通讯录")
 	h.post(func() { h.app.pages[PageSettings].(*settingsPage).addressBooks.setup = setupManual })
@@ -150,6 +153,7 @@ func TestLinkGmailAddressBookUsesAccountClient(t *testing.T) {
 	h, _ := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	done := make(chan error, 1)
 	go func() { done <- h.app.linkAddressBook(context.Background(), 7, core.PresetGoogle, "me@gmail.com") }()
 	h.until("the sign-in began", func() bool { return len(fo.began()) == 1 })
@@ -216,17 +220,18 @@ func TestSettingsAccountsListOrdersAddressBooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.load()
+	live.Bump()
 	h.openSettings("general")
 	h.see("公司通讯录")
 
 	first, _ := h.tt.Find("alice@icloud.com")
 	second, _ := h.tt.Find("公司通讯录")
 	x, y := second.X, second.Y+second.H/2
-	h.tt.Move(x, y)
-	h.tt.Press(x, y)
-	h.tt.Move(x, y-(second.Y-first.Y)/2)
-	h.tt.Move(x, first.Y-2) // above the account
-	h.tt.Release(x, first.Y-2)
+	h.tt.MoveTo(ui.Point{X: x, Y: y})
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y - (second.Y-first.Y)/2})
+	h.tt.MoveTo(ui.Point{X: x, Y: first.Y - 2}) // above the account
+	h.tt.Release(ui.Point{X: x, Y: first.Y - 2})
 	h.drain()
 	h.until("the standalone address book first", func() bool {
 		books := h.addressBooks()
@@ -250,6 +255,7 @@ func TestAddAccountSheetMailAndContacts(t *testing.T) {
 	core.SetAddressBookPresetURLForTest(t, core.PresetICloud, srv.URL())
 
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("iCloud")
 	h.see("要同步的内容")
 	h.see("只读同步 iCloud 通讯录里的姓名、公司职位、邮箱和头像")
@@ -272,6 +278,7 @@ func TestAddAccountSheetMailAndContacts(t *testing.T) {
 		return !ok
 	})
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("iCloud")
 	h.post(func() { h.app.addAccount.noMail = true }) // the sheet's 邮件 box; the nav has a 邮件 too
 	h.until("the mail sign-in gone with 邮件 unticked", func() bool { _, ok := h.tt.Find("手动设置服务器"); return !ok })
@@ -286,6 +293,7 @@ func TestSettingsAddressBooksGoogleOAuthAndSearch(t *testing.T) {
 	h, _ := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 
 	p := h.openSettings("general")
 	for _, q := range []string{"通讯录", "侧栏显示名称"} {
@@ -303,6 +311,7 @@ func TestSettingsAddressBooksGoogleOAuthAndSearch(t *testing.T) {
 
 	// Closing the Add dialog mid-OAuth cancels the active OAuth flow.
 	h.app.openAddressBook(core.PresetGoogle, "", "")
+	live.Bump()
 	h.see("使用前请知悉")
 	h.click("在浏览器中登录")
 	h.until("browser opened for f1", func() bool {
@@ -315,9 +324,11 @@ func TestSettingsAddressBooksGoogleOAuthAndSearch(t *testing.T) {
 
 	// Sign in with user's own OAuth client and complete Google CardDAV setup.
 	h.app.openAddressBook(core.PresetGoogle, "", "")
+	live.Bump()
 	h.click("自己创建的")
 	h.fill("客户端 ID", "777-carddav.apps.googleusercontent.com")
 	v.client.secret = "GOCSPX-carddav"
+	live.Typed() // as typing it does: the dialog is not made anew, its button follows
 	h.click("在浏览器中登录")
 	h.until("browser opened for f2", func() bool {
 		return slices.Contains(h.plat.Calls(), "OpenURL https://login.example/authorize?n=2")
@@ -326,7 +337,7 @@ func TestSettingsAddressBooksGoogleOAuthAndSearch(t *testing.T) {
 	h.until("Google CardDAV input submitted", func() bool {
 		return added.OAuthFlowID == "f2" && v.dialog == ""
 	})
-	if added.Preset != core.PresetGoogle || added.Username != "alice@gmail.com" || added.Client.ID != "777-carddav.apps.googleusercontent.com" {
+	if added.Preset != core.PresetGoogle || added.Username != "alice@gmail.com" || added.Client.ID != "777-carddav.apps.googleusercontent.com" || added.Client.Secret != "GOCSPX-carddav" {
 		t.Fatalf("unexpected Google CardDAV input: %+v", added)
 	}
 
@@ -345,7 +356,7 @@ func TestSettingsAddressBooksGoogleOAuthAndSearch(t *testing.T) {
 			Username: "alice@gmail.com", Status: "reauth_required", StatusDetail: "token_revoked",
 			Collections: []core.AddressBookCollection{{ID: 1, AddressBookID: 42, Name: "Contacts", Enabled: true}},
 		}}
-		h.app.navigate(Route{Page: PageSettings, Settings: addressBookRoute(42)})
+		h.navigate(Route{Page: PageSettings, Settings: addressBookRoute(42)})
 	})
 	h.see("登录授权已过期或被撤销，请重新登录。")
 	h.click("更新「Google」的登录凭据")
@@ -372,6 +383,7 @@ func TestAddAddressBookDialogClosesBeforeFirstSync(t *testing.T) {
 
 	h.openSettings("general")
 	h.app.openAddressBook(core.PresetCustom, "", "")
+	live.Bump()
 	h.see("账户类型") // 自动 first, as macOS Contacts: no server field
 	if _, ok := h.tt.Find("CardDAV 服务器地址"); ok {
 		t.Fatal("自动 asks for a server")

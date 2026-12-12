@@ -71,7 +71,7 @@ func TestSidebarMailboxRows(t *testing.T) {
 	var stops []core.View
 	k := -1
 	h.until("the mailbox row a stop", func() bool {
-		stops = slices.Clone(h.app.mail.side.stops)
+		stops = slices.Clone(h.app.mail.sideStops())
 		k = slices.Index(stops, core.IdentityView(1))
 		return k > 0
 	})

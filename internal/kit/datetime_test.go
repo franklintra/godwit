@@ -6,15 +6,17 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 var pickerLabels = DateTimeOpts{Date: "Date", Time: "Time", PrevMonth: "Previous month", NextMonth: "Next month"}
 
 // picker draws a DateTimePicker of *at with o, in English.
 func picker(at *time.Time, o DateTimeOpts) *ui.Tester {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(16).Children(func() { DateTimePicker(c, at, o) })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() { DateTimePicker(live.Sig(at), o) })
 	}), 640, 480)
 	tt.SetLocale("en")
 	tt.Frame()
@@ -32,7 +34,7 @@ func TestDateTimeCalendar(t *testing.T) {
 	if !tt.HasText("November 2026") {
 		t.Fatalf("no month title in %q", tt.Texts())
 	}
-	if d, ok := tt.Access("November 14, 2026"); !ok || !d.Disabled {
+	if d, ok := tt.AccessNamed("November 14, 2026"); !ok || !d.Disabled {
 		t.Errorf("the day before Min: %+v, want it disabled", d)
 	}
 	_ = tt.Click("November 14, 2026")
@@ -45,7 +47,7 @@ func TestDateTimeCalendar(t *testing.T) {
 	if want := time.Date(2026, 11, 20, 16, 0, 0, 0, time.Local); !at.Equal(want) {
 		t.Errorf("chose %v, want %v", at, want)
 	}
-	if d, _ := tt.Access("November 20, 2026"); !d.Checked {
+	if d, _ := tt.AccessNamed("November 20, 2026"); !d.Checked {
 		t.Errorf("the day chosen is not checked: %+v", d)
 	}
 	if err := tt.Click("Next month"); err != nil {
@@ -77,6 +79,8 @@ func picker24(at *time.Time, o DateTimeOpts) *ui.Tester {
 
 func center(r ui.Rect) (x, y float32) { return r.X + r.W/2, r.Y + r.H/2 }
 
+func pt(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
+
 // A time typed in the field sets the time of *at, keeping its day, and the
 // face reads it.
 func TestDateTimeTypeTime(t *testing.T) {
@@ -92,7 +96,7 @@ func TestDateTimeTypeTime(t *testing.T) {
 	if hours.Role != ui.RoleStepper {
 		t.Fatal("no time field")
 	}
-	tt.ClickAt(center(hours.Bounds))
+	tt.ClickAt(pt(center(hours.Bounds)))
 	for _, k := range []ui.Key{ui.Key0, ui.Key9, ui.Key3, ui.Key0} {
 		tt.Key(0, k)
 	}
@@ -115,14 +119,14 @@ func faceAt(face ui.Rect, turn, r float64) (x, y float32) {
 // drag presses the face at turn, r and moves round through turns.
 func drag(tt *ui.Tester, face ui.Rect, r float64, turns ...float64) {
 	x, y := faceAt(face, turns[0], r)
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for _, turn := range turns[1:] {
 		x, y = faceAt(face, turn, r)
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		tt.Frame()
 	}
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Frame()
 }
 
@@ -145,6 +149,7 @@ func TestDateTimeDragHands(t *testing.T) {
 		t.Errorf("the minute hand on round past 12: %v, want 17:05", at.Format("15:04"))
 	}
 	at = time.Date(2026, 11, 15, 16, 0, 0, 0, time.Local)
+	live.Bump()
 	tt.Frame()
 	drag(tt, face.Bounds, faceHour, 4.0/12, 2.0/12, 0, 10.0/12)
 	if at.Hour() != 10 || at.Minute() != 0 || at.Day() != 15 {
@@ -205,8 +210,8 @@ func dialog(at *time.Time, open *bool, now time.Time, confirmed *int) *ui.Tester
 			return ""
 		},
 	}
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		DateTimeDialog(c, open, at, o, func() { *confirmed++ })
+	tt := ui.NewTester(themed(func() {
+		DateTimeDialog(live.Sig(open), live.Sig(at), o, func() { *confirmed++ })
 	}), 800, 640)
 	tt.SetLocale("en")
 	tt.SetRegion(i18n.Region{Locale: "en-GB", FirstWeekday: time.Monday, HourCycle: 24})
@@ -231,7 +236,7 @@ func TestDateTimeDialogConfirms(t *testing.T) {
 		t.Fatalf("a past time: confirmed %d, open %v, texts %q", confirmed, open, tt.Texts())
 	}
 	face, _ := tt.AccessByRole(ui.RoleSlider, "Time")
-	tt.ClickAt(faceAt(face.Bounds, 0, faceMinute)) // on the minute hand, where it is
+	tt.ClickAt(pt(faceAt(face.Bounds, 0, faceMinute))) // on the minute hand, where it is
 	tt.Key(0, ui.KeyUp)
 	if tt.HasText("Pick a time in the future.") {
 		t.Error("the refusal stays after the time changed")
@@ -257,6 +262,7 @@ func TestDateTimeDialogKeys(t *testing.T) {
 		t.Errorf("⌘↩: confirmed %d, open %v, at %v", confirmed, open, at)
 	}
 	open = true
+	live.Bump()
 	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyEscape)
 	if confirmed != 1 || open {
@@ -270,7 +276,7 @@ func TestDateTimeUntimed(t *testing.T) {
 	at := time.Date(2026, 11, 15, 16, 0, 0, 0, time.Local)
 	untimed := false
 	o := pickerLabels
-	o.Untimed, o.AnyTime = &untimed, "Any time"
+	o.Untimed, o.AnyTime = live.Sig(&untimed), "Any time"
 	tt := picker24(&at, o)
 	if face, _ := tt.AccessByRole(ui.RoleSlider, "Time"); face.Disabled {
 		t.Fatal("the clock is disabled with a time")

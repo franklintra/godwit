@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -149,7 +151,8 @@ func TestQuickLabel(t *testing.T) {
 }
 
 func TestFitQuickLabels(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTester(t, func() {
+		c := ui.Current()
 		replies := []core.QuickReply{
 			{Preview: "Accept now"},                // 10 chars
 			{Preview: "Review changes carefully?"}, // 25 chars
@@ -157,7 +160,7 @@ func TestFitQuickLabels(t *testing.T) {
 		}
 
 		// When space is ample, all are shown in full (zero truncation)
-		wide := fitQuickLabels(c, replies, 1200)
+		wide := fitQuickLabels(replies, 1200)
 		require.Len(t, wide, 3)
 		assert.Equal(t, "Accept now", wide[0])
 		assert.Equal(t, "Review changes carefully?", wide[1])
@@ -165,17 +168,17 @@ func TestFitQuickLabels(t *testing.T) {
 
 		// Dynamically compute constrained width based on actual shaped text metrics,
 		// ensuring test assertions are reliable across all OS font renderers.
-		t0, th := theme.Of(c), c.Theme()
-		f := ui.Font{Size: t0.Text.Xs}
-		w0, _ := ui.ShapeText("Accept now", f, 0).Size()
-		w1, _ := ui.ShapeText("Review changes carefully?", f, 0).Size()
-		w2, _ := ui.ShapeText("Send details", f, 0).Size()
+		t0, th := theme.Of(), ui.Untrack(c.Theme)
+		f := style.FontSize(t0.Text.Xs)
+		w0 := ui.ShapeText("Accept now", f, 0).Width
+		w1 := ui.ShapeText("Review changes carefully?", f, 0).Width
+		w2 := ui.ShapeText("Send details", f, 0).Width
 		overhead := float32(3)*2*th.Space(2) + float32(2)*th.Space(1)
 
 		// Constrain space so reply 1 (25 runes) must truncate, while short replies
 		// reply 0 (10 runes) and reply 2 (12 runes) stay whole.
 		narrowW := overhead + w0 + w2 + w1*0.6
-		narrow := fitQuickLabels(c, replies, narrowW)
+		narrow := fitQuickLabels(replies, narrowW)
 		require.Len(t, narrow, 3)
 		assert.Equal(t, "Accept now", narrow[0], "short reply 1 is NOT truncated")
 		assert.True(t, strings.HasSuffix(narrow[1], "…"), "longest reply 2 is truncated with ellipsis: %s", narrow[1])
@@ -188,11 +191,11 @@ func TestFitQuickLabels(t *testing.T) {
 			{Preview: "Review changes now"}, // 18 chars
 			{Preview: "Submit details now"}, // 18 chars
 		}
-		wp0, _ := ui.ShapeText("Short text", f, 0).Size()
-		wp1, _ := ui.ShapeText("Review changes now", f, 0).Size()
-		wp2, _ := ui.ShapeText("Submit details now", f, 0).Size()
+		wp0 := ui.ShapeText("Short text", f, 0).Width
+		wp1 := ui.ShapeText("Review changes now", f, 0).Width
+		wp2 := ui.ShapeText("Submit details now", f, 0).Width
 		medW := overhead + wp0 + wp1 + wp2 - 15
-		med := fitQuickLabels(c, pairReplies, medW)
+		med := fitQuickLabels(pairReplies, medW)
 		require.Len(t, med, 3)
 		assert.Equal(t, "Short text", med[0])
 		assert.True(t, med[1] == "Review changes now" || med[2] == "Submit details now", "one of the two long replies stays full")
@@ -279,6 +282,7 @@ func TestReaderStickyHeader(t *testing.T) {
 	h.openThread(msgs[0].ThreadID)
 	v := h.seeBody(msgs[1].ID)
 	h.app.BodyHeight(v, msgs[1].ID, 2000)
+	live.Bump()
 	h.tt.Frame()
 	h.tt.Advance(2 * theme.MotionBase)
 	fullH := r.headerH
@@ -290,13 +294,13 @@ func TestReaderStickyHeader(t *testing.T) {
 		t.Fatal("subject not found at top")
 	}
 	// Touchpad scrolling while the pointer is directly over the sticky header scrolls the pane.
-	h.tt.Scroll(subjFull.X+4, subjFull.Y+4, 0, 20)
+	h.tt.Scroll(ui.Point{X: subjFull.X + 4, Y: subjFull.Y + 4}, 0, 20)
 	h.tt.Frame()
-	if r.scroll.Y <= 0 {
-		t.Fatalf("scrolling over sticky header did not scroll: scroll.Y=%v", r.scroll.Y)
+	if r.scroll.Y() <= 0 {
+		t.Fatalf("scrolling over sticky header did not scroll: scroll.Y=%v", r.scroll.Y())
 	}
 	// Halfway through the collapse distance: barTop and subject height are smoothly mid-transition.
-	r.scroll.Y = (fullH - 44) / 2
+	r.scroll.ScrollTo(0, (fullH-44)/2)
 	h.tt.Frame()
 	h.tt.Frame()
 	wantMid := (fullH + 44) / 2
@@ -308,7 +312,7 @@ func TestReaderStickyHeader(t *testing.T) {
 		t.Fatal("subject not found halfway")
 	}
 	// Fully collapsed past the collapse distance: pinned at 44 px with thread count beside subject.
-	r.scroll.Y = fullH + 40
+	r.scroll.ScrollTo(0, fullH+40)
 	h.tt.Frame()
 	h.tt.Frame()
 	if math.Abs(float64(r.barTop-44)) > 1 {
@@ -325,7 +329,7 @@ func TestReaderStickyHeader(t *testing.T) {
 		t.Fatalf("collapsed bar state: %q", h.tt.Texts())
 	}
 	// Back at top: expanded again.
-	r.scroll.Y = 0
+	r.scroll.ScrollTo(0, 0)
 	h.tt.Frame()
 	h.tt.Frame()
 	if math.Abs(float64(r.barTop-fullH)) > 1 {
@@ -455,7 +459,7 @@ func TestReaderThreadDigest(t *testing.T) {
 	if !ok {
 		t.Fatalf("no cite of the newest message: %q", h.tt.Texts())
 	}
-	h.tt.Move(b.X+b.W/2, b.Y+b.H/2)
+	h.tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	h.tt.Advance(900 * time.Millisecond)
 	h.see("second words") // its card: sender, when, the start of its text
 	h.click(r.sourceLabel(msgs[0]))
@@ -502,6 +506,7 @@ func TestReaderSummaryFollowsTarget(t *testing.T) {
 		return out, nil
 	}
 	h.app.OpenMessage(msgs[1].ID)
+	live.Bump()
 	h.see("PROGRESS") // a message's summary is no digest: as written
 	h.openThread(msgs[0].ThreadID)
 	h.see("Summary of the thread")
@@ -518,7 +523,7 @@ func TestReaderSummaryFollowsTarget(t *testing.T) {
 // scrolled.
 func TestReaderLongSubjectWrapsAndSlimTooltip(t *testing.T) {
 	h, acc, _ := aiHarness(t, false, noAuto)
-	h.tt.SetSize(1600, 820) // wide enough that the 720 px reading column is horizontally centered
+	h.tt.Resize(1600, 820) // wide enough that the 720 px reading column is horizontally centered
 	shortMsg := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Short title", "body"))
 	longSubj := "Quarterly engineering architecture review and cross-team release readiness checklist with extended deployment milestones and post-launch follow-up action items"
 	longMsg := h.deliverOne(acc, coretest.Msg("carol@example.com", acc.Email, longSubj, "body"))
@@ -531,6 +536,7 @@ func TestReaderLongSubjectWrapsAndSlimTooltip(t *testing.T) {
 	h.openThread(longMsg.ThreadID)
 	v := h.seeBody(longMsg.ID)
 	h.app.BodyHeight(v, longMsg.ID, 2000)
+	live.Bump()
 	h.tt.Frame()
 	h.tt.Frame()
 	r := h.app.mail.reader
@@ -556,7 +562,7 @@ func TestReaderLongSubjectWrapsAndSlimTooltip(t *testing.T) {
 
 	// Scroll past collapse range: slim 44 px bar shows truncated single-line subject
 	// aligned to the exact same centered X as the expanded title, with full tooltip on hover.
-	r.scroll.Y = 300
+	r.scroll.ScrollTo(0, 300)
 	h.tt.Frame()
 	h.tt.Frame()
 	if math.Abs(float64(r.barTop-44)) > 1 {
@@ -573,7 +579,7 @@ func TestReaderLongSubjectWrapsAndSlimTooltip(t *testing.T) {
 			before++
 		}
 	}
-	h.tt.Move(float32(slimInkX+40), r.pane.Y+22)
+	h.tt.MoveTo(ui.Point{X: float32(slimInkX + 40), Y: r.pane.Y + 22})
 	h.tt.Advance(time.Second)
 	after := 0
 	for _, s := range h.tt.Texts() {
@@ -584,4 +590,41 @@ func TestReaderLongSubjectWrapsAndSlimTooltip(t *testing.T) {
 	if after <= before {
 		t.Fatalf("expected hover tooltip on truncated slim bar at centered x=%d (occurrences before=%d, after=%d)", slimInkX+40, before, after)
 	}
+}
+
+// A collapsed long subject is split at the pane's width: narrowing the window
+// while it is collapsed splits it again rather than keeping the wider line.
+func TestReaderCollapsedSubjectFollowsWidth(t *testing.T) {
+	h, acc, _ := aiHarness(t, false, noAuto)
+	h.tt.Resize(1600, 820)
+	longSubj := "Quarterly engineering architecture review and cross-team release readiness checklist with extended deployment milestones and post-launch follow-up action items"
+	m := h.deliverOne(acc, coretest.Msg("carol@example.com", acc.Email, longSubj, "body"))
+	h.openThread(m.ThreadID)
+	v := h.seeBody(m.ID)
+	h.app.BodyHeight(v, m.ID, 2000)
+	live.Bump()
+	h.tt.Frame()
+	r := h.app.mail.reader
+	r.scroll.ScrollTo(0, 300)
+	h.tt.Frame()
+	h.tt.Frame()
+	line1 := func() string { // the longest proper prefix of the subject on screen
+		best := ""
+		for _, s := range h.tt.Texts() {
+			if s != longSubj && strings.HasPrefix(longSubj, s) && len(s) > len(best) {
+				best = s
+			}
+		}
+		return best
+	}
+	wide := line1()
+	if wide == "" {
+		t.Fatal("collapsed subject shows no first line")
+	}
+	h.tt.Resize(1000, 820)
+	h.until("first line split anew", func() bool {
+		h.tt.Frame()
+		got := line1()
+		return got != "" && len(got) < len(wide)
+	})
 }

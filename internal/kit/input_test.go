@@ -4,18 +4,21 @@ import (
 	"image/color"
 	"math"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
 // An InputButton is as high as an Input of its size, and a click on it is its action's.
 func TestInputButton(t *testing.T) {
 	clicked := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			InputButton(c, InputOpts{Size: SizeSm, Flat: true, Tint: true}, func() { clicked++ }).Label("search").Children(func() {
-				ui.Text(c, "search").Role(ui.RoleNone)
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			InputButton(InputOpts{Size: SizeSm, Flat: true, Tint: true}, func() { clicked++ }).Label("search").Children(func() {
+				ui.Text("search").Role(ui.RoleNone)
 			})
 		})
 	}), 200, 100)
@@ -34,18 +37,23 @@ func TestInputFocusFades(t *testing.T) {
 			t.Run(map[bool]string{false: "input", true: "group"}[group]+map[bool]string{false: "/motion", true: "/reduced"}[reduce], func(t *testing.T) {
 				var value string
 				fading := false
-				tt := ui.NewTester(themed(func(c *ui.Context) {
-					ui.Column(c).Fill().Padding(10).Background(theme.Of(c).Background).Children(func() {
+				tt := ui.NewTester(themed(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Background(theme.Of().Background)).Children(func() {
 						var frame ui.Element
 						if group {
-							Input(c, &value, InputOpts{Flat: true, Leading: func() { InputIcon(c, "search") }, Box: &frame}).Label("input")
+							Input(live.Sig(&value), InputOpts{Flat: true, Leading: func() { InputIcon("search") }, Box: &frame}).Label("input")
 							frame.Label("frame")
 						} else {
-							frame = Input(c, &value, InputOpts{Flat: true}).Label("input")
+							frame = Input(live.Sig(&value), InputOpts{Flat: true}).Label("input")
 						}
 						// Click may settle the whole fade before returning on a slow runner.
-						fading = fading || !frame.Settled("input-ring")
-						Button(c, "blur", ButtonOpts{})
+						moving := frame.Transitioning()
+						ui.Effect(func() {
+							if moving.Get() {
+								fading = true
+							}
+						})
+						Button("blur", ButtonOpts{})
 					})
 				}), 160, 100)
 				tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
@@ -90,10 +98,11 @@ func TestDialogInputFocusIsNotClipped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			open, value := true, ""
-			tt := ui.NewTester(themed(func(c *ui.Context) {
+			tt := ui.NewTester(themed(func() {
+				c := ui.Current()
 				c.DisableAnimations()
-				Dialog(c, &open, "Account", DialogOpts{Desc: "Choose your provider", Close: "close"}, func() {
-					Input(c, &value, InputOpts{}).Label("input").Margin(tc.offset, 0, 0, 0)
+				Dialog(live.Sig(&open), "Account", DialogOpts{Desc: "Choose your provider", Close: "close"}, func() {
+					Input(live.Sig(&value), InputOpts{}).Label("input").Style(s.Margin(tc.offset, 0, 0, 0))
 				}, nil)
 			}), 800, 500)
 			tt.SetDark(tc.dark)
@@ -127,35 +136,34 @@ func TestInputFocusAppearance(t *testing.T) {
 				if dark {
 					tok = theme.Dark()
 				}
-				tt := ui.NewTester(func(c *ui.Context) {
-					c.DisableAnimations()
-					theme.Apply(c, tok)
-					ui.Column(c).Fill().Padding(20).Gap(20).Background(tok.Background).Children(func() {
+				tt := ui.NewTester(func() {
+					theme.Apply(tok)
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(20), s.Background(tok.Background)).Children(func() {
 						opts := InputOpts{Password: kind == "password", Invalid: kind == "invalid"}
 						switch kind {
 						case "group", "autocomplete":
 							var box ui.Element
 							slots := InputOpts{Box: &box}
 							if kind == "group" {
-								slots.Password, slots.Trailing = true, func() { IconButton(c, "eye", "show", ButtonOpts{Variant: Ghost, Size: SizeXs}) }
+								slots.Password, slots.Trailing = true, func() { IconButton("eye", "show", ButtonOpts{Variant: Ghost, Size: SizeXs}) }
 							} else {
-								slots.Autocomplete, slots.Suggest, slots.Leading = true, []string{"a"}, func() { InputIcon(c, "search") }
+								slots.Autocomplete, slots.Suggest, slots.Leading = true, func() []string { return []string{"a"} }, func() { InputIcon("search") }
 							}
-							Input(c, &value, slots).Label("input")
+							Input(live.Sig(&value), slots).Label("input")
 							box.Label("frame")
 						case "textarea":
-							TextArea(c, &value, opts).Label("input")
+							TextArea(live.Sig(&value), opts).Label("input")
 						default:
-							Input(c, &value, opts).Label("input")
+							Input(live.Sig(&value), opts).Label("input")
 						}
-						Button(c, "blur", ButtonOpts{})
-						ui.Box(c).Label("reference").Size(20, 20).Background(tok.Ring.Alpha(0.5))
+						Button("blur", ButtonOpts{})
+						ui.Box().Label("reference").Style(s.Width(20), s.Height(20)).Style(s.Background(tok.Ring.Alpha(0.5)))
 					})
 				}, 300, 260)
 				if err := tt.Click("input"); err != nil {
 					t.Fatal(err)
 				}
-				tt.Frame()
+				tt.Advance(time.Second)
 				r, _ := tt.Find("input")
 				if kind == "group" || kind == "autocomplete" {
 					r, _ = tt.Find("frame")
@@ -182,12 +190,12 @@ func TestInputFocusAppearance(t *testing.T) {
 				if err := tt.Click("blur"); err != nil {
 					t.Fatal(err)
 				}
-				tt.Frame()
+				tt.Advance(time.Second)
 				if got := tt.Image().RGBAAt(int(r.X)-2, int(r.Y+r.H/2)); !near(got, tok.Background) {
 					t.Errorf("ring remained after blur: %v", got)
 				}
 				tt.Key(ui.Shift, ui.KeyTab)
-				tt.Frame()
+				tt.Advance(time.Second)
 				got := tt.Image().RGBAAt(int(r.X)-2, int(r.Y+r.H/2))
 				if max(diff(got.R, want.R), diff(got.G, want.G), diff(got.B, want.B)) > 3 {
 					t.Errorf("keyboard focus ring: got %v, want %v", got, want)
@@ -204,20 +212,17 @@ func TestInputSlots(t *testing.T) {
 		var plain, slotted, query string
 		var box ui.Element
 		clicks, submits := 0, 0
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(10).Gap(10).Children(func() {
-				Input(c, &plain, InputOpts{Size: size}).Label("plain")
-				in := Input(c, &slotted, InputOpts{Size: size, Box: &box,
-					Leading: func() { InputIcon(c, "search") },
+		tt := ui.NewTester(themed(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Gap(10)).Children(func() {
+				Input(live.Sig(&plain), InputOpts{Size: size}).Label("plain")
+				Input(live.Sig(&slotted), InputOpts{Size: size, Box: &box,
+					Leading: func() { InputIcon("search") },
 					Trailing: func() {
-						IconButton(c, "x", "clear", ButtonOpts{Variant: Ghost, Size: SizeXs}).OnClick(func() { clicks++ })
+						IconButton("x", "clear", ButtonOpts{Variant: Ghost, Size: SizeXs}).OnClick(func() { clicks++ })
 					},
-				}).Label("slotted")
-				if in.Submitted() {
-					submits++
-				}
+				}).OnSubmit(func() { submits++ }).Label("slotted")
 				box.Label("box")
-				Input(c, &query, InputOpts{Size: size, Leading: func() { InputIcon(c, "search") }}).Label("leading only")
+				Input(live.Sig(&query), InputOpts{Size: size, Leading: func() { InputIcon("search") }}).Label("leading only")
 			})
 		}), 300, 300)
 		plainRect, _ := tt.Find("plain")
@@ -255,16 +260,18 @@ func TestInputAutocompleteWithSlotKeepsFocusAndRing(t *testing.T) {
 	var value string
 	var tok theme.Tokens
 	var box ui.Element
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		c.DisableAnimations()
-		tok = theme.Of(c)
-		var suggestions []string
-		if value != "" && value[len(value)-1] == '@' {
-			suggestions = []string{value + "example.com"}
+	tt := ui.NewTester(themed(func() {
+		tok = theme.Of()
+		field := live.Sig(&value)
+		suggestions := func() []string {
+			if v := field.Get(); v != "" && v[len(v)-1] == '@' {
+				return []string{v + "example.com"}
+			}
+			return nil
 		}
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			Input(c, &value, InputOpts{Size: SizeLg, Autocomplete: true, Suggest: suggestions, Box: &box,
-				Trailing: func() { Badge(c, "Detected").Margin(0, 8, 0, 0) },
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			Input(field, InputOpts{Size: SizeLg, Autocomplete: true, Suggest: suggestions, Box: &box,
+				Trailing: func() { Badge("Detected").Style(s.Margin(0, 8, 0, 0)) },
 			}).Label("address")
 			box.Label("box")
 		})
@@ -273,12 +280,12 @@ func TestInputAutocompleteWithSlotKeepsFocusAndRing(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("me@")
-	tt.Frame()
+	tt.Advance(time.Second)
 	if !tt.HasText("me@example.com") {
 		t.Fatalf("no suggestion for %q: %q", value, tt.Texts())
 	}
 	tt.Type("x")
-	tt.Frame()
+	tt.Advance(time.Second)
 	if value != "me@x" {
 		t.Fatalf("typing went on as %q: the field lost its focus when suggestions appeared", value)
 	}
@@ -307,10 +314,8 @@ func TestKitSelectWritesAnyComparable(t *testing.T) {
 	type id int64
 	sel, changed := id(0), 0
 	opts := []Option[id]{{Value: 0, Label: "All"}, {Value: 7, Label: "Seven"}}
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		if Select(c, &sel, opts).Label("Scope").Changed() {
-			changed++
-		}
+	tt := ui.NewTester(themed(func() {
+		Select(live.Sig(&sel), opts).Label("Scope").OnChange(func() { changed++ })
 	}), 300, 300)
 	if err := tt.Click("Scope"); err != nil {
 		t.Fatal(err)
@@ -321,5 +326,67 @@ func TestKitSelectWritesAnyComparable(t *testing.T) {
 	tt.Frame()
 	if changed != 1 || !tt.HasText("Seven") {
 		t.Errorf("changed %d times, texts %q", changed, tt.Texts())
+	}
+}
+
+// A text field made anew, as its page is, takes the focus over from the one
+// it replaces when both edit the same field.
+func TestInputKeepsFocusWhenMadeAnew(t *testing.T) {
+	was := FieldOf
+	FieldOf = func(any) any { return "the field" }
+	t.Cleanup(func() { FieldOf = was })
+	rev := ui.NewSignal(0)
+	tt := ui.NewTester(themed(func() {
+		ui.DynamicOn(rev.Get, func(int) {
+			Input(ui.NewSignal(""), InputOpts{}).Label("name")
+		})
+		Button("other", ButtonOpts{})
+	}), 300, 200)
+	if err := tt.Click("name"); err != nil {
+		t.Fatal(err)
+	}
+	rev.Set(1)
+	tt.Frame()
+	tt.Frame()
+	if !tt.Focused("name") {
+		t.Fatal("the field made anew lost the focus")
+	}
+	if err := tt.Click("other"); err != nil {
+		t.Fatal(err)
+	}
+	rev.Set(2)
+	tt.Frame()
+	tt.Frame()
+	if tt.Focused("name") {
+		t.Fatal("a field the focus had left took it back")
+	}
+}
+
+// A text field made anew takes the caret over too, not only the focus:
+// typing goes on where it was, not at the end.
+func TestInputKeepsCaretWhenMadeAnew(t *testing.T) {
+	was := FieldOf
+	FieldOf = func(any) any { return "the field" }
+	t.Cleanup(func() { FieldOf = was })
+	rev := ui.NewSignal(0)
+	value := ui.NewSignal("hello world")
+	var in *ui.TextInputElement
+	tt := ui.NewTester(themed(func() {
+		ui.DynamicOn(rev.Get, func(int) {
+			in = Input(value, InputOpts{})
+			in.Label("name")
+		})
+	}), 300, 200)
+	if err := tt.Click("name"); err != nil {
+		t.Fatal(err)
+	}
+	in.SetTextSelection(5, 5)
+	rev.Set(1)
+	tt.Frame()
+	tt.Frame()
+	tt.Type("X")
+	tt.Frame()
+	if got := value.Peek(); got != "helloX world" {
+		t.Fatalf("typed after the field was made anew: %q", got)
 	}
 }

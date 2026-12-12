@@ -4,19 +4,21 @@ import (
 	"image"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
-func fieldRow(c *ui.Context, on *bool, disabled bool) {
-	ui.Column(c).FillWidth().Padding(10).Children(func() {
-		FieldWith(c, FieldOpts{Horizontal: true, Switch: on, Disabled: disabled}, "Notify", "Tell me about new mail", "", nil)
+func fieldRow(on *bool, disabled bool) {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(10)).Children(func() {
+		FieldWith(FieldOpts{Horizontal: true, Switch: live.Sig(on), Disabled: disabled}, "Notify", "Tell me about new mail", "", nil)
 	})
 }
 
 // A horizontal Field with a switch toggles from anywhere on the row, help text included.
 func TestFieldHorizontalSwitchToggles(t *testing.T) {
 	on := false
-	tt := ui.NewTester(themed(func(c *ui.Context) { fieldRow(c, &on, false) }), 480, 120)
+	tt := ui.NewTester(themed(func() { fieldRow(&on, false) }), 480, 120)
 	for i, name := range []string{"Notify", "Tell me about new mail"} {
 		if err := tt.Click(name); err != nil {
 			t.Fatal(err)
@@ -30,7 +32,7 @@ func TestFieldHorizontalSwitchToggles(t *testing.T) {
 // The row is at least 48 high, padded 16 at the sides, with the switch at the right edge and the text left of it.
 func TestFieldHorizontalShape(t *testing.T) {
 	on := true
-	tt := ui.NewTester(themed(func(c *ui.Context) { fieldRow(c, &on, false) }), 480, 120)
+	tt := ui.NewTester(themed(func() { fieldRow(&on, false) }), 480, 120)
 	row, ok := tt.Find("Notify")
 	if !ok {
 		t.Fatal("no row")
@@ -54,9 +56,10 @@ func TestFieldHorizontalShape(t *testing.T) {
 // The row is the one Tab stop and its focus ring draws round it.
 func TestFieldHorizontalFocusRing(t *testing.T) {
 	on := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
 		c.DisableAnimations()
-		fieldRow(c, &on, false)
+		fieldRow(&on, false)
 	}), 480, 120)
 	row, _ := tt.Find("Notify")
 	before := image.NewRGBA(tt.Image().Bounds())
@@ -84,8 +87,8 @@ func TestFieldHorizontalFocusRing(t *testing.T) {
 // A disabled row does not toggle, and its switch is dimmed.
 func TestFieldHorizontalDisabled(t *testing.T) {
 	on := false
-	enabled := ui.NewTester(themed(func(c *ui.Context) { fieldRow(c, new(bool), false) }), 480, 120)
-	tt := ui.NewTester(themed(func(c *ui.Context) { fieldRow(c, &on, true) }), 480, 120)
+	enabled := ui.NewTester(themed(func() { fieldRow(new(bool), false) }), 480, 120)
+	tt := ui.NewTester(themed(func() { fieldRow(&on, true) }), 480, 120)
 	_ = tt.Click("Notify")
 	if on {
 		t.Error("a disabled row toggled")
@@ -107,13 +110,13 @@ func TestFieldHorizontalDisabled(t *testing.T) {
 // An error takes the place of the help in a Field, a switch row and a LabelledRow.
 func TestFieldErrorReplacesHelp(t *testing.T) {
 	on := false
-	rows := map[string]func(c *ui.Context){
-		"field": func(c *ui.Context) { Field(c, "Name", "Help text", "Taken already", func() { ui.Text(c, "Control") }) },
-		"switch": func(c *ui.Context) {
-			FieldWith(c, FieldOpts{Horizontal: true, Switch: &on}, "Name", "Help text", "Taken already", nil)
+	rows := map[string]func(){
+		"field": func() { Field("Name", "Help text", "Taken already", func() { ui.Text("Control") }) },
+		"switch": func() {
+			FieldWith(FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, "Name", "Help text", "Taken already", nil)
 		},
-		"row": func(c *ui.Context) {
-			LabelledRow(c, "Name", "Help text", "Taken already", func() ui.Element { return ui.Text(c, "Control") })
+		"row": func() {
+			LabelledRow("Name", "Help text", "Taken already", func() ui.Element { return ui.Text("Control") })
 		},
 	}
 	for name, build := range rows {
@@ -126,8 +129,8 @@ func TestFieldErrorReplacesHelp(t *testing.T) {
 
 // The vertical Field stays a column: label, control, help.
 func TestFieldVerticalOrder(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Field(c, "Name", "Help text", "", func() { ui.Text(c, "Control") })
+	tt := ui.NewTester(themed(func() {
+		Field("Name", "Help text", "", func() { ui.Text("Control") })
 	}), 480, 160)
 	label, _ := tt.Find("Name")
 	control, _ := tt.Find("Control")
@@ -140,8 +143,8 @@ func TestFieldVerticalOrder(t *testing.T) {
 // A click on a LabelledRow's label focuses its control, as a Field's label does.
 func TestLabelledRowLabelFocuses(t *testing.T) {
 	var s string
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		LabelledRow(c, "API Key", "", "", func() ui.Element { return Input(c, &s, InputOpts{}).Label("key") })
+	tt := ui.NewTester(themed(func() {
+		LabelledRow("API Key", "", "", func() ui.Element { return Input(live.Sig(&s), InputOpts{}).Label("key") })
 	}), 480, 120)
 	if err := tt.Click("API Key"); err != nil {
 		t.Fatal(err)
@@ -155,8 +158,8 @@ func TestLabelledRowLabelFocuses(t *testing.T) {
 // A LabelledRow with a help text shows it under the label, and a click on the label still focuses the control.
 func TestLabelledRowHelpAndFocus(t *testing.T) {
 	var s string
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		LabelledRow(c, "API Key", "Paste the key here", "", func() ui.Element { return Input(c, &s, InputOpts{}).Label("key") })
+	tt := ui.NewTester(themed(func() {
+		LabelledRow("API Key", "Paste the key here", "", func() ui.Element { return Input(live.Sig(&s), InputOpts{}).Label("key") })
 	}), 480, 120)
 	if !tt.HasText("Paste the key here") {
 		t.Fatalf("help not shown: %q", tt.Texts())

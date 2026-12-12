@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -29,7 +30,7 @@ func (h *harness) viewBox(v ui.NativeWebView) (box ui.Rect, ok bool) {
 	x0, y0, x1, y1 := w, ht, float32(-1), float32(-1)
 	for y := float32(0); y < ht; y += 2 {
 		for x := float32(0); x < w; x += 8 {
-			if h.tt.WebViewAt(x, y) == v {
+			if webViewAt(h.tt, ui.Point{X: x, Y: y}) == v {
 				x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
 			}
 		}
@@ -137,7 +138,7 @@ func TestReaderWebViewsLifecycle(t *testing.T) {
 		t.Fatalf("%d pages made, %d closed, %d open", made, closed, h.plat.openViews())
 	}
 	// Off the mail page the reader keeps its thread: its page hides.
-	h.app.navigate(Route{Page: PageSettings, Settings: "general"})
+	h.navigate(Route{Page: PageSettings, Settings: "general"})
 	h.tt.Frame()
 	if _, ok := h.viewBox(h.plat.view(other.ID)); ok {
 		t.Fatal("the body's page shows on the settings page")
@@ -222,6 +223,7 @@ func TestReaderSwitchDuringCreate(t *testing.T) {
 		if id == m.ID && !switched {
 			switched = true
 			h.app.mail.open([]mailItem{{ID: other.ThreadID, Thread: true}}, 0)
+			live.Bump()
 		}
 	}
 	h.openThread(m.ThreadID)
@@ -306,12 +308,14 @@ func TestReaderHeightApplied(t *testing.T) {
 		t.Fatalf("height %v before any report, want about a line", box.H)
 	}
 	h.app.BodyHeight(v, m.ID, 640)
+	live.Bump()
 	h.tt.Frame()
 	h.tt.Advance(2 * theme.MotionBase) // the message grows to hold it
 	if box, _ := h.viewBox(v); box.H < 636 || box.H > 640 {
 		t.Fatalf("height %v, want 640", box.H)
 	}
 	h.app.BodyHeight(v, m.ID+1000, 10) // not its message: ignored
+	live.Bump()
 	h.tt.Frame()
 	if box, _ := h.viewBox(v); box.H < 636 {
 		t.Fatalf("another message's height applied: %v", box.H)
@@ -328,21 +332,23 @@ func TestReaderScrollResetsPerThread(t *testing.T) {
 	v := h.seeBody(m.ID)
 	r := h.app.mail.reader
 	h.app.BodyHeight(v, m.ID, 3000)
+	live.Bump()
+	h.tt.Advance(theme.MotionBase) // the message's part grows to its body
 	h.tt.Frame()
-	if r.scroll.MaxY < 1000 {
-		t.Fatalf("MaxY %v: the reader does not scroll", r.scroll.MaxY)
+	if r.scroll.MaxY() < 1000 {
+		t.Fatalf("MaxY %v: the reader does not scroll", r.scroll.MaxY())
 	}
 	box, _ := h.viewBox(v)
-	h.tt.Scroll(box.X+box.W/2, box.Y+box.H/2, 0, 300)
-	if r.scroll.Y == 0 {
+	h.tt.Scroll(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 0, 300)
+	if r.scroll.Y() == 0 {
 		t.Fatal("a wheel over the body did not scroll the reader")
 	}
 	other := h.deliverOne(accs[0], coretest.Msg("carol@example.com", accs[0].Email, "Short", "other"))
 	h.openThread(other.ThreadID)
 	// what showed stays until the other thread is read (#667), then goes at once
 	h.until("the other thread shown", func() bool { return r.key[0] == other.ThreadID && r.loaded })
-	if r.scroll.Y != 0 {
-		t.Fatalf("another thread starts at %v", r.scroll.Y)
+	if r.scroll.Y() != 0 {
+		t.Fatalf("another thread starts at %v", r.scroll.Y())
 	}
 }
 
@@ -385,17 +391,20 @@ func TestReaderRemoteImages(t *testing.T) {
 		t.Fatalf("the notice did not wait for the page: %q", h.tt.Texts())
 	}
 	h.app.BodyFailed(v, m.ID, errors.New("images went away"))
+	live.Bump()
 	h.see("images went away")
 	h.click("重试")
 	if h.countCalls(allow) != 1 || h.countCalls(fmt.Sprintf("ReloadImages %d false", m.ID)) != 1 {
 		t.Fatalf("the retry did not reuse the existing grant: %q", h.plat.Calls())
 	}
 	h.app.BodyBuilt(v, m.ID, false, false) // an older body, without them
+	live.Bump()
 	h.tt.Frame()
 	if !h.tt.HasText("张图片未加载") {
 		t.Fatal("the notice went before the page had the images")
 	}
 	h.app.BodyBuilt(v, m.ID, false, true)
+	live.Bump()
 	h.until("the notice gone", func() bool { return !h.tt.HasText("张图片未加载") && !h.tt.HasText("images went away") })
 	r := h.app.mail.reader
 	r.toggle(m.ID)
@@ -431,6 +440,7 @@ func TestReaderTruncatedNotice(t *testing.T) {
 		t.Fatal("the notice shows before the body was built")
 	}
 	h.app.BodyBuilt(v, m.ID, true, false)
+	live.Bump()
 	h.see("正文过长，只显示了开头")
 	h.scrollTo("在浏览器中查看")
 	h.click("在浏览器中查看")
@@ -451,12 +461,17 @@ func TestReaderStaleCallbacksDropped(t *testing.T) {
 	r.toggle(m.ID)
 	v := h.seeBody(m.ID)
 	h.app.BodyHeight(v, m.ID, 3000)
+	live.Bump()
 	h.tt.Frame()
 	route := h.app.route
 	h.app.BodyHeight(old, m.ID, 50)
+	live.Bump()
 	h.app.BodyLink(old, "https://shop.example.com/")
+	live.Bump()
 	h.app.BodyNavigate(old, -1)
+	live.Bump()
 	h.app.BodyBuilt(old, m.ID, true, true)
+	live.Bump()
 	h.tt.Frame()
 	b := r.bodies[m.ID]
 	if b.height != 3000 || h.app.linkOpen || b.cut || b.remote || h.app.route != route {
@@ -464,6 +479,7 @@ func TestReaderStaleCallbacksDropped(t *testing.T) {
 			b.height, h.app.linkOpen, b.cut, b.remote, h.app.route)
 	}
 	h.app.BodyLink(v, "https://shop.example.com/")
+	live.Bump()
 	if !h.app.linkOpen {
 		t.Fatal("the current page's calls were dropped too")
 	}
@@ -481,10 +497,12 @@ func TestReaderBodySearch(t *testing.T) {
 	r.toggle(m.ID)
 	v := h.seeBody(m.ID)
 	h.app.BodySearch(old)
+	live.Bump()
 	if h.app.palette.open {
 		t.Fatal("a closed page opened the search")
 	}
 	h.app.BodySearch(v)
+	live.Bump()
 	if !h.app.palette.open {
 		t.Fatal("the current page's ⌘F did not open the search")
 	}
@@ -528,6 +546,7 @@ func TestReaderImagesFailedRetryKeepsRemoteBlocked(t *testing.T) {
 		h.openThread(m.ThreadID)
 		v := h.seeBody(m.ID)
 		h.app.BodyImagesFailed(v, m.ID, 1)
+		live.Bump()
 		h.tt.Frame()
 		if m.Subject == "Remote" {
 			h.see("1 张图片未加载")
@@ -556,12 +575,14 @@ func TestReaderTrustSender(t *testing.T) {
 	auto := fmt.Sprintf("ReloadImages %d false", m.ID)
 	h.until("reload by sender policy", func() bool { return h.countCalls(auto) == 1 })
 	h.app.BodyFailed(v, m.ID, errors.New("image reload failed"))
+	live.Bump()
 	h.see("image reload failed")
 	h.click("重试")
 	if h.countCalls(auto) != 2 || h.app.mail.reader.bodies[m.ID].manualImages {
 		t.Fatal("retrying a sender-policy reload must not grant a per-message exception")
 	}
 	h.app.BodyBuilt(v, m.ID, false, true)
+	live.Bump()
 	trusted, err := h.env.Svc.TrustedImageSenders(context.Background())
 	if err != nil || !slices.Equal(trusted, []string{"bob@example.com"}) {
 		t.Fatalf("trusted %q, %v", trusted, err)
@@ -710,6 +731,7 @@ func TestReaderImageGrantOnMoveToJunk(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.app.refresh(nil)
+			live.Bump()
 			r := h.app.mail.reader
 			h.until("bound in junk", func() bool {
 				b := r.bodies[m.ID]
@@ -739,10 +761,12 @@ func TestReaderSameMessageTransferAfterUntrust(t *testing.T) {
 	h.openThread(m.ThreadID)
 	v := h.seeBody(m.ID)
 	h.app.BodyBuilt(v, m.ID, false, true)
+	live.Bump()
 	if err := h.env.Svc.UntrustImageSender(t.Context(), from); err != nil {
 		t.Fatal(err)
 	}
 	h.app.mail.open([]mailItem{messageItem(m)}, 0)
+	live.Bump()
 	r := h.app.mail.reader
 	h.until("single message shown", func() bool {
 		return r.key[1] == m.ID && r.prev == nil && r.bodies[m.ID] != nil && r.bodies[m.ID].view != nil
@@ -777,6 +801,7 @@ func TestReaderBodyGlass(t *testing.T) {
 	v := h.seeBody(m.ID)
 	r := h.app.mail.reader
 	h.app.BodyHeight(v, m.ID, 3000)
+	live.Bump()
 	h.tt.Frame()
 	h.tt.Advance(2 * theme.MotionBase) // the message grows to hold it
 	glass := func() bodyGlass {
@@ -788,7 +813,7 @@ func TestReaderBodyGlass(t *testing.T) {
 	if g := glass(); g.top != (BodyGlassRect{}) || g.bottom.W <= 0 || g.bottom.H <= 0 || g.bottom.R <= 0 || float32(g.bottom.H) >= r.barBottom {
 		t.Fatalf("glass %+v at the top (reply bar %v, card %v): want only the floating card covered", g, r.barBottom, r.replyCard)
 	}
-	r.scroll.Y = 1000
+	r.scroll.ScrollTo(0, 1000)
 	h.tt.Frame()
 	h.tt.Frame()
 	if g := glass(); g.top.W <= 0 || g.top.H <= 0 || g.top.Y <= 0 || float32(g.top.H) > float32(math.Ceil(float64(r.barTop)))+1 || g.bottom.W <= 0 || g.bottom.H <= 0 {
@@ -797,8 +822,44 @@ func TestReaderBodyGlass(t *testing.T) {
 	r.bodies[m.ID].glass = bodyGlass{}
 	v.glass = bodyGlass{}
 	h.app.BodyHeight(v, m.ID, 3000)
+	live.Bump()
 	h.tt.Frame()
 	if g := glass(); g == (bodyGlass{}) {
 		t.Fatal("not told again once the page reported")
+	}
+}
+
+// A message opening grows its part over the motion rather than at once
+// (renderMessages): the message under it moves down in steps.
+func TestReaderOpenGrows(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	thread, msgs := threeMessages(t, h, accs[0])
+	h.openThreadWith(thread, msgs[1].ID)
+	h.seeBody(msgs[1].ID)
+	below := func() float32 {
+		b, ok := h.tt.Find("carol@example.com")
+		if !ok {
+			t.Fatalf("the message below is not shown: %q", h.tt.Texts())
+		}
+		return b.Y
+	}
+	for range 3 {
+		h.tt.Advance(theme.MotionBase)
+		h.tt.Frame()
+	}
+	before := below()
+	h.app.mail.reader.toggle(msgs[0].ID)
+	live.Bump()
+	h.tt.Frame()
+	h.tt.Advance(theme.MotionBase / 3)
+	h.tt.Frame()
+	mid := below()
+	for range 5 {
+		h.tt.Advance(theme.MotionBase)
+		h.tt.Frame()
+	}
+	after := below()
+	if !(before < mid && mid < after) {
+		t.Fatalf("the message below went %v → %v → %v: the opening did not grow", before, mid, after)
 	}
 }

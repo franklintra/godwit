@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/theme"
@@ -8,49 +9,48 @@ import (
 
 // SidebarItemOpts says how a sidebar row looks and what clicking it does.
 type SidebarItemOpts struct {
-	Selected bool    // the page shown: highlighted, and it does not click
-	Covered  bool    // selected, but something covers the page: it clicks, to show it
-	Muted    bool    // a secondary action, as Add account; a group's title, in small muted text
-	Small    bool    // 28 high, as a nested row or compact footer action (keeps default text size)
-	Indent   float32 // more left padding, in spacing steps, as a folder under its account
-	Open     *bool   // a group's fold, which must outlive the frame
-	Title    func()  // a group's title: its content, before its Chevron and Count
-	Group    func()  // the rows a group folds: set, the row is the group's title, and Title and Open are too
-	Count    string  // at a group title's end, in the column of its rows' counts
+	Selected bool             // the page shown: highlighted, and it does not click
+	Covered  bool             // selected, but something covers the page: it clicks, to show it
+	Muted    bool             // a secondary action, as Add account; a group's title, in small muted text
+	Small    bool             // 28 high, as a nested row or compact footer action (keeps default text size)
+	Indent   float32          // more left padding, in spacing steps, as a folder under its account
+	Open     *ui.Signal[bool] // a group's fold
+	Title    func()           // a group's title: its content, before its Chevron and Count
+	Group    func()           // the rows a group folds: set, the row is the group's title, and Title and Open are too
+	Count    string           // at a group title's end, in the column of its rows' counts
 	OnClick  func()
 }
 
 // SidebarItem is a row of a page's sidebar, its children left-aligned: 32
 // high, highlighted while selected or hovered. Give it its Children, unless
-// it is a group's title: it folds the rows of Group by *Open, shows Title, a
-// Chevron and Count, and is the row to give a ContextMenu.
-func SidebarItem(c *ui.Context, o SidebarItemOpts) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	var group ui.CollapsibleParts
+// it is a group's title: it folds the rows of Group by Open, shows Title, a
+// Chevron and Count, and is the row to give a ContextMenu. It is a group
+// (Element.Group): what it holds may style the row's hover (s.GroupHover).
+func SidebarItem(o SidebarItemOpts) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	var group *ui.CollapsibleParts
 	var b ui.Element
 	if o.Group != nil {
-		group = ui.CollapsibleBase(c, o.Open)
+		group = ui.CollapsibleBase(o.Open)
 		b = group.Trigger
 	} else {
-		b = ui.ButtonBase(c)
+		b = ui.ButtonBase()
 	}
-	b.Height(th.Space(8)).Padding(0, th.Space(2), 0, th.Space(2+o.Indent)).Gap(th.Space(2)).Radius(t.Radius.Lg).Justify(ui.Start).Transition(colors(theme.MotionFast))
+	b.Group().Style(s.Height(th.Space(8)), s.Padding(0, th.Space(2), 0, th.Space(2+o.Indent)), s.Gap(th.Space(2)), s.Radius(t.Radius.Lg), s.Justify(s.Start), colors(theme.MotionFast))
 	if o.Small {
-		b.Height(th.Space(7))
+		b.Style(s.Height(th.Space(7)))
 	}
 	if o.Muted {
-		b.TextColor(t.Muted)
+		b.Style(s.TextColor(t.Muted))
 		if o.Group != nil {
-			b.Height(th.Space(6)).Gap(th.Space(1)).FontSize(t.Text.Xs)
+			b.Style(s.Height(th.Space(6)), s.Gap(th.Space(1)), s.FontSize(t.Text.Xs))
 		}
 	}
-	switch {
-	case o.Selected && b.Hovered():
-		b.Background(tint(t, 2.25))
-	case o.Selected:
-		b.Background(tint(t, 1.75))
-	case b.Hovered():
-		b.Background(tint(t, 1))
+	if o.Selected {
+		b.Style(s.Background(tint(t, 1.75)), s.Hover(s.Background(tint(t, 2.25))))
+	} else {
+		b.Style(s.Hover(s.Background(tint(t, 1))))
 	}
 	if o.OnClick != nil && (!o.Selected || o.Covered) {
 		b.OnClick(o.OnClick)
@@ -58,14 +58,14 @@ func SidebarItem(c *ui.Context, o SidebarItemOpts) ui.Element {
 	if o.Group != nil {
 		b.Children(func() {
 			o.Title()
-			Chevron(c, *o.Open, theme.IconXs)
+			Chevron(o.Open.Get, theme.IconXs)
 			if o.Count != "" {
-				ui.Spacer(c)
-				Text(c, o.Count, t.Text.Xs).TextColor(t.Muted)
+				ui.Spacer()
+				Text(o.Count, t.Text.Xs).Style(s.TextColor(t.Muted))
 			}
 		})
-		group.Panel(func() { // the sidebar's own gap, above and between the rows
-			ui.Column(c).Gap(th.Space(0.5)).Padding(th.Space(0.5), 0, 0, 0).Children(o.Group)
+		group.Panel(func(ui.Element) { // the sidebar's own gap, above and between the rows
+			ui.Column().Style(s.Gap(th.Space(0.5)), s.Padding(th.Space(0.5), 0, 0, 0)).Children(o.Group)
 		})
 	}
 	return b
@@ -73,32 +73,28 @@ func SidebarItem(c *ui.Context, o SidebarItemOpts) ui.Element {
 
 // SidebarIcon is a SidebarItem's leading icon: muted line style until item is
 // hovered; selected, the foreground fill style.
-func SidebarIcon(c *ui.Context, item ui.Element, icon string, selected bool) {
-	t := theme.Of(c)
-	svg, color := icons.Get(icon), t.Muted
+func SidebarIcon(_ ui.Element, icon string, selected bool) {
+	t := theme.Of()
 	if selected {
-		svg, color = icons.Fill(icon), t.Foreground
-	} else if item.Hovered() {
-		color = t.Foreground
+		ui.Icon(icons.Fill(icon)).Style(s.Width(theme.Icon), s.Height(theme.Icon), s.TextColor(t.Foreground))
+		return
 	}
-	ui.Icon(c, svg).Size(theme.Icon, theme.Icon).TextColor(color)
+	iconOf(icon, theme.Icon).Style(s.TextColor(t.Muted), s.GroupHover(s.TextColor(t.Foreground)))
 }
 
-// SidebarDropHighlight marks a SidebarItem as an active drag-and-drop target,
-// using an overlay stroke so hovering does not shift the row's layout.
-func SidebarDropHighlight(c *ui.Context, item ui.Element) {
-	t := theme.Of(c)
-	item.Background(tint(t, 1.75)).TextColor(t.Foreground)
-	item.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		pt.Stroke(r, t.Ring, t.Radius.Lg, theme.Stroke)
-	})
+// SidebarDropLook marks a SidebarItem as an active drag-and-drop target,
+// using an inset ring so hovering does not shift the row's layout.
+func SidebarDropLook() s.Attr {
+	t := theme.Of()
+	return s.Of(s.Background(tint(t, 1.75)), s.TextColor(t.Foreground),
+		s.Shadow(s.BoxShadow{Spread: theme.Stroke, Color: t.Ring, Inset: true}))
 }
 
-// SidebarSpringHighlight marks a collapsed SidebarItem that will spring open
-// if a drag lingers over it, without implying it takes a drop itself.
-func SidebarSpringHighlight(c *ui.Context, item ui.Element) {
-	t := theme.Of(c)
-	item.Background(tint(t, 1)).TextColor(t.Foreground)
+// SidebarSpringLook marks a collapsed SidebarItem that will spring open if
+// a drag lingers over it, without implying it takes a drop itself.
+func SidebarSpringLook() s.Attr {
+	t := theme.Of()
+	return s.Of(s.Background(tint(t, 1)), s.TextColor(t.Foreground))
 }
 
 // Tone is the fill of a Block or a Card.
@@ -118,35 +114,36 @@ const (
 // Block makes e a region inside a page or a card and returns it: tone's
 // fill at radius-lg. Give it its Padding, Gap and Children; a page rounds
 // and fills no box of its own.
-func Block(c *ui.Context, e ui.Element, tone Tone) ui.Element {
-	t := theme.Of(c)
-	return toned(e.Radius(t.Radius.Lg), t, tone, false)
+func Block(e ui.Element, tone Tone) ui.Element {
+	t := theme.Of()
+	return toned(e.Style(s.Radius(t.Radius.Lg)), t, tone, false)
 }
 
 // Card makes e a section of a page and returns it: tone's fill at
 // radius-xl, the card gray in a hairline too.
-func Card(c *ui.Context, e ui.Element, tone Tone) ui.Element {
-	t := theme.Of(c)
-	return toned(e.Radius(t.Radius.Xl), t, tone, true)
+func Card(e ui.Element, tone Tone) ui.Element {
+	t := theme.Of()
+	return toned(e.Style(s.Radius(t.Radius.Xl)), t, tone, true)
 }
 
 // toned fills e as tone; edged also outlines the card gray.
 func toned(e ui.Element, t theme.Tokens, tone Tone, edged bool) ui.Element {
+	hair := func(c s.Color) s.Attr { return s.Of(s.BorderWidth(theme.Hairline), s.BorderColor(c)) }
 	switch tone {
 	case ToneCard:
-		e.Background(t.Card)
+		e.Style(s.Background(t.Card))
 		if edged {
-			e.Border(theme.Hairline, t.Border)
+			e.Style(hair(t.Border))
 		}
 	case ToneTint:
-		e.Background(tint(t, 1))
+		e.Style(s.Background(tint(t, 1)))
 	case ToneOutline:
-		e.Background(t.Background).Border(theme.Hairline, t.Border)
+		e.Style(s.Background(t.Background), hair(t.Border))
 	case ToneRaised:
-		e.Background(t.Background)
+		e.Style(s.Background(t.Background))
 	default:
 		if bg, border, text, ok := toneColors(t, tone); ok {
-			e.Background(bg).Border(theme.Hairline, border).TextColor(text)
+			e.Style(s.Background(bg), hair(border), s.TextColor(text))
 		}
 	}
 	return e
@@ -155,7 +152,7 @@ func toned(e ui.Element, t theme.Tokens, tone Tone, edged bool) ui.Element {
 // toneColors are a colored tone's fill, outline and text: what a Block of it
 // draws, and what a Button on it (ButtonOpts.Tone) follows. ok is false for
 // the neutral tones.
-func toneColors(t theme.Tokens, tone Tone) (bg, border, text ui.Color, ok bool) {
+func toneColors(t theme.Tokens, tone Tone) (bg, border, text s.Color, ok bool) {
 	switch tone {
 	case ToneWarning:
 		return t.WarningBg, t.WarningBorder, t.WarningText, true
@@ -179,25 +176,19 @@ type PressableOpts struct {
 
 // Pressable is a clickable surface for content the caller builds, left-aligned.
 // Give it its Label, Padding, Gap and Children. A selected one does not click.
-func Pressable(c *ui.Context, o PressableOpts) ui.Element {
-	t := theme.Of(c)
-	b := ui.ButtonBase(c).Justify(ui.Start).Radius(t.Radius.Lg).Transition(colors(theme.MotionFast))
+func Pressable(o PressableOpts) ui.Element {
+	t := theme.Of()
+	b := ui.ButtonBase().Style(s.Justify(s.Start), s.Radius(t.Radius.Lg), colors(theme.MotionFast))
 	if o.Glass {
-		tint := t.GlassBg
-		if b.Hovered() {
-			tint = t.GlassHover
-		}
-		b.Radius(t.Radius.Lg).Clip().
-			Background(tint).
-			Border(theme.Hairline, t.GlassBorder)
-		Elevate(c, b, theme.ShadowXs)
+		b.Style(s.Overflow(s.Clip), s.Background(t.GlassBg), s.Hover(s.Background(t.GlassHover)),
+			s.BorderWidth(theme.Hairline), s.BorderColor(t.GlassBorder))
+		Elevate(b, theme.ShadowXs)
 	}
 	if !o.Bare && !o.Glass {
-		switch {
-		case o.Selected: // tints, as a SidebarItem's: they show on a card too
-			b.Background(tint(t, 1.75))
-		case b.Hovered():
-			b.Background(tint(t, 1))
+		if o.Selected { // tints, as a SidebarItem's: they show on a card too
+			b.Style(s.Background(tint(t, 1.75)))
+		} else {
+			b.Style(s.Hover(s.Background(tint(t, 1))))
 		}
 	}
 	if o.OnClick != nil && !o.Selected {
@@ -209,36 +200,34 @@ func Pressable(c *ui.Context, o PressableOpts) ui.Element {
 // Panel is a region of a page on the window material, as the mail list or
 // the reading pane: a white card in the border's hairline with ShadowXs,
 // corners of radius. Give it its size and Children.
-func Panel(c *ui.Context, radius float32) ui.Element {
-	t := theme.Of(c)
-	return Elevate(c, ui.Column(c).Radius(radius).Clip().Background(t.Background).Border(theme.Hairline, t.Border), theme.ShadowXs)
+func Panel(radius float32) ui.Element {
+	t := theme.Of()
+	return Elevate(ui.Column().Style(s.Radius(radius), s.Overflow(s.Clip), s.Background(t.Background), s.BorderWidth(theme.Hairline), s.BorderColor(t.Border)), theme.ShadowXs)
 }
 
 // FloatCard gives e the floating composer surface: 16 round translucent frosted
 // glass (MaterialBar over blurred content), ShadowFloat in either appearance
 // plus FloatInset's inner edge in the dark.
-func FloatCard(c *ui.Context, e ui.Element) ui.Element {
-	t := theme.Of(c)
-	e.Radius(t.Radius.X2l).Material(Bar(t.MaterialBar))
-	Elevate(c, e, theme.ShadowFloat)
-	if t.Dark {
-		e.InsetShadow(0, 0, theme.FloatInsetBlur, 0, t.FloatInset)
-	}
-	return e
+func FloatCard(e ui.Element) ui.Element {
+	t := theme.Of()
+	e.Style(s.Radius(t.Radius.X2l)).Material(Bar(t.MaterialBar))
+	return e.Style(Shadow(theme.ShadowFloat, s.BoxShadow{Blur: theme.FloatInsetBlur, Color: t.FloatInset, Inset: true}))
 }
 
 // CardHeader is a Card's title with an optional description under it.
-func CardHeader(c *ui.Context, title, description string) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).Gap(th.Space(1)).Children(func() {
-		Text(c, title, t.Text.Base).FontWeight(600)
+func CardHeader(title, description string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(s.Gap(th.Space(1))).Children(func() {
+		Text(title, t.Text.Base).Style(s.FontWeight(600))
 		if description != "" {
-			Text(c, description, t.Text.Xs).TextColor(t.Muted)
+			Text(description, t.Text.Xs).Style(s.TextColor(t.Muted))
 		}
 	})
 }
 
 // CardFooter is a right-aligned row for a Card's actions.
-func CardFooter(c *ui.Context, children func()) {
-	ui.Row(c).Justify(ui.End).Gap(c.Theme().Space(2)).Children(children)
+func CardFooter(children func()) {
+	c := ui.Current()
+	ui.Row().Style(s.Justify(s.End), s.Gap(ui.Untrack(c.Theme).Space(2))).Children(children)
 }
