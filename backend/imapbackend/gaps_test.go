@@ -186,10 +186,11 @@ type gapRun struct {
 	state    backend.FolderState
 	account  backend.Cursor
 	appeared map[uint32]backend.MessageAppeared
+	stated   map[uint32]bool // appeared in a page with INBOX's state
 }
 
 func newGapRun(held []uint32, last uint32) *gapRun {
-	return &gapRun{held: held, appeared: map[uint32]backend.MessageAppeared{},
+	return &gapRun{held: held, appeared: map[uint32]backend.MessageAppeared{}, stated: map[uint32]bool{},
 		state: backend.FolderState{Cursor: backend.Cursor(Encode(1, last)), Synced: true, Filled: time.Unix(0, 0)}}
 }
 
@@ -223,6 +224,7 @@ func (g *gapRun) round(t *testing.T, r *Receiver, w backend.Window) {
 	req := backend.SyncRequest{Folders: map[backend.FolderRef]backend.FolderState{"INBOX": g.state},
 		Account: g.account, Window: w, Local: g}
 	if _, err := r.Sync(t.Context(), req, func(p backend.Page) error {
+		st, stated := p.Folders["INBOX"]
 		for _, c := range p.Changes {
 			switch c := c.(type) {
 			case backend.MessageAppeared:
@@ -234,13 +236,14 @@ func (g *gapRun) round(t *testing.T, r *Receiver, w backend.Window) {
 					t.Fatalf("UID %d reported again", uid)
 				}
 				g.appeared[uid] = c
+				g.stated[uid] = stated
 				g.held = append(g.held, uid)
 			case backend.MessageGone:
 				_, uid := Decode(string(c.Ref))
 				g.held = slices.DeleteFunc(g.held, func(u uint32) bool { return u == uid })
 			}
 		}
-		if st, ok := p.Folders["INBOX"]; ok {
+		if stated {
 			g.state = st
 		}
 		if p.Account != "" {
@@ -362,7 +365,7 @@ func TestSyncImportsUIDSkippedByFetch(t *testing.T) {
 }
 
 // The gaps filled stay within the window: a months window fills nothing
-// older than its date, a count window nothing below the oldest UID held.
+// older than its date, a count window nothing below the server's newest.
 func TestSyncGapsKeepToWindow(t *testing.T) {
 	now := time.Now()
 	t.Run("months", func(t *testing.T) {
@@ -378,12 +381,15 @@ func TestSyncGapsKeepToWindow(t *testing.T) {
 		}
 	})
 	t.Run("count", func(t *testing.T) {
-		s := &gapServer{msgs: map[uint32]gapMsg{1: {date: now}, 2: {date: now}, 3: {date: now}, 4: {date: now}, 5: {date: now}}}
+		s := &gapServer{msgs: map[uint32]gapMsg{}}
+		for u := uint32(1); u <= 8; u++ {
+			s.msgs[u] = gapMsg{date: now}
+		}
 		r := gapReceiver(t, s)
-		g := newGapRun([]uint32{3, 5}, 5)
-		g.round(t, r, backend.Window{Newest: 2})
-		if got := g.got(); !slices.Equal(got, []uint32{4}) {
-			t.Fatalf("imported %v, want 4 only", got)
+		g := newGapRun([]uint32{1, 6, 8}, 8) // 1 held far below the newest 3, as Gmail's All Mail keeps old mail
+		g.round(t, r, backend.Window{Newest: 3})
+		if got := g.got(); !slices.Equal(got, []uint32{7}) {
+			t.Fatalf("imported %v, want 7 only", got)
 		}
 	})
 }

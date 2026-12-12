@@ -541,17 +541,13 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 	if err := s.put(f, []backend.Change{snap}, false); err != nil {
 		return err
 	}
-	held, err := s.held(ctx, f)
-	if err != nil {
-		return err
-	}
 	var on []imap.UID
 	for _, b := range bufs {
 		if !slices.Contains(b.Flags, imap.FlagDeleted) {
 			on = append(on, b.UID)
 		}
 	}
-	return s.fillGaps(ctx, f, on, held, true)
+	return s.fillGaps(ctx, f, on)
 }
 
 // identify gives Gmail X-GM-MSGIDs to the locations local storage holds

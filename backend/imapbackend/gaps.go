@@ -3,13 +3,11 @@ package imapbackend
 import (
 	"context"
 	"log/slog"
-	"math"
 	"slices"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/godwit-email/godwit/backend"
 )
 
 // gapRecent is how recent a message found below the cursor must be to count
@@ -18,40 +16,40 @@ import (
 var gapRecent = 24 * time.Hour
 
 // fillGaps imports the messages at or below f's last UID that the server has
-// (on) and local storage does not (held), within the sync window. fetchNew
-// finds only UIDs above the cursor, so without this a message would never
-// come whose UID the server gave out below it (some Exchange gateways do not
-// give UIDs out in arrival order) or that a FETCH left out while the cursor moved past it
-// (ADR 0065). undeleted says on already leaves out messages marked \Deleted;
-// when it does not, or when the window has a date, one UID SEARCH over the
-// candidates' span narrows them first. A count window fills only above the
-// oldest UID held, since below it is backfill's. A folder whose first sync or
-// range backfill is not done is left to them.
-func (s *syncer) fillGaps(ctx context.Context, f *folder, on []imap.UID, held map[backend.MessageRef]string, undeleted bool) error {
-	if !f.synced || f.last == 0 || !s.windowFilled(f) {
+// (on, which leaves out messages marked \Deleted) and local storage does not,
+// within the sync window. fetchNew finds only UIDs above the cursor, so
+// without this a message would never come whose UID the server gave out below
+// it (some Exchange gateways do not give UIDs out in arrival order) or that a
+// FETCH left out while the cursor moved past it (ADR 0065). A count window
+// fills only among the server's newest Newest UIDs, since below them is
+// backfill's and Older's; a months window narrows the candidates with one UID
+// SEARCH over their span. A folder whose first sync or range backfill is not
+// done is left to them.
+func (s *syncer) fillGaps(ctx context.Context, f *folder, on []imap.UID) error {
+	if s.req.Local == nil || !f.synced || f.last == 0 || !s.windowFilled(f) {
 		return nil
 	}
-	floor := uint32(0)
-	if s.req.Window.Newest > 0 {
-		floor = math.MaxUint32
-		for ref := range held {
-			if v, uid := Decode(string(ref)); v == f.validity && uid != 0 {
-				floor = min(floor, uid)
-			}
-		}
+	slices.Sort(on)
+	on = slices.Compact(on)
+	// Not the oldest UID held: a location far below the window (Gmail's All
+	// Mail copy of old mail, kept) would widen it to everything above.
+	if n := s.req.Window.Newest; n > 0 && len(on) > n {
+		on = on[len(on)-n:]
+	}
+	held, err := s.held(ctx, f)
+	if err != nil {
+		return err
 	}
 	var gaps []imap.UID
 	for _, u := range on {
-		if _, ok := held[f.ref(uint32(u))]; !ok && uint32(u) <= f.last && uint32(u) > floor {
+		if _, ok := held[f.ref(uint32(u))]; !ok && uint32(u) <= f.last {
 			gaps = append(gaps, u)
 		}
 	}
 	if len(gaps) == 0 {
 		return nil
 	}
-	slices.Sort(gaps)
-	gaps = slices.Compact(gaps)
-	if since := s.req.Window.Since; !undeleted || !since.IsZero() {
+	if since := s.req.Window.Since; s.req.Window.Newest <= 0 && !since.IsZero() {
 		var span imap.UIDSet
 		span.AddRange(gaps[0], gaps[len(gaps)-1])
 		found, err := s.c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{span}, Since: since, NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
