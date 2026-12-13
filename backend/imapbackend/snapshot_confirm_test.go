@@ -11,14 +11,14 @@ import (
 	"github.com/godwit-email/godwit/backend/conn"
 )
 
-// heldLocal is a backend.Local that holds the given refs in every folder.
-type heldLocal struct{ refs []backend.MessageRef }
+// refsLocal is a backend.Local that holds the given refs in every folder.
+type refsLocal struct{ refs []backend.MessageRef }
 
-func (l heldLocal) KnownIDs(context.Context, []string) (map[string]bool, error) {
+func (l refsLocal) KnownIDs(context.Context, []string) (map[string]bool, error) {
 	return map[string]bool{}, nil
 }
 
-func (l heldLocal) HeldRefs(_ context.Context, _ backend.FolderRef, refs []backend.MessageRef) (map[backend.MessageRef]bool, error) {
+func (l refsLocal) HeldRefs(_ context.Context, _ backend.FolderRef, refs []backend.MessageRef) (map[backend.MessageRef]bool, error) {
 	out := map[backend.MessageRef]bool{}
 	for _, r := range refs {
 		for _, h := range l.refs {
@@ -30,7 +30,7 @@ func (l heldLocal) HeldRefs(_ context.Context, _ backend.FolderRef, refs []backe
 	return out, nil
 }
 
-func (l heldLocal) Held(context.Context, backend.FolderRef) (map[backend.MessageRef]string, error) {
+func (l refsLocal) Held(context.Context, backend.FolderRef) (map[backend.MessageRef]string, error) {
 	out := map[backend.MessageRef]string{}
 	for _, r := range l.refs {
 		out[r] = ""
@@ -38,7 +38,7 @@ func (l heldLocal) Held(context.Context, backend.FolderRef) (map[backend.Message
 	return out, nil
 }
 
-func (l heldLocal) Lost(context.Context) ([]string, error) { return nil, nil }
+func (l refsLocal) Lost(context.Context) ([]string, error) { return nil, nil }
 
 // snapshotServer serves an INBOX with UIDs 1, 2 and 3 whose full FLAGS
 // FETCH leaves UID 2 out, as DavMail does while it refetches a message from
@@ -124,7 +124,7 @@ func snapshotRound(t *testing.T, port int) []backend.FolderSnapshot {
 			return backend.Credentials{Username: "alice", Password: "secret"}, nil
 		}})
 	defer r.Close()
-	held := heldLocal{refs: []backend.MessageRef{
+	held := refsLocal{refs: []backend.MessageRef{
 		backend.MessageRef(Encode(1, 1)), backend.MessageRef(Encode(1, 2)), backend.MessageRef(Encode(1, 3))}}
 	req := backend.SyncRequest{
 		Folders: map[backend.FolderRef]backend.FolderState{"INBOX": {Cursor: backend.Cursor(Encode(1, 3)), Synced: true}},

@@ -150,7 +150,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 		}
 		a.Open(openArg(args))
 	})
-	// A mailto: or godwit: link the system hands Godwit (ADR 0057), or one a
+	// A mailto: or godwit: link the system hands Godwit (ADR 0066), or one a
 	// later launch was given, which mygo also finds among its arguments
 	// (App.Open drops it the second time). Before Run, to get the one that
 	// launched it.
@@ -307,10 +307,10 @@ func gui(ctx context.Context, dataDir, open string) int {
 	}
 	mygo.Bind(webui.NewSignaturePage(sig))
 	var cas cascade
-	composeView := func(f *app.ComposeFrame) func(*ui.Context) {
-		return func(c *ui.Context) {
+	composeView := func(f *app.ComposeFrame) func() {
+		return func() {
 			if a != nil { // a compose window opens from the App, which is there by then
-				a.ComposeView(f)(c)
+				a.ComposeView(f)()
 			}
 		}
 	}
@@ -513,12 +513,14 @@ func gui(ctx context.Context, dataDir, open string) int {
 
 					compose := func(*mygo.MenuItem, *mygo.Window) { a.Compose() }
 					mail := &mailMenus{focused: win.IsFocused()}
-					runMenu := func(cmd app.MenuCommand) { a.OnUI(func() { a.RunMenuCommand(cmd) }) } // a frame takes it
-					a.OnMenuState(func(s app.MenuState) { mail.update(s, mail.focused) })
-					win.OnFocus(func() { mail.focus(true) })
-					win.OnBlur(func() { mail.focus(false) })
-					keys.on = mail.setFormat
-					mail.setFormat(keys.target())
+					runMenu := func(cmd app.MenuCommand) { a.OnUI(func() { a.RunMenuCommand(cmd) }) }
+					if runtime.GOOS == "darwin" { // only the macOS menu bar follows the windows
+						a.OnMenuState(mail.update)
+						win.OnFocus(func() { mail.focus(true) })
+						win.OnBlur(func() { mail.focus(false) })
+						keys.on = mail.setFormat
+						mail.setFormat(keys.target())
+					}
 					format := func(id int, cmd string) {
 						if w := mygo.WindowByID(id); w != nil {
 							if err := webui.Format.Emit(w, cmd); err != nil {
@@ -526,7 +528,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 							}
 						}
 					}
-					move := func(folder int64) { a.OnUI(func() { a.RunMenuMove(folder) }) } // a frame takes it
+					move := func(folder int64) { a.OnUI(func() { a.RunMenuMove(folder) }) }
 					var updateMenu func()
 					updateMenu = func() {
 						openSettings := func(*mygo.MenuItem, *mygo.Window) { plat.ShowWindow(); a.OpenSettings() }

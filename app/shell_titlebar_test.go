@@ -9,6 +9,7 @@ import (
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -50,7 +51,7 @@ func TestTitleActionsNeedAnOpenMessage(t *testing.T) {
 	if r, _ := h.tt.Find(i18n.T("reader.reply")); r.Y+r.H > theme.TopBarHeight {
 		t.Errorf("the reply button at %+v is not in the title bar", r)
 	}
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "scheduled"}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "scheduled"}}) })
 	h.until("the scheduled list", func() bool { return h.app.route.View.Unified == "scheduled" })
 	h.tt.Frame()
 	shown(h, false)
@@ -119,6 +120,9 @@ func TestSyncStatusRowUnderSettings(t *testing.T) {
 			h.see(i18n.T("shell.sync.all"))
 			settings, ok := h.tt.Find(i18n.T("shell.nav.settings"))
 			row, found := h.tt.Find(c.want)
+			if chip, ok := h.tt.AccessByRole(ui.RoleButton, c.want); ok && !c.alert {
+				row = chip.Bounds // the chip, not the popover's line saying the same
+			}
 			if !ok || !found {
 				t.Fatalf("settings found %v, row %q found %v", ok, c.want, found)
 			}
@@ -149,7 +153,9 @@ func TestSyncAlertMultiAccountSummary(t *testing.T) {
 	h.until("initial load", func() bool { return h.app.loaded })
 	h.post(func() {
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: a.ID, Kind: "tls", Error: "bad cert"})
+		live.Bump()
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: b.ID, Kind: "auth", Error: "bad pass"})
+		live.Bump()
 	})
 	want := i18n.Tf("shell.sync.account", i18n.Tf("shell.sync.multi_accounts", "alice@example.com", 2), i18n.Tf("shell.sync.multi_error", 2))
 	h.see(want)
@@ -176,9 +182,9 @@ func TestBreadcrumb(t *testing.T) {
 		t.Run(fmt.Sprintf("ok=%v", ok), func(t *testing.T) {
 			ups := 0
 			a := &App{route: Route{Page: PageSettings}, pages: map[Page]pageView{PageSettings: crumbPage{parent: "Parent", current: "Current", ok: ok, ups: &ups}}}
-			tt := ui.NewTester(func(c *ui.Context) {
-				theme.Apply(c, theme.Light())
-				a.titleBar(c, theme.TopBarHeight)
+			tt := newTester(t, func() {
+				theme.Apply(theme.Light())
+				a.titleBar(theme.TopBarHeight)
 			}, 960, 100)
 			tt.Frame()
 			parent, shown := tt.Find("Parent")
@@ -218,16 +224,16 @@ func TestSettingsSidebarFooterLeavesInOneClick(t *testing.T) {
 	h, _ := withAccount(t)
 	h.openSettings("general")
 	h.post(func() {
-		h.app.navigate(Route{Page: PageSettings, Settings: "models"})
-		h.app.navigate(Route{Page: PageSettings, Settings: "about"})
+		h.navigate(Route{Page: PageSettings, Settings: "models"})
+		h.navigate(Route{Page: PageSettings, Settings: "about"})
 	})
 	h.click(i18n.Tf("shell.nav.back_to", i18n.T("shell.nav.mail")))
 	h.until("back in mail in one click", func() bool { return h.app.route.Page == PageMail })
 
 	h.post(func() {
-		h.app.navigate(Route{Page: PageContacts})
-		h.app.navigate(Route{Page: PageSettings, Settings: "general"})
-		h.app.navigate(Route{Page: PageSettings, Settings: "labels"})
+		h.navigate(Route{Page: PageContacts})
+		h.navigate(Route{Page: PageSettings, Settings: "general"})
+		h.navigate(Route{Page: PageSettings, Settings: "labels"})
 	})
 	h.click(i18n.Tf("shell.nav.back_to", i18n.T("shell.nav.contacts")))
 	h.until("back in contacts in one click", func() bool { return h.app.route.Page == PageContacts })

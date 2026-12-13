@@ -103,7 +103,7 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	if p.SimpleLoginAlias != "" {
 		stmts = append(stmts, simpleLoginMail(f.id, ref, p))
 	}
-	if st, ok := appleRelayMail(f.id, ref, p); ok { // ADR 0062
+	if st, ok := appleRelayMail(f.id, ref, p); ok { // ADR 0058
 		stmts = append(stmts, st)
 	}
 	verdict := ""

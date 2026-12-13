@@ -10,6 +10,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 func TestAppStartsAndRenders(t *testing.T) {
@@ -140,6 +141,7 @@ func TestLoadError(t *testing.T) {
 		return core.Settings{Theme: "dark"}, nil, nil
 	}
 	h.app.load()
+	live.Bump()
 	h.until("a later load succeeds", func() bool { return h.app.loaded })
 	if h.app.loadErr != nil || h.app.settings.Theme != "dark" {
 		t.Fatalf("loadErr %v settings %+v", h.app.loadErr, h.app.settings)
@@ -166,10 +168,14 @@ func TestLoadSingleFlight(t *testing.T) {
 	first, second := make(chan struct{}), make(chan struct{})
 	reads := h.app.loads.Gen()
 	h.app.fetch = gate("light", first)
+	live.Bump()
 	h.app.load()
+	live.Bump()
 	h.app.fetch = gate("dark", second)
+	live.Bump()
 	for range 5 {
 		h.app.load()
+		live.Bump()
 	}
 	if got := h.app.loads.Gen() - reads; got != 1 || !h.app.loadAgain {
 		t.Fatalf("%d loads started while one read, again %v", got, h.app.loadAgain)
@@ -210,8 +216,10 @@ func TestLoadKeepsBlockMadeMeanwhile(t *testing.T) {
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	<-slow.read
 	h.app.svc = svc
+	live.Bump()
 	h.app.setBlocked("bob@example.com", true, nil)
 	h.until("blocked", func() bool { return slices.Contains(h.app.blocked, "bob@example.com") })
 	close(slow.release)

@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -80,6 +81,32 @@ type roundStats struct {
 	slowestTook, slowestCommit time.Duration
 }
 
+// heldLocal is a sync's backend.Local, each call local work for its watchdog.
+type heldLocal struct {
+	backend.Local
+	wd *watchdog
+}
+
+func (l heldLocal) KnownIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+	defer l.wd.hold()()
+	return l.Local.KnownIDs(ctx, ids)
+}
+
+func (l heldLocal) HeldRefs(ctx context.Context, folder backend.FolderRef, refs []backend.MessageRef) (map[backend.MessageRef]bool, error) {
+	defer l.wd.hold()()
+	return l.Local.HeldRefs(ctx, folder, refs)
+}
+
+func (l heldLocal) Held(ctx context.Context, folder backend.FolderRef) (map[backend.MessageRef]string, error) {
+	defer l.wd.hold()()
+	return l.Local.Held(ctx, folder)
+}
+
+func (l heldLocal) Lost(ctx context.Context) ([]string, error) {
+	defer l.wd.hold()()
+	return l.Local.Lost(ctx)
+}
+
 // Sync runs one sync round: the folder list, then each folder's new mail,
 // backfill and flags, the inbox first and the others in LIST order. A folder
 // the server refuses is skipped, so it cannot hold back the others' arrivals
@@ -89,14 +116,20 @@ type roundStats struct {
 // so new mail does not wait for the rest of a long round.
 func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit func(backend.Page) error) (_ bool, err error) {
 	defer r.trace(&err)
-	c, err := r.client(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return false, err
+	}
+	defer wd.stop(&err)
+	// Local storage's work owes the server nothing: the watchdog waits it out.
+	if req.Local != nil {
+		req.Local = heldLocal{req.Local, wd}
 	}
 	s := &syncer{c: c, req: req, gmail: c.Caps().Has(GmailFeature), page: cmp.Or(req.PageSize, pageSize), budget: math.MaxInt,
 		section:   &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: req.HeaderFields, Peek: true},
 		condstore: c.Caps().Has(imap.CapCondStore), mod: decodeModState(req.Account)}
 	s.commit = func(p backend.Page) error {
+		defer wd.hold()()
 		t := time.Now()
 		err := commit(p)
 		s.stats.commit += time.Since(t)
@@ -110,9 +143,26 @@ func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit fun
 	}
 	s.stats.start = time.Now()
 	defer func() { s.logSlow(r.cfg.Host, err) }()
-	folders, err := s.folders(ctx)
-	if err != nil {
-		return false, err
+	var folders []*folder
+	if req.Only != nil && !s.gmail && allKnown(req.Only, req.Folders) {
+		folders = make([]*folder, 0, len(req.Only))
+		seen := make(map[backend.FolderRef]bool, len(req.Only))
+		for _, ref := range req.Only {
+			if seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			var role backend.Role
+			if strings.EqualFold(string(ref), "INBOX") {
+				role = backend.RoleInbox
+			}
+			folders = append(folders, newFolder(string(ref), role, req.Folders[ref]))
+		}
+	} else {
+		folders, err = s.folders(ctx)
+		if err != nil {
+			return false, err
+		}
 	}
 	s.stats.list = time.Since(s.stats.start)
 	if s.gmail {
@@ -217,6 +267,18 @@ func (s *syncer) logSlow(host string, err error) {
 		"commit_ms", st.commit.Milliseconds(), "snapshots", st.snapshots, "increments", st.increments, "searches", st.searches,
 		"slowest", st.slowest, "slowest_ms", st.slowestTook.Milliseconds(), "slowest_commit_ms", st.slowestCommit.Milliseconds(),
 		"failed", err != nil)
+}
+
+func allKnown(only []backend.FolderRef, known map[backend.FolderRef]backend.FolderState) bool {
+	if len(only) == 0 {
+		return false
+	}
+	for _, ref := range only {
+		if _, ok := known[ref]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // folders reports the server's selectable folders and those gone, in one
@@ -622,9 +684,10 @@ func (s *syncer) backfillRange(ctx context.Context, f *folder) error {
 // snapshot reports the flags of 1:last UID, which local storage diffs for
 // changed flags and expunged locations. Nothing unless the FETCH completed:
 // a missing UID might only mean a dropped connection. A held location the
-// FETCH left out is checked again first (confirmGone). Its cost grows with
-// the folder, so with CONDSTORE flags goes by increments instead and takes a
-// snapshot only now and then (ADR 0061).
+// FETCH left out is checked again first (confirmGone); a UID the FETCH
+// returned that local storage lacks is imported (fillGaps). Its cost grows
+// with the folder, so with CONDSTORE flags goes by increments instead and
+// takes a snapshot only now and then (ADR 0061).
 func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 	if f.last == 0 {
 		return nil
@@ -658,7 +721,7 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 			on = append(on, b.UID)
 		}
 	}
-	return s.fillGaps(ctx, f, on, held, true)
+	return s.fillGapsOf(ctx, f, on, held, true)
 }
 
 // confirmGone asks the server again about the held locations of f that a

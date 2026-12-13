@@ -71,7 +71,7 @@ function aliasLabel(al: Alias) {
 }
 
 /**
- * How the From menu names an account: an attached one (ADR 0058, a shared mailbox of its parent)
+ * How the From menu names an account: an attached one (ADR 0067, a shared mailbox of its parent)
  * as "Name <address>", as an identity is; a top-level one by its address.
  */
 export function accountLabel(a: Account) {
@@ -93,7 +93,7 @@ export function fromEntries(
   relay?: string,
 ): MenuEntry[] {
   const out: MenuEntry[] = [];
-  // A reply through an Apple relay alias (ADR 0062): the alias first, checked ("ar:0"); picking
+  // A reply through an Apple relay alias (ADR 0058): the alias first, checked ("ar:0"); picking
   // another From ends it, and nothing brings it back but a new reply.
   if (relay !== undefined)
     out.push({ id: "ar:0", label: relay, radio: true, checked: true }, separator);
@@ -196,7 +196,7 @@ export function Fields({
   /** The SimpleLogin alias the draft is sent from, 0 for none (ADR 0053). */
   alias?: number;
   /**
-   * Set, the draft is a reply through an Apple relay alias (ADR 0062): the alias, "" when the mail
+   * Set, the draft is a reply through an Apple relay alias (ADR 0058): the alias, "" when the mail
    * it answers named none. Unset for any other draft.
    */
   relay?: string;

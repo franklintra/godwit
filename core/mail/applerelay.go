@@ -9,12 +9,12 @@ import (
 	"github.com/emersion/go-msgauth/authres"
 )
 
-// Apple's private email relay (docs/adr/0062-apple-private-relay.md): "Sign
+// Apple's private email relay (docs/adr/0058-apple-private-relay.md): "Sign
 // in with Apple" addresses at privaterelay.appleid.com and iCloud's "Hide My
 // Email" aliases forward to the user's real address. A forwarded mail comes
 // From a relay address of Apple's that stands for the sender, its local part
 // the sender's address spelled out, as in
-// no-reply_at_todoist_com_gnszr46rjf_c81028d0@privaterelay.appleid.com, and
+// no-reply_at_shop_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com, and
 // is signed by privaterelay.appleid.com. Mail the forwarding address sends to
 // that relay address reaches the sender from the alias. Apple publishes no
 // list of a user's aliases.
@@ -36,8 +36,8 @@ func IsAppleRelay(addr string) bool {
 }
 
 // AppleRelaySender is the address a relay address of Apple's stands for,
-// lower case: "no-reply_at_todoist_com_<ids>@privaterelay.appleid.com" is
-// "no-reply@todoist.com". It is "" for any other address, a user's own
+// lower case: "no-reply_at_shop_example_<ids>@privaterelay.appleid.com" is
+// "no-reply@shop.example". It is "" for any other address, a user's own
 // alias at the relay domain among them.
 func AppleRelaySender(addr string) string {
 	k := AddrKey(addr)

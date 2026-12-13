@@ -15,7 +15,7 @@ import (
 	"github.com/godwit-email/godwit/rpcbind"
 )
 
-// backendMCPHTTP is the backend's MCP endpoint over HTTP (ADR 0062): made
+// backendMCPHTTP is the backend's MCP endpoint over HTTP (ADR 0057): made
 // before the Service, whose MCPHTTPStatus reads it, and run once the Local
 // API serves, as the settings say.
 type backendMCPHTTP struct {
@@ -86,12 +86,13 @@ func (b *backendMCPHTTP) follow(ctx context.Context, svc *core.Service) {
 		}
 		return
 	}
-	status := b.srv.Apply(mcphttp.Config{On: st.MCPHTTP, LocalAPI: b.externalAlways || st.LocalAPI, Port: st.MCPHTTPPortOrDefault()})
-	if status.State == core.MCPHTTPListening { // the token clients are told to read is there from the start
+	cfg := mcphttp.Config{On: st.MCPHTTP, LocalAPI: b.externalAlways || st.LocalAPI, Port: st.MCPHTTPPortOrDefault()}
+	if cfg.On && cfg.LocalAPI { // the token clients are told to read is there before the port answers
 		if _, err := b.token(); err != nil {
 			slog.Warn("mcp over http: making the token", "err", err)
 		}
 	}
+	b.srv.Apply(cfg)
 }
 
 // Close stops the listener.

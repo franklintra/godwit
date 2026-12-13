@@ -162,7 +162,7 @@ func (s *syncer) expunged(ctx context.Context, f *folder) ([]backend.Change, err
 	}
 	// The count also differs when the server has a message local storage
 	// lacks: one whose UID came below the cursor.
-	return gone, s.fillGaps(ctx, f, found.AllUIDs(), held, false)
+	return gone, s.fillGapsOf(ctx, f, found.AllUIDs(), held, false)
 }
 
 func (s *syncer) setMod(f *folder, m modFolder) {

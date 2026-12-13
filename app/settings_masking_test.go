@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai/mask"
 	"github.com/godwit-email/godwit/core/ai/mask/guard"
@@ -87,7 +88,7 @@ func TestMaskingPreview(t *testing.T) {
 	h.masking()
 	h.typeUnder(i18n.T("settings.masking.words"), "Falcon")
 	r, _ := h.tt.Find(i18n.T("settings.masking.preview")) // the section's title; its card is the text area
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H+70)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 70})
 	h.typeText("Falcon card 4111 1111 1111 1111")
 	h.see("{{TERM_")
 	h.see("{{BANK_CARD_")
@@ -107,7 +108,7 @@ func TestMaskingCategorySwitches(t *testing.T) {
 	label, _ := h.tt.Find(i18n.T("settings.masking.cat.names"))
 	help, _ := h.tt.Find(i18n.T("settings.masking.cat.names.help"))
 	save, _ := h.tt.Find(i18n.T("settings.masking.save"))
-	h.tt.ClickAt(save.X+save.W-16, (label.Y+help.Y+help.H)/2)
+	h.tt.ClickAt(ui.Point{X: save.X + save.W - 16, Y: (label.Y + help.Y + help.H) / 2})
 	h.drain()
 	h.tt.Frame()
 	h.until("names on", func() bool { return h.app.settings.MaskCategories.Names.On })
@@ -136,12 +137,12 @@ func TestMaskingAddressAndAccountRows(t *testing.T) {
 		help, _ := h.tt.Find(i18n.T("settings.masking.cat." + name + ".help"))
 		return (label.Y + help.Y + help.H) / 2
 	}
-	h.tt.ClickAt(save.X+save.W-16, row("accounts"))
+	h.tt.ClickAt(ui.Point{X: save.X + save.W - 16, Y: row("accounts")})
 	h.drain()
 	h.tt.Frame()
 	h.until("accounts off", func() bool { return !h.app.settings.MaskCategories.Accounts.On })
 
-	h.tt.ClickAt(save.X+save.W-120, row("addresses")) // its action, left of the switch
+	h.tt.ClickAt(ui.Point{X: save.X + save.W - 120, Y: row("addresses")}) // its action, left of the switch
 	h.drain()
 	h.tt.Frame()
 	h.click(i18n.T("settings.masking.action.warn"))
@@ -276,7 +277,7 @@ func TestRecognitionModelRowSaysWhyItFailed(t *testing.T) {
 	h.click(i18n.T("settings.masking.recognition_model"))
 	h.until("on", func() bool { return h.app.settings.RecognitionModel })
 	r, _ := h.tt.Find(i18n.T("settings.masking.preview")) // the preview reads with it
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H+70)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 70})
 	h.typeText("Sarah Thompson")
 	failed := i18n.Tf("settings.masking.recognition_model.error", humanize(err))
 	h.see(failed)
@@ -309,7 +310,7 @@ func TestRecognitionModelRowSaysItsFilesAreComingDownAgain(t *testing.T) {
 	err := errors.New("guard: no such file")
 	md.err.Store(&err)
 	r, _ := h.tt.Find(i18n.T("settings.masking.preview"))
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H+70)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 70})
 	h.typeText("Sarah Thompson")
 	h.see(i18n.T("settings.masking.recognition_model.redownloading"))
 }

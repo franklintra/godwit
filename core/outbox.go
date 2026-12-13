@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -398,7 +399,7 @@ func (s *Service) processOutbox(ctx context.Context, recv backend.Receiver, acco
 					return err
 				}
 				snd = sa.sender()
-				ok, err = s.sendItem(ctx, wctx, snd, acc.Email, o)
+				ok, err = s.sendItem(ctx, wctx, snd, acc, o)
 			}
 			if errors.Is(err, backend.ErrAuthFailed) {
 				// Not this message's fault: it is queued again, uncharged, and the
@@ -563,7 +564,7 @@ func (s *Service) toGraph(ctx context.Context, acc *Account, err error) bool {
 // accept it queues it again after a backoff, unless ctx ended: then it is
 // queued as it was, with no try counted. The claim (queued to sending)
 // races CancelOutbox's delete: one of them wins.
-func (s *Service) sendItem(ctx, wctx context.Context, snd backend.Sender, from string, o outboxRow) (bool, error) {
+func (s *Service) sendItem(ctx, wctx context.Context, snd backend.Sender, acc Account, o outboxRow) (bool, error) {
 	if ok, err := s.setOutbox(ctx, o, "sending", ""); !ok || err != nil {
 		return false, err
 	}
@@ -573,7 +574,7 @@ func (s *Service) sendItem(ctx, wctx context.Context, snd backend.Sender, from s
 		_, err = s.setOutbox(wctx, o, "failed", err.Error())
 		return false, err
 	}
-	err = snd.Send(ctx, from, o.rcpts, raw)
+	err = snd.Send(ctx, envelopeFrom(acc, raw), o.rcpts, raw)
 	var rej *backend.RejectedError
 	switch {
 	case err == nil:
@@ -596,6 +597,18 @@ func (s *Service) sendItem(ctx, wctx context.Context, snd backend.Sender, from s
 	_, derr := s.moveOutbox(wctx, o, "queued", []string{"sending"}, "attempts = attempts + 1, last_error = ?, next_attempt_at = ?",
 		err.Error(), s.clk().Now().Add(wait).UnixMilli())
 	return false, derr
+}
+
+// envelopeFrom is the account's address, or raw's From when the account has its own SMTP login, whose server checks MAIL FROM.
+func envelopeFrom(acc Account, raw []byte) string {
+	if acc.SendUsername != "" {
+		if m, err := netmail.ReadMessage(bytes.NewReader(raw)); err == nil {
+			if from, err := m.Header.AddressList("From"); err == nil && len(from) == 1 {
+				return from[0].Address
+			}
+		}
+	}
+	return acc.Email
 }
 
 // failOutbox moves the item from o.state to failed for f.

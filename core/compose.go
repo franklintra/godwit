@@ -70,7 +70,7 @@ type Draft struct {
 	// 0053). SaveDraft ignores this field.
 	SimpleLoginAlias string
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
-	// 0062), made by replying to mail Apple's relay forwarded; AppleRelayAlias
+	// 0058), made by replying to mail Apple's relay forwarded; AppleRelayAlias
 	// is the alias (lower case, "" when that mail named none), and From then
 	// shows it. It leaves from the account's own address, the one the alias
 	// forwards to, to relay addresses only. A From picked by hand ends it.
@@ -231,7 +231,7 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 		if err := s.adoptSimpleLoginReply(ctx, d.ID, sourceMessageID); err != nil {
 			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
 		}
-		if err := s.adoptAppleRelayReply(ctx, d.ID, sourceMessageID); err != nil { // ADR 0062
+		if err := s.adoptAppleRelayReply(ctx, d.ID, sourceMessageID); err != nil { // ADR 0058
 			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
 		}
 	}
@@ -1169,7 +1169,7 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if err != nil {
 		return err
 	}
-	if err := s.appleRelayOutgoing(ctx, &d); err != nil { // to Apple's relay: as it accepts it (ADR 0062)
+	if err := s.appleRelayOutgoing(ctx, &d); err != nil { // to Apple's relay: as it accepts it (ADR 0058)
 		return err
 	}
 	rcpts, err := recipients(d) // the envelope has the restored addresses

@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -36,6 +38,7 @@ func TestThemeThumbsDark(t *testing.T) {
 	st := h.app.settings
 	st.Theme = "dark"
 	h.app.changeSettings(st)
+	live.Bump()
 	h.openSettings("general")
 	for label, tok := range map[string]theme.Tokens{"浅色": theme.Light(), "深色": theme.Dark()} {
 		r, ok := h.tt.Find(label)
@@ -55,7 +58,7 @@ func TestThemeThumbsDark(t *testing.T) {
 	}
 	for _, px := range []struct {
 		x    float32
-		want ui.Color
+		want style.Color
 	}{{r.X + 4, theme.Light().Window}, {r.X + r.W - 4, theme.Dark().Background}} {
 		got, want := h.tt.Image().RGBAAt(int(px.x), int(r.Y+r.H)-6), px.want.SRGB()
 		if d := max(diff(got.R, want.R), diff(got.G, want.G), diff(got.B, want.B)); d > 8 {
@@ -70,6 +73,7 @@ func TestThemeThumbsFit(t *testing.T) {
 	st := h.app.settings
 	st.FontSize = 16
 	h.app.changeSettings(st)
+	live.Bump()
 	h.openSettings("general")
 	lab, ok1 := h.tt.Find(i18n.T("settings.theme"))
 	first, ok2 := h.tt.Find("跟随系统")
@@ -221,6 +225,7 @@ func TestSettingsSummaryOnArrival(t *testing.T) {
 	h.waitMail("the model in the settings", func() bool { return h.app.settings.DefaultModel != "" })
 	p := h.openSettings("features")
 	p.st.SummaryMode = core.SummaryArrive
+	live.Bump() // as the control does
 	h.drain()
 	h.tt.Frame()
 	h.until("saved", func() bool {
@@ -259,6 +264,8 @@ func TestSettingsSummaryOnArrival(t *testing.T) {
 	})
 
 	p.st.SummaryMode = core.SummaryOpen
+
+	live.Bump() // as the control does
 	h.drain()
 	h.tt.Frame()
 	h.see("打开会话时自动总结它最新的那封。新邮件不再在收到时总结，已找到的回复日期保留。")
@@ -303,37 +310,42 @@ func TestSettingsProxyMode(t *testing.T) {
 	h.see("网络代理")
 	h.see("使用系统网络设置中的代理")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+	live.Bump() // the page reads the environment as it is made
 	h.tt.Frame()
 	h.see("使用环境变量 HTTPS_PROXY、HTTP_PROXY 中的代理")
-	// the select shows 跟随系统, which a theme tile shows first: click it by
-	// place, at the row's middle and the tiles' right edge, where controls end
-	lab, _ := h.tt.Find("代理方式")
-	src, _ := h.tt.Find("使用环境变量 HTTPS_PROXY、HTTP_PROXY 中的代理")
-	dark, _ := h.tt.Find("深色")
-	h.tt.ClickAt(dark.X+dark.W-8, (lab.Y+src.Y+src.H)/2)
-	h.drain()
-	h.tt.Frame()
-	h.click("不使用代理")
+	// the select shows 跟随系统, which a theme tile shows first: find it by
+	// its role and name
+	pick := func(mode string) {
+		t.Helper()
+		var sel ui.AccessInfo
+		ok := false
+		for _, r := range []ui.AccessRole{ui.RolePopUpButton, ui.RoleComboBox, ui.RoleMenuButton} {
+			if sel, ok = h.tt.AccessByRole(r, "代理方式"); ok {
+				break
+			}
+		}
+		if !ok {
+			t.Fatal("no 代理方式 select")
+		}
+		b := sel.Bounds
+		h.tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+		h.drain()
+		h.tt.Frame()
+		h.click(mode)
+	}
+	pick("不使用代理")
 	h.until("proxy mode off", func() bool { return h.app.settings.ProxyMode == "off" })
-	st, err := h.env.Svc.GetSettings(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.ProxyMode != "off" {
-		t.Errorf("stored ProxyMode %q, want off", st.ProxyMode)
-	}
+	var st core.Settings
+	var err error
+	h.until("off stored", func() bool { // the page saves off the UI thread
+		st, err = h.env.Svc.GetSettings(context.Background())
+		return err == nil && st.ProxyMode == "off"
+	})
 	if h.tt.HasText("中的代理") {
 		t.Error("the system proxy's source shows with 不使用代理")
 	}
 
 	// 自定义: its address shows, and saves once it is usable
-	pick := func(mode string) {
-		lab, _ := h.tt.Find("代理方式")
-		h.tt.ClickAt(dark.X+dark.W-8, lab.Y+lab.H/2)
-		h.drain()
-		h.tt.Frame()
-		h.click(mode)
-	}
 	if h.tt.HasText("代理地址") {
 		t.Error("the custom fields show with 不使用代理")
 	}
@@ -362,13 +374,10 @@ func TestSettingsProxyMode(t *testing.T) {
 	}
 	pick("自定义")
 	h.until("custom again", func() bool { return h.app.settings.ProxyMode == "custom" })
-	st, err = h.env.Svc.GetSettings(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.ProxyMode != "custom" || st.ProxyURL != "socks5://127.0.0.1:7890" {
-		t.Errorf("stored %q %q, want custom socks5://127.0.0.1:7890", st.ProxyMode, st.ProxyURL)
-	}
+	h.until("custom stored, with its address", func() bool { // the page saves off the UI thread
+		st, err = h.env.Svc.GetSettings(context.Background())
+		return err == nil && st.ProxyMode == "custom" && st.ProxyURL == "socks5://127.0.0.1:7890"
+	})
 	// 不使用代理的主机: comma-separated, saved as entries
 	h.see("不使用代理的主机")
 	h.fillRow("不使用代理的主机", "*.corp.example, 10.0.0.0/8 mail.lan")
@@ -404,6 +413,7 @@ func TestSettingsProxyMode(t *testing.T) {
 		t.Errorf("settings %q %q, want alice and no password", h.app.settings.ProxyUser, h.app.settings.ProxyPassword)
 	}
 	p.proxy = proxyDraft{} // the page as shown afresh
+	live.Bump()
 	h.tt.Frame()
 	if p.proxy.pass != "" || !h.app.settings.ProxyPasswordSet {
 		t.Errorf("the password field shows %q, kept %v; want empty, kept", p.proxy.pass, h.app.settings.ProxyPasswordSet)

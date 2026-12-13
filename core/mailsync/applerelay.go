@@ -9,7 +9,7 @@ import (
 )
 
 // appleRelayMail records that the message just imported at ref in folder
-// came through Apple's private relay (ADR 0062): its From is a relay address
+// came through Apple's private relay (ADR 0058): its From is a relay address
 // that stands for a sender. It stores the relay address, the sender it
 // spells out with the sender's display name, the user's alias the mail
 // names and whether the receiver's results show Apple's signature; core

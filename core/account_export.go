@@ -19,21 +19,23 @@ type AccountExport struct {
 // ExportedAccount is one mail account in an AccountExport. Local archives
 // (KindLocalArchive) have no server and are not exported.
 type ExportedAccount struct {
-	Email          string             `json:"email"`
-	Name           string             `json:"name,omitempty"`
-	Alias          string             `json:"alias,omitempty"`
-	Username       string             `json:"username"`
-	Provider       string             `json:"provider,omitempty"`
-	OAuthClientID  string             `json:"oauth_client_id,omitempty"`
-	IsDefault      bool               `json:"is_default,omitempty"`
-	ReceiveOnly    bool               `json:"receive_only,omitempty"`
-	Receiving      ExportedServer     `json:"receiving"`
-	Sending        ExportedServer     `json:"sending"`
-	Sync           ExportedSyncRange  `json:"sync"`
-	LabelKeywords  bool               `json:"label_keywords,omitempty"`
-	ServerDrafts   bool               `json:"server_drafts,omitempty"`
-	AIInstructions string             `json:"ai_instructions,omitempty"`
-	Signature      *ExportedSignature `json:"signature,omitempty"`
+	Email           string             `json:"email"`
+	Name            string             `json:"name,omitempty"`
+	Alias           string             `json:"alias,omitempty"`
+	Username        string             `json:"username"`
+	SendUsername    string             `json:"send_username,omitempty"` // older versions refuse a file with one
+	Provider        string             `json:"provider,omitempty"`
+	OAuthClientID   string             `json:"oauth_client_id,omitempty"`
+	IsDefault       bool               `json:"is_default,omitempty"`
+	ReceiveOnly     bool               `json:"receive_only,omitempty"`
+	Receiving       ExportedServer     `json:"receiving"`
+	Sending         ExportedServer     `json:"sending"`
+	Sync            ExportedSyncRange  `json:"sync"`
+	IMAPPollMinutes int                `json:"imap_poll_minutes,omitempty"` // older versions refuse a file with one
+	LabelKeywords   bool               `json:"label_keywords,omitempty"`
+	ServerDrafts    bool               `json:"server_drafts,omitempty"`
+	AIInstructions  string             `json:"ai_instructions,omitempty"`
+	Signature       *ExportedSignature `json:"signature,omitempty"`
 }
 
 // ExportedServer is an account's receiving or sending server in an AccountExport.
@@ -117,21 +119,23 @@ func (s *Service) ExportAccounts(ctx context.Context) ([]byte, error) {
 			}
 		}
 		out = append(out, ExportedAccount{
-			Email:          acc.Email,
-			Name:           acc.Name,
-			Alias:          acc.Alias,
-			Username:       acc.Username,
-			Provider:       acc.Provider,
-			OAuthClientID:  acc.OAuthClientID,
-			IsDefault:      acc.IsDefault,
-			ReceiveOnly:    acc.ReceiveOnly,
-			Receiving:      exportedServer(acc.Receiving),
-			Sending:        exportedServer(acc.Sending),
-			Sync:           ExportedSyncRange{Limit: acc.Sync.Limit, Months: acc.Sync.Months},
-			LabelKeywords:  acc.LabelKeywords,
-			ServerDrafts:   acc.ServerDrafts,
-			AIInstructions: acc.AIInstructions,
-			Signature:      expSig,
+			Email:           acc.Email,
+			Name:            acc.Name,
+			Alias:           acc.Alias,
+			Username:        acc.Username,
+			SendUsername:    acc.SendUsername,
+			Provider:        acc.Provider,
+			OAuthClientID:   acc.OAuthClientID,
+			IsDefault:       acc.IsDefault,
+			ReceiveOnly:     acc.ReceiveOnly,
+			Receiving:       exportedServer(acc.Receiving),
+			Sending:         exportedServer(acc.Sending),
+			Sync:            ExportedSyncRange{Limit: acc.Sync.Limit, Months: acc.Sync.Months},
+			IMAPPollMinutes: acc.IMAPPollMinutes,
+			LabelKeywords:   acc.LabelKeywords,
+			ServerDrafts:    acc.ServerDrafts,
+			AIInstructions:  acc.AIInstructions,
+			Signature:       expSig,
 		})
 	}
 

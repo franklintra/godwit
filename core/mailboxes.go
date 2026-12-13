@@ -325,7 +325,7 @@ func (s *Service) inboxHidden(ctx context.Context, acc int64) (string, []any, er
 		thread, targs := slThreadOf(in, domains)
 		parts, args = append(parts, thread), append(args, targs...)
 	}
-	if arMode == MailboxOnly { // the Apple relay mailbox (ADR 0062)
+	if arMode == MailboxOnly { // the Apple relay mailbox (ADR 0058)
 		thread, targs := arThreadOf(in)
 		parts, args = append(parts, thread), append(args, targs...)
 	}
@@ -342,7 +342,7 @@ func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
 		q.inThread += " AND " + notPurgedCond
 		return q, err
 	}
-	if acc, alias, ok := appleRelayViewOf(v); ok { // ADR 0062
+	if acc, alias, ok := appleRelayViewOf(v); ok { // ADR 0058
 		q, err := s.appleRelayViewCond(ctx, acc, alias)
 		q.cond += " AND " + notPurgedCond
 		q.inThread += " AND " + notPurgedCond
@@ -374,7 +374,7 @@ func (s *Service) listCond(ctx context.Context, v View) (listQuery, error) {
 type mailboxSL struct {
 	mode    string
 	domains []string
-	// apple is the Apple relay mailbox's mode (ADR 0062); "" and MailboxOff
+	// apple is the Apple relay mailbox's mode (ADR 0058); "" and MailboxOff
 	// do not count it.
 	apple string
 }
@@ -388,7 +388,7 @@ type mailboxCount struct {
 	perFolder map[int64]int
 	perAlias  map[string]int
 	// perRelay is by Apple relay alias, appleRelayUnknown for relayed mail
-	// that names none (ADR 0062).
+	// that names none (ADR 0058).
 	perRelay map[string]int
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // backendArrive delivers subject to acc's INBOX and waits until the
@@ -23,6 +24,7 @@ func TestSocketUINotifiesFromBackend(t *testing.T) {
 	h, acc := notifyHarness(t, func(st *core.Settings) { st.NotifyPreview = true })
 
 	h.app.SetForeground(true)
+	live.Bump()
 	h.until("the backend to see the window in front", h.env.Svc.UIForeground)
 	h.backendArrive(acc, "While in front")
 	h.waitMail("the list to show it", func() bool { return h.tt.HasText("While in front") })
@@ -53,6 +55,7 @@ func TestSocketUIOpensBackendClick(t *testing.T) {
 		return h.app.route.ThreadID != 0 && h.tt.HasText("body of Clicked in the backend")
 	})
 	h.app.NotificationClicked(n.ID)
+	live.Bump()
 	h.env.Svc.Publish(events.Event{Type: events.NotificationClicked, Notification: "account:" + strconv.FormatInt(acc.ID, 10)})
 	h.until("the account's inbox", func() bool { return h.app.route.ThreadID == 0 })
 	shown := 0
@@ -101,13 +104,16 @@ func TestAppOpen(t *testing.T) {
 	h.dropUI()
 	h.connectUI() // the interface the click started
 	h.app.Open(h.notesAfter(1)[0].ID)
+	live.Bump()
 	h.until("the message open", func() bool {
 		return h.app.route.ThreadID != 0 && h.tt.HasText("body of Opened at launch")
 	})
 	h.app.Open(OpenCompose)
+	live.Bump()
 	h.composeOpened(0)
 	n := len(h.plat.Calls())
 	h.app.Open(OpenWindow)
+	live.Bump()
 	if !slices.Contains(h.plat.Calls()[n:], "ShowWindow") {
 		t.Fatal("Open(OpenWindow) did not show the window")
 	}
@@ -120,6 +126,14 @@ func TestSocketUIQuitsFromBackendTray(t *testing.T) {
 	h.until("the App to quit", func() bool { return h.quits.Load() == 1 })
 }
 
+// The backend going on purpose (a quit sent to it, the session ending:
+// BackendStopping) quits the App as its own Quit does, saving what it can.
+func TestSocketUIQuitsWhenBackendStops(t *testing.T) {
+	h := newHarness(t)
+	h.env.Svc.Publish(events.Event{Type: events.BackendStopping})
+	h.until("the App to quit", func() bool { return h.quits.Load() == 1 })
+}
+
 // An interface the tray starts with --open compose opens the compose window
 // once its accounts have loaded, not drop it for having none yet.
 func TestAppOpenComposeBeforeLoad(t *testing.T) {
@@ -127,6 +141,7 @@ func TestAppOpenComposeBeforeLoad(t *testing.T) {
 	h.dropUI()
 	h.connectUI() // nothing loaded yet: its loads run as the test drives the UI thread
 	h.app.Open(OpenCompose)
+	live.Bump()
 	h.composeOpened(0)
 }
 
@@ -137,6 +152,7 @@ func TestAppOpenMailtoBeforeLoad(t *testing.T) {
 	h.dropUI()
 	h.connectUI()
 	h.app.Open("mailto:lena@example.com?cc=max@example.com&subject=Hello&body=Hi%20Lena")
+	live.Bump()
 	d := h.draft(h.composeOpened(0))
 	if d.AccountID != acc.ID || !slices.Equal(d.To, []string{"lena@example.com"}) || !slices.Equal(d.Cc, []string{"max@example.com"}) || d.Subject != "Hello" {
 		t.Fatalf("draft %+v", d)

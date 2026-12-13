@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -43,15 +44,16 @@ func (r *reader) loadOpenPGP(id int64) {
 
 // openpgpNote is, in the header's second line, what OpenPGP says of the
 // message: its signature and whether it was decrypted, the details in a tooltip.
-func (r *reader) openpgpNote(c *ui.Context, b *msgBody) {
+func (r *reader) openpgpNote(b *msgBody) {
+	c := ui.Current()
 	if b == nil || !b.ready {
 		return
 	}
 	st := b.openpgp
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if st.loading {
-		kit.Text(c, "·", t.Text.Xs).TextColor(t.Muted)
-		kit.Text(c, i18n.T("reader.openpgp.checking"), t.Text.Xs).TextColor(t.Muted)
+		kit.Text("·", t.Text.Xs).Style(style.TextColor(t.Muted))
+		kit.Text(i18n.T("reader.openpgp.checking"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		return
 	}
 	text, tip, icon := openpgpSummary(st)
@@ -65,13 +67,13 @@ func (r *reader) openpgpNote(c *ui.Context, b *msgBody) {
 	case "spam":
 		color = t.Danger
 	}
-	kit.Text(c, "·", t.Text.Xs).TextColor(t.Muted)
-	note := ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).TextColor(color).Label(text).Children(func() {
-		ui.Icon(c, icons.Get(icon)).Size(theme.IconXs, theme.IconXs)
-		kit.Text(c, text, t.Text.Xs)
+	kit.Text("·", t.Text.Xs).Style(style.TextColor(t.Muted))
+	note := ui.Row().Style(style.Gap(th.Space(1)), style.Align(style.Center), style.TextColor(color)).Label(text).Children(func() {
+		ui.Icon(icons.Get(icon)).Style(style.Width(theme.IconXs), style.Height(theme.IconXs))
+		kit.Text(text, t.Text.Xs)
 	})
 	if tip != "" {
-		kit.Tooltip(c, note, tip)
+		kit.Tooltip(note, tip)
 	}
 }
 

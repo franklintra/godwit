@@ -24,10 +24,11 @@ const copyTokenPrefix = "$godwit-copy-"
 // substrings and ignores case, so each hit is checked.
 func (r *Receiver) Find(ctx context.Context, folder backend.FolderRef, messageID string, size int64) (_ []backend.MessageRef, err error) {
 	defer r.trace(&err)
-	c, err := r.client(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer wd.stop(&err)
 	return find(c, folder, messageID, size)
 }
 
@@ -93,10 +94,11 @@ func opFeature(op backend.Op) backend.Feature {
 // it adds it.
 func (r *Receiver) Apply(ctx context.Context, op backend.Op) (_ backend.Result, err error) {
 	defer r.trace(&err)
-	c, err := r.client(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return backend.Result{}, err
 	}
+	defer wd.stop(&err)
 	if s := describe(c.Caps()).Features[opFeature(op)]; s.Level == backend.LevelUnsupported {
 		return backend.Result{Outcome: backend.Unsupported, Reason: s.Reason}, nil
 	}
@@ -124,7 +126,7 @@ func (r *Receiver) Apply(ctx context.Context, op backend.Op) (_ backend.Result, 
 	case backend.Purge:
 		res, err = purge(c, op)
 	case backend.Append:
-		res, err = appendTo(c, op)
+		res, err = appendTo(c, wd, op)
 	default:
 		return backend.Result{}, fmt.Errorf("imapbackend: %T not supported yet", op)
 	}
@@ -140,7 +142,7 @@ var done = backend.Result{Outcome: backend.Done}
 
 // appendTo APPENDs op.Raw unless op.To already holds it (its Message-ID and
 // size). Without UIDPLUS's APPENDUID the new location is not known.
-func appendTo(c *imapclient.Client, op backend.Append) (backend.Result, error) {
+func appendTo(c *imapclient.Client, wd *watchdog, op backend.Append) (backend.Result, error) {
 	if op.MessageID != "" {
 		found, err := find(c, op.To, op.MessageID, int64(len(op.Raw)))
 		if err != nil {
@@ -150,6 +152,11 @@ func appendTo(c *imapclient.Client, op backend.Append) (backend.Result, error) {
 			return backend.Result{Outcome: backend.Done, Ref: found[0]}, nil
 		}
 	}
+	// The upload is one Write that notes traffic only once it ends, and the OS
+	// may take it whole and still be sending it while we wait for the reply
+	// (Windows does), so the watchdog sits out the APPEND; go-imap's
+	// literalWriteTimeout bounds the upload instead.
+	defer wd.hold()()
 	opts := &imap.AppendOptions{Flags: imapFlags(op.Flags), Time: op.Date}
 	cmd := c.Append(string(op.To), int64(len(op.Raw)), opts)
 	if _, err := cmd.Write(op.Raw); err != nil {

@@ -52,15 +52,21 @@ var linkLead = ci(words(func(l lexicon) string { return l.signInLead }) + `\s*[:
 // A button that confirms the address an account was made with: "Confirm
 // your email", "Verify email address", "确认您的电子邮件".
 var confirmLabel = ci(`^\s*(?:` + clickTo + `)?` + confirms + labelEnd)
-var confirmLead = ci(confirms + `(?:` + leadTail + `)?\s*[:：]\s*$`)
+var confirmLead = ci(latinStart + confirms + `(?:` + leadTail + `)?\s*[:：]\s*$`)
 
 // A mail about confirming an address, for the button fallback below.
-var confirmContext = ci(confirms + `|` + words(func(l lexicon) string { return l.confirmContext }))
+var confirmWords = latinStart + `(?:` + confirms + `|` + words(func(l lexicon) string { return l.confirmContext }) + `)`
+var confirmContext = ci(confirmWords)
+
+// RE2's \b knows only ASCII letters, so "réactiver" holds "activer" after
+// one and "re-activate" holds "activate": a Latin word starts after neither.
+const latinStart = `(?:^|[^\p{Latin}\pN_-])`
 
 // Setting a new password: "Reset password", "若要重置密码，请访问下面的链接：".
 var resetLabel = ci(`^\s*(?:` + clickTo + `)?` + resets + labelEnd)
 var resetLead = ci(resets + `[^:：\n]{0,30}[:：]\s*$`)
-var resetContext = ci(resets + `|` + words(func(l lexicon) string { return l.resetContext }))
+var resetWords = `(?:` + resets + `|` + words(func(l lexicon) string { return l.resetContext }) + `)`
+var resetContext = ci(resetWords)
 
 // The line many mails put under a button that is only an image: "If the
 // button does not work, use this link:", "Button not working? Use this link
@@ -76,6 +82,20 @@ var fallbackLabel = ci(`^\s*` + words(func(l lexicon) string { return l.fallback
 // reader who did not ask ("If you did not sign up, click the link below").
 var linkPointer = ci(words(func(l lexicon) string { return l.pointer }))
 var linkCaveat = ci(words(func(l lexicon) string { return l.caveat }))
+
+// Deleting, unsubscribing or approving something: "To unsubscribe, confirm
+// your email by clicking below" offers no confirmation. Read in the subject
+// and a pointer line, never the whole body, whose footer may say "unsubscribe".
+var linkUndo = ci(words(func(l lexicon) string { return l.undo }))
+
+// The action a pointer line or subject names ends its phrase: "…afin
+// d'activer votre compte.", "…verify your email address by clicking below",
+// but not "…to confirm your account deletion" or "Verify your account
+// details and get 20% off".
+const phraseEnd = `(?:\s*(?:[.!?,;:(。！？，；：（]|$)|\s+(?:by|to|for|within|before|en|par|pour|afin|durch|indem|über|um)\b)`
+
+var confirmNamed = ci(confirmWords + phraseEnd)
+var resetNamed = ci(resetWords + phraseEnd)
 
 // ActionLink recognizes the one link a mail asks the reader to open to sign
 // in, to confirm a new account's address, or to set a new password, and
@@ -94,24 +114,27 @@ func ActionLink(subject, text, htmlBody string) (link, kind string) {
 			return l, LinkSignIn
 		}
 	}
+	if linkUndo.MatchString(subject) {
+		return "", ""
+	}
 	// An explicit button or lead stands alone; a button's fallback line
 	// ("use this link") counts only in mail that is about that, quotes left out.
-	if l := oneLink(text, htmlBody, confirmLabel, confirmLead, confirmContext.MatchString(subject) || confirmContext.MatchString(body), pointsAt(confirmContext, subject)); l != "" {
+	if l := oneLink(text, htmlBody, confirmLabel, confirmLead, confirmContext.MatchString(subject) || confirmContext.MatchString(body), pointsAt(confirmNamed, subject)); l != "" {
 		return l, LinkConfirm
 	}
-	if l := oneLink(text, htmlBody, resetLabel, resetLead, resetContext.MatchString(subject) || resetContext.MatchString(body), pointsAt(resetContext, subject)); l != "" {
+	if l := oneLink(text, htmlBody, resetLabel, resetLead, resetContext.MatchString(subject) || resetContext.MatchString(body), pointsAt(resetNamed, subject)); l != "" {
 		return l, LinkReset
 	}
 	return "", ""
 }
 
-// pointsAt says whether a line points at the link for the action context
-// names: a pointer line, no caveat, and the action named on the line or in
-// the subject.
-func pointsAt(context *regexp.Regexp, subject string) func(line string) bool {
-	named := context.MatchString(subject)
+// pointsAt says whether a line points at the link for the action named:
+// a pointer line, no caveat, nothing undone, and the action named on the
+// line or in the subject.
+func pointsAt(action *regexp.Regexp, subject string) func(line string) bool {
+	named := action.MatchString(subject)
 	return func(line string) bool {
-		return linkPointer.MatchString(line) && !linkCaveat.MatchString(line) && (named || context.MatchString(line))
+		return linkPointer.MatchString(line) && !linkCaveat.MatchString(line) && !linkUndo.MatchString(line) && (named || action.MatchString(line))
 	}
 }
 

@@ -17,3 +17,10 @@ func SetBeforeZstdWrite(t interface{ Cleanup(func()) }, f func()) {
 
 // CompressNew is compressNew, for tests.
 func (db *DB) CompressNew(ctx context.Context) error { return db.compressNew(ctx) }
+
+// ForkObjectExists reports whether the object the fork statement stmt
+// creates is in db, for tests.
+func ForkObjectExists(ctx context.Context, db *DB, stmt string) (bool, error) {
+	o, _ := additiveObject(stmt)
+	return db.exists(ctx, o)
+}

@@ -53,11 +53,6 @@ var _ backend.Receiver = (*Receiver)(nil)
 // New is a Receiver on the account cfg reaches.
 func New(cfg Config) *Receiver { return &Receiver{cfg: cfg} }
 
-func (r *Receiver) client(ctx context.Context) (*imapclient.Client, error) {
-	c, _, _, err := r.session(ctx)
-	return c, err
-}
-
 func (r *Receiver) session(ctx context.Context) (*imapclient.Client, func(), imap.CapSet, error) {
 	r.mu.Lock()
 	if r.closed {
@@ -150,10 +145,11 @@ func (r *Receiver) Close() error {
 // a fresh one.
 func (r *Receiver) Fetch(ctx context.Context, req backend.ContentRequest) (_ io.ReadCloser, err error) {
 	defer r.trace(&err)
-	c, abort, _, err := r.session(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer wd.stop(&err) // the stream returned is the caller's to read
 	validity, uid := Decode(string(req.Ref))
 	sel, err := c.Select(string(req.Folder), &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
@@ -177,7 +173,7 @@ func (r *Receiver) Fetch(ctx context.Context, req backend.ContentRequest) (_ io.
 					cmd.Close()
 					return nil, errors.New("imap: the part is not available on the server")
 				}
-				return &literal{Reader: bs.Literal, cmd: cmd, abort: abort}, nil
+				return &literal{Reader: bs.Literal, cmd: cmd, abort: wd.abort}, nil
 			}
 		}
 	}
@@ -192,10 +188,11 @@ func (r *Receiver) Fetch(ctx context.Context, req backend.ContentRequest) (_ io.
 // is a backend.FolderError.
 func (r *Receiver) Headers(ctx context.Context, folder backend.FolderRef, refs []backend.MessageRef, fields []string) (_ map[backend.MessageRef][]byte, err error) {
 	defer r.trace(&err)
-	c, err := r.client(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer wd.stop(&err)
 	sel, err := c.Select(string(folder), &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
 		var refused *imap.Error
@@ -257,14 +254,16 @@ func (l *literal) Close() error {
 // Watch selects INBOX and IDLEs on the session's connection, waking with
 // INBOX at each change the server reports. It wakes once, with nil, as soon
 // as INBOX is selected: a sync after that wake misses nothing. When ctx ends
-// it returns with IDLE still running; Close ends it.
+// it returns with IDLE still running; Close ends it. Its commands are
+// guarded as any verb's (StallTimeout); the wait in IDLE is not.
 func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.FolderRef)) (err error) {
 	defer r.trace(&err)
-	c, _, caps, err := r.session(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return err
 	}
-	if !caps.Has(imap.CapIdle) {
+	defer wd.stop(&err)
+	if !c.Caps().Has(imap.CapIdle) {
 		return backend.ErrUnsupported
 	}
 	updates := make(chan struct{}, 1)
@@ -284,14 +283,19 @@ func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.Folder
 		if err != nil {
 			return err
 		}
+		idling := wd.hold() // the server owes nothing until a change
 		t := time.NewTimer(idleRestart)
 		select {
 		case <-updates:
+			idling()
 			wake(inbox)
 		case <-t.C:
+			idling()
 		case <-c.Closed():
+			idling()
 			return errors.New("imap: connection lost during IDLE")
 		case <-ctx.Done():
+			idling()
 			t.Stop()
 			return ctx.Err()
 		}
@@ -309,11 +313,13 @@ func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.Folder
 // mirror. A failing LIST does not fail it; it reports no folders.
 func (r *Receiver) Check(ctx context.Context) (_ backend.CheckResult, err error) {
 	defer r.trace(&err)
-	c, abort, caps, err := r.session(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return backend.CheckResult{}, err
 	}
-	stop := context.AfterFunc(ctx, abort) // a stalled LIST ends with ctx
+	defer wd.stop(&err)
+	caps := c.Caps()
+	stop := context.AfterFunc(ctx, wd.abort) // a stalled LIST ends with ctx
 	defer stop()
 	res := backend.CheckResult{Host: r.cfg.Host, Description: describe(caps)}
 	list, _ := c.List("", "*", nil).Collect()

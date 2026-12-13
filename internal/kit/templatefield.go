@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -19,78 +20,102 @@ type TemplateOpts struct {
 	Insert       string          // the heading before the token buttons
 	Remove       func(label string) string
 	Placeholder  string
-	Error        string // in place of Preview; the box turns red
-	Preview      string // what the value gives, as an example
-	PreviewLabel string // before Preview, as 示例
+	Error        func() string // in place of Preview; the box turns red; followed
+	Preview      func() string // what the value gives, as an example; followed
+	PreviewLabel string        // before Preview, as 示例
 }
 
-// TemplateField edits *value, a template of literal text and {id} tokens
+// TemplateField edits value, a template of literal text and {id} tokens
 // (a 命名模板): tokens show as chips that a button takes out, then an
 // input for the text after them; the buttons below add a token at the end,
 // and Backspace in the empty input takes out the last one. Text between
 // tokens stays as typed. An {id} not in Tokens is text.
-func TemplateField(c *ui.Context, value *string, o TemplateOpts) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	segs := parseTemplate(*value, o.Tokens)
-	tail := "" // the text after the last token, which the input edits
-	if n := len(segs); n > 0 && segs[n-1].id == "" {
-		tail, segs = segs[n-1].text, segs[:n-1]
+func TemplateField(value *ui.Signal[string], o TemplateOpts) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	errText, preview := o.Error, o.Preview
+	if errText == nil {
+		errText = func() string { return "" }
 	}
-	head := formatTemplate(segs)
+	if preview == nil {
+		preview = func() string { return "" }
+	}
+	// split is v's tokens, and the text after the last one, which the input edits.
+	split := func(v string) (segs []templateSeg, tail string) {
+		segs = parseTemplate(v, o.Tokens)
+		if n := len(segs); n > 0 && segs[n-1].id == "" {
+			tail, segs = segs[n-1].text, segs[:n-1]
+		}
+		return segs, tail
+	}
+	_, t0 := split(value.Peek())
+	tail := ui.NewSignal(t0)
+	ui.Watch(func() string { _, tl := split(value.Get()); return tl }, func(tl, _ string) { tail.Set(tl) })
 	label := func(id string) string {
 		i := slices.IndexFunc(o.Tokens, func(k TemplateToken) bool { return k.ID == id })
 		return o.Tokens[i].Label
 	}
-	return ui.Column(c).FillWidth().Gap(th.Space(1.5)).Children(func() {
+	invalid := func() bool { return errText() != "" }
+	return ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(1.5))).Children(func() {
 		// A line of tokens is 24 high, so one line (with the border) makes the box an Input's 32.
-		box := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(th.Space(1)).MinHeight(th.Space(8)).Padding(th.Space(1)-theme.Stroke, th.Space(2))
-		inputFrame(c, box, InputOpts{Invalid: o.Error != "", Flat: true}).Children(func() {
-			for i, s := range segs {
-				if s.id == "" {
-					Text(c.Key(i), s.text, t.Text.Xs).Font(theme.Mono)
-					continue
+		box := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(th.Space(1)), style.MinHeight(th.Space(8)), style.Padding(th.Space(1)-theme.Stroke, th.Space(2)))
+		inputFrame(box, InputOpts{Flat: true}).Style(style.When(invalid, style.BorderColor(t.Danger)))
+		box.Children(func() {
+			ui.DynamicOn(func() string { h, _ := split(value.Get()); return formatTemplate(h) }, func(head string) {
+				segs := parseTemplate(head, o.Tokens)
+				for i, sg := range segs {
+					if sg.id == "" {
+						Text(sg.text, t.Text.Xs).Style(style.Font(theme.Mono))
+						continue
+					}
+					l := label(sg.id)
+					ui.Row().Style(style.Height(th.Space(6)), style.Align(style.Center), style.Gap(th.Space(0.5)), style.Padding(0, th.Space(1), 0, th.Space(2)), style.Radius(t.Radius.Sm), style.Background(tint(t, 1))).Children(func() {
+						Text(l, t.Text.Xs).Style(style.TextColor(t.Foreground))
+						IconButton("x", o.Remove(l), ButtonOpts{Variant: Ghost, Size: SizeMini}).
+							OnClick(func() { value.Set(formatTemplate(slices.Delete(slices.Clone(segs), i, i+1)) + tail.Peek()) })
+					})
 				}
-				l := label(s.id)
-				ui.Row(c.Key(i)).Height(th.Space(6)).AlignItems(ui.Center).Gap(th.Space(0.5)).Padding(0, th.Space(1), 0, th.Space(2)).
-					Radius(t.Radius.Sm).Background(tint(t, 1)).Children(func() {
-					Text(c, l, t.Text.Xs).TextColor(t.Foreground)
-					IconButton(c, "x", o.Remove(l), ButtonOpts{Variant: Ghost, Size: SizeMini}).
-						OnClick(func() { *value = formatTemplate(slices.Delete(slices.Clone(segs), i, i+1)) + tail })
-				})
+			})
+			ph := func() string {
+				if h, _ := split(value.Get()); len(h) == 0 {
+					return o.Placeholder
+				}
+				return ""
 			}
-			ph := ""
-			if len(segs) == 0 {
-				ph = o.Placeholder
-			}
-			ui.TextInputBase(c.Key("input"), &tail).Label(o.Label).Placeholder(ph).FocusRing(false).Grow(1).MinWidth(th.Space(16)).Height(th.Space(6)).
-				Font(theme.Mono).FontSize(t.Text.Xs).
-				OnChange(func() { *value = head + tail }).
+			in := ui.TextInputBase(tail).Placeholder(ph).
 				OnTextKey(func(k ui.TextKey) bool {
+					segs, _ := split(value.Peek())
 					if k.Key != ui.KeyBackspace || k.Mods != 0 || k.Text() != "" || len(segs) == 0 {
 						return false
 					}
-					*value = formatTemplate(segs[:len(segs)-1])
+					value.Set(formatTemplate(segs[:len(segs)-1]))
 					return true
 				})
+			in.OnChange(func() {
+				segs, _ := split(value.Peek())
+				value.Set(formatTemplate(segs) + tail.Peek())
+			})
+			in.Label(o.Label).FocusRing(false).Style(style.Grow(1), style.MinWidth(th.Space(16)), style.Height(th.Space(6)), style.Font(theme.Mono), style.FontSize(t.Text.Xs))
 		})
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(th.Space(1)).Children(func() {
-			Text(c, o.Insert, t.Text.Xs).TextColor(t.Muted)
+		ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(th.Space(1))).Children(func() {
+			Text(o.Insert, t.Text.Xs).Style(style.TextColor(t.Muted))
 			for _, k := range o.Tokens {
-				Button(c.Key(k.ID), k.Label, ButtonOpts{Variant: Outline, Size: SizeSm, Icon: "plus"}).
-					OnClick(func() { *value += "{" + k.ID + "}" })
+				Button(k.Label, ButtonOpts{Variant: Outline, Size: SizeSm, Icon: "plus"}).
+					OnClick(func() { value.Set(value.Peek() + "{" + k.ID + "}") })
 			}
 		})
-		switch {
-		case o.Error != "":
-			Text(c, o.Error, t.Text.Xs).TextColor(t.Danger)
-		case o.Preview != "":
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(1.5)).Children(func() {
-				if o.PreviewLabel != "" {
-					Text(c, o.PreviewLabel, t.Text.Xs).TextColor(t.Muted).Shrink(0)
-				}
-				Text(c, o.Preview, t.Text.Xs).TextColor(t.Muted).Font(theme.Mono).SingleLine().Shrink(1)
+		ui.Show(invalid, func() {
+			Text(errText, t.Text.Xs).Style(style.TextColor(t.Danger))
+		}, func() {
+			ui.Show(func() bool { return preview() != "" }, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(1.5))).Children(func() {
+					if o.PreviewLabel != "" {
+						Text(o.PreviewLabel, t.Text.Xs).Style(style.TextColor(t.Muted), style.NoShrink(true))
+					}
+					ui.Text(preview).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted), style.Font(theme.Mono), style.SingleLine(true), style.Shrink(1))
+				})
 			})
-		}
+		})
 	})
 }
 

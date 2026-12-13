@@ -190,7 +190,7 @@ func (s *Service) fillFromNames(ctx context.Context, items []MessageSummary) err
 	if err := s.decorateSimpleLogin(ctx, items); err != nil { // SimpleLogin's reverse aliases as the people (ADR 0053)
 		return err
 	}
-	if err := s.decorateAppleRelay(ctx, items); err != nil { // and Apple's relay addresses (ADR 0062)
+	if err := s.decorateAppleRelay(ctx, items); err != nil { // and Apple's relay addresses (ADR 0058)
 		return err
 	}
 	var keys []string

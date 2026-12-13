@@ -11,14 +11,14 @@ import (
 )
 
 const (
-	arRelay  = "no-reply_at_todoist_com_gnszr46rjf_c81028d0@privaterelay.appleid.com"
-	arFrom   = `"Todoist" <` + arRelay + `>`
-	arAlias  = "be7xq2kz9p@privaterelay.appleid.com"
+	arRelay  = "no-reply_at_shop_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com"
+	arFrom   = `"Shop" <` + arRelay + `>`
+	arAlias  = "abcde12345@privaterelay.appleid.com"
 	arSigned = "Authentication-Results: mx.receiver.test; dkim=pass header.i=@privaterelay.appleid.com header.s=prv2019; " +
 		"spf=pass smtp.mailfrom=privaterelay.appleid.com; dmarc=pass header.from=privaterelay.appleid.com\r\n" +
 		"Received: from relay.icloud.com by mx.receiver.test; Mon, 05 Oct 2026 09:00:00 +0000\r\n" +
 		// Apple's own results about the sender, below the receiver's: not believed.
-		"Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=todoist.com\r\n"
+		"Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=shop.example\r\n"
 )
 
 // appleRelayEnv is a send environment with a relayed mail Apple signed
@@ -29,7 +29,7 @@ func appleRelayEnv(t *testing.T) *sendEnv {
 	e.put(t, "INBOX", arSigned+eml("fw@x", arFrom, arAlias, "Your tasks", day, "today", "Cc: alice@example.com"))
 	e.put(t, "INBOX", "Authentication-Results: mx.receiver.test; spf=pass smtp.mailfrom=attacker.example\r\n"+
 		"Received: from attacker.example by mx.receiver.test; Mon, 05 Oct 2026 09:00:00 +0000\r\n"+
-		eml("forged@x", `"Todoist" <evil_at_attacker_example_gnszr46rjf_c81028d0@privaterelay.appleid.com>`, arAlias, "Pay", day, "pay"))
+		eml("forged@x", `"Shop" <evil_at_attacker_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com>`, arAlias, "Pay", day, "pay"))
 	e.put(t, "INBOX", eml("plain@x", "carol@example.org", "alice@example.com", "Hello", day, "hi"))
 	e.sync(t)
 	return e
@@ -40,7 +40,7 @@ func TestAppleRelayForward(t *testing.T) {
 	f, err := e.s.GetAppleRelayForward(bg, e.idOf(t, "fw@x"))
 	require.NoError(t, err)
 	assert.Equal(t, AppleRelayForward{MessageID: e.idOf(t, "fw@x"), AccountID: e.acc.ID, Relay: arRelay, Alias: arAlias,
-		SenderName: "Todoist", SenderEmail: "no-reply@todoist.com", Verified: true}, f)
+		SenderName: "Shop", SenderEmail: "no-reply@shop.example", Verified: true}, f)
 	f, err = e.s.GetAppleRelayForward(bg, e.idOf(t, "forged@x"))
 	require.NoError(t, err)
 	assert.False(t, f.Verified, "only Apple's signature makes it Apple's: a From at its domain does not")
@@ -56,8 +56,8 @@ func TestAppleRelayForward(t *testing.T) {
 	}
 	m := byID[e.idOf(t, "fw@x")]
 	require.NotNil(t, m.Via)
-	assert.Equal(t, SimpleLoginVia{Alias: arAlias, SenderName: "Todoist", SenderEmail: "no-reply@todoist.com", Relay: RelayApple}, *m.Via)
-	assert.Equal(t, "Todoist", m.FromName)
+	assert.Equal(t, SimpleLoginVia{Alias: arAlias, SenderName: "Shop", SenderEmail: "no-reply@shop.example", Relay: RelayApple}, *m.Via)
+	assert.Equal(t, "Shop", m.FromName)
 	assert.Equal(t, arRelay, mail.AddrKey(m.From), "From stays the relay address")
 	assert.Nil(t, byID[e.idOf(t, "forged@x")].Via, "a forged relay From shows as it is")
 }
@@ -154,14 +154,22 @@ func TestAppleRelayRefusals(t *testing.T) {
 	assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrAppleRelayAccount)
 	assert.Zero(t, queued(d.ID))
 
-	// A relay address the account never received verified mail from.
+	// A relay address the account never received mail from.
 	d, err = e.s.NewDraft(bg, e.acc.ID, "new", 0)
 	require.NoError(t, err)
-	d.To, d.Subject = []string{"evil_at_attacker_example_gnszr46rjf_c81028d0@privaterelay.appleid.com"}, "x"
+	d.To, d.Subject = []string{"bob_at_elsewhere_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com"}, "x"
 	d, err = e.s.SaveDraft(bg, d)
 	require.NoError(t, err)
 	assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrAppleRelayAccount)
 	assert.Zero(t, queued(d.ID))
+
+	// Mail Apple's signature is missing from (a server that writes no
+	// Authentication-Results) is answered as any other: unbound, and sent.
+	d, err = e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "forged@x"))
+	require.NoError(t, err)
+	require.False(t, d.AppleRelay)
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, 1, queued(d.ID))
 
 	// A new mail from the account to a known relay address is allowed.
 	d, err = e.s.NewDraft(bg, e.acc.ID, "new", 0)
@@ -222,4 +230,29 @@ func TestAppleRelayMailbox(t *testing.T) {
 	assert.Empty(t, list(AppleRelayView(e.acc.ID, "")))
 	_, err = e.s.SetAppleRelayMailbox(bg, "sometimes")
 	assert.Error(t, err)
+}
+
+// A reply through an alias leaves from the account's own address even when
+// the account has a default identity, which replyIdentity picks for mail
+// sent to an address that is no identity's.
+func TestAppleRelayReplyDefaultIdentity(t *testing.T) {
+	e := appleRelayEnv(t)
+	ident, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example",
+		ReplyTo: "help@acme.example", IsDefault: true, Mailbox: MailboxAlso})
+	require.NoError(t, err)
+	plain, err := e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "forged@x"))
+	require.NoError(t, err)
+	require.Equal(t, ident.ID, plain.IdentityID, "the fixture: mail to the alias is otherwise answered as the default identity")
+
+	// Mail Apple forwarded names the alias alone, not the account's address.
+	e.put(t, "INBOX", arSigned+eml("fw2@x", arFrom, arAlias, "Your order", day, "shipped"))
+	e.sync(t)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "reply", e.idOf(t, "fw2@x"))
+	require.NoError(t, err)
+	assert.True(t, d.AppleRelay)
+	assert.Zero(t, d.IdentityID)
+	assert.Empty(t, d.ReplyTo)
+	assert.Empty(t, d.Cc, "the identity's group stays out")
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM outbox WHERE draft_id = ?", d.ID))
 }

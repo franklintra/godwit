@@ -9,6 +9,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // lastCompose is the draft of the newest compose window the platform was
@@ -99,6 +100,7 @@ func TestPageMailtoFromDefaultAccount(t *testing.T) {
 	// message's folder to that account.
 	h.waitMail("the reader showing the work account's message", func() bool { return h.app.mail.reader.account() == accs[1].ID })
 	h.app.OpenLink("mailto:lena@example.com")
+	live.Bump()
 	if d := h.draft(h.composeOpened(0)); d.AccountID != h.app.defaultAccount() || d.AccountID == accs[1].ID {
 		t.Fatalf("draft from account %d, default %d", d.AccountID, h.app.defaultAccount())
 	}

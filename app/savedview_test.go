@@ -2,18 +2,19 @@ package app
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
-	"github.com/godwit-email/godwit/core/events"
-	"github.com/godwit-email/godwit/internal/theme"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
+	"github.com/godwit-email/godwit/internal/theme"
 )
 
 func (h *harness) savedViewNamed(name string) core.SavedView {
@@ -55,6 +56,7 @@ func TestViewCreateFromSidebar(t *testing.T) {
 	}
 	h.click(i18n.T("settings.rules.condition.add"))
 	h.app.mail.viewEdit.box.Doc.Conditions[0].Field = core.FieldFrom
+	live.Bump()
 	h.fill(i18n.T("settings.rules.value"), "acme.example")
 	h.until("the preview", func() bool {
 		h.advance(debounce)
@@ -64,6 +66,7 @@ func TestViewCreateFromSidebar(t *testing.T) {
 	h.click(i18n.T("view.editor.group.add"))
 	h.fill(i18n.T("view.editor.group.name"), "To reply")
 	h.app.mail.viewEdit.box.Name = "Acme"
+	live.Bump()
 	h.click(i18n.T("view.editor.create"))
 
 	b := h.savedViewNamed("Acme")
@@ -102,6 +105,7 @@ func TestViewArchiveAndUndo(t *testing.T) {
 	}
 
 	h.app.mail.batch("archive", h.items())
+	live.Bump()
 	h.waitMail("it in 其他", func() bool { return h.groupOf("needs a reply") == core.ViewGroupOther })
 	f := h.folderOf(accs[0], "archive")
 	if n := h.folderOf(accs[0], "archive").Total; n != 1 {
@@ -113,6 +117,35 @@ func TestViewArchiveAndUndo(t *testing.T) {
 	if n := h.folderOf(accs[0], "inbox").Total; n != 1 {
 		t.Fatalf("inbox holds %d", n)
 	}
+}
+
+// A group's heading counts its conversations as mail comes into the view.
+func TestViewGroupHeadingCounts(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	h.put(accs[0], "INBOX", coretest.Msg("anna@acme.example", "alice@example.com", "needs a reply", "x"))
+	h.syncNow(accs[0])
+	if _, err := h.env.Svc.SaveView(context.Background(), core.SavedView{Name: "Acme", Icon: "team", Doc: core.SavedViewDoc{Match: core.MatchAll,
+		Conditions: []core.RuleCondition{{Field: core.FieldFrom, Op: core.OpContains, Value: "acme"}},
+		Groups: []core.ViewGroup{{ID: "r", Name: "To reply", Match: core.MatchAll,
+			Conditions: []core.RuleCondition{{Field: core.FieldReply, Op: core.OpIs, Value: core.ViewReplyUnreplied}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.savedViewNamed("Acme")
+	h.click("Acme")
+	count := func() string {
+		xs := h.tt.Texts()
+		if i := slices.Index(xs, "To reply"); i >= 0 && i+1 < len(xs) {
+			return xs[i+1]
+		}
+		return ""
+	}
+	h.waitMail("the group of one", func() bool { return count() == "1" })
+	h.deliverOne(accs[0], coretest.Msg("ben@acme.example", "alice@example.com", "another to answer", "x"))
+	h.waitMail("the group of two", func() bool { return count() == "2" })
+	i := slices.IndexFunc(h.items(), func(it mailItem) bool { return it.Subject == "another to answer" })
+	h.app.mail.batch("archive", h.items()[i:i+1])
+	live.Bump()
+	h.waitMail("the group of one again, as it is archived", func() bool { return count() == "1" })
 }
 
 // TestViewArchiveAdvances: archiving the open conversation in a view moves
@@ -210,6 +243,7 @@ func TestViewWhyAndRemove(t *testing.T) {
 	h.click("Acme")
 	h.waitMail("the row", func() bool { return !h.app.mail.list.loading && len(h.items()) == 1 })
 	h.app.mail.open(h.items(), 0)
+	live.Bump()
 	h.see(i18n.T("view.band.unreplied"))
 	h.see("Acme" + "：")
 
@@ -221,9 +255,13 @@ func TestViewWhyAndRemove(t *testing.T) {
 	// Held under the pointer past its window, the toast stays but its undo goes.
 	h.click(i18n.T("view.remove"))
 	h.waitMail("it gone again", func() bool { return len(h.items()) == 0 })
+	h.see(i18n.Tf("view.removed", "Acme"))
+	h.tt.Advance(theme.MotionBase) // the toast in its place, not still coming in, before the pointer goes over it
+	h.tt.Frame()
 	title, _ := h.tt.Find(i18n.Tf("view.removed", "Acme"))
-	h.tt.Move(title.X+1, title.Y+1)
+	h.tt.MoveTo(ui.Point{X: title.X + 1, Y: title.Y + 1})
 	h.advance(viewUndoWindow + time.Second)
+	h.tt.Advance(viewUndoWindow + time.Second) // the window's clock, which the toast's timer runs on
 	if !h.tt.HasText(i18n.Tf("view.removed", "Acme")) || h.tt.HasText(i18n.T("compose.undo")) {
 		t.Fatalf("past its window the toast offers undo: %q", h.tt.Texts())
 	}
@@ -244,11 +282,14 @@ func TestViewSaveSearch(t *testing.T) {
 	h.see(i18n.T("view.save_search"))
 
 	p.sf.unread = true
+	live.Bump() // the page follows the filters as the chips set them
 	h.until("no button with unread", func() bool { return !p.savableSearch() })
 	p.sf.unread = false
 	p.sf.span = viewlessSpan
+	live.Bump()
 	h.until("no button with this year", func() bool { return !p.savableSearch() })
 	p.sf.span = 3 // the last 30 days
+	live.Bump()
 
 	h.click(i18n.T("view.save_search"))
 	h.see(i18n.T("view.editor.from_search"))
@@ -371,7 +412,7 @@ func TestViewEditorLeavesToSidebarRoute(t *testing.T) {
 		if !ok {
 			t.Fatalf("no sidebar row %q", name)
 		}
-		h.tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+		h.tt.ClickAt(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 	}
 	clickRow(b.Name)
 	h.waitMail("its list", func() bool { return p.viewEdit == nil && p.savedViewID() == b.ID })
@@ -402,7 +443,7 @@ func TestViewEditorAsksBeforeLosingEdits(t *testing.T) {
 		if !ok {
 			t.Fatal("no sidebar row")
 		}
-		h.tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+		h.tt.ClickAt(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 		h.drain()
 		h.tt.Frame()
 	}
@@ -422,8 +463,10 @@ func TestViewEditorAsksBeforeLosingEdits(t *testing.T) {
 	drawn := func(button string) { // a dialog is modal even while it draws nothing
 		t.Helper()
 		h.see(button)
-		h.tt.Advance(2 * theme.MotionBase)
-		h.tt.Frame()
+		for range 6 { // the scrim's fade, in steps with frames: one jump of the clock does not finish it
+			h.tt.Advance(theme.MotionBase / 2)
+			h.tt.Frame()
+		}
 		if px := h.tt.Image().RGBAAt(640, 800); px.R > 235 { // the scrim over the white panel
 			t.Fatalf("%s is not drawn: %v", button, px)
 		}
@@ -439,6 +482,7 @@ func TestViewEditorAsksBeforeLosingEdits(t *testing.T) {
 	}
 
 	h.app.back() // not only the sidebar
+	live.Bump()
 	h.see(i18n.T("view.leave.discard"))
 	h.click(i18n.T("view.leave.keep"))
 
@@ -449,6 +493,7 @@ func TestViewEditorAsksBeforeLosingEdits(t *testing.T) {
 	}
 
 	p.viewDelete = &b
+	live.Bump() // the dialog as the 删除 menu item opens it: 删除 may be on the page already
 	drawn(i18n.T("common.delete"))
 	h.click(i18n.T("common.cancel"))
 
@@ -530,6 +575,27 @@ func TestViewDeadlineCondition(t *testing.T) {
 	}
 }
 
+// Switching a reply condition between 未回复 and 等待几天 sets its value to
+// match, so the view saves either way.
+func TestViewReplyConditionSwitchesValue(t *testing.T) {
+	h, _ := mailHarness(t, nil, "alice@example.com")
+	p := h.app.mail
+	e := newViewEditor(p)
+	e.box.Name = "待处理"
+	e.box.Doc.Conditions = []core.RuleCondition{{Field: core.FieldReply, Op: core.OpIs, Value: core.ViewReplyUnreplied}}
+	p.openViewEditor(e)
+	unreplied, waiting := i18n.T("view.field.reply.unreplied"), i18n.T("view.field.reply.waiting")
+	h.click(unreplied) // the select, by the choice it shows
+	h.click(waiting)
+	h.until("waiting 3 days", func() bool { cd := e.box.Doc.Conditions[0]; return cd.Op == core.OpOlderThan && cd.Value == "3" })
+	h.click(waiting)
+	h.click(unreplied)
+	h.until("unreplied again", func() bool {
+		cd := e.box.Doc.Conditions[0]
+		return cd.Op == core.OpIs && cd.Value == core.ViewReplyUnreplied
+	})
+}
+
 // TestViewGroupDragReorder: dragging a conversation group's grip handle
 // reorders Doc.Groups cleanly.
 func TestViewGroupDragReorder(t *testing.T) {
@@ -554,11 +620,11 @@ func TestViewGroupDragReorder(t *testing.T) {
 	// Grip sits directly left of the first group's name input; drag it down onto the second group card.
 	sx, sy := in1.X-18, in1.Y+in1.H/2
 	dx, dy := sx, sy+(c2.Y-c1.Y)
-	h.tt.Move(sx, sy)
-	h.tt.Press(sx, sy)
-	h.tt.Move(sx, (sy+dy)/2)
-	h.tt.Move(dx, dy)
-	h.tt.Release(dx, dy)
+	h.tt.MoveTo(ui.Point{X: sx, Y: sy})
+	h.tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	h.tt.MoveTo(ui.Point{X: sx, Y: (sy + dy) / 2})
+	h.tt.MoveTo(ui.Point{X: dx, Y: dy})
+	h.tt.Release(ui.Point{X: dx, Y: dy})
 	h.tt.Frame()
 	if got := e.box.Doc.Groups; len(got) != 2 || got[0].ID != "g2" || got[1].ID != "g1" {
 		t.Fatalf("after drag reorder: %+v", got)

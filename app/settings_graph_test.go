@@ -8,6 +8,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // graphSwitchSvc records SwitchToGraph and Reauthorize; each switch fails
@@ -56,8 +57,10 @@ func TestSettingsSwitchToGraph(t *testing.T) {
 	h, acc := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	svc := &graphSwitchSvc{Service: h.app.svc, errs: []error{core.ErrGraphConsent}}
 	h.app.svc = svc
+	live.Bump()
 	fetch := h.app.fetch
 	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
 		st, accs, err := fetch(ctx)
@@ -67,6 +70,7 @@ func TestSettingsSwitchToGraph(t *testing.T) {
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	h.until("the IMAP server refuses the account", func() bool { a, _ := h.app.accountByID(acc.ID); return oauthRefused(a) })
 	refused, _ := h.app.accountByID(acc.ID)
 	if !offersGraph(h.app.syncHealth(refused)) {

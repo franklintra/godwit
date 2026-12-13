@@ -18,6 +18,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/mcpclients"
 )
 
@@ -236,14 +237,14 @@ type App struct {
 	signatures    []core.Signature       // oldest first, as the last load read them
 	identities    []core.Identity        // every account's 发件身份, as the last load read them
 	sl            simpleLoginUI          // the SimpleLogin integration (ADR 0053), as the last load read it
-	appleRelay    core.AppleRelayState   // how Apple's relayed mail shows (ADR 0062), as the last load read it
+	appleRelay    core.AppleRelayState   // how Apple's relayed mail shows (ADR 0058), as the last load read it
 	addressBooks  []core.AddressBook     // in priority order, as the last load read them
 	trusted       []string               // the senders whose remote images load at once, as the last load read them
 	blocked       []string               // the blocked senders, as the last load read them or a block changed them
 	blockedVer    int                    // counts the blocks and unblocks made here: a load that began before one read the list without it
 	settings      core.Settings          // what the interface shows: the newest edit while one saves
 	mcpScope      core.MCPScope          // the mcp role's access scope (ADR 0045), as the last load read it or the newest edit set it
-	mcpHTTP       mcpHTTPState           // MCP over HTTP (ADR 0062), as the Local API page last read it
+	mcpHTTP       mcpHTTPState           // MCP over HTTP (ADR 0057), as the Local API page last read it
 	scopeVer      uint64                 // bumped per local scope change
 	scopeSavedVer uint64                 // the scopeVer whose save finished
 	taskModels    map[string]bool        // the reader's tasks ("summarize", "translate", "" quick replies) core has a model for, and "labels"
@@ -285,11 +286,12 @@ type App struct {
 	// sidebarPull is how far a drag has gone past the sidebar's least width,
 	// and sidebarDragFrom the width the drag started from (0: no drag).
 	sidebarPull, sidebarDragFrom float32
-	sidebarW                     float32 // the sidebars' width as dragged, shared by every page; 0 until the first panel
-	listW                        float32 // the mail list's width as dragged; 0 until the mail page shows
-	sidebarSave                  func()  // stops the pending save of a dragged width
-	latest                       string  // a newer version the update feed offers (watchLatest); "" none
-	latestInstalls               bool    // it installs itself and waits for a relaunch
+	sidebarW                     float32        // the sidebars' width as dragged, shared by every page; 0 until the first panel
+	slide                        func() float32 // how much of the sidebar shows as it folds and opens (slideWidth)
+	listW                        float32        // the mail list's width as dragged; 0 until the mail page shows
+	sidebarSave                  func()         // stops the pending save of a dragged width
+	latest                       string         // a newer version the update feed offers (watchLatest); "" none
+	latestInstalls               bool           // it installs itself and waits for a relaunch
 
 	dirty             []events.Event // events since the last refresh
 	refreshStop       func()         // the pending throttled refresh; nil when none
@@ -312,6 +314,7 @@ type App struct {
 	countsTimerAt time.Time // when countsTimer fires
 	countsNow     bool      // mail written here landed: the next refresh reads them, at once
 
+	sideScroll kit.ScrollKeeper    // where the page's sidebar list is scrolled to (sidebarScroll), made anew as the sidebar is
 	syncBatch  *syncBatch          // the Sync All in flight; nil when none
 	syncing    map[int64]bool      // accounts syncing now
 	syncAsked  map[int64]bool      // accounts whose SyncNow, asked for here, has not returned
@@ -365,8 +368,11 @@ type App struct {
 }
 
 // New builds an App; Start brings it up.
+// A text field on a page made anew keeps the focus (live.Page).
+func init() { kit.FieldOf = live.FieldOf }
+
 func New(d Deps) *App {
-	a := &App{settings: d.Settings, settingsOK: d.Settings, setLanguage: d.SetLanguage, svc: d.Svc, plat: d.Platform, post: d.Post, clock: d.Clock, oauth: d.OAuth, sysLang: d.SystemLanguage, vibrancy: d.Vibrancy, externalAlways: d.ExternalAlways, appUnread: -1, mcpEnv: mcpclients.Local}
+	a := &App{settings: d.Settings, settingsOK: d.Settings, setLanguage: d.SetLanguage, svc: d.Svc, plat: d.Platform, post: live.Post(d.Post), clock: d.Clock, oauth: d.OAuth, sysLang: d.SystemLanguage, vibrancy: d.Vibrancy, externalAlways: d.ExternalAlways, appUnread: -1, mcpEnv: mcpclients.Local}
 	kit.Glass = d.Vibrancy // dialogs frost their panels over a window on a material
 	if a.setLanguage == nil {
 		a.setLanguage = func(tag string) { i18n.SetLanguage(cmp.Or(tag, a.sysLang)) }
@@ -807,6 +813,7 @@ var errViewUnsaved = errors.New("the view was not saved")
 // shows and asks whether to close anyway; writes that finish while it asks
 // close after all.
 func (a *App) BeforeClose(proceed func()) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if a.mail.viewUnsaved() {
 		a.closeErr, a.closeAsk = errViewUnsaved, true
 		a.closeAnyway = func() {
@@ -856,6 +863,7 @@ func (a *App) BeforeClose(proceed func()) {
 // SetForeground records whether the window is in front, and tells the
 // backend, which notifies new mail and narrows background syncs by it.
 func (a *App) SetForeground(on bool) {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if a.foreground && !on {
 		a.mail.reader.pausePaint()
 	}
@@ -873,6 +881,7 @@ func (a *App) OnUI(f func()) { a.onUI(f) }
 // ComposeWindowsChanged is told a compose window opened or went (on the UI
 // thread): the drafts list is read again, and the pane follows its draft.
 func (a *App) ComposeWindowsChanged() {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	if _, ok := draftsOf(a.mail.folders, a.mail.view); ok {
 		a.mail.reload()
 	}
@@ -881,6 +890,7 @@ func (a *App) ComposeWindowsChanged() {
 // onUI posts f to the UI thread unless the App has closed by then.
 func (a *App) onUI(f func()) {
 	a.post(func() {
+		defer live.Bump()
 		if a.ctx.Err() == nil {
 			f()
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -79,6 +80,17 @@ type proxyConfig struct {
 	url      *url.URL // ProxyCustom's, with its credentials
 	bypass   []string
 	password string
+}
+
+// proxyChanged reports whether any proxy setting or credential changed between
+// stored and st so active Watch connections can be redialed through the new proxy.
+func proxyChanged(st, stored Settings, password, prevPassword string) bool {
+	return st.ProxyMode != stored.ProxyMode ||
+		st.ProxyURL != stored.ProxyURL ||
+		!slices.Equal(st.ProxyBypass, stored.ProxyBypass) ||
+		st.ProxyUser != stored.ProxyUser ||
+		st.ProxyPasswordSet != stored.ProxyPasswordSet ||
+		password != prevPassword
 }
 
 // setProxy makes st's proxy, with password, the one Proxy uses.

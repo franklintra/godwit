@@ -67,8 +67,9 @@ func TestWorkerInboxOnlySyncsInboxOnly(t *testing.T) {
 	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'in@x'"))
 	assert.Zero(t, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'ar@x'"))
 
+	collect(ch)
 	e.s.SetInboxOnly(false)
-	waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	waitEvent(t, ch, events.MessageReceived, 5*time.Second)
 	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'ar@x'"))
 }
 
@@ -299,4 +300,92 @@ func TestBackgroundRoundCost(t *testing.T) {
 	t.Logf("%d folders, %d messages: full round %v, %d KiB from the server, %d KiB allocated; inbox only %v, %d KiB, %d KiB",
 		folders+1, (folders+1)*perFolder, full.took, full.sent>>10, full.alloc>>10, light.took, light.sent>>10, light.alloc>>10)
 	assert.Less(t, light.sent*4, full.sent, "the light round sent %d bytes, the full round %d", light.sent, full.sent)
+}
+
+// focusRounds records the worker rounds' scopes, for the window's tests.
+func focusRounds(t *testing.T) <-chan []backend.FolderRef {
+	rounds := make(chan []backend.FolderRef, 64)
+	setFor(t, &afterWorkerSync, func(_ int64, only []backend.FolderRef) {
+		select {
+		case rounds <- only:
+		default:
+		}
+	})
+	return rounds
+}
+
+// fullRound reports whether a round of every folder comes within d.
+func fullRound(rounds <-chan []backend.FolderRef, d time.Duration) bool {
+	deadline := time.After(d)
+	for {
+		select {
+		case only := <-rounds:
+			if only == nil {
+				return true
+			}
+		case <-deadline:
+			return false
+		}
+	}
+}
+
+// The window coming to the front catches up the folders of an account whose
+// last full sync is focusCatchUp old or more, not of one that synced them
+// since: going back and forth between apps syncs every folder at most once
+// per focusCatchUp. New mail still comes through the inbox's watch meanwhile.
+func TestFocusCatchUpOncePerWindow(t *testing.T) {
+	rounds := focusRounds(t)
+	setFor(t, &focusCatchUp, focusCatchUp) // restored after the service closes: the UI session's teardown reads it
+	e, _ := newWorkerEnv(t)                // its first round was full
+	ui := WithUISession(t.Context(), e.s)
+	require.NoError(t, e.s.SetUIForeground(ui, false))
+	require.True(t, e.s.InboxOnly())
+	e.put(t, "Archive", msg("elsewhere@x"))
+	for range len(rounds) {
+		<-rounds
+	}
+
+	for range 3 { // back and forth: no catch-up within focusCatchUp
+		require.NoError(t, e.s.SetUIForeground(ui, true))
+		require.NoError(t, e.s.SetUIForeground(ui, false))
+	}
+	require.NoError(t, e.s.SetUIForeground(ui, true))
+	assert.False(t, fullRound(rounds, 500*time.Millisecond), "a focus within focusCatchUp synced every folder")
+	assert.Zero(t, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'elsewhere@x'"))
+	e.put(t, "INBOX", msg("arrives@x"))
+	require.Eventually(t, func() bool { return e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'arrives@x'") == 1 },
+		5*time.Second, 20*time.Millisecond, "new mail waits for no catch-up")
+
+	// The last full sync is older than focusCatchUp: the next focus catches up.
+	focusCatchUp = 100 * time.Millisecond
+	time.Sleep(150 * time.Millisecond)
+	require.NoError(t, e.s.SetUIForeground(ui, false))
+	require.NoError(t, e.s.SetUIForeground(ui, true))
+	require.True(t, fullRound(rounds, 5*time.Second), "no catch-up once the last full sync was old")
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'elsewhere@x'"))
+}
+
+// Sync now is never held back by the focus rule, and counts as the account's
+// full sync: a focus right after it does not sync every folder again.
+func TestSyncNowIgnoresFocusCatchUp(t *testing.T) {
+	rounds := focusRounds(t)
+	setFor(t, &focusCatchUp, time.Hour) // restored after the service closes: the UI session's teardown reads it
+	e, _ := newWorkerEnv(t)
+	ui := WithUISession(t.Context(), e.s)
+	require.NoError(t, e.s.SetUIForeground(ui, true))
+	for i := range 2 { // within focusCatchUp of the last full sync, and of the one before
+		e.put(t, "Archive", msg(fmt.Sprintf("now%d@x", i)))
+		require.NoError(t, e.s.SyncNow(bg, e.acc.ID))
+		assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = ?", fmt.Sprintf("now%d@x", i)))
+	}
+
+	focusCatchUp = 300 * time.Millisecond
+	time.Sleep(350 * time.Millisecond) // the worker's first full round is old now
+	require.NoError(t, e.s.SyncNow(bg, e.acc.ID))
+	for range len(rounds) {
+		<-rounds
+	}
+	require.NoError(t, e.s.SetUIForeground(ui, false))
+	require.NoError(t, e.s.SetUIForeground(ui, true))
+	assert.False(t, fullRound(rounds, 200*time.Millisecond), "a focus right after Sync now synced every folder again")
 }

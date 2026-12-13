@@ -3,6 +3,7 @@ package i18n
 
 import (
 	"encoding/json"
+	"io/fs"
 	"runtime"
 	"strconv"
 	"strings"
@@ -204,7 +205,7 @@ func dateLayout(lang string) [2]string {
 
 // Keys returns the source catalog's message keys.
 func Keys() []string {
-	data, err := files.ReadFile("en.json")
+	data, err := fs.ReadFile(files, "en.json") // files is embed.FS in dev, *zip.Reader in mygo build
 	if err != nil {
 		panic(err)
 	}

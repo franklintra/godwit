@@ -93,6 +93,26 @@ func assertFrom(t *testing.T, from, name, addr string) {
 	assert.Equal(t, addr, a.Address)
 }
 
+// An account with its own SMTP login sends with the identity's address as envelope sender.
+func TestSendAsIdentitySendUsername(t *testing.T) {
+	e := newSendEnv(t, false)
+	e.smtp.SetUser("relay")
+	e.smtp.SetPassword("relay-pass")
+	srv := e.acc.servers()
+	srv.SendUsername, srv.SendPassword = new("relay"), "relay-pass"
+	_, err := e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &srv})
+	require.NoError(t, err)
+	_, err = e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example", IsDefault: true})
+	require.NoError(t, err)
+	e.smtp.SetSenders("contact@acme.example")
+
+	e.sendNew(t)
+	e.sync(t)
+	got := e.smtp.Messages()
+	require.Len(t, got, 1, e.state(t))
+	assert.Equal(t, "contact@acme.example", got[0].From)
+}
+
 // A draft sent as an identity has the identity's From, Reply-To and
 // signature; the envelope sender stays the account's address.
 func TestSendAsIdentity(t *testing.T) {

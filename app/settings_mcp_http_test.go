@@ -8,7 +8,7 @@ import (
 	"github.com/godwit-email/godwit/internal/mcptoken"
 )
 
-// MCP over HTTP (ADR 0062) on the AI apps page: its switch saves, and once
+// MCP over HTTP (ADR 0057) on the AI apps page: its switch saves, and once
 // on the page shows the port (saved only when it is one), the listener's
 // state, and the token to copy and replace.
 func TestMCPHTTPSettings(t *testing.T) {

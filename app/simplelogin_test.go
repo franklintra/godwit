@@ -45,7 +45,7 @@ func TestSidebarSimpleLogin(t *testing.T) {
 	alias := core.SimpleLoginView(accs[0].ID, "shop.cat@sl.example")
 	// The stops are the last full sidebar build's: wait for one with the alias row.
 	h.until("the alias row a stop after the SimpleLogin row", func() bool {
-		stops := h.app.mail.side.stops
+		stops := h.app.mail.sideStops()
 		k := slices.Index(stops, v)
 		return k >= 0 && k+1 < len(stops) && stops[k+1] == alias
 	})

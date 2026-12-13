@@ -134,7 +134,7 @@ func (s *Service) SwitchToGraph(ctx context.Context, id int64) (Account, error) 
 	}
 	s.accountsChanged(id)
 	s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: id})
-	s.wakeWorker(id)
+	s.redialWorker(id)
 	return s.account(ctx, id)
 }
 

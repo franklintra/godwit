@@ -83,14 +83,20 @@ func drain(ch <-chan Event) <-chan Event {
 
 // A command (the tray's Quit) survives a burst of updates behind a slow
 // reader, in its place: only updates are dropped.
-func TestCommandSurvivesBurst(t *testing.T) {
+func TestCommandSurvivesBurst(t *testing.T) { commandSurvivesBurst(t, QuitRequested) }
+
+// So does the backend's notice that it is stopping: the interface judges the
+// connection's drop by it.
+func TestBackendStoppingSurvivesBurst(t *testing.T) { commandSurvivesBurst(t, BackendStopping) }
+
+func commandSurvivesBurst(t *testing.T, command string) {
 	b := New()
 	ch, cancel := b.Subscribe()
 	defer cancel()
 	for range subscriberBuffer { // fills the channel: what follows queues
 		b.Publish(Event{Type: MessagesChanged, FolderID: -1})
 	}
-	b.Publish(Event{Type: QuitRequested})
+	b.Publish(Event{Type: command})
 	for i := range 3 * subscriberBuffer {
 		b.Publish(Event{Type: MessagesChanged, FolderID: int64(i)})
 	}
@@ -98,7 +104,7 @@ func TestCommandSurvivesBurst(t *testing.T) {
 	for ev := range drain(ch) {
 		got = append(got, ev)
 	}
-	q := slices.IndexFunc(got, func(e Event) bool { return e.Type == QuitRequested })
+	q := slices.IndexFunc(got, func(e Event) bool { return e.Type == command })
 	require.GreaterOrEqual(t, q, 0, "the command was dropped")
 	for _, e := range got[:q] { // the channel's, then at most one the forwarder held
 		assert.Equal(t, int64(-1), e.FolderID)

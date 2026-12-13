@@ -5,11 +5,13 @@ import (
 	"slices"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -31,7 +33,7 @@ func (a *App) label(id int64) (core.Label, bool) {
 }
 
 // labelChip draws an applied label; menu and onRemove may be nil.
-func (a *App) labelChip(c *ui.Context, al core.AppliedLabel, menu func(*ui.Menu), onRemove func()) {
+func (a *App) labelChip(al core.AppliedLabel, menu func(*ui.Menu), onRemove func()) {
 	l, ok := a.label(al.LabelID)
 	if !ok {
 		return
@@ -40,29 +42,30 @@ func (a *App) labelChip(c *ui.Context, al core.AppliedLabel, menu func(*ui.Menu)
 	if al.Auto {
 		tip = i18n.T("label.tip.auto")
 	}
-	o := kit.LabelChipOpts{Text: l.Name, Icon: l.Icon, Display: a.settings.LabelDisplay, Tip: tip, Color: theme.Of(c).Label(l.Color), Auto: al.Auto, Menu: menu}
+	o := kit.LabelChipOpts{Text: l.Name, Icon: l.Icon, Display: a.settings.LabelDisplay, Tip: tip, Color: theme.Of().Label(l.Color), Auto: al.Auto, Menu: menu}
 	if onRemove != nil {
 		o.OnRemove, o.RemoveLabel = onRemove, i18n.Tf("reader.labels.remove", l.Name)
 	}
-	kit.LabelChip(c, o)
+	kit.LabelChip(o)
 }
 
 // rowChips is a list row's labels: the first listChips (listIconChips for icons), then "+N".
-func (a *App) rowChips(c *ui.Context, ls []core.AppliedLabel) {
+func (a *App) rowChips(ls []core.AppliedLabel) {
+	c := ui.Current()
 	if len(ls) == 0 {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	maxChips := listChips
 	if a.settings.LabelDisplay == core.LabelDisplayIcon {
 		maxChips = listIconChips
 	}
-	ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).Margin(th.Space(1), 0, 0, 0).Children(func() {
+	ui.Row().Style(s.Gap(th.Space(1)), s.Align(s.Center), s.Margin(th.Space(1), 0, 0, 0)).Children(func() {
 		for _, l := range ls[:min(len(ls), maxChips)] {
-			a.labelChip(c, l, nil, nil)
+			a.labelChip(l, nil, nil)
 		}
 		if n := len(ls) - maxChips; n > 0 {
-			kit.Text(c, i18n.Tf("label.more", n), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(i18n.Tf("label.more", n), t.Text.Xs).Style(s.TextColor(t.Muted))
 		}
 	})
 }
@@ -113,9 +116,10 @@ func labelItems(m *ui.Menu, t theme.Tokens, labels []core.Label, state func(id i
 		if on && auto {
 			name += " · " + i18n.T("reader.labels.auto")
 		}
-		if m.Item(name).Icon(labelMenuIcon(t, l)).Checked(on).Chosen() {
+		m.Item(name).Icon(labelMenuIcon(t, l)).Checked(on).OnClick(func() {
+			defer live.Bump()
 			toggle(l.ID, !on)
-		}
+		})
 	}
 }
 
@@ -129,14 +133,14 @@ func labelSubmenu(m *ui.Menu, t theme.Tokens, labels []core.Label, state func(id
 
 // labelNav is the sidebar's foldable label group: the labels on some mail.
 // It returns the header, none while no label is on mail (sectionShown).
-func (p *mailPage) labelNav(c *ui.Context) ui.Element {
+func (p *mailPage) labelNav() ui.Element {
 	a := p.a
-	t := theme.Of(c)
+	t := theme.Of()
 	if !p.sectionShown("labels") {
 		return ui.Element{}
 	}
-	head := kit.SidebarItem(c, kit.SidebarItemOpts{Muted: true, Open: &p.labelsOpen,
-		Title: func() { ui.Text(c, i18n.T("mail.labels")).SingleLine().Shrink(1) },
+	head := kit.SidebarItem(kit.SidebarItemOpts{Muted: true, Open: live.Sig(&p.labelsOpen),
+		Title: func() { ui.Text(i18n.T("mail.labels")).Style(s.SingleLine(true), s.Shrink(1)) },
 		Group: func() {
 			for _, l := range a.labels {
 				if l.Count == 0 {
@@ -144,19 +148,20 @@ func (p *mailPage) labelNav(c *ui.Context) ui.Element {
 				}
 				v := core.View{LabelID: l.ID}
 				on := p.viewShown(v)
-				item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { a.navigate(Route{Page: PageMail, View: v}) }})
+				item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageMail, View: v}) }})
 				p.sideStop(item, v)
 				item.Children(func() {
-					ui.Icon(c, icons.Get("label-"+l.Icon)).Size(theme.Icon, theme.Icon).TextColor(t.Label(l.Color).Text)
-					ui.Text(c, l.Name).SingleLine().Grow(1).Shrink(1)
+					ui.Icon(icons.Get("label-"+l.Icon)).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Label(l.Color).Text))
+					ui.Text(l.Name).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
 					if l.Unread > 0 {
-						kit.Text(c, strconv.Itoa(l.Unread), t.Text.Xs).TextColor(t.Muted)
+						kit.Text(strconv.Itoa(l.Unread), t.Text.Xs).Style(s.TextColor(t.Muted))
 					}
 				})
 				item.ContextMenu(func(m *ui.Menu) {
-					if m.Item(i18n.T("mail.mark_all_read")).Disabled(l.Unread == 0).Chosen() {
+					m.Item(i18n.T("mail.mark_all_read")).Disabled(l.Unread == 0).OnClick(func() {
+						defer live.Bump()
 						p.markViewAsRead(core.View{LabelID: l.ID})
-					}
+					})
 				})
 			}
 		}})
@@ -165,10 +170,11 @@ func (p *mailPage) labelNav(c *ui.Context) ui.Element {
 
 // labelsMenu is the labels header's own menu item: make a label, in Settings › Labels.
 func (p *mailPage) labelsMenu(m *ui.Menu) {
-	if m.Item(i18n.T("settings.labels.new")).Icon(menuIcon("plus")).Chosen() {
+	m.Item(i18n.T("settings.labels.new")).Icon(menuIcon("plus")).OnClick(func() {
+		defer live.Bump()
 		p.a.navigate(Route{Page: PageSettings, Settings: "labels"})
 		p.a.pages[PageSettings].(*settingsPage).labels.open(core.Label{Color: "gray", Icon: "folder-3"})
-	}
+	})
 }
 
 // goneLabel reports a route to the view of a label that no longer exists.

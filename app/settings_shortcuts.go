@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
@@ -65,22 +66,22 @@ func (a *App) OpenShortcuts() { a.navigate(Route{Page: PageSettings, Settings: "
 
 // shortcutsView is the keyboard shortcuts page: a card of rows per group,
 // each the action and its keys.
-func (p *settingsPage) shortcutsView(c *ui.Context) {
-	pageHeading(c, i18n.T("settings.shortcuts"), i18n.T("settings.shortcuts.sub"))
+func (p *settingsPage) shortcutsView() {
+	pageHeading(i18n.T("settings.shortcuts"), i18n.T("settings.shortcuts.sub"))
+	gap := ui.Untrack(ui.Current().Theme).Space(2)
 	for _, g := range shortcutGroups {
 		rows := make([]func(), len(g.rows))
-		for i, s := range g.rows {
+		for i, sc := range g.rows {
 			rows[i] = func() {
-				settingRow(c, i18n.T(s.label), "", func() ui.Element {
-					ui.Row(c).Shrink(0).Gap(c.Theme().Space(2)).AlignItems(ui.Center).Children(func() {
-						for _, k := range s.keys {
-							kit.Kbd(c, k).Shrink(0)
+				settingRow(i18n.T(sc.label), "", func() ui.Element {
+					return ui.Row().Style(style.NoShrink(true), style.Gap(gap), style.Align(style.Center)).Children(func() {
+						for _, k := range sc.keys {
+							kit.Kbd(k).Style(style.NoShrink(true))
 						}
 					})
-					return ui.Element{}
 				})
 			}
 		}
-		settingsSection(c, i18n.T(g.title), "", rows...)
+		settingsSection(i18n.T(g.title), "", rows...)
 	}
 }

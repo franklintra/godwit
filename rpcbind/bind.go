@@ -344,7 +344,7 @@ var uiOnly = map[string]bool{
 	// The rows of a list that a change touched, re-read after Changes; programs page with
 	// ListThreads.
 	"ThreadRows": true,
-	// MCP over HTTP's bearer token (ADR 0062), for Settings' 复制令牌 and 更换令牌: programs
+	// MCP over HTTP's bearer token (ADR 0057), for Settings' 复制令牌 and 更换令牌: programs
 	// read it from <dataDir>/mcp-http-token (godwit mcp token), and an mcp-role client never
 	// gets it.
 	"MCPHTTPToken": true, "RotateMCPHTTPToken": true,

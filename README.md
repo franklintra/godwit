@@ -79,7 +79,7 @@ godwit --version
 
 ### MCP over HTTP
 
-For MCP apps that connect to a URL rather than start a command, turn on **Serve MCP over HTTP** under **Settings › Intelligence › AI apps** (with the Local API on). Godwit's background process then serves the same tools as `godwit mcp` at `http://127.0.0.1:47620/mcp` (the port is a setting), to clients that send `Authorization: Bearer <token>` ([ADR 0062](docs/adr/0062-backend-serves-mcp-over-http.md)). `godwit mcp token` prints the token; for Claude Code:
+For MCP apps that connect to a URL rather than start a command, turn on **Serve MCP over HTTP** under **Settings › Intelligence › AI apps** (with the Local API on). Godwit's background process then serves the same tools as `godwit mcp` at `http://127.0.0.1:47620/mcp` (the port is a setting), to clients that send `Authorization: Bearer <token>` ([ADR 0057](docs/adr/0057-backend-serves-mcp-over-http.md)). `godwit mcp token` prints the token; for Claude Code:
 
 ```json
 {"mcpServers": {"godwit": {"type": "http", "url": "http://127.0.0.1:47620/mcp",
@@ -90,7 +90,7 @@ It answers while the background process runs; set **Background receiving** to **
 
 ### Show a draft or a message from a script
 
-A program can prepare a draft and put it on screen for you to review; nothing is sent until you click Send ([ADR 0057](docs/adr/0057-open-from-outside.md)). With the Local API on:
+A program can prepare a draft and put it on screen for you to review; nothing is sent until you click Send ([ADR 0066](docs/adr/0066-open-from-outside.md)). With the Local API on:
 
 ```sh
 godwit call FindMessagesByMessageID '["<CAF=abc@mail.example.com>"]'  # account, thread and folder of each copy

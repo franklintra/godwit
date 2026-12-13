@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
@@ -22,6 +23,7 @@ import (
 	"github.com/godwit-email/godwit/core/plugins"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 	"github.com/stretchr/testify/assert"
 )
@@ -42,7 +44,7 @@ func TestJudgeThresholdSetting(t *testing.T) {
 	h.until("judge threshold control", func() bool { return h.tt.HasText("决策阈值") })
 	h.see("80%")
 	h.see("生成模型兼任时只返回 0% 或 100%，无法细调。")
-	for i := 0; i < 30 && !h.tt.Focused("决策阈值"); i++ {
+	for i := 0; i < 60 && !h.tt.Focused("决策阈值"); i++ { // every settings page in the sidebar is a stop before it
 		h.tt.Key(0, ui.KeyTab)
 		h.tt.Frame()
 	}
@@ -238,6 +240,7 @@ func TestModelServiceMissingDefault(t *testing.T) {
 	st := h.app.settings
 	st.DefaultModel = "ghost/x"
 	h.app.changeSettings(st)
+	live.Bump()
 	h.openSettings("models")
 	h.see("未找到的模型：ghost/x")
 	if slices.Contains(h.tt.Texts(), "ghost/x") {
@@ -302,6 +305,27 @@ func modelsServer(t *testing.T, status int, models ...string) (url string, keys 
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL + "/v1", func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(got) }
+}
+
+// Switching to 订阅 from a filled API key form starts the form over, the
+// footer with it: 添加 does not save the API key form no longer shown.
+func TestModelFormGroupSwitchResetsFooter(t *testing.T) {
+	h := withLLM(t)
+	test, _ := h.modelService("test")
+	m := h.newService()
+	h.fill("名称", "local")
+	h.fill("地址", test.BaseURL)
+	h.fill("API Key", "test-key")
+	h.blurKey()
+	h.until("m1 chosen", func() bool { return m.form != nil && slices.Equal(m.form.models, []string{"m1"}) })
+	h.click(i18n.T("settings.models.group.sub"))
+	h.until("the subscription form", func() bool { return m.form != nil && m.form.provider == core.ProviderChatGPT })
+	_ = h.tt.Click(i18n.T("settings.models.confirm_add"))
+	h.drain()
+	h.tt.Frame()
+	if _, ok := h.modelService("local"); ok {
+		t.Fatal("添加 saved the API key form the subscription form replaced")
+	}
 }
 
 // newService opens the dialog for a new service from the "其他服务" provider.
@@ -536,7 +560,7 @@ func TestSmallModelSetting(t *testing.T) {
 
 	m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Plan", "the plan body"))
 	r := h.app.mail.reader
-	h.app.navigate(Route{Page: PageMail})
+	h.navigate(Route{Page: PageMail})
 	h.openThread(m.ThreadID)
 	h.until("the summary done", func() bool { s := r.ai[m.ID]; return s != nil && s.summary != nil && s.summary.done })
 	h.see("m2")
@@ -607,6 +631,7 @@ func TestSaveFillsEmptyDefault(t *testing.T) {
 	st := h.app.settings
 	st.DefaultModel = ""
 	h.app.changeSettings(st)
+	live.Bump()
 	h.editService("test")
 	h.fill("名称", "test2")
 	h.click("保存")
@@ -620,7 +645,7 @@ func TestModelsEmptyState(t *testing.T) {
 	h.until("models loaded", func() bool { return m.loaded })
 	h.see("还没有接入模型服务")
 	h.see("连接本地网关")
-	if n := h.countTexts("添加服务"); n != 4 { // two buttons (label and text each): the header's and the empty state's
+	if n := h.countTexts("添加服务"); n != 2 { // two buttons, the header's and the empty state's: a label its text says is listed once
 		t.Fatalf("%d 添加服务 texts, want two buttons'", n)
 	}
 	h.click("连接本地网关")
@@ -719,11 +744,11 @@ func TestModelStatusLineDark(t *testing.T) {
 	d := theme.Dark()
 	for _, c := range []struct {
 		l   look
-		dot ui.Color
+		dot style.Color
 	}{{lookOK, d.Success}, {lookUntested, d.Attention}, {lookFail, d.Danger}, {lookSlow, d.Attention}, {lookNone, d.Idle}} {
-		tt := ui.NewTester(func(c2 *ui.Context) {
-			theme.Apply(c2, theme.FromSettings(core.Settings{Theme: "dark", Density: "standard", FontSize: 14, BodyFontSize: 14}, false))
-			ui.Box(c2).Padding(20).Children(func() { statusLine(c2, line{"状态", c.l}) })
+		tt := newTester(t, func() {
+			theme.Apply(theme.FromSettings(core.Settings{Theme: "dark", Density: "standard", FontSize: 14, BodyFontSize: 14}, false))
+			ui.Box().Style(style.Padding(20)).Children(func() { statusLine(line{"状态", c.l}) })
 		}, 200, 100)
 		r, ok := tt.Find("状态")
 		if !ok {
@@ -833,7 +858,7 @@ func TestModelsPickerFilterAndRefresh(t *testing.T) {
 	h.blurKey()
 	f := m.form
 	h.until("listed", func() bool { return !f.probing && f.list.state == "ok" })
-	h.see("筛选 20 个模型…")
+	h.until("the filter 筛选 20 个模型…", func() bool { _, ok := h.tt.Find("筛选 20 个模型…"); return ok }) // a label its placeholder says is listed as neither
 	v := f.genPicker()
 	if got := v.view.filter(f.offered, f.names, v.on); len(got) != 20 {
 		t.Fatalf("unfiltered: %d", len(got))
@@ -842,6 +867,7 @@ func TestModelsPickerFilterAndRefresh(t *testing.T) {
 	if got := v.view.filter(f.offered, f.names, v.on); len(got) != 10 {
 		t.Fatalf("by ID, any case: %q", got)
 	}
+	h.until("the chips follow the filter as it is typed", func() bool { return !h.tt.HasText("vendor/m-05") && h.tt.HasText("vendor/m-15") })
 	h.click("仅已选")
 	if got := v.view.filter(f.offered, f.names, v.on); got != nil {
 		t.Fatalf("chosen and matching: %q", got)
@@ -1295,15 +1321,18 @@ func TestModelFormDecList(t *testing.T) {
 	o := newForm(core.ProviderOther)
 	o.judgeFormat, o.judgeModels = "systemone", []string{"d1", "d1-ultra"}
 	o.judgeModel = "d1"
+	live.Bump()
 	if l := o.decList(); !slices.Equal(l, []string{"d1", "d1-ultra"}) {
 		t.Fatalf("other: %q", l)
 	}
 	o.judgeManual = " my-judge "
+	live.Bump()
 	o.addJudgeManual()
 	if o.judgeModel != "my-judge" || o.decList()[0] != "my-judge" {
 		t.Fatalf("by hand: %q %q", o.judgeModel, o.decList())
 	}
 	o.judgeFormat = "decisions"
+	live.Bump()
 	o.setJudgeFormat()
 	if l := o.decList(); !slices.Equal(l, ai.FormatDecisions.Models()) || o.judgeModel != l[0] {
 		t.Fatalf("switched: %q %q", l, o.judgeModel)
@@ -1459,6 +1488,7 @@ func TestOAuthTileLogin(t *testing.T) {
 	h := withLLM(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	h.openSettings("models")
 	m := h.app.pages[PageSettings].(*settingsPage).models
 	var saved core.ModelServiceInput
@@ -1493,6 +1523,7 @@ func TestOAuthTileLoginDenied(t *testing.T) {
 	h := withLLM(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	h.openSettings("models")
 	m := h.app.pages[PageSettings].(*settingsPage).models
 	saved := false
@@ -1517,6 +1548,7 @@ func TestOAuthTileCloseCancels(t *testing.T) {
 	h := withLLM(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	h.openSettings("models")
 	m := h.app.pages[PageSettings].(*settingsPage).models
 	h.click("添加服务")

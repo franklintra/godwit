@@ -96,7 +96,7 @@ type ComposeState struct {
 	// then leaves from the account's address to reverse aliases (ADR 0053).
 	Alias int64 `json:"alias,omitempty"`
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
-	// 0062), AppleRelayAlias the alias ("" when unknown). It leaves from the
+	// 0058), AppleRelayAlias the alias ("" when unknown). It leaves from the
 	// account's address to Apple's relay addresses; another From ends it.
 	AppleRelay      bool   `json:"appleRelay,omitempty"`
 	AppleRelayAlias string `json:"appleRelayAlias,omitempty"`

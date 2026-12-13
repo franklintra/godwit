@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,9 +38,10 @@ func (h *harness) typeUnder(label, text string) {
 	if !ok {
 		h.t.Fatalf("no field %s", label)
 	}
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H+16)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 16})
 	h.tt.Key(0, ui.KeyEnd)
 	h.drain()
+	h.tt.Frame() // a page made anew by what drain ran gives its field the focus back here
 	h.typeText(text)
 }
 
@@ -118,11 +120,11 @@ func TestSettingsLabelsReorder(t *testing.T) {
 	second, _ := h.tt.Find("编辑「账单」")
 	row := second.Y - first.Y
 	x, y := first.X-row*4, first.Y+first.H/2 // on the row, left of its button
-	h.tt.Move(x, y)
-	h.tt.Press(x, y)
-	h.tt.Move(x, y+row/2)
-	h.tt.Move(x, y+row*2)
-	h.tt.Release(x, y+row*2)
+	h.tt.MoveTo(ui.Point{X: x, Y: y})
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y + row/2})
+	h.tt.MoveTo(ui.Point{X: x, Y: y + row*2})
+	h.tt.Release(ui.Point{X: x, Y: y + row*2})
 	h.drain()
 	h.until("the new order", func() bool {
 		ls := h.labels()
@@ -141,16 +143,17 @@ func TestSettingsLabelsReorderScrolls(t *testing.T) {
 	row := second.Y - first.Y
 	top := first.Y + first.H/2 - row/2
 	x, y := first.X-row*4, first.Y+first.H/2
-	h.tt.Move(x, y)
-	h.tt.Press(x, y)
-	h.tt.Move(x, y+row/2)
+	h.tt.MoveTo(ui.Point{X: x, Y: y})
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y + row/2})
 	end := top + 300 - 4 // the list's bottom edge: half the window
-	h.tt.Move(x, end)
+	h.tt.MoveTo(ui.Point{X: x, Y: end})
+	// The window's clock, which the edge scroll runs on; what the backend
+	// posts waits, as a page made anew mid-drag would drop it (live.Page).
 	for range 60 {
-		h.advance(16 * time.Millisecond)
-		h.tt.Frame()
+		h.tt.Advance(16 * time.Millisecond)
 	}
-	h.tt.Release(x, end)
+	h.tt.Release(ui.Point{X: x, Y: end})
 	h.drain()
 	h.until("the label at the end", func() bool {
 		ls := h.labels()
@@ -284,8 +287,31 @@ func (h *harness) colorCell(color string) (x, y float32) {
 // pickColor clicks color in the label dialog's strip.
 func (h *harness) pickColor(color string) {
 	h.t.Helper()
-	h.tt.ClickAt(h.colorCell(color))
+	h.tt.ClickAt(pt(h.colorCell(color)))
 	h.see("· " + i18n.T("label.color."+color))
+}
+
+// The preview chips take the color chosen on the strip, the name unchanged.
+func TestSettingsLabelsPreviewFollowsColor(t *testing.T) {
+	h, _ := withAccount(t)
+	h.labelsPage()
+	h.click("新建标签")
+	h.see("创建")
+	h.fill("名称", "Work")
+	fills := func() []color.RGBA { // inside each chip's border, left of its text
+		img := h.tt.Image()
+		var out []color.RGBA
+		for _, a := range h.tt.AccessAll() {
+			if a.Name == "Work" && a.Role != ui.RoleTextField {
+				out = append(out, img.RGBAAt(int(a.Bounds.X)+3, int(a.Bounds.Y+a.Bounds.H/2)))
+			}
+		}
+		return out
+	}
+	h.until("the chips", func() bool { return len(fills()) == 2 })
+	before := fills()
+	h.pickColor("red")
+	h.until("the chips in red", func() bool { return !slices.Equal(fills(), before) })
 }
 
 // TestSettingsLabelsColorStrip: at either density a press on the color strip
@@ -313,14 +339,14 @@ func TestSettingsLabelsColorStrip(t *testing.T) {
 			}
 
 			x, y := h.colorCell("red")
-			h.tt.Press(x, y)
+			h.tt.Press(ui.Point{X: x, Y: y}, 0)
 			h.see("· 红")
 			for _, c := range []string{"amber", "emerald", "fuchsia"} {
 				x, _ := h.colorCell(c)
-				h.tt.Move(x, y+20) // off the strip, as a hand drifts: the drag goes on
+				h.tt.MoveTo(ui.Point{X: x, Y: y + 20}) // off the strip, as a hand drifts: the drag goes on
 				h.see("· " + i18n.T("label.color."+c))
 			}
-			h.tt.Release(x, y)
+			h.tt.Release(ui.Point{X: x, Y: y})
 			h.see("· 红")
 
 			h.tt.Key(0, ui.KeyRight)

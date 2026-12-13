@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/godwit-email/godwit/core/auth"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // Outlook offers Microsoft Graph and IMAP before opening the browser, Graph
@@ -14,6 +15,7 @@ func TestOnboardingGraph(t *testing.T) {
 	h := newHarness(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	o := h.firstRun()
 
 	// Non-Outlook providers never offer Microsoft Graph.

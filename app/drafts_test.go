@@ -12,6 +12,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // draftsHarness has an account with saved drafts (subject, body "body of
@@ -35,7 +36,7 @@ func draftsHarness(t *testing.T, subjects ...string) (*harness, []core.Draft) {
 		}
 		out = append(out, d)
 	}
-	h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}}) // the account's, not every account's
+	h.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}}) // the account's, not every account's
 	h.see(subjects[0])
 	return h, out
 }
@@ -73,11 +74,13 @@ func TestDraftEditingChipFollowsWindow(t *testing.T) {
 		t.Fatal("chip before ComposeWindowsChanged")
 	}
 	h.app.ComposeWindowsChanged()
+	live.Bump()
 	h.see("编辑中")
 	h.click("Draft hello")
 	h.see("正在撰写窗口里编辑")
 	h.plat.setComposeOpen(ds[0].ID, false)
 	h.app.ComposeWindowsChanged()
+	live.Bump()
 	h.until("the chip gone", func() bool { return !h.tt.HasText("编辑中") && !h.tt.HasText("正在撰写窗口里编辑") })
 }
 
@@ -110,6 +113,7 @@ func TestEmptyDraftClosedLeavesPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.ComposeWindowsChanged()
+	live.Bump()
 	h.until("the pane gone", func() bool { return !h.tt.HasText("继续编辑") && !h.tt.HasText("Draft bye") })
 	h.see("Draft hello")
 }
@@ -126,7 +130,7 @@ func TestDraftDoubleClickOpensCompose(t *testing.T) {
 	h, ds := draftsHarness(t, "Draft hello")
 	h.click("Draft hello")
 	h.noCompose()
-	h.click("Draft hello")
+	h.doubleClick("Draft hello")
 	if id := h.composeOpened(0); id != ds[0].ID {
 		t.Fatalf("opened %d, want %d", id, ds[0].ID)
 	}
@@ -161,6 +165,7 @@ func TestDraftSelectionClearsWhenGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.ComposeWindowsChanged()
+	live.Bump()
 	h.until("cleared", func() bool { return h.app.mail.draftSel == 0 })
 }
 
@@ -171,6 +176,7 @@ func TestDraftPaneLabelsNoClip(t *testing.T) {
 	h.see("继续编辑")
 	t.Cleanup(func() { i18n.SetLanguage("zh-CN") })
 	i18n.SetLanguage("en")
+	live.Bump()
 	h.setSettings(func(s *core.Settings) { s.FontSize = 16 })
 	for _, label := range []string{"To", "Subject", "From"} {
 		h.see(label)
@@ -306,10 +312,10 @@ func TestDraftPaneSendWarningLeft(t *testing.T) {
 	h.click("发送")
 	h.see("仍然发送")
 	drafts := h.app.route
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
 	h.drain()
 	h.tt.Frame()
-	h.post(func() { h.app.navigate(drafts) })
+	h.post(func() { h.navigate(drafts) })
 	h.click("Draft hello")
 	h.see("继续编辑")
 	if h.tt.HasText("仍然发送") {
@@ -348,6 +354,7 @@ func TestDraftPaneSendDisabledWhileEditing(t *testing.T) {
 	h, ds := draftsHarness(t, "Draft hello")
 	h.plat.setComposeOpen(ds[0].ID, true)
 	h.app.ComposeWindowsChanged()
+	live.Bump()
 	h.click("Draft hello")
 	h.see("正在撰写窗口里编辑，先在那里发送")
 	h.click("正在撰写窗口里编辑，先在那里发送")

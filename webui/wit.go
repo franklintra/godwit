@@ -579,7 +579,7 @@ type BodyChange struct {
 	ReplyTo    string            `json:"replyTo"`
 	Subject    string            `json:"subject"`
 	// AppleRelay and AppleRelayAlias are the draft's Apple relay binding, as
-	// in ComposeState (ADR 0062).
+	// in ComposeState (ADR 0058).
 	AppleRelay      bool   `json:"appleRelay,omitempty"`
 	AppleRelayAlias string `json:"appleRelayAlias,omitempty"`
 	// Body is the editable HTML as stored.

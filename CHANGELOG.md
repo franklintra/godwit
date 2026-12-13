@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.46.0](https://github.com/godwit-email/godwit/compare/v1.45.1...v1.46.0) (2026-12-12)
+
+
+### Features
+
+* **accounts:** sign in to the sending server with its own username ([#1018](https://github.com/godwit-email/godwit/issues/1018)) ([f0d8662](https://github.com/godwit-email/godwit/commit/f0d8662e40d3950fa33ae25e2d06780e0aed5ec2))
+* **applerelay:** show and answer Apple relay mail ([#1035](https://github.com/godwit-email/godwit/issues/1035)) ([c1ce5eb](https://github.com/godwit-email/godwit/commit/c1ce5eb5a4f07c0a423f18703b03d1ac0a88d94f))
+* **macos:** Format menu and Message › Move to ([#1034](https://github.com/godwit-email/godwit/issues/1034)) ([3bc32f4](https://github.com/godwit-email/godwit/commit/3bc32f48693a204858d226b79381c5d30995a058))
+* **macos:** full menu bar with Mail-style shortcuts ([#1023](https://github.com/godwit-email/godwit/issues/1023)) ([83086f3](https://github.com/godwit-email/godwit/commit/83086f324313568e5d9e2db36e11af1dcb5fa8e1))
+* **mcp:** serve MCP over HTTP from the backend ([#1033](https://github.com/godwit-email/godwit/issues/1033)) ([4963dc9](https://github.com/godwit-email/godwit/commit/4963dc995148be581fbc7fcd04bb7e606c4a44e2))
+* **reader:** reply to, reply all or forward a chosen message ([#1057](https://github.com/godwit-email/godwit/issues/1057)) ([71516ef](https://github.com/godwit-email/godwit/commit/71516ef5fb4a2aea6e6502faecea8aab7037f48b)), closes [#985](https://github.com/godwit-email/godwit/issues/985)
+
+
+### Bug Fixes
+
+* **app:** keep a page's scroll as it is made anew ([#1069](https://github.com/godwit-email/godwit/issues/1069)) ([ada7f17](https://github.com/godwit-email/godwit/commit/ada7f179e74d1feee8f7fee8216b0f037a5ce1fe))
+* **cmd:** quit Godwit when its backend is asked to quit ([#1071](https://github.com/godwit-email/godwit/issues/1071)) ([6f952ce](https://github.com/godwit-email/godwit/commit/6f952ce9f2857769fe96650a6434dcdde29397ba))
+* **imap:** import mail found below the UID cursor ([#1063](https://github.com/godwit-email/godwit/issues/1063)) ([ca93b58](https://github.com/godwit-email/godwit/commit/ca93b587b18eefed0ea8795ca7ef32e0f46efd00))
+* **imap:** sync NetEase 163 mailboxes holding a multipart without parts ([#1061](https://github.com/godwit-email/godwit/issues/1061)) ([1d0c7b7](https://github.com/godwit-email/godwit/commit/1d0c7b70f4a240ff22dcaa4dc01efa9121a50f40))
+* **kit:** keep every decoded bitmap within the GPU's texture size ([#1070](https://github.com/godwit-email/godwit/issues/1070)) ([3c59227](https://github.com/godwit-email/godwit/commit/3c592279778098aa20db4fb30dd27d8b6ed83297))
+* **mail:** find more confirmation links ([#1044](https://github.com/godwit-email/godwit/issues/1044)) ([60d50d2](https://github.com/godwit-email/godwit/commit/60d50d2d286b2ef544a705632a8de0b7cab14783))
+* **mail:** keep a malformed Message-ID as written ([#1064](https://github.com/godwit-email/godwit/issues/1064)) ([28613ac](https://github.com/godwit-email/godwit/commit/28613ac27071e041f7401532133941194beb8da3))
+* **mail:** read a code under a strong hint line ([#1041](https://github.com/godwit-email/godwit/issues/1041)) ([9096b45](https://github.com/godwit-email/godwit/commit/9096b452d4d2a1ba4cfd8c27e4219d346a308b94))
+* **rpc:** hold a stream's pump while the send queue is half full ([#1065](https://github.com/godwit-email/godwit/issues/1065)) ([6ad2564](https://github.com/godwit-email/godwit/commit/6ad256492b1df10dc1f0a0a0de2afbbd7a247365))
+* **sync:** quieter Syncing…, IMAP stall watchdog, focus catch-up throttle ([#1072](https://github.com/godwit-email/godwit/issues/1072)) ([d877f01](https://github.com/godwit-email/godwit/commit/d877f0182367518ee831ec334d55ec2e9371a257))
+
+
+### Performance Improvements
+
+* **sync:** keep Watch alive across wakes and skip LIST on targeted IMAP syncs ([#1037](https://github.com/godwit-email/godwit/issues/1037)) ([9f34266](https://github.com/godwit-email/godwit/commit/9f34266af00c2a3d4f624d948e41e5ae05031618))
+
 ## [1.45.1](https://github.com/godwit-email/godwit/compare/v1.45.0...v1.45.1) (2026-12-08)
 
 

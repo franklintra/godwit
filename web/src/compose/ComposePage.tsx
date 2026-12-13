@@ -275,7 +275,7 @@ const fmt = (d: Date) =>
 
 /** The read-only signature: Go's sanitized HTML (core.SignatureShown), "" for none. */
 const sigOf = (s: { signatureHtml: string }) => s.signatureHtml;
-/** The Apple relay alias a draft replies through (ADR 0062), "" unknown; undefined for none. */
+/** The Apple relay alias a draft replies through (ADR 0058), "" unknown; undefined for none. */
 const relayOf = (s: { appleRelay?: boolean; appleRelayAlias?: string }) =>
   s.appleRelay ? (s.appleRelayAlias ?? "") : undefined;
 
@@ -394,7 +394,7 @@ function Compose({
   const [from, setFrom] = useState(state.from);
   const [identity, setIdentity] = useState(state.identity); // ADR 0045: 0 is the account's own address
   const [alias, setAlias] = useState(state.alias ?? 0); // ADR 0053: the SimpleLogin alias it is sent from, 0 none
-  // ADR 0062: a reply through an Apple relay alias, the alias ("" unknown); undefined for other drafts.
+  // ADR 0058: a reply through an Apple relay alias, the alias ("" unknown); undefined for other drafts.
   const [relay, setRelay] = useState(relayOf(state));
   const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
   const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open

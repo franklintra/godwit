@@ -14,6 +14,7 @@ import (
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // openRecorder is the App's Service with the calls an open of a mail can
@@ -150,6 +151,7 @@ func (s *openRecorder) ContactAvatars(ctx context.Context, addrs []string) ([]co
 func recordOpens(h *harness) *openRecorder {
 	rec := &openRecorder{Service: h.app.svc}
 	h.app.svc = rec
+	live.Bump()
 	r := h.app.mail.reader
 	r.getThread, r.openThread, r.getMessage, r.getAvatar, r.runSkill = rec.GetThread, rec.OpenThread, rec.GetMessageLazyImages, rec.SenderAvatar, rec.RunSkill
 	r.deadlineFn = rec.ThreadDeadline
@@ -192,7 +194,9 @@ func TestReaderOpenOneCallBeforePaint(t *testing.T) {
 		t.Fatalf("calls before the body painted: %v, want [OpenThread SetFlags]", got)
 	}
 	h.app.BodyHeight(vb, b.ID, 120)
+	live.Bump()
 	h.app.BodyPainted(vb, b.ID)
+	live.Bump()
 	want := []string{"ThreadDeadline", "PluginCards", "PluginTags", "ListSkills", "ListActions", "UnsubscribeMethod"}
 	h.until("the calls beside the body", func() bool {
 		got := rec.seen()
@@ -220,6 +224,7 @@ func TestReaderOpenSideCallsWithoutPaint(t *testing.T) {
 	rec := recordOpens(h)
 	h.plat.paintBody = nil
 	h.app.mail.open([]mailItem{{ID: a.ThreadID, Thread: true}}, 0)
+	live.Bump()
 	h.until("the body read", func() bool { b := h.app.mail.reader.bodies[a.ID]; return b != nil && b.ready })
 	h.until("the read flag written", func() bool { return slices.Contains(rec.seen(), "SetFlags") })
 	h.drain()
@@ -239,6 +244,7 @@ func TestReaderMoveBeforePaintMarksRead(t *testing.T) {
 	rec := recordOpens(h)
 	h.plat.paintBody = nil
 	h.app.mail.open([]mailItem{{ID: a.ThreadID, Thread: true}}, 0)
+	live.Bump()
 	h.until("the first body read", func() bool { bd := h.app.mail.reader.bodies[a.ID]; return bd != nil && bd.ready })
 	switchTo(h, b.ThreadID)
 	h.until("the second thread shown", func() bool { return h.app.mail.reader.key[0] == b.ThreadID && h.app.mail.reader.loaded })
@@ -282,7 +288,9 @@ func TestReaderPrefetchedNextPaintsWithoutCall(t *testing.T) {
 	}
 	v := h.plat.view(r.newestID())
 	h.app.BodyHeight(v, r.newestID(), 80)
+	live.Bump()
 	h.app.BodyPainted(v, r.newestID())
+	live.Bump()
 	h.until("the calls beside it", func() bool { return slices.Contains(rec.seen(), "ThreadDeadline") })
 
 	// The row ahead (below: the user went down) is read once the calls
@@ -340,7 +348,7 @@ func TestReaderLeaveStopsPrefetch(t *testing.T) {
 	h.until("the row ahead prefetched", func() bool { pf := r.pre.opens[rowRoute(rows[2])]; return pf != nil && pf.ot != nil })
 
 	rec := recordOpens(h)
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
 	h.until("the reader closed", func() bool { return r.key == [2]int64{} })
 	if len(r.pre.opens) != 0 {
 		t.Fatalf("prefetched opens kept after leaving the reader: %v", r.pre.opens)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
@@ -17,6 +18,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -222,12 +224,12 @@ func (p *mailPage) viewEntries(rows []mailItem) []listEntry {
 }
 
 // viewHeading is a group's heading in the list, pinned as a date heading is.
-func viewHeading(c *ui.Context, e listEntry) {
-	t, th := theme.Of(c), c.Theme()
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(2)).Padding(th.Space(2.5), th.Space(2.5), th.Space(1), th.Space(2)).
-		Background(t.Background).Children(func() {
-		kit.Text(c, e.head, t.Text.Xs).FontWeight(500).TextColor(t.Muted).SingleLine().Grow(1).Shrink(1)
-		kit.Text(c, strconv.Itoa(e.count), t.Text.Xs).TextColor(t.Muted).Shrink(0)
+func viewHeading(e listEntry) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(2)), style.Padding(th.Space(2.5), th.Space(2.5), th.Space(1), th.Space(2)), style.Background(t.Background)).Children(func() {
+		kit.Text(e.head, t.Text.Xs).Style(style.FontWeight(500)).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.Grow(1)).Style(style.Shrink(1))
+		kit.Text(strconv.Itoa(e.count), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 	})
 }
 
@@ -258,18 +260,18 @@ func viewLine(it mailItem) (icon, text string) {
 }
 
 // viewEmpty is an empty view's list.
-func (p *mailPage) viewEmpty(c *ui.Context) {
-	listEmpty(c, kit.EmptyOpts{Icon: p.viewIcon(), Title: i18n.T("view.empty"), Desc: i18n.T("view.empty.desc")})
+func (p *mailPage) viewEmpty() {
+	listEmpty(kit.EmptyOpts{Icon: p.viewIcon(), Title: i18n.T("view.empty"), Desc: i18n.T("view.empty.desc")})
 }
 
 // viewNav is the sidebar's 视图: each view with its icon, name, unread
 // count and menu; its header's menu makes one (viewsMenu). It returns the header.
-func (p *mailPage) viewNav(c *ui.Context) ui.Element {
-	head := kit.SidebarItem(c, kit.SidebarItemOpts{Muted: true, Open: &p.viewsOpen,
-		Title: func() { ui.Text(c, i18n.T("view.title")).SingleLine().Shrink(1) },
+func (p *mailPage) viewNav() ui.Element {
+	head := kit.SidebarItem(kit.SidebarItemOpts{Muted: true, Open: live.Sig(&p.viewsOpen),
+		Title: func() { ui.Text(i18n.T("view.title")).Style(style.SingleLine(true), style.Shrink(1)) },
 		Group: func() {
 			for _, b := range p.views {
-				p.viewRow(c.Key(b.ID), b)
+				p.viewRow(b)
 			}
 		}})
 	return head
@@ -277,22 +279,23 @@ func (p *mailPage) viewNav(c *ui.Context) ui.Element {
 
 // viewsMenu is the views header's own menu item: make a view.
 func (p *mailPage) viewsMenu(m *ui.Menu) {
-	if m.Item(i18n.T("view.new")).Icon(menuIcon("plus")).Chosen() {
+	m.Item(i18n.T("view.new")).Icon(menuIcon("plus")).OnClick(func() {
+		defer live.Bump()
 		p.openViewEditor(newViewEditor(p))
-	}
+	})
 }
 
-func (p *mailPage) viewRow(c *ui.Context, b core.SavedView) {
-	t := theme.Of(c)
+func (p *mailPage) viewRow(b core.SavedView) {
+	t := theme.Of()
 	v := savedRoute(b.ID)
 	on := p.viewShown(v)
-	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }}).Label(b.Name)
+	item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) }}).Label(b.Name)
 	p.sideStop(item, v)
 	item.Children(func() {
-		ui.Icon(c, icons.Get(labelIcon(b.Icon))).Size(theme.Icon, theme.Icon).Shrink(0).TextColor(t.Muted)
-		ui.Text(c, b.Name).SingleLine().Grow(1).Shrink(1)
+		ui.Icon(icons.Get(labelIcon(b.Icon))).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
+		ui.Text(b.Name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		if b.Unread > 0 {
-			kit.Text(c, strconv.Itoa(b.Unread), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(strconv.Itoa(b.Unread), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 	item.ContextMenu(func(m *ui.Menu) { p.savedViewMenu(m, b) })
@@ -300,38 +303,59 @@ func (p *mailPage) viewRow(c *ui.Context, b core.SavedView) {
 
 // savedViewMenu is a view's own menu, from the sidebar or the title bar.
 func (p *mailPage) savedViewMenu(m *ui.Menu, b core.SavedView) {
-	if m.Item(i18n.T("view.menu.edit")).Icon(menuIcon("pen-line")).Chosen() {
+	m.Item(i18n.T("view.menu.edit")).Icon(menuIcon("pen-line")).OnClick(func() {
+		defer live.Bump()
 		p.editView(b)
-	}
-	if m.Item(i18n.T("mail.mark_all_read")).Disabled(b.Unread == 0).Chosen() {
+	})
+	m.Item(i18n.T("mail.mark_all_read")).Disabled(b.Unread == 0).OnClick(func() {
+		defer live.Bump()
 		p.markViewAsRead(savedRoute(b.ID))
-	}
+	})
 	m.Separator()
-	if m.Item(i18n.T("view.menu.delete")).Icon(menuIcon("trash-2")).Chosen() {
+	m.Item(i18n.T("view.menu.delete")).Icon(menuIcon("trash-2")).OnClick(func() {
+		defer live.Bump()
 		p.viewDelete = &b
-	}
+	})
 }
 
 // titleMenu is the view's menu beside its name in the title bar.
-func (p *mailPage) titleMenu(c *ui.Context) {
-	b, ok := p.savedView(p.savedViewID())
-	if !ok || p.a.route.Page != PageMail || p.viewEdit != nil {
-		return
-	}
-	kit.IconButton(c, "ellipsis", i18n.T("view.menu"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).
-		TextColor(theme.Of(c).Muted).Menu(func(m *ui.Menu) { p.savedViewMenu(m, b) })
+func (p *mailPage) titleMenu() {
+	live.On(func() string {
+		b, ok := p.savedView(p.savedViewID())
+		if !ok || p.a.route.Page != PageMail || p.viewEdit != nil {
+			return ""
+		}
+		return fmt.Sprint(b)
+	}, func(key string) {
+		if key != "" {
+			p.titleMenuButton()
+		}
+	})
+}
+
+func (p *mailPage) titleMenuButton() {
+	b, _ := p.savedView(p.savedViewID())
+	kit.IconButton("ellipsis", i18n.T("view.menu"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeXs}).
+		Style(style.TextColor(theme.Of().Muted)).Menu(func(m *ui.Menu) { p.savedViewMenu(m, b) })
 }
 
 // viewDeleteDialog asks before deleting a view.
-func (p *mailPage) viewDeleteDialog(c *ui.Context) {
+func (p *mailPage) viewDeleteDialog() {
 	a, b := p.a, core.SavedView{}
 	if p.viewDelete != nil {
 		b = *p.viewDelete
 	}
-	p.viewDeleteOpen = p.viewDelete != nil
-	kit.Dialog(c, &p.viewDeleteOpen, i18n.Tf("view.delete.title", b.Name), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("view.delete.desc"), Close: i18n.T("common.close")}, nil, func() {
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { p.viewDelete = nil })
-		kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+	p.viewDeleteOpen = true // made while it is asked
+	ui.Watch(live.F(func() bool { return p.viewDeleteOpen }), func(on, _ bool) {
+		if !on { // closed: no longer asked
+			p.viewDelete = nil
+			live.Bump()
+		}
+	})
+	kit.Dialog(live.Sig(&p.viewDeleteOpen), i18n.Tf("view.delete.title", b.Name), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("view.delete.desc"), Close: i18n.T("common.close")}, nil, func() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.viewDelete = nil })
+		kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() {
+			defer live.Bump()
 			p.viewDelete = nil
 			if p.viewEdit != nil && p.viewEdit.box.ID == b.ID {
 				p.closeViewEditor()
@@ -339,9 +363,6 @@ func (p *mailPage) viewDeleteDialog(c *ui.Context) {
 			a.writes.Chain("saved", func(ctx context.Context) error { return a.svc.DeleteView(ctx, b.ID) }, a.toastErr)
 		})
 	})
-	if !p.viewDeleteOpen {
-		p.viewDelete = nil
-	}
 }
 
 // threadOf is the conversation a row belongs to: exceptions and archiving go by it.
@@ -356,22 +377,27 @@ func threadOf(it mailItem) int64 {
 func (p *mailPage) viewMenu(m *ui.Menu, on []mailItem) {
 	id := p.savedViewID()
 	if b, ok := p.savedView(id); ok && !p.searched {
-		if m.Item(i18n.T("view.remove")).Icon(menuIcon("x")).Chosen() {
+		m.Item(i18n.T("view.remove")).Icon(menuIcon("x")).OnClick(func() {
+			defer live.Bump()
 			p.removeFromView(b, on)
-		}
+		})
 	}
 	into := slices.DeleteFunc(slices.Clone(p.views), func(b core.SavedView) bool { return b.ID == id })
 	if len(into) > 0 {
 		m.Submenu(i18n.T("view.add_to"), func(sm *ui.Menu) {
 			for _, b := range into {
-				if sm.Item(b.Name).Icon(menuIcon(labelIcon(b.Icon))).Chosen() {
+				sm.Item(b.Name).Icon(menuIcon(labelIcon(b.Icon))).OnClick(func() {
+					defer live.Bump()
 					p.addToView(b, on)
-				}
+				})
 			}
 		}).Icon(menuIcon("plus"))
 	}
-	if len(on) == 1 && m.Item(i18n.T("view.save_as")).Icon(menuIcon("square-pen")).Chosen() {
-		p.viewFromMail(on[0])
+	if len(on) == 1 {
+		m.Item(i18n.T("view.save_as")).Icon(menuIcon("square-pen")).OnClick(func() {
+			defer live.Bump()
+			p.viewFromMail(on[0])
+		})
 	}
 }
 
@@ -410,9 +436,8 @@ func (p *mailPage) addToView(b core.SavedView, rows []mailItem) {
 func (p *mailPage) removeFromView(b core.SavedView, rows []mailItem) {
 	a, threads := p.a, threadsOf(rows)
 	p.setViewExceptions(b.ID, threads, core.ViewExceptionRemoved, func() {
-		a.toasts = append(a.toasts, ui.Toast{ID: fmt.Sprintf("view-out-%d-%d", b.ID, threads[0]), Title: i18n.Tf("view.removed", b.Name),
-			Action: i18n.T("compose.undo"), Timeout: viewUndoWindow, OnAction: func() { p.setViewExceptions(b.ID, threads, "", nil) },
-			Data: kit.ToastData{Deadline: a.clock.Now().Add(viewUndoWindow)}}) // a pointer holding the toast does not hold the undo
+		a.addToast(ui.Toast{ID: fmt.Sprintf("view-out-%d-%d", b.ID, threads[0]), Title: i18n.Tf("view.removed", b.Name),
+			Action: i18n.T("compose.undo"), Timeout: viewUndoWindow, OnAction: func() { defer live.Bump(); p.setViewExceptions(b.ID, threads, "", nil) }}, a.clock.Now().Add(viewUndoWindow)) // a pointer holding the toast does not hold the undo
 	})
 }
 
@@ -432,7 +457,7 @@ func (p *mailPage) archiveThreads(rows []mailItem) {
 			return
 		}
 		for _, it := range rows { // not the row advance chose meanwhile
-			l.sel.Remove(it.key())
+			l.sel.Delete(it.key())
 		}
 		p.offerUndoArchiveOf(len(threads), []core.ArchiveUndo{undo}, start)
 	})
@@ -474,10 +499,11 @@ func (p *mailPage) offerUndoArchiveOf(n int, undos []core.ArchiveUndo, start tim
 		a.toast(title)
 		return
 	}
-	a.toasts = append(a.toasts, ui.Toast{ID: fmt.Sprintf("archive-%d", a.clock.Now().UnixNano()), Title: title,
-		Action: i18n.T("compose.undo"), Timeout: left, Data: kit.ToastData{Deadline: start.Add(core.UndoArchiveWindow)}, OnAction: func() {
+	a.addToast(ui.Toast{ID: fmt.Sprintf("archive-%d", a.clock.Now().UnixNano()), Title: title,
+		Action: i18n.T("compose.undo"), Timeout: left, OnAction: func() {
+			defer live.Bump()
 			a.writes.Chain("mail:expand", func(ctx context.Context) error { return a.svc.UndoArchiveThreads(ctx, all) }, a.toastErr)
-		}})
+		}}, start.Add(core.UndoArchiveWindow))
 }
 
 // viewFromMail opens the editor on a new view for mail like it: from the
@@ -654,7 +680,8 @@ func (r *reader) unrepliedText() string {
 // viewBand is the status above the conversation, in a view, with 写催促信
 // while it waits on someone, and then under it the 回复日期 with 改日期;
 // outside a view, it shows only for that date.
-func (r *reader) viewBand(c *ui.Context) {
+func (r *reader) viewBand() {
+	c := ui.Current()
 	w := r.why
 	var icon, text string
 	waiting := false
@@ -670,21 +697,21 @@ func (r *reader) viewBand(c *ui.Context) {
 	default:
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	r.column(c).Children(func() {
-		kit.Block(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(2)).Padding(th.Space(4), th.Space(6)), kit.ToneTint).Children(func() {
-			ui.Icon(c, icons.Get(icon)).Size(theme.Icon, theme.Icon).Shrink(0).TextColor(t.Muted)
-			ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(1)).Children(func() {
-				kit.Text(c, text, t.Text.Sm)
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	r.column().Children(func() {
+		kit.Block(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(2)), style.Padding(th.Space(4), th.Space(6))), kit.ToneTint).Children(func() {
+			ui.Icon(icons.Get(icon)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(1))).Children(func() {
+				kit.Text(text, t.Text.Sm)
 				if r.dateInBand() {
-					ui.Row(c).FillWidth().Gap(th.Space(3)).AlignItems(ui.Start).Children(func() {
-						ui.Column(c).Grow(1).Shrink(1).Children(func() { r.deadlineLine(c, "") })
-						r.dateMenuButton(c)
+					ui.Row().Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Align(style.Start)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() { r.deadlineLine("") })
+						r.dateMenuButton()
 					})
 				}
 			})
 			if waiting {
-				kit.Button(c, i18n.T("view.follow_up"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Shrink(0).OnClick(func() { r.draft("reply") })
+				kit.Button(i18n.T("view.follow_up"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); r.draft("reply") })
 			}
 		})
 	})
@@ -692,13 +719,14 @@ func (r *reader) viewBand(c *ui.Context) {
 
 // viewWhyLine says, under the messages, which view and group the
 // conversation is in and which condition put it there.
-func (r *reader) viewWhyLine(c *ui.Context) {
+func (r *reader) viewWhyLine() {
+	c := ui.Current()
 	p, w := r.p, r.why
 	b, ok := p.savedView(p.savedViewID())
 	if !w.Member || !ok {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	place := b.Name
 	if w.GroupName != "" {
 		place = i18n.Tf("view.why.group", b.Name, w.GroupName)
@@ -711,14 +739,14 @@ func (r *reader) viewWhyLine(c *ui.Context) {
 		text = i18n.Tf("view.why", place, i18n.T("view.status.manual"))
 	}
 	thread := []mailItem{{ID: r.key[0], Thread: true}}
-	r.column(c).Children(func() {
-		kit.Separator(c, false)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(th.Space(3)).Padding(th.Space(2), 0, 0, 0).Children(func() {
-			kit.Text(c, text, t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
+	r.column().Children(func() {
+		kit.Separator(false)
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(th.Space(3)), style.Padding(th.Space(2), 0, 0, 0)).Children(func() {
+			kit.Text(text, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1)).Style(style.Shrink(1))
 			if w.Manual {
-				kit.Button(c, i18n.T("compose.undo"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).Shrink(0).OnClick(func() { p.setViewExceptions(b.ID, []int64{r.key[0]}, "", nil) })
+				kit.Button(i18n.T("compose.undo"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.setViewExceptions(b.ID, []int64{r.key[0]}, "", nil) })
 			} else {
-				kit.Button(c, i18n.T("view.remove"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).Shrink(0).OnClick(func() { p.removeFromView(b, thread) })
+				kit.Button(i18n.T("view.remove"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.removeFromView(b, thread) })
 			}
 		})
 	})

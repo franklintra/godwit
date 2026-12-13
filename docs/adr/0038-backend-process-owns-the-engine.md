@@ -24,6 +24,7 @@ status: proposed
 - 应用图标上的未读数由界面设置，随界面进程退出而消失（macOS 的 Dock 角标、Windows 的任务栏标记都属于界面进程）；界面不在时只有后端托盘上的未读数（开了「在菜单栏显示未读数」时）。
 - **退出默认连后端一起退出**；设置里的「后台收信」三态取代 `KeepInBackground`：关窗后停止 / 关窗后继续、退出即停止（默认）/ 一直继续。选「一直继续」时由系统的登录项拉起（macOS 的 `SMAppService.mainAppService`、Windows 非商店包的注册表 `Run` 或 MSIX 的 `uap5:StartupTask`），托盘菜单里另设「退出并停止收信」。
 - 托盘图标与菜单归后端：打开窗口、立即同步、退出并停止收信（及现有的写邮件、最近登录验证码）。
+- **发给后端的退出**：两个进程在 macOS 上登记为同一个 bundle id，退出 Apple Event（AppleScript、启动器、注销/重启/关机）可能落到后端。后端把它当作托盘的「退出」：有界面连接就先让界面保存并退出（`QuitRequested`，「一直继续」下只退界面，后端留下），没有就直接退。系统结束会话（`QuitEvent.SessionEnding`；macOS 上 mygo 不报，由后端读 Apple Event 的 `kAEQuitReason`）从不拦：后端先发 `BackendStopping`，最多等界面 3 秒再退。后端有意停止前都发这条事件（只发一次，且只在有界面连接时），界面收到就跟着退出，不当作后端丢了（`backendLost`）；没打招呼就断的连接（崩溃、被杀）仍是丢了。
 - **单实例锁只给界面**：`mygo.App.RequestSingleInstanceLock()` 按 `bundleIdentifier + 应用名` 建锁，只由界面调用（二次启动把参数转交给已在运行的界面并聚焦窗口）；后端进程不调它，只靠数据目录上的 `ownerlock` 保证单一拥有者，两者互不抢锁。
 - **通知由后端发**，身份就是 Godwit（例外：界面在时，MCP 发送请求的通知由界面发，点它直接打开确认卡片）：
   - macOS 上后端就是 `Godwit.app/Contents/MacOS/Godwit --headless`，`NSBundle.mainBundle` 仍是 `Godwit.app`（`email.godwit.app`），通知授权弹窗与系统设置条目只出现一次，签名构建下共享嵌入描述文件与 `INSendMessageIntent` 通信通知权限（可带发件人头像）。原先以为点通知一定由系统唤起界面，实际后端跑着 AppKit 循环并挂了 `UNUserNotificationCenterDelegate` 时，点击回调既可能落到后端也可能落到界面（界面未运行时直接回调后端，系统不会另起一个不带 `--headless` 的进程）——改为**后端和界面都处理 `OnNotificationClick` 并按通知 `id` 去重**：后端收到时，若有 `ui` 连接就发事件让界面聚焦定位，没有就拉起界面进程打开目标项。
@@ -64,7 +65,7 @@ macOS 与 Windows 做全套（托盘、原生通知、登录启动），Linux �
 - `hidden` 里那几条从「不上 wire」改成「只给 `ui` 角色」；`rpcbind/testdata/full_methods.txt`、`hidden` 的注释与 `TestMCPAllowlistContents` 一起更新（AGENTS.md：一个名字就是承诺）。
 - 通知的展示逻辑（合并 1 秒、跳过被拦截的发件人、前台不提醒）从 `app/notify.go` 搬到后端；`cmd/godwit/notify_*.go` 的平台细节留在原地。
 - 后端传与界面相同的 `core.Options`（`AutoSync`、`LabelMail`、`SecurityMail` 都开，和今天的 `gui.go:255` 一样）；跑不跑由用户设置决定（labeler 每批都读 `Settings.AutoLabel`），不新增「常驻时跑什么」的开关——「界面不在」不该改变用户已经做过的选择。
-- 事件总线是 lossy 的（满了丢最旧的，但不丢点击、托盘的打开/写邮件/退出这类请求）：界面与后端的连接断了不重连，界面提示后退出，下次启动时全量拉一次状态，不靠事件补齐。单条结果或流事件超过发送队列一半时只让这一次调用失败（`message_too_large`），不断开连接。
+- 事件总线是 lossy 的（满了丢最旧的，但不丢点击、托盘的打开/写邮件/退出这类请求，也不丢后端将停的通知）：界面与后端的连接断了不重连，界面提示后退出（后端先发了 `BackendStopping` 的除外：界面跟着退出），下次启动时全量拉一次状态，不靠事件补齐。单条结果或流事件超过发送队列一半时只让这一次调用失败（`message_too_large`），不断开连接。
 - 测试：`app/` 的测试改在 socket 上跑（`contract` 已有先例）；`coretest` 加「后端 + 界面」两级；`--headless` 的含义变成「后端进程本身」，不再是「另一个没有通知的拥有者」。
 - 先量数字再动结构（#652 的第 2 步）：一轮同步的耗时、下行字节、分配，IDLE → 通知的延迟，常驻态的内存与唤醒次数，界面冷启动耗时，都要能在本机重复跑出来。
 - 要记住的已知弱点：macOS 上 `go-keyring` 走 `/usr/bin/security`，keychain 项的 ACL 信任的是 `/usr/bin/security` 而不是 Godwit 的签名——同一用户下的任何程序都能无提示读到凭据。后端不是新增的风险面（它本来就在同一用户下跑），但这条要写进评审。

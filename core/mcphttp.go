@@ -7,7 +7,7 @@ import (
 	"github.com/godwit-email/godwit/internal/mcptoken"
 )
 
-// MCP over HTTP (ADR 0062): the backend serves godwit mcp's tools on
+// MCP over HTTP (ADR 0057): the backend serves godwit mcp's tools on
 // 127.0.0.1 to clients that send the bearer token in
 // <DataDir>/mcp-http-token. Settings.MCPHTTP and MCPHTTPPort choose it; the
 // listener itself is the backend process's (package mcphttp), which reports

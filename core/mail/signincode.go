@@ -11,18 +11,19 @@ import (
 var (
 	strongHints    = words(func(l lexicon) string { return l.codeHints })
 	ambiguousHints = words(func(l lexicon) string { return l.ambiguous })
+	receiptHints   = words(func(l lexicon) string { return l.receipt })
 	copulas        = words(func(l lexicon) string { return l.copulas })
-	codeHint       = "(?:" + strongHints + "|" + ambiguousHints + ")"
+	codeHint       = "(?:" + strongHints + "|" + ambiguousHints + "|" + receiptHints + ")"
 )
 
 const codeToken = `([0-9]{3}[ \t-][0-9]{3}|[A-Za-z0-9]{4,10})`
 
 var codeHints = ci(codeHint)
 
-// Strong and ambiguous hints are found apart: "Votre code de vérification"
+// Each kind of hint is found apart: "Votre code de vérification"
 // holds both, and one search would stop at the ambiguous "Votre code".
 var strongHint = ci(strongHints)
-var hintSearches = []*regexp.Regexp{strongHint, ci(ambiguousHints)}
+var hintSearches = []*regexp.Regexp{strongHint, ci(ambiguousHints), ci(receiptHints)}
 var codeAfter = ci(`^\s*(?:` + copulas + `\s*)?[:：=\s"'「【\[—]*` + codeToken)
 
 // Hints that other mail uses too ("Your code is SAVE20", "Booking
@@ -30,6 +31,10 @@ var codeAfter = ci(`^\s*(?:` + copulas + `\s*)?[:：=\s"'「【\[—]*` + codeTo
 // code shaped like an OTP.
 var bareHint = ci(`^` + ambiguousHints + `$`)
 var signInContext = ci(words(func(l lexicon) string { return l.signIn }))
+
+// A card receipt's "Authorization code: 052341" is shaped like an OTP: its
+// hint needs sign-in words nearby whatever the code.
+var receiptHint = ci(`^` + receiptHints + `$`)
 
 // otpShaped: six or more digits, as one-time codes are; not a CVV (1234),
 // a booking reference (AB12CD) or a coupon (SAVE20).
@@ -42,6 +47,9 @@ func otpShaped(token string) bool {
 // unless the hint is one other mail uses too, with no sign-in words near and
 // a token not shaped like an OTP.
 func plausible(s string, start, end int, token string) bool {
+	if receiptHint.MatchString(s[start:end]) {
+		return signInNear(s, start, end)
+	}
 	return !bareHint.MatchString(s[start:end]) || signInNear(s, start, end) || otpShaped(token)
 }
 

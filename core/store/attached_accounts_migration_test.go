@@ -9,7 +9,7 @@ import (
 )
 
 // Accounts stored before attached accounts existed read as top-level ones;
-// removing a parent account makes its children top-level again (ADR 0058).
+// removing a parent account makes its children top-level again (ADR 0067).
 func TestMigrationAttachedAccounts(t *testing.T) {
 	all := store.ForkMigrations
 	store.ForkMigrations = nil // upstream's schema alone: the columns are fork steps (FORK.md)

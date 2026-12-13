@@ -60,7 +60,7 @@ type ConnOptions struct {
 	MaxMessage    int           // largest inbound line, 16 MB
 	MaxActive     int           // in-flight requests plus live streams, 32
 	QueueMessages int           // send queue, 1024 messages …
-	QueueBytes    int           // … or 32 MB; overflow drops the connection
+	QueueBytes    int           // … or 32 MB; overflow drops the connection (stream events wait at half: waitRoom)
 	WriteTimeout  time.Duration // per write, 10 s
 	// Hello, if set, must authenticate the connection: the first request
 	// must be "hello"; its allow func then runs before every later call is
@@ -163,6 +163,7 @@ type conn struct {
 	qbytes int
 	qdone  bool
 	qready chan struct{}
+	qroom  chan struct{} // closed by writeLoop after a write, waking waitRoom; nil: nobody waits
 
 	mu         sync.Mutex
 	active     int
@@ -463,7 +464,7 @@ func (c *conn) run(id uint64, rawID json.RawMessage, meth *method, ctx context.C
 		}
 		if ec, ok := v.Interface().(interface{ StreamError() error }); ok {
 			if err := ec.StreamError(); err != nil {
-				if c.endStream(sid) {
+				if c.waitRoom(ctx) && c.endStream(sid) {
 					c.notify("$/stream.end", sid, c.opts.EncodeError(err))
 				}
 				s.stop()
@@ -475,15 +476,17 @@ func (c *conn) run(id uint64, rawID json.RawMessage, meth *method, ctx context.C
 			err = ErrTooLarge
 		}
 		if err == nil {
-			c.notify("$/stream", sid, json.RawMessage(ev))
+			if c.waitRoom(ctx) {
+				c.notify("$/stream", sid, json.RawMessage(ev))
+			}
 			continue
 		}
-		if c.endStream(sid) {
+		if c.waitRoom(ctx) && c.endStream(sid) {
 			c.notify("$/stream.end", sid, c.opts.EncodeError(err))
 		}
 		s.stop()
 	}
-	if ctx.Err() == nil && c.endStream(sid) {
+	if ctx.Err() == nil && c.waitRoom(ctx) && c.endStream(sid) {
 		c.notify("$/stream.end", sid)
 	}
 	s.stop()
@@ -596,6 +599,35 @@ func (c *conn) writeLoop() {
 		}
 		c.qmu.Lock()
 		c.qbytes -= len(b)
+		if c.qroom != nil {
+			close(c.qroom)
+			c.qroom = nil
+		}
 		c.qmu.Unlock()
+	}
+}
+
+// waitRoom holds a stream's pump while the send queue is over half full, so
+// a reader that falls behind backs up into the stream's source, which may
+// drop its oldest events (as the event bus does), instead of overflowing the
+// queue and losing the whole connection to errSlow. False: ctx ended first,
+// and what waited must not be queued.
+func (c *conn) waitRoom(ctx context.Context) bool {
+	for {
+		c.qmu.Lock()
+		if c.qdone || 2*len(c.queue) < c.opts.QueueMessages && 2*c.qbytes < c.opts.QueueBytes { // not /2: a 1-message queue would never have room
+			c.qmu.Unlock()
+			return true
+		}
+		if c.qroom == nil {
+			c.qroom = make(chan struct{})
+		}
+		room := c.qroom
+		c.qmu.Unlock()
+		select {
+		case <-room:
+		case <-ctx.Done():
+			return false
+		}
 	}
 }

@@ -213,6 +213,73 @@ func TestUpdateAccountServersChecked(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
+func TestUpdateAccountServersSendLogin(t *testing.T) {
+	e := newSendEnv(t, false)
+	e.smtp.SetUser("relay")
+	e.smtp.SetPassword("relay-pass")
+
+	srv := e.acc.servers()
+	srv.SendUsername = new("relay")
+	_, err := e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &srv})
+	var ce *CheckError
+	require.ErrorAs(t, err, &ce, "the receiving password does not sign in as relay")
+	a, err := e.s.account(bg, e.acc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, e.acc, a, "nothing saved")
+
+	srv.SendPassword = "relay-pass"
+	a, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &srv})
+	require.NoError(t, err)
+	assert.Equal(t, "relay", a.SendUsername)
+	assert.Equal(t, "alice", a.Username)
+
+	e.sendNew(t)
+	e.sync(t)
+	assert.Len(t, e.smtp.Messages(), 1)
+	assert.NoError(t, e.s.UpdatePassword(bg, e.acc.ID, "secret"), "checked with the stored sending login")
+
+	omitted := ServerSettings{Username: srv.Username, Receiving: srv.Receiving, Sending: srv.Sending}
+	a, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &omitted})
+	require.NoError(t, err)
+	assert.Equal(t, "relay", a.SendUsername, "an omitted SendUsername keeps the stored one")
+
+	e.smtp.SetUser("")
+	omitted.SendUsername = new("")
+	a, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &omitted})
+	require.NoError(t, err)
+	assert.Empty(t, a.SendUsername, "an empty SendUsername signs in with the username")
+}
+
+// A save that fails after the sending password reached the keychain puts
+// back the one before, or none.
+func TestUpdateAccountServersSendPasswordRollback(t *testing.T) {
+	e := newSendEnv(t, false)
+	e.smtp.SetUser("relay")
+	e.smtp.SetPassword("relay-pass")
+	_, err := e.s.db.Execute(t.Context(), `CREATE TRIGGER nope BEFORE UPDATE OF send_username ON accounts BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	require.NoError(t, err)
+	srv := e.acc.servers()
+	srv.SendUsername, srv.SendPassword = new("relay"), "relay-pass"
+	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &srv})
+	require.ErrorContains(t, err, "boom")
+	_, err = keychainGet(e.s.sendUser(e.acc.ID))
+	require.ErrorIs(t, err, keyring.ErrNotFound, "no sending password before, none after")
+
+	_, err = e.s.db.Execute(t.Context(), `DROP TRIGGER nope`)
+	require.NoError(t, err)
+	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &srv})
+	require.NoError(t, err)
+	_, err = e.s.db.Execute(t.Context(), `CREATE TRIGGER nope BEFORE UPDATE OF send_username ON accounts BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+	require.NoError(t, err)
+	e.smtp.SetPassword("new-pass")
+	srv.SendPassword = "new-pass"
+	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{Servers: &srv})
+	require.ErrorContains(t, err, "boom")
+	pw, err := keychainGet(e.s.sendUser(e.acc.ID))
+	require.NoError(t, err)
+	assert.Equal(t, "relay-pass", pw)
+}
+
 func TestUpdateAccountDefault(t *testing.T) {
 	e := newSendEnv(t, false)
 	smtpAddr, _ := testmail.StartSMTP(t)

@@ -268,7 +268,7 @@ type SimpleLoginVia struct {
 	SenderName  string
 	SenderEmail string
 	// Relay is who forwarded it when not SimpleLogin: RelayApple for Apple's
-	// private relay (ADR 0062), whose Alias may be "" (the mail named none).
+	// private relay (ADR 0058), whose Alias may be "" (the mail named none).
 	Relay string `json:",omitempty"`
 }
 
@@ -295,7 +295,7 @@ func (p slPerson) display() string {
 // simpleLoginPeople are the people the reverse aliases among addrs stand
 // for, by address: the cached contacts, and the senders believed forwards
 // name, then the Apple relay addresses verified relayed mail came from (ADR
-// 0062). SimpleLogin's part is empty while the integration is off.
+// 0058). SimpleLogin's part is empty while the integration is off.
 func (s *Service) simpleLoginPeople(ctx context.Context, addrs []string) (map[string]slPerson, error) {
 	out, err := s.appleRelayPeople(ctx, addrs)
 	if err != nil {

@@ -37,7 +37,8 @@ type Settings struct {
 	BackgroundReceive string
 	// BackgroundSync is what syncs while the window is behind another app:
 	// BackgroundSyncInbox (the default; "" too), whose other folders catch up
-	// when the window comes back, or BackgroundSyncAll.
+	// when the window comes back, once they have gone focusCatchUp without a
+	// sync, or BackgroundSyncAll.
 	BackgroundSync               string
 	NotifyNewMail, NotifyPreview bool
 	// NotifyNewMailDisabledAccounts contains accounts muted independently of the master switch.
@@ -83,7 +84,7 @@ type Settings struct {
 	// MCPSendOff, MCPSendConfirm (the default; "" too) or MCPSendDirect.
 	MCPSend string
 	// MCPHTTP serves godwit mcp's tools over HTTP on 127.0.0.1:MCPHTTPPort
-	// while the backend runs and the Local API is on (ADR 0062); off by
+	// while the backend runs and the Local API is on (ADR 0057); off by
 	// default. MCPHTTPPort 0 is DefaultMCPHTTPPort.
 	MCPHTTP     bool
 	MCPHTTPPort int
@@ -597,12 +598,19 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 	if err := s.saveProxyPassword(password, st, stored); err != nil {
 		return Settings{}, undo(err)
 	}
+	var prevPassword string
+	if prev := s.proxy.Load(); prev != nil {
+		prevPassword = prev.password
+	}
 	if password == "" && st.ProxyPasswordSet {
-		password = s.proxy.Load().password // kept as it is
+		password = prevPassword // kept as it is
 	}
 	s.setProxy(st, password)
 	s.setNetSwitches(st)
 	s.netSwitched(stored, st)
+	if proxyChanged(st, stored, password, prevPassword) {
+		s.redialAllWorkers()
+	}
 	s.maskingChanged(st)
 	if (st.BackgroundSync == BackgroundSyncAll) != (stored.BackgroundSync == BackgroundSyncAll) {
 		s.applyUIBackgroundSync(st)

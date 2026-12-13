@@ -1,13 +1,12 @@
 # franklintra/godwit fork
 
-This branch, `franklin/integration-145`, is upstream Godwit (`godwit-email/godwit`) v1.45.0 plus the
-fork's features that upstream does not have, merged for one local build. Upstream PRs come from the
-`up/*` branches, never from here. `build/integration-145` is the same commit, pushed to start the macOS
-build.
+This branch, `main`, is upstream Godwit (`godwit-email/godwit`) v1.46.0 plus the fork's features that
+upstream does not have, merged for one local build. Upstream PRs come from the `up/*` branches, never
+from here. A `build/**` branch at the same commit starts the macOS build.
 
 ## Branches
 
-- Base: upstream v1.45.0 (`f8c7b0c0`). `store.ForkBase` is 94.
+- Base: upstream v1.46.0 (`7f5a0f5e`), merged into the 1.45 fork. `store.ForkBase` is 97.
 - Merged, in this order: `up/headers`, `up/privacy`, `up/server-drafts`, `up/automation`, `up/openpgp`,
   `up/attached-accounts`, `up/plaintext`.
 - Cherry-picked from the earlier fork builds (`build/perf-arch-sl` and the `feat/*` branches merged into
@@ -20,6 +19,10 @@ build.
   identity mailboxes, SimpleLogin, lanes by caller, the body table, compressed bodies, the change journal,
   the reply-status cache, list-before-counts, sidebar arrow keys, opening a draft's attachments, and the
   compose reload on a draft changed elsewhere. The fork's versions of those are gone.
+- Upstream 1.46 adopted the menu bar (with Format and Move to), Apple's private relay, sign-in codes and
+  confirm links, MCP over HTTP, the missed-UID fill and malformed Message-IDs, and moved to MyGo 1.0. The
+  fork keeps on top of them: the Apple relay's OpenPGP refusal and read-receipt clearing, the CONDSTORE
+  variant of the UID fill (`fillGapsOf`), and the attachment line above the body.
 
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
@@ -30,9 +33,10 @@ Each `up/*` branch stays based on upstream, so it can become an upstream PR on i
 3. Renumber its ADR if the number is taken, and fix the references (`git grep 'ADR 00xx'`). Upstream 1.45
    uses 0046 OpenPGP, 0047 send-as identities, 0048 plain-text drafts, 0049 network privacy, 0050 server
    drafts, 0051 change journal, 0052 identity mailboxes, 0053 SimpleLogin, 0054 lanes, 0055 the body table
-   and 0056 compressed bodies (several are the fork's, adopted). The fork-only ADRs are 0057 open from
-   outside (automation), 0058 attached accounts, 0059 targeted refresh, 0060 draft header fields and 0061
-   IMAP flags by CONDSTORE. Older fork commits use other numbers: map fork 0046→0049, 0047→0050,
+   and 0056 compressed bodies; upstream 1.46 adds 0057 MCP over HTTP, 0058 Apple's private relay and 0065
+   the UID fill (several are the fork's, adopted). The fork-only ADRs are 0059 targeted refresh, 0060
+   draft header fields, 0061 IMAP flags by CONDSTORE, 0063 agent mail tools, 0064 MCP file attachments,
+   0066 open from outside (automation, 0057 before 1.46) and 0067 attached accounts (0058 before 1.46). Older fork commits use other numbers: map fork 0046→0049, 0047→0050,
    0048→0047, 0049→0057, 0050→0046, 0051→0048, 0052→0054, 0053→0055, 0054→0058, 0055→0052, 0056→0053,
    0057→0051, 0058→0056.
 4. Regenerate the generated files, in this order: `go tool mygo generate` (it writes the i18n catalog,
@@ -108,6 +112,11 @@ rewrote, changes nothing. Tests: `core/store/forkbridge_test.go`.
 Stock Godwit 1.45 opens a bridged database. A fork build older than this one does not (it refuses
 user_version 94), so going back to the `build/perf-arch-sl` app needs the database backup taken before
 the first open of this build.
+
+Upstream 1.46's migration 96 creates `apple_relay_mail` and `apple_relay_drafts`, which the fork step
+`apple-relay` made first with the same definitions: `skipForkObjects` skips them on a fork database at
+94. Stock 1.46 has no such skip and fails on that database; this build moves it to 97. A 1.45 fork build
+refuses the database once it is at 97, so going back needs the backup taken before the first open.
 
 ## The macOS build
 

@@ -4,17 +4,17 @@ import "testing"
 
 func TestAppleRelaySender(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
-		{"no-reply_at_todoist_com_gnszr46rjf_c81028d0@privaterelay.appleid.com", "no-reply@todoist.com"},
-		{`"Deliveroo" <noreply_at_t_deliveroo_com_5hscqdgwz6_9207ea79@privaterelay.appleid.com>`, "noreply@t.deliveroo.com"},
-		{"shipping_at_relay_vinted_com_bx74kxjvdc_66647c97@PrivateRelay.AppleID.com", "shipping@relay.vinted.com"},
-		{"member_relations_at_email_crowdstreet_com_ab12cd34ef_0011aabb@privaterelay.appleid.com", "member_relations@email.crowdstreet.com"},
+		{"no-reply_at_shop_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com", "no-reply@shop.example"},
+		{`"Food" <noreply_at_t_food_example_m4n5p6q7r8_9a8b7c6d@privaterelay.appleid.com>`, "noreply@t.food.example"},
+		{"shipping_at_relay_market_example_z1y2x3w4v5_11223344@PrivateRelay.AppleID.com", "shipping@relay.market.example"},
+		{"member_relations_at_email_invest_example_ab12cd34ef_0011aabb@privaterelay.appleid.com", "member_relations@email.invest.example"},
 		// The user's own alias at the relay domain stands for nobody.
-		{"be7xq2kz9p@privaterelay.appleid.com", ""},
+		{"abcde12345@privaterelay.appleid.com", ""},
 		// Not at the relay domain, or not spelled as Apple spells it.
-		{"no-reply_at_todoist_com_gnszr46rjf_c81028d0@example.com", ""},
-		{"no-reply_at_todoist_gnszr46rjf_c81028d0@privaterelay.appleid.com", ""},
-		{"_at_todoist_com_gnszr46rjf_c81028d0@privaterelay.appleid.com", ""},
-		{"no-reply_at_todoist_com@privaterelay.appleid.com", ""},
+		{"no-reply_at_shop_example_k3v9q2xw7p_a1b2c3d4@example.com", ""},
+		{"no-reply_at_shop_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com", ""},
+		{"_at_shop_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com", ""},
+		{"no-reply_at_shop_example@privaterelay.appleid.com", ""},
 		{"", ""},
 	} {
 		if got := AppleRelaySender(tc.in); got != tc.want {
@@ -24,7 +24,7 @@ func TestAppleRelaySender(t *testing.T) {
 }
 
 func TestAppleRelayVerified(t *testing.T) {
-	from := `"TikTok" <no-reply_at_service_tiktok_com_beir7ghh88_1a2b3c4d@privaterelay.appleid.com>`
+	from := `"Video" <no-reply_at_service_video_example_q1w2e3r4t5_1a2b3c4d@privaterelay.appleid.com>`
 	for _, tc := range []struct {
 		name, from, auth string
 		want             bool
@@ -36,7 +36,7 @@ func TestAppleRelayVerified(t *testing.T) {
 		{"signature failed", from, "mx.google.com; dkim=fail header.i=@privaterelay.appleid.com; dmarc=pass header.from=privaterelay.appleid.com", false},
 		{"DMARC failed", from, "mx.google.com; dkim=pass header.i=@privaterelay.appleid.com; dmarc=fail header.from=privaterelay.appleid.com", false},
 		{"no results", from, "", false},
-		{"not a relay sender", "be7xq2kz9p@privaterelay.appleid.com", "mx.google.com; dkim=pass header.i=@privaterelay.appleid.com", false},
+		{"not a relay sender", "abcde12345@privaterelay.appleid.com", "mx.google.com; dkim=pass header.i=@privaterelay.appleid.com", false},
 	} {
 		if got := AppleRelayVerified(tc.from, tc.auth); got != tc.want {
 			t.Errorf("%s: AppleRelayVerified = %v, want %v", tc.name, got, tc.want)
@@ -45,17 +45,17 @@ func TestAppleRelayVerified(t *testing.T) {
 }
 
 func TestAppleRelayAlias(t *testing.T) {
-	from := "no-reply_at_todoist_com_gnszr46rjf_c81028d0@privaterelay.appleid.com"
+	from := "no-reply_at_shop_example_k3v9q2xw7p_a1b2c3d4@privaterelay.appleid.com"
 	for _, tc := range []struct {
 		name   string
 		to, cc []string
 		want   string
 	}{
-		{"sign in with apple", []string{"be7xq2kz9p@privaterelay.appleid.com"}, nil, "be7xq2kz9p@privaterelay.appleid.com"},
-		{"hide my email", []string{"Me <quiet.fox_42@icloud.com>"}, nil, "quiet.fox_42@icloud.com"},
-		{"in cc", []string{"someone@example.com"}, []string{"be7xq2kz9p@privaterelay.appleid.com"}, "be7xq2kz9p@privaterelay.appleid.com"},
+		{"sign in with apple", []string{"abcde12345@privaterelay.appleid.com"}, nil, "abcde12345@privaterelay.appleid.com"},
+		{"hide my email", []string{"Me <quiet.otter_7@icloud.com>"}, nil, "quiet.otter_7@icloud.com"},
+		{"in cc", []string{"someone@example.com"}, []string{"abcde12345@privaterelay.appleid.com"}, "abcde12345@privaterelay.appleid.com"},
 		{"sender addresses are not aliases", []string{from, "other_at_x_com_abcdef1234_0a1b2c3d@privaterelay.appleid.com"}, nil, ""},
-		{"none", []string{"franklin@gmail.com"}, nil, ""},
+		{"none", []string{"alice@example.com"}, nil, ""},
 	} {
 		if got := AppleRelayAlias(from, tc.to, tc.cc); got != tc.want {
 			t.Errorf("%s: AppleRelayAlias = %q, want %q", tc.name, got, tc.want)

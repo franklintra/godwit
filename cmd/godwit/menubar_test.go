@@ -36,7 +36,7 @@ func TestMailMenusEnabled(t *testing.T) {
 	if m.enabled(inbox) {
 		t.Fatal("enabled before the App told its state")
 	}
-	m.update(s, false)
+	m.update(s)
 	if m.enabled(archive) || m.enabled(inbox) {
 		t.Fatal("enabled while another window has the keys")
 	}
@@ -45,11 +45,11 @@ func TestMailMenusEnabled(t *testing.T) {
 		t.Fatal("disabled with the main window focused")
 	}
 	s.Text = true
-	m.update(s, true)
+	m.update(s)
 	if m.enabled(del) || !m.enabled(archive) {
 		t.Fatal("⌘⌫ Delete enabled in a text input")
 	}
-	m.update(app.MenuState{}, true) // onboarding
+	m.update(app.MenuState{}) // onboarding
 	if m.enabled(inbox) || m.enabled(archive) {
 		t.Fatal("enabled before the window shows mail")
 	}
@@ -99,7 +99,8 @@ func TestFormatMenu(t *testing.T) {
 	m := &mailMenus{}
 	k.on = m.setFormat
 	search := findCmd(t, goCmds, app.MenuSearch)
-	m.update(app.MenuState{Ready: true, Mail: true}, true)
+	m.update(app.MenuState{Ready: true, Mail: true})
+	m.focus(true)
 	if m.formatEnabled() || !m.enabled(search) {
 		t.Fatal("main window: Format enabled or Search not")
 	}
@@ -166,7 +167,7 @@ func TestMoveToMenu(t *testing.T) {
 	m := &mailMenus{focused: true}
 	rebuilt := 0
 	folders := []app.MenuFolder{{ID: 1, Label: "Inbox", Depth: 1}, {Label: "Work", Depth: 1}, {ID: 7, Label: "Clients", Depth: 2, On: true}}
-	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders}, true)
+	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders})
 	var moved int64
 	item := m.moveItem(func(f int64) { moved = f })
 	m.menu, m.rebuild = mygo.NewMenu([]*mygo.MenuItem{{Label: "Message", Submenu: []*mygo.MenuItem{item}}}), func() { rebuilt++ }
@@ -181,15 +182,17 @@ func TestMoveToMenu(t *testing.T) {
 		t.Fatalf("moved to %d", moved)
 	}
 
-	m.update(app.MenuState{Ready: true, Mail: true}, true) // none chosen: same list, all off
+	m.update(app.MenuState{Ready: true, Mail: true}) // none chosen: same list, all off
 	if rebuilt != 0 || m.moveEnabled() || m.folderOn(2) {
 		t.Fatalf("none chosen: rebuilt %d, enabled %v", rebuilt, m.moveEnabled())
 	}
-	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders}, false)
+	m.focus(false)
+	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders})
 	if rebuilt != 0 || m.moveEnabled() {
 		t.Fatal("enabled while another window has the keys")
 	}
-	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders[:1]}, true)
+	m.focus(true)
+	m.update(app.MenuState{Ready: true, Mail: true, Chosen: 1, Folders: folders[:1]})
 	if rebuilt != 1 {
 		t.Fatalf("another account's folders: rebuilt %d times", rebuilt)
 	}

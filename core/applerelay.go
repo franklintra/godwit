@@ -1,6 +1,6 @@
 package core
 
-// Apple's private email relay (docs/adr/0062-apple-private-relay.md): mail
+// Apple's private email relay (docs/adr/0058-apple-private-relay.md): mail
 // that "Sign in with Apple" addresses and iCloud's "Hide My Email" aliases
 // forward to an account. Godwit believes a forward only when the account's
 // server found Apple's signature on it (apple_relay_mail.verified), shows
@@ -516,11 +516,19 @@ func (s *Service) adoptAppleRelayReply(ctx context.Context, draftID, sourceID in
 		}
 		return out
 	}
+	// It leaves from the account's own address: the identity replyIdentity
+	// picked (the default one, as no identity is the alias) goes, with its
+	// Reply-To and the group it put in Cc.
+	auto, err := s.draftGroupCc(ctx, draftID)
+	if err != nil {
+		return err
+	}
+	cc, _ := switchGroupCc(d.To, d.Cc, auto, nil)
 	_, err = s.db.Transaction(ctx, []sqlite.Statement{
 		{SQL: "INSERT OR REPLACE INTO apple_relay_drafts(draft_id, alias) VALUES (?, ?)", Args: []any{draftID, alias}},
 		// Unsigned and unencrypted from the start: the key names the account's address.
-		{SQL: "UPDATE drafts SET to_addrs = ?, cc_addrs = ?, openpgp_sign = 0, openpgp_encrypt = ? WHERE id = ?",
-			Args: []any{encodeList(drop(d.To)), encodeList(drop(d.Cc)), OpenPGPEncryptOff, draftID}},
+		{SQL: "UPDATE drafts SET to_addrs = ?, cc_addrs = ?, identity_id = NULL, reply_to = '', group_cc = '', openpgp_sign = 0, openpgp_encrypt = ? WHERE id = ?",
+			Args: []any{encodeList(drop(d.To)), encodeList(drop(cc)), OpenPGPEncryptOff, draftID}},
 	})
 	return err
 }
@@ -540,7 +548,7 @@ func (s *Service) appleRelayAliasOf(ctx context.Context, account int64, addrs []
 	if len(keys) == 0 {
 		return "", false, nil
 	}
-	known, err := s.appleRelayKnown(ctx, account, keys)
+	known, err := s.appleRelayKnown(ctx, account, keys, true)
 	if err != nil || len(known) != countDistinct(keys) {
 		return "", false, err
 	}
@@ -555,13 +563,15 @@ func (s *Service) appleRelayAliasOf(ctx context.Context, account int64, addrs []
 }
 
 // appleRelayKnown maps each of relays (lower case) that the account
-// received verified mail from to the alias that mail last went through.
-func (s *Service) appleRelayKnown(ctx context.Context, account int64, relays []any) (map[string]string, error) {
+// received mail from, verified mail only when verified, to the alias that
+// mail last went through.
+func (s *Service) appleRelayKnown(ctx context.Context, account int64, relays []any, verified bool) (map[string]string, error) {
 	out := map[string]string{}
 	for len(relays) > 0 {
 		n := min(len(relays), 400)
 		rows, err := s.db.Query(ctx, `SELECT r.relay, r.alias FROM apple_relay_mail r JOIN messages m ON m.id = r.message_id
-			WHERE r.relay IN (`+placeholders(n)+`) AND r.verified != 0 AND m.account_id = ? ORDER BY m.date`, append(append([]any{}, relays[:n]...), account)...)
+			WHERE r.relay IN (`+placeholders(n)+`) AND (r.verified != 0 OR ? = 0) AND m.account_id = ? ORDER BY m.date`,
+			append(append([]any{}, relays[:n]...), verified, account)...)
 		if err != nil {
 			return nil, err
 		}
@@ -586,8 +596,10 @@ func countDistinct(l []any) int {
 // into what leaves:
 //
 //   - Mail to a relay address must leave from the account's own address
-//     (no identity), and that account must have received verified mail from
-//     each such address: Apple drops anything else (ErrAppleRelayAccount).
+//     (no identity), and that account must have received mail from each
+//     such address: Apple drops anything else (ErrAppleRelayAccount). Mail
+//     not verified counts: a server that writes no Authentication-Results
+//     verifies none, and its relayed mail is answered as any other.
 //   - A reply through an alias goes to relay addresses only
 //     (ErrAppleRelayRecipient), unsigned and unencrypted
 //     (ErrAppleRelayOpenPGP); it leaves From the account's own address, with
@@ -618,7 +630,7 @@ func (s *Service) appleRelayOutgoing(ctx context.Context, d *Draft) error {
 		if d.IdentityID != 0 {
 			return ErrAppleRelayAccount
 		}
-		known, err := s.appleRelayKnown(ctx, d.AccountID, relays)
+		known, err := s.appleRelayKnown(ctx, d.AccountID, relays, false)
 		if err != nil {
 			return err
 		}

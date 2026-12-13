@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"encoding/json"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func TestReorderedArgumentsAndPercent(t *testing.T) {
 func TestKeysMatch(t *testing.T) {
 	catalogs := map[string]map[string]json.RawMessage{}
 	for _, locale := range Catalog.Languages() {
-		data, err := files.ReadFile(locale + ".json")
+		data, err := fs.ReadFile(files, locale+".json")
 		if err != nil {
 			t.Fatal(err)
 		}

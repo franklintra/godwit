@@ -19,6 +19,7 @@ import (
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/richtext"
 )
 
@@ -84,6 +85,12 @@ func gateAfterFirstText(r *reader) (release func()) {
 	return func() { once.Do(func() { close(gate) }) }
 }
 
+// typingCursor reports whether a streaming output shows its typing cursor,
+// the object after its last word (streamCursor).
+func typingCursor(h *harness) bool {
+	return slices.ContainsFunc(h.tt.Texts(), func(s string) bool { return strings.HasSuffix(s, "\u2060\uFFFC") })
+}
+
 func TestSummaryStreams(t *testing.T) {
 	h, acc, llm := aiHarness(t, true, noQuick)
 	llm.Script(coretest.Turn{Text: []string{"- **第一点要点**\n", "- [第二点要点](https://summary.example/plan)\n"}})
@@ -105,11 +112,17 @@ func TestSummaryStreams(t *testing.T) {
 	if h.tt.HasText("第二点要点") || !r.ai[m.ID].summary.running {
 		t.Fatalf("the second point before it streamed: %q", h.tt.Texts())
 	}
+	if !typingCursor(h) {
+		t.Fatalf("no typing cursor after the point being written: %q", h.tt.Texts())
+	}
 	release()
 	h.see("第二点要点")
 	h.until("the summary done", func() bool { s := r.ai[m.ID]; return s != nil && s.summary.done })
 	if h.tt.HasText("生成中") || h.tt.HasText("思考中") {
 		t.Fatalf("active status still shown after summary finished: %q", h.tt.Texts())
+	}
+	if typingCursor(h) {
+		t.Fatalf("the typing cursor stayed after the summary finished: %q", h.tt.Texts())
 	}
 	clickAIOutputLink(h, "第二点要点")
 	if !h.app.linkOpen || h.app.link != "https://summary.example/plan" {
@@ -128,6 +141,72 @@ func TestSummaryStreams(t *testing.T) {
 	h.see("第二点要点")
 	if got := llm.Requests(); got != n2 {
 		t.Fatalf("requests %d after coming back, want %d", got, n2)
+	}
+}
+
+// TestSummaryChunkKeepsTheHead streams a summary's second chunk: it adds
+// its point, rather than making the message's head anew (a Page remake per
+// chunk), which in the app collapsed the summary for a frame and jumped the
+// body under it.
+func TestSummaryChunkKeepsTheHead(t *testing.T) {
+	h, acc, llm := aiHarness(t, true, noQuick)
+	llm.Script(coretest.Turn{Text: []string{"- 第一点要点\n", "- 第二点要点\n", "- 第三点要点\n"}})
+	r := h.app.mail.reader
+	step := make(chan struct{})
+	real := r.runSkill
+	r.runSkill = func(ctx context.Context, name string, tg core.Target) (<-chan ai.Event, error) {
+		in, err := real(ctx, name, tg)
+		if err != nil {
+			return nil, err
+		}
+		out := make(chan ai.Event)
+		go func() {
+			defer close(out)
+			for ev := range in {
+				if ev.Kind == "text" {
+					<-step // one text event per step
+				}
+				out <- ev
+			}
+		}()
+		return out, nil
+	}
+	t.Cleanup(func() { close(step) })
+	next := func() { // a stream not through the gate (begun before it) would hang the test
+		select {
+		case step <- struct{}{}:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the summary is not streaming through the gate")
+		}
+	}
+	// Delivered with the gate in place: the summary may begin as it arrives.
+	m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Plan", "the plan body"))
+	h.openThread(m.ThreadID)
+	next()
+	h.see("第一点要点")
+	for range 5 {
+		h.tt.Frame()
+	}
+	made := h.tt.Stats().Made
+	next()
+	// The chunk's own post only: drain's Bump after a queue is a test's.
+	for deadline := time.Now().Add(10 * time.Second); !h.tt.HasText("第二点要点"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the second chunk never showed: %q", h.tt.Texts())
+		}
+		h.mu.Lock()
+		q := h.queue
+		h.queue = nil
+		h.mu.Unlock()
+		for _, f := range q {
+			f()
+		}
+		h.tt.Frame()
+	}
+	// The block being written is made anew with its cursor (streamCursor), a
+	// few dozen nodes; the head made anew is hundreds.
+	if n := h.tt.Stats().Made - made; n > 150 {
+		t.Fatalf("a chunk made %d nodes: the message's head was made anew", n)
 	}
 }
 
@@ -174,6 +253,7 @@ func TestAIOutputKeepsPluginHTML(t *testing.T) {
 	h.seeBody(m.ID)
 	doc, _ := richtext.FromMailHTML(`<p><strong>Plugin result</strong></p><p><a href="https://plugin.example/plan">Plugin link</a></p>`, richtext.DefaultLimits)
 	h.app.mail.reader.state(m.ID).result = &aiResult{title: "Plugin", run: &aiRun{text: "fallback text", doc: doc, done: true}}
+	live.Bump()
 	h.see("Plugin result")
 	if h.tt.HasText("fallback text") || h.tt.HasText("<strong>") {
 		t.Fatalf("plugin HTML was not rendered: %q", h.tt.Texts())
@@ -189,7 +269,7 @@ func clickAIOutputLink(h *harness, text string) {
 	if !ok {
 		h.t.Fatalf("no link %q", text)
 	}
-	h.tt.ClickAt(box.X+5, box.Y+box.H/2)
+	h.tt.ClickAt(ui.Point{X: box.X + 5, Y: box.Y + box.H/2})
 	h.drain()
 	h.tt.Frame()
 }
@@ -209,6 +289,7 @@ func (h *harness) setSettings(f func(*core.Settings)) {
 	f(&h.app.settings)
 	f(&h.app.settingsOK)
 	h.app.refreshTasks() // as a settings save in the App does
+	live.Bump()
 	h.tt.Frame()
 }
 
@@ -325,9 +406,11 @@ func TestTranslationFollowsLanguageAndModel(t *testing.T) {
 	h.see("已翻译为中文 · m1")
 	h.seeTranslation(m.ID, "erste Übersetzung")
 	h.app.settings.DefaultModel = "test/m2" // a later model does not relabel the result
+	live.Bump()
 	h.tt.Frame()
 	h.see("已翻译为中文 · m1")
 	h.app.settings.DefaultModel = "test/m1"
+	live.Bump()
 	h.setSettings(func(st *core.Settings) { st.ReadingLanguage = "ja" })
 	v := h.seeBody(m.ID) // the original, not the other language's translation
 	if len(v.translations) != 0 || h.tt.HasText("已翻译为") {
@@ -393,14 +476,17 @@ func TestSkillsChangedRefreshesReader(t *testing.T) {
 			for _, name := range []string{"brief", "meeting-notes"} {
 				if page == PageWit {
 					h.app.setRoute(Route{Page: PageWit})
+					live.Bump()
 				}
 				writeSkill(t, h.env, name)
 				h.app.onEvent(events.Event{Type: events.SkillsChanged})
+				live.Bump()
 				h.until("new skill in the cached reader", func() bool {
 					return r.skills.done && slices.ContainsFunc(r.skills.v, func(sk core.SkillInfo) bool { return sk.Name == name })
 				})
 				if page == PageWit {
 					h.app.setRoute(mailRoute) // 回到同一封邮件，阅读器的代次不变。
+					live.Bump()
 				}
 				h.click("更多 Skill")
 				menu := h.tt.Menu()
@@ -550,6 +636,7 @@ func TestReaderSkillOpensWit(t *testing.T) {
 			h.app.SetWitAsk(func(q string, ms ...core.MessageSummary) { query, quoted = q, ms })
 			m := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Plan", "Please review the plan."))
 			h.app.OpenMessage(m.ID)
+			live.Bump()
 			r := h.app.mail.reader
 			h.until("skills loaded", func() bool { return r.skills.done })
 			label := displayName

@@ -4,10 +4,12 @@ import (
 	"context"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // openpgpView is an account page's OpenPGP section (ADR 0046): the gpg
@@ -113,7 +115,8 @@ func (v *openpgpView) chooseGPG(a *App, reset bool) {
 }
 
 // section draws the account's OpenPGP settings.
-func (v *openpgpView) section(c *ui.Context, a *App, acc core.Account) {
+func (v *openpgpView) section(a *App, acc core.Account) {
+	c := ui.Current()
 	if v.byAcc == nil && !v.reading {
 		v.byAcc = map[int64]core.AccountOpenPGP{}
 		v.read(a)
@@ -127,11 +130,11 @@ func (v *openpgpView) section(c *ui.Context, a *App, acc core.Account) {
 				desc = v.gpg.Path + " · " + v.gpg.Version
 			}
 		}
-		settingRow(c, "GnuPG", desc, func() ui.Element {
-			ui.Row(c).Gap(c.Theme().Space(3)).AlignItems(ui.Center).Children(func() {
-				rowButton(c, i18n.T("settings.account.openpgp.gpg.choose"), kit.Outline, v.busy).OnClick(func() { v.chooseGPG(a, false) })
+		settingRow("GnuPG", desc, func() ui.Element {
+			ui.Row().Style(s.Gap(ui.Untrack(c.Theme).Space(3)), s.Align(s.Center)).Children(func() {
+				rowButton(i18n.T("settings.account.openpgp.gpg.choose"), kit.Outline, v.busy).OnClick(func() { defer live.Bump(); v.chooseGPG(a, false) })
 				if v.gpg != nil && v.gpg.Configured != "" {
-					rowButton(c, i18n.T("settings.account.openpgp.gpg.reset"), kit.Outline, v.busy).OnClick(func() { v.chooseGPG(a, true) })
+					rowButton(i18n.T("settings.account.openpgp.gpg.reset"), kit.Outline, v.busy).OnClick(func() { defer live.Bump(); v.chooseGPG(a, true) })
 				}
 			})
 			return ui.Element{}
@@ -147,10 +150,12 @@ func (v *openpgpView) section(c *ui.Context, a *App, acc core.Account) {
 			}
 		}
 		rows = append(rows, func() {
-			settingRow(c, i18n.T("settings.account.openpgp.key"), i18n.T("settings.account.openpgp.key.help"), func() ui.Element {
+			settingRow(i18n.T("settings.account.openpgp.key"), i18n.T("settings.account.openpgp.key.help"), func() ui.Element {
 				sel := cur.Key
-				field := settingSelect(c, i18n.T("settings.account.openpgp.key"), &sel, opts)
-				if sel != cur.Key {
+				return settingPick(i18n.T("settings.account.openpgp.key"), &sel, opts, func() {
+					if sel == cur.Key {
+						return
+					}
 					o := cur
 					if o.Key = sel; sel == "" {
 						o.SignByDefault, o.EncryptWhenPossible = false, false
@@ -158,26 +163,33 @@ func (v *openpgpView) section(c *ui.Context, a *App, acc core.Account) {
 						o.SignByDefault = true // choosing a key is choosing to sign
 					}
 					v.save(a, acc.ID, o)
-				}
-				return field
+				})
 			})
 		}, func() {
 			on := cur.SignByDefault
-			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on, Disabled: cur.Key == "" || v.busy}, i18n.T("settings.account.openpgp.sign"), i18n.T("settings.account.openpgp.sign.help"), "", nil).Changed() && cur.Key != "" {
-				o := cur
-				o.SignByDefault = on
-				v.save(a, acc.ID, o)
-			}
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on), Disabled: cur.Key == "" || v.busy}, i18n.T("settings.account.openpgp.sign"), i18n.T("settings.account.openpgp.sign.help"), "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				if cur.Key != "" {
+					o := cur
+					o.SignByDefault = on
+					v.save(a, acc.ID, o)
+				}
+			})
 		}, func() {
 			on := cur.EncryptWhenPossible
-			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on, Disabled: cur.Key == "" || v.busy}, i18n.T("settings.account.openpgp.encrypt"), i18n.T("settings.account.openpgp.encrypt.help"), "", nil).Changed() && cur.Key != "" {
-				o := cur
-				o.EncryptWhenPossible = on
-				v.save(a, acc.ID, o)
-			}
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on), Disabled: cur.Key == "" || v.busy}, i18n.T("settings.account.openpgp.encrypt"), i18n.T("settings.account.openpgp.encrypt.help"), "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				if cur.Key != "" {
+					o := cur
+					o.EncryptWhenPossible = on
+					v.save(a, acc.ID, o)
+				}
+			})
 		})
 	}
-	settingsSection(c, "OpenPGP", i18n.T("settings.account.openpgp.help"), rows...)
+	settingsSection("OpenPGP", i18n.T("settings.account.openpgp.help"), rows...)
 }
 
 // keyLabel names a key in the picker: its first user ID and the last 16

@@ -14,6 +14,8 @@ func TestSignInCode(t *testing.T) {
 		{"Chinese", "登录验证码", "验证码为：012345，5 分钟内有效。", "012345"},
 		{"code first", "482913 is your verification code", "", "482913"},
 		{"authorization code (Backblaze)", "Acme Authentication", "This Acme Authorization code is required for security purposes.\nAcme Authorization Code: 572238\nCode expires in 20 minutes.", "572238"},
+		{"card receipt", "Your receipt from Acme", "Visa •••• 4242\nAuthorization code: 052341\nTotal: $12.00", ""},
+		{"reverse card receipt", "Your receipt from Acme", "052341 is your authorization code.", ""},
 		{"a bank's licence in a footer (Revolut)", "New device login", "Acme Bank is a credit institution with company number 304580906 and authorisation code LB002119.", ""},
 		{"heading", "Your one-time code", "\nAb12Cd\n\nDo not share it.", "Ab12Cd"},
 		{"grouped", "Your security code", "123 456", "123456"},
@@ -108,6 +110,11 @@ func TestSignInCodeAloneOnItsLine(t *testing.T) {
 		{"no code words above", "Order shipped\n\n482913"},
 		{"too short", "Your card code\n\n1234"},
 		{"phone-like", "Call this code line\n\n13800138000"},
+		{"card receipt", "Approved. Authorization code for your purchase:\n\n052341"},
+		{"card receipt, code below", "Authorization code:\n\n052341"},
+		{"order number", "Order code:\n\n482913"},
+		{"booking reference", "Booking code for your stay:\n\n482 913"},
+		{"tracking number", "Your tracking code:\n\n12345678"},
 	} {
 		if got := mail.SignInCode("Hello", tt.body, ""); got != "" {
 			t.Errorf("%s: %q", tt.name, got)

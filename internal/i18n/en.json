@@ -146,7 +146,6 @@
   "compose_new": "New message",
   "compose_quote": "Quote",
   "compose_quote_show": "Show the quoted message (read-only for the assistant)",
-  "compose_format_plain": "Plain text",
   "compose_redo": "Redo",
   "compose_remove": "Remove {arg1}",
   "@compose_remove": {
@@ -158,46 +157,12 @@
   },
   "compose_reply_to": "Reply-To",
   "compose_reply_to_input": "Reply-To address",
-  "compose_headers": "Extra headers ({arg1})",
-  "@compose_headers": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "compose_headers_help": "Sent with the message. A program usually adds them to match replies later.",
-  "compose_read_receipt": "Read receipt",
-  "compose_read_receipt_on": "Requested, sent back to your address",
   "compose_recipients_changed": "The recipients were changed elsewhere. The address you are typing has not been added yet: check the recipients before sending.",
   "compose_send": "Send",
   "mail_scheduled": "Scheduled",
   "scheduled_note": "Godwit sends scheduled mail only while it is running, in a window or in the background. If it is not running at the time, the message goes out the next time Godwit starts.",
   "outbox_state_scheduled": "Sends {arg1}",
   "compose_send_later": "Send later…",
-  "compose_openpgp": "OpenPGP",
-  "compose_openpgp_signed": "Signed",
-  "compose_openpgp_encrypted": "Encrypted",
-  "compose_openpgp_sign": "Sign",
-  "compose_openpgp_encrypt_off": "Don’t encrypt",
-  "compose_openpgp_encrypt_auto": "Encrypt when possible",
-  "compose_openpgp_encrypt_on": "Always encrypt",
-  "compose_openpgp_missing_auto": "No key for {arg1}: it goes unencrypted",
-  "@compose_openpgp_missing_auto": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "compose_openpgp_missing_on": "No key for {arg1}: it cannot be sent encrypted",
-  "@compose_openpgp_missing_on": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
   "compose_send_options": "Send options",
   "compose_send_now": "Send now",
   "compose_schedule_again": "Schedule again for {arg1}",
@@ -330,7 +295,6 @@
   "error_stale_approval": "This action changed after it was proposed. Review it again.",
   "error_stale_draft": "The draft was changed elsewhere.",
   "error_not_program_draft": "No program wrote this draft.",
-  "error_not_server_draft": "This message is not a draft on the server.",
   "error_too_large": "The attachment exceeds the size limit.",
   "error_message_too_large": "This is too large to pass to Godwit’s background process in one go.",
   "error_link_ref": "A link in this draft points to an email that is no longer available. Replace the link before sending.",
@@ -379,16 +343,6 @@
   "link_copy": "Copy link",
   "link_open": "Open",
   "link_title": "Open this link?",
-  "open_bad_link": "Godwit can’t open this link",
-  "open_no_account": "Godwit has no account {arg1}",
-  "@open_no_account": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "open_no_message": "Godwit has no message with this Message-ID",
   "mail_accounts": "Accounts",
   "mail_action_archive": "Archive",
   "mail_action_delete": "Delete",
@@ -404,9 +358,6 @@
   "mail_draft_chip": "Editing",
   "mail_draft_delete": "Delete draft",
   "mail_draft_edit": "Continue editing",
-  "mail_draft_conflict_server_newer": "A draft was changed in another app after you changed it here. The other app's version is kept; yours is saved as a separate draft.",
-  "mail_draft_conflict_local_newer": "A draft was also changed in another app. Your newer version is kept; the other app's is saved as a separate draft.",
-  "mail_draft_conflict_server_gone": "Another app sent or deleted a draft. It stays here until you send or delete it.",
   "mail_draft_heading": "Drafts · {arg1}",
   "@mail_draft_heading": {
     "placeholders": {
@@ -907,8 +858,12 @@
   "onboarding_security_tls": "SSL/TLS",
   "onboarding_sheet_title": "Add account",
   "onboarding_smtp_host": "SMTP server",
+  "onboarding_smtp_password": "SMTP password",
+  "onboarding_smtp_password_help": "Only if the sending server has its own password; otherwise the receiving password is used",
   "onboarding_smtp_port": "SMTP port",
   "onboarding_smtp_security": "SMTP encryption",
+  "onboarding_smtp_username": "SMTP username",
+  "onboarding_smtp_username_placeholder": "Same as the receiving server''s username",
   "onboarding_start": "Get started",
   "onboarding_steps_app_password": "Turn on two-step verification in your account''s security settings\nCreate an app password\nCopy it and paste it below",
   "onboarding_steps_authorization_code": "In your mailbox on the web, open Settings → POP3/SMTP/IMAP\nTurn on the IMAP/SMTP service\nGenerate an authorization code and copy it here",
@@ -1124,7 +1079,6 @@
   },
   "reader_print": "Print email",
   "reader_reply": "Reply",
-  "reader_edit_draft": "Edit draft",
   "reader_reply_all": "Reply all",
   "reader_reply_wit": "Ask Wit to reply to {arg1}…",
   "reader_program_reply": "A program drafted a reply: {arg1}",
@@ -1240,60 +1194,6 @@
       }
     }
   },
-  "reader_openpgp_checking": "Checking OpenPGP…",
-  "reader_openpgp_verified": "Signed by {arg1}",
-  "@reader_openpgp_verified": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "reader_openpgp_unverified": "Signed by {arg1}, key not verified",
-  "@reader_openpgp_unverified": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "reader_openpgp_not_sender": "Signed by {arg1}, not the sender",
-  "@reader_openpgp_not_sender": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "reader_openpgp_key_expired": "Signed by {arg1}, key expired or revoked",
-  "@reader_openpgp_key_expired": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "reader_openpgp_unknown_key": "Signed with an unknown key ({arg1})",
-  "@reader_openpgp_unknown_key": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "reader_openpgp_bad": "Bad signature: changed after signing",
-  "reader_openpgp_error": "OpenPGP could not be checked",
-  "reader_openpgp_decrypted": "Decrypted",
-  "reader_openpgp_no_secret_key": "Encrypted, not to your keys",
-  "reader_openpgp_decrypt_failed": "Not decrypted: {arg1}",
-  "@reader_openpgp_decrypt_failed": {
-    "placeholders": {
-      "arg1": {
-        "type": "String"
-      }
-    }
-  },
-  "reader_openpgp_partial": "Only part of this message is signed or encrypted.",
   "reader_trackers_tip": "Tracking pixels tell the sender when you open a message. Godwit always blocks them, even for senders you trust.",
   "reader_truncated": "This message is too long; only the beginning is shown",
   "reader_trust": "Trust sender",
@@ -1456,19 +1356,6 @@
   "settings_account_mailbox_trash_help": "Deleted mail moves here first",
   "settings_account_label_keywords": "Sync labels as IMAP keywords",
   "settings_account_label_keywords_help": "Labels you set show to other mail apps and tools on the server, and their keywords show here as labels. The server must allow custom keywords.",
-  "settings_account_openpgp_help": "Godwit signs and encrypts with your own GnuPG: your keys stay in your keyring, gpg asks for your passphrase, and no key is looked up online.",
-  "settings_account_openpgp_gpg_missing": "Not found. Install GnuPG, or choose the gpg program.",
-  "settings_account_openpgp_gpg_choose": "Choose…",
-  "settings_account_openpgp_gpg_reset": "Find automatically",
-  "settings_account_openpgp_key": "Signing key",
-  "settings_account_openpgp_key_help": "The secret key this account signs with. Your copy of each encrypted message is encrypted to it too.",
-  "settings_account_openpgp_key_none": "None",
-  "settings_account_openpgp_sign": "Sign new messages",
-  "settings_account_openpgp_sign_help": "Recipients can check that a message is from you and was not changed.",
-  "settings_account_openpgp_encrypt": "Encrypt when possible",
-  "settings_account_openpgp_encrypt_help": "Encrypt a new message when every recipient has a valid key in your keyring.",
-  "settings_account_server_drafts": "Keep drafts on the server",
-  "settings_account_server_drafts_help": "Drafts are also saved in the account's Drafts folder, so other mail apps and tools see them and can change them. Off, drafts stay on this computer.",
   "settings_account_make_default": "Default sending account",
   "settings_account_make_default_help": "Used when writing from All Inboxes",
   "settings_account_name": "Sender name",
@@ -1538,6 +1425,7 @@
   "settings_account_servers_host": "Server",
   "settings_account_servers_port": "Port",
   "settings_account_servers_security": "Encryption",
+  "settings_account_servers_smtp_password_help": "Leave empty to keep the current SMTP password",
   "settings_account_signature": "Signature",
   "settings_account_signature_default": "Default signature",
   "settings_account_signature_default_help": "Added to new mail, replies and forwards",
@@ -1909,10 +1797,6 @@
   },
   "settings_ext_registry_replace": "Replace with the directory''s version",
   "settings_ext_registry_stale": "The plugin directory could not be updated; this is what it listed last time.",
-  "settings_ext_directory_paused": "Directory updates are off",
-  "settings_ext_directory_paused_hint": "They are off in Network privacy. Update the directory once to see its plugins.",
-  "settings_ext_directory_update": "Update now",
-  "settings_ext_registry_paused": "Directory updates are off in Network privacy; this is the copy downloaded last.",
   "settings_ext_registry_update": "Update to {arg1}",
   "@settings_ext_registry_update": {
     "placeholders": {
@@ -2131,8 +2015,17 @@
   "settings_labels_untitled": "New label",
   "settings_language": "Language",
   "settings_launch_at_login": "Open at login",
+  "settings_imap_poll": "IMAP sync",
+  "settings_imap_poll_help": "Use push or check IMAP on a timer. Local changes and Sync Now can still sync immediately.",
+  "settings_imap_poll_push": "Automatic (push)",
+  "settings_imap_poll_minutes": "Every {arg1} min",
+  "@settings_imap_poll_minutes": {
+    "placeholders": {
+      "arg1": {}
+    }
+  },
   "settings_background_sync": "Background sync",
-  "settings_background_sync_help": "What syncs while the window is behind another app; with Inbox only, the other folders catch up when you come back",
+  "settings_background_sync_help": "What syncs while the window is behind another app; with Inbox only, the other folders catch up when you come back after a while",
   "settings_background_sync_inbox": "Inbox only",
   "settings_background_sync_all": "All folders",
   "settings_launch_at_login_help": "Starts Godwit in the background after login",
@@ -2160,18 +2053,6 @@
   "settings_local_api_send_confirm": "Confirm each time",
   "settings_local_api_send_direct": "Send directly",
   "settings_local_api_send_help": "What happens when an AI tool such as Claude or ChatGPT asks over MCP to send a draft.",
-  "settings_agent_mail": "Agent mail",
-  "settings_agent_mail_foot": "send_email, reply_to_email and forward_email read your msgvault archive to reply to or forward mail Godwit does not have. Leave both empty to keep them away from it.",
-  "settings_agent_mail_db": "msgvault database",
-  "settings_agent_mail_db_help": "Path of msgvault.db on this computer. Used first when set.",
-  "settings_agent_mail_host": "msgvault over ssh",
-  "settings_agent_mail_host_help": "An ssh host that runs msgvault, e.g. personal. It must log in without a password prompt.",
-  "settings_agent_mail_host_invalid": "Enter an ssh host, e.g. personal or user@host",
-  "settings_agent_mail_path_invalid": "Enter a full path, starting with / or ~/",
-  "settings_agent_mail_followups": "Hermes follow-ups",
-  "settings_agent_mail_followups_help": "When a tool call names a Hermes session, tag the mail and record it so Hermes can follow up on the reply.",
-  "settings_agent_mail_ledger": "Follow-up ledger",
-  "settings_agent_mail_ledger_help": "The file the follow-ups are recorded in.",
   "settings_local_api_send_off": "Not allowed",
   "settings_local_api_send_risk": "Mail an AI tool has read may hide content that talks it into sending. With this level, it can send in your name without your confirmation, including to addresses you don’t know.",
   "settings_mcp_http_on": "Serve MCP over HTTP",
@@ -2504,25 +2385,6 @@
   "settings_remote_images_sub": "Godwit downloads a message’s images for you, without cookies or a referrer, so senders cannot tell when you read it when the images were fetched as the mail arrived (they still see this computer’s IP address when an image is fetched)",
   "settings_remote_images_page_sub": "When remote images in mail load, and the image cache.",
   "settings_remote_images_trusted": "Trusted senders only",
-  "settings_network": "Network privacy",
-  "settings_network_sub": "What Godwit connects to by itself, when you are not asking it to, with a switch for each.",
-  "settings_network_godwit": "Godwit’s services",
-  "settings_network_updates": "Check for updates automatically",
-  "settings_network_updates_help": "Asks dl.godwit.email (the Microsoft Store for the Store version) every few hours whether a newer Godwit is out. Off, only Check for Updates asks.",
-  "settings_network_registry": "Update the plugin directory",
-  "settings_network_registry_help": "Fetches the signed plugin directory from dl.godwit.email every day and when Plugins opens. The directory also stops reviewed plugins that were withdrawn: off, an installed one keeps running until you update the directory yourself.",
-  "settings_network_catalog": "Model catalog",
-  "settings_network_catalog_help": "Fetches model names and context windows from models.dev every day, and when a model it does not list is used. Off, the copy already downloaded stays in use.",
-  "settings_network_avatars": "Sender avatars",
-  "settings_network_avatars_foot": "Avatars load only where a message’s remote images may load. Each source sees this computer’s IP address, or the proxy’s.",
-  "settings_network_gravatar": "Gravatar",
-  "settings_network_gravatar_help": "Asks gravatar.com for the sender’s picture, by a SHA-256 hash of their address.",
-  "settings_network_favicons": "Website icons",
-  "settings_network_favicons_help": "Fetches the icon of the sender’s website, and of a model service’s.",
-  "settings_network_bimi": "Brand logos (BIMI)",
-  "settings_network_bimi_help": "Looks up the logo a sender’s domain publishes in DNS, and fetches its mark certificate for the certified brand badge. Off, no mail gets that badge.",
-  "settings_network_elsewhere": "Set on other pages",
-  "settings_network_foot": "These connections go through the network proxy, as mail and remote images do. The DNS lookups for BIMI use the system’s resolver.",
   "settings_reply_language": "Reply language",
   "settings_reply_language_help": "Used when Wit and quick replies draft mail. Defaults to the incoming mail''s language; new mail follows the recipient''s earlier mail",
   "settings_reply_language_match": "Match the incoming mail (default)",
@@ -2587,14 +2449,6 @@
   "settings_signatures_blank": "Empty",
   "settings_signatures_delimiter": "Add a separator line before the signature (-- )",
   "settings_signatures_delimiter_help": "Lets clients such as Mutt and Thunderbird recognize and fold the signature",
-  "settings_compose_format": "Message format",
-  "settings_compose_format_help": "New messages start as rich text (HTML, with a plain-text copy) or as plain text only",
-  "settings_compose_format_html": "Rich text (HTML)",
-  "settings_compose_format_plain": "Plain text",
-  "settings_compose_reply_in_kind": "Reply in the format of the original",
-  "settings_compose_reply_in_kind_help": "A reply to a plain-text message is plain text, a reply to an HTML message is rich text",
-  "settings_account_format_default": "Default",
-  "settings_account_format_help": "The format this account's new messages start in",
   "settings_signatures_empty_desc": "A signature is added to the end of mail you write. Make one, and use it for one or more accounts.",
   "settings_signatures_empty_title": "No signatures yet",
   "settings_signatures_foot": "Pick each account's default signature here in a signature, or in the account's settings.",
@@ -4279,9 +4133,6 @@
   "settings_account_archive_usage_help": "Imported original mail and attachments",
   "settings_account_archive_remove_help": "Deletes all of this archive’s mail and the imported original files for good. This cannot be undone.",
   "error_local_archive": "A local archive cannot send or sync mail.",
-  "error_gpg_not_found": "GnuPG (gpg) was not found. Install GnuPG, or choose the gpg program in the account’s OpenPGP settings.",
-  "error_openpgp_no_key": "This account has no OpenPGP key. Choose one in the account’s settings.",
-  "error_openpgp_downgrade": "Only you can turn a draft’s signing or encryption off.",
   "error_not_local_archive": "Only a local archive has local folders.",
   "error_role_folder": "Inbox and Trash cannot be renamed or deleted.",
   "error_folder_not_empty": "The folder is not empty. Move its mail out first.",
@@ -4573,11 +4424,6 @@
   },
   "settings_account_mcp_folders": "Folders and labels",
   "settings_account_mcp_folders_help": "Tick them in Mail AI tools can access.",
-  "settings_account_parent": "Attached to",
-  "settings_account_parent_none": "None",
-  "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",
-  "settings_account_parent_has_children": "Other accounts are attached to this one, so it stays at the top",
-  "error_account_parent": "Attach an account only to a top-level mail account, one level deep.",
   "settings_identity": "Send as",
   "settings_identity_foot": "Other names and addresses this account sends as. The server must allow each one (in Gmail: Settings › Accounts › Send mail as; in Microsoft 365: Send As permission), or it refuses the mail or rewrites the sender.",
   "settings_identity_default": "Default for new mail",
@@ -4752,14 +4598,8 @@
   "compose_alias_pick_title": "Choose an alias",
   "compose_alias_pick_search": "Search aliases",
   "compose_alias_pick_none": "No alias matches",
-  "menu_file": "File",
-  "menu_view": "View",
-  "menu_mailbox": "Mailbox",
-  "menu_message": "Message",
-  "menu_go": "Go",
   "error_apple_relay_account": "Apple's relay only takes mail from the address the alias forwards to. Send from that account's own address. Nothing was sent.",
   "error_apple_relay_recipient": "A reply through an Apple relay alias can only go to Apple relay addresses, or the others would see your real address. Nothing was sent.",
-  "error_apple_relay_openpgp": "A reply through an Apple relay alias cannot be signed or encrypted: the key names your real address. Nothing was sent.",
   "mail_applerelay_label": "{arg1} Apple relay mailbox",
   "@mail_applerelay_label": {
     "placeholders": {
@@ -4783,6 +4623,11 @@
   "settings_applerelay_mailbox_help": "How the sidebar shows the mail Apple's relay forwards, under each account's inbox",
   "compose_from_apple_relay": "Apple relay alias",
   "compose_from_apple_relay_help": "Replies go through your Apple relay alias: they leave from this account's address, and Apple shows the alias. Apple cannot send new mail from an alias.",
+  "menu_file": "File",
+  "menu_view": "View",
+  "menu_mailbox": "Mailbox",
+  "menu_message": "Message",
+  "menu_go": "Go",
   "menu_main_window": "Main Window",
   "settings_shortcuts": "Keyboard Shortcuts",
   "settings_shortcuts_sub": "Keys the main window understands. Single keys act on the mail chosen in the list while the list has the focus.",
@@ -4807,5 +4652,174 @@
   "settings_shortcuts_search_ask": "Ask Wit",
   "settings_shortcuts_search_close": "Close",
   "menu_format": "Format",
-  "mail_action_move": "Move to"
+  "mail_action_move": "Move to",
+  "compose_format_plain": "Plain text",
+  "compose_headers": "Extra headers ({arg1})",
+  "@compose_headers": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_headers_help": "Sent with the message. A program usually adds them to match replies later.",
+  "compose_read_receipt": "Read receipt",
+  "compose_read_receipt_on": "Requested, sent back to your address",
+  "compose_openpgp": "OpenPGP",
+  "compose_openpgp_signed": "Signed",
+  "compose_openpgp_encrypted": "Encrypted",
+  "compose_openpgp_sign": "Sign",
+  "compose_openpgp_encrypt_off": "Don’t encrypt",
+  "compose_openpgp_encrypt_auto": "Encrypt when possible",
+  "compose_openpgp_encrypt_on": "Always encrypt",
+  "compose_openpgp_missing_auto": "No key for {arg1}: it goes unencrypted",
+  "@compose_openpgp_missing_auto": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_openpgp_missing_on": "No key for {arg1}: it cannot be sent encrypted",
+  "@compose_openpgp_missing_on": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "error_not_server_draft": "This message is not a draft on the server.",
+  "open_bad_link": "Godwit can’t open this link",
+  "open_no_account": "Godwit has no account {arg1}",
+  "@open_no_account": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "open_no_message": "Godwit has no message with this Message-ID",
+  "mail_draft_conflict_server_newer": "A draft was changed in another app after you changed it here. The other app's version is kept; yours is saved as a separate draft.",
+  "mail_draft_conflict_local_newer": "A draft was also changed in another app. Your newer version is kept; the other app's is saved as a separate draft.",
+  "mail_draft_conflict_server_gone": "Another app sent or deleted a draft. It stays here until you send or delete it.",
+  "reader_edit_draft": "Edit draft",
+  "reader_openpgp_checking": "Checking OpenPGP…",
+  "reader_openpgp_verified": "Signed by {arg1}",
+  "@reader_openpgp_verified": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_openpgp_unverified": "Signed by {arg1}, key not verified",
+  "@reader_openpgp_unverified": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_openpgp_not_sender": "Signed by {arg1}, not the sender",
+  "@reader_openpgp_not_sender": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_openpgp_key_expired": "Signed by {arg1}, key expired or revoked",
+  "@reader_openpgp_key_expired": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_openpgp_unknown_key": "Signed with an unknown key ({arg1})",
+  "@reader_openpgp_unknown_key": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_openpgp_bad": "Bad signature: changed after signing",
+  "reader_openpgp_error": "OpenPGP could not be checked",
+  "reader_openpgp_decrypted": "Decrypted",
+  "reader_openpgp_no_secret_key": "Encrypted, not to your keys",
+  "reader_openpgp_decrypt_failed": "Not decrypted: {arg1}",
+  "@reader_openpgp_decrypt_failed": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_openpgp_partial": "Only part of this message is signed or encrypted.",
+  "settings_account_openpgp_help": "Godwit signs and encrypts with your own GnuPG: your keys stay in your keyring, gpg asks for your passphrase, and no key is looked up online.",
+  "settings_account_openpgp_gpg_missing": "Not found. Install GnuPG, or choose the gpg program.",
+  "settings_account_openpgp_gpg_choose": "Choose…",
+  "settings_account_openpgp_gpg_reset": "Find automatically",
+  "settings_account_openpgp_key": "Signing key",
+  "settings_account_openpgp_key_help": "The secret key this account signs with. Your copy of each encrypted message is encrypted to it too.",
+  "settings_account_openpgp_key_none": "None",
+  "settings_account_openpgp_sign": "Sign new messages",
+  "settings_account_openpgp_sign_help": "Recipients can check that a message is from you and was not changed.",
+  "settings_account_openpgp_encrypt": "Encrypt when possible",
+  "settings_account_openpgp_encrypt_help": "Encrypt a new message when every recipient has a valid key in your keyring.",
+  "settings_account_server_drafts": "Keep drafts on the server",
+  "settings_account_server_drafts_help": "Drafts are also saved in the account's Drafts folder, so other mail apps and tools see them and can change them. Off, drafts stay on this computer.",
+  "settings_ext_directory_paused": "Directory updates are off",
+  "settings_ext_directory_paused_hint": "They are off in Network privacy. Update the directory once to see its plugins.",
+  "settings_ext_directory_update": "Update now",
+  "settings_ext_registry_paused": "Directory updates are off in Network privacy; this is the copy downloaded last.",
+  "settings_agent_mail": "Agent mail",
+  "settings_agent_mail_foot": "send_email, reply_to_email and forward_email read your msgvault archive to reply to or forward mail Godwit does not have. Leave both empty to keep them away from it.",
+  "settings_agent_mail_db": "msgvault database",
+  "settings_agent_mail_db_help": "Path of msgvault.db on this computer. Used first when set.",
+  "settings_agent_mail_host": "msgvault over ssh",
+  "settings_agent_mail_host_help": "An ssh host that runs msgvault, e.g. personal. It must log in without a password prompt.",
+  "settings_agent_mail_host_invalid": "Enter an ssh host, e.g. personal or user@host",
+  "settings_agent_mail_path_invalid": "Enter a full path, starting with / or ~/",
+  "settings_agent_mail_followups": "Hermes follow-ups",
+  "settings_agent_mail_followups_help": "When a tool call names a Hermes session, tag the mail and record it so Hermes can follow up on the reply.",
+  "settings_agent_mail_ledger": "Follow-up ledger",
+  "settings_agent_mail_ledger_help": "The file the follow-ups are recorded in.",
+  "settings_network": "Network privacy",
+  "settings_network_sub": "What Godwit connects to by itself, when you are not asking it to, with a switch for each.",
+  "settings_network_godwit": "Godwit’s services",
+  "settings_network_updates": "Check for updates automatically",
+  "settings_network_updates_help": "Asks dl.godwit.email (the Microsoft Store for the Store version) every few hours whether a newer Godwit is out. Off, only Check for Updates asks.",
+  "settings_network_registry": "Update the plugin directory",
+  "settings_network_registry_help": "Fetches the signed plugin directory from dl.godwit.email every day and when Plugins opens. The directory also stops reviewed plugins that were withdrawn: off, an installed one keeps running until you update the directory yourself.",
+  "settings_network_catalog": "Model catalog",
+  "settings_network_catalog_help": "Fetches model names and context windows from models.dev every day, and when a model it does not list is used. Off, the copy already downloaded stays in use.",
+  "settings_network_avatars": "Sender avatars",
+  "settings_network_avatars_foot": "Avatars load only where a message’s remote images may load. Each source sees this computer’s IP address, or the proxy’s.",
+  "settings_network_gravatar": "Gravatar",
+  "settings_network_gravatar_help": "Asks gravatar.com for the sender’s picture, by a SHA-256 hash of their address.",
+  "settings_network_favicons": "Website icons",
+  "settings_network_favicons_help": "Fetches the icon of the sender’s website, and of a model service’s.",
+  "settings_network_bimi": "Brand logos (BIMI)",
+  "settings_network_bimi_help": "Looks up the logo a sender’s domain publishes in DNS, and fetches its mark certificate for the certified brand badge. Off, no mail gets that badge.",
+  "settings_network_elsewhere": "Set on other pages",
+  "settings_network_foot": "These connections go through the network proxy, as mail and remote images do. The DNS lookups for BIMI use the system’s resolver.",
+  "settings_compose_format": "Message format",
+  "settings_compose_format_help": "New messages start as rich text (HTML, with a plain-text copy) or as plain text only",
+  "settings_compose_format_html": "Rich text (HTML)",
+  "settings_compose_format_plain": "Plain text",
+  "settings_compose_reply_in_kind": "Reply in the format of the original",
+  "settings_compose_reply_in_kind_help": "A reply to a plain-text message is plain text, a reply to an HTML message is rich text",
+  "settings_account_format_default": "Default",
+  "settings_account_format_help": "The format this account's new messages start in",
+  "error_gpg_not_found": "GnuPG (gpg) was not found. Install GnuPG, or choose the gpg program in the account’s OpenPGP settings.",
+  "error_openpgp_no_key": "This account has no OpenPGP key. Choose one in the account’s settings.",
+  "error_openpgp_downgrade": "Only you can turn a draft’s signing or encryption off.",
+  "settings_account_parent": "Attached to",
+  "settings_account_parent_none": "None",
+  "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",
+  "settings_account_parent_has_children": "Other accounts are attached to this one, so it stays at the top",
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep.",
+  "error_apple_relay_openpgp": "A reply through an Apple relay alias cannot be signed or encrypted: the key names your real address. Nothing was sent."
 }
