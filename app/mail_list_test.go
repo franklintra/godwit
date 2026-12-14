@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/emersion/go-imap/v2"
 	"github.com/godwit-email/godwit/backend"
@@ -18,6 +20,7 @@ import (
 	"github.com/godwit-email/godwit/core/coretest"
 	gomail "github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // mailHarness is a harness with an account per email, on the mail page.
@@ -26,7 +29,15 @@ func mailHarness(t *testing.T, opts []coretest.Option, emails ...string) (*harne
 	var accs []core.Account
 	h := newHarnessWith(t, opts, func(e *coretest.Env) {
 		for _, em := range emails {
-			accs = append(accs, e.AddAccount(t, em))
+			acc := e.AddAccount(t, em)
+			// The background sync's first round makes the folders: finish it before the App
+			// starts, whose list would not read them again while the test holds its clock.
+			if e.AutoSync() {
+				if err := e.Svc.SyncNow(context.Background(), acc.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			accs = append(accs, acc)
 		}
 	})
 	h.until("the mail page", func() bool { return h.app.loaded && h.app.route.Page == PageMail && !h.app.mail.list.loading })
@@ -183,7 +194,7 @@ func TestSidebarAccountsAndViews(t *testing.T) {
 	// carol's 已标星 sits right between her account row and local drafts
 	carolRow, _ := h.tt.Find("carol@example.com · " + other)
 	drafts, _ := h.tt.Find("草稿")
-	h.tt.ClickAt(drafts.X+drafts.W/2, (carolRow.Y+carolRow.H+drafts.Y)/2)
+	h.tt.ClickAt(ui.Point{X: drafts.X + drafts.W/2, Y: (carolRow.Y + carolRow.H + drafts.Y) / 2})
 	h.drain()
 	h.tt.Frame()
 	if v := h.app.route.View; v != accountStarred(accs[1].ID) {
@@ -272,6 +283,7 @@ func TestListTime(t *testing.T) {
 
 	t.Cleanup(func() { i18n.SetLanguage("zh-CN") })
 	i18n.SetLanguage("de")
+	live.Bump()
 	for _, c := range []struct {
 		t    time.Time
 		want string
@@ -343,7 +355,7 @@ func TestRefreshKeepsLoadedRange(t *testing.T) {
 	// the list counts date headings too: row 60 is the entry after its own
 	es := h.app.mail.entries(h.items())
 	at := slices.IndexFunc(es, func(e listEntry) bool { return e.head == "" && e.row == 60 })
-	h.app.mail.main.list.ScrollTo(at, ui.Start)
+	h.app.mail.main.list.ScrollTo(at, style.Start)
 	h.until("row 60 on top", func() bool { top, _ := h.app.mail.main.list.Visible(); return top > at-4 && top <= at }) // the pinned heading may cover a line
 	top0, _ := h.app.mail.main.list.Visible()
 	anchor := h.items()[rowOf(es, top0)].ID
@@ -602,7 +614,7 @@ func TestKeyboardArchiveDelete(t *testing.T) {
 		t.Fatalf("%d in Archive", n)
 	}
 	h.click("second")
-	h.tt.TypeKey(ui.Shift, ui.Key3, "#")
+	h.tt.Key(ui.Shift, ui.Key3)
 	h.waitMail("second deleted", func() bool { return len(h.items()) == 0 })
 	if n := h.countIn(h.folderOf(accs[0], "trash")); n != 1 {
 		t.Fatalf("%d in Trash", n)
@@ -840,7 +852,7 @@ func TestContextMenuMoveRoleOptions(t *testing.T) {
 	}
 	h.until("the confirmation", func() bool { return h.app.mail.purgeAsk })
 	// Closed, the reader's own Delete does not come before the dialog's.
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: h.app.route.View}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: h.app.route.View}) })
 	h.until("the reader closed", func() bool { return h.app.route.ThreadID == 0 && h.app.mail.purgeAsk })
 	h.click(i18n.T("mail.purge.confirm"))
 	trash := h.folderOf(accs[0], "trash")
@@ -881,7 +893,7 @@ func TestDeletePermanentlyOptimisticAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.until("the confirmation", func() bool { return h.app.mail.purgeAsk })
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: h.app.route.View}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: h.app.route.View}) })
 	h.until("the reader closed", func() bool { return h.app.route.ThreadID == 0 && h.app.mail.purgeAsk })
 	h.click(i18n.T("mail.purge.confirm"))
 
@@ -906,7 +918,7 @@ func TestDeletePermanentlyClosesOnlyItsReader(t *testing.T) {
 	h.put(accs[0], "Trash", coretest.Msg("carol@example.com", "alice@example.com", "other one", "body", at(base, 2)))
 	h.syncNow(accs[0])
 	trash := h.folderOf(accs[0], "trash")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: trash.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: trash.ID}}) })
 	h.waitMail("the trash", func() bool { return len(h.items()) == 2 })
 	h.click("open one")
 	h.until("the reader", func() bool { return h.app.route.ThreadID != 0 && len(h.app.mail.reader.threadIDs) == 1 })
@@ -1082,7 +1094,7 @@ func TestDraftsListRoute(t *testing.T) {
 	if n := h.countTexts("草稿"); n != 2 {
 		t.Fatalf("%d 草稿 entries, want every account's and the account's one: %q", n, h.tt.Texts())
 	}
-	h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}})
+	h.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}})
 	h.see("Draft hello")
 	h.see("bob@example.com")
 	if err := h.tt.RightClick("Draft bye"); err != nil {
@@ -1207,6 +1219,36 @@ func TestMessageMenuDoesNotBlockOwnAddress(t *testing.T) {
 	}
 	if slices.Contains(h.tt.Menu(), i18n.T("reader.block_sender")) {
 		t.Fatal("offered to block the user's account")
+	}
+}
+
+// Mail From one of the user's 发件身份 is the user's too: no Block sender.
+func TestMessageMenuDoesNotBlockIdentity(t *testing.T) {
+	var acc core.Account
+	h := newHarnessWith(t, nil, func(e *coretest.Env) { // the identity before the App loads
+		acc = e.AddAccount(t, "alice@example.com")
+		if err := e.Svc.SyncNow(context.Background(), acc.ID); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.Svc.GetSettings(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.ThreadView = false
+		if _, err := e.Svc.SetSettings(context.Background(), st); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Svc.AddIdentity(context.Background(), acc.ID, core.IdentityInput{Name: "Team", Email: "team@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.deliverOne(acc, coretest.Msg("Team <team@example.com>", acc.Email, "From the team", "note"))
+	h.waitMail("one message", func() bool { return len(h.items()) == 1 && !h.app.mail.threads })
+	if err := h.tt.RightClick("From the team"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.tt.Menu(), i18n.T("reader.block_sender")) {
+		t.Fatal("offered to block the user's identity")
 	}
 }
 
@@ -1373,9 +1415,9 @@ func TestAccountFoldPersists(t *testing.T) {
 	if n := count(); n != 0 || *h.app.mail.accountOpen(accs[0].ID) {
 		t.Fatalf("%d 已发送 folders after folding alice, want 0", n)
 	}
-	h.app.navigate(Route{Page: PageSettings})
+	h.navigate(Route{Page: PageSettings})
 	h.tt.Frame()
-	h.app.navigate(Route{Page: PageMail})
+	h.navigate(Route{Page: PageMail})
 	h.tt.Frame()
 	h.tt.Frame()
 	if n := count(); n != 0 || *h.app.mail.accountOpen(accs[0].ID) {
@@ -1392,7 +1434,7 @@ func TestLoadOlderEmptyFolder(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	h.syncNow(accs[0])
 	f := h.folderOf(accs[0], "trash")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.until("the folder's end", func() bool { return h.app.mail.older.done[f.ID] || h.app.mail.older.err != nil })
 	if err := h.app.mail.older.err; err != nil {
 		t.Fatalf("older error %v in an empty folder", err)
@@ -1410,7 +1452,8 @@ func TestLoadOlderCancelledLeavingMail(t *testing.T) {
 	h.post(func() {
 		o := &h.app.mail.older
 		o.read.loading, o.read.cancel = true, func() { cancelled = true }
-		h.app.navigate(Route{Page: PageSettings, Settings: "general"})
+		live.Bump()
+		h.navigate(Route{Page: PageSettings, Settings: "general"})
 	})
 	h.drain()
 	if !cancelled || h.app.mail.older.read.loading {
@@ -1434,7 +1477,7 @@ func TestLoadOlderInFolder(t *testing.T) {
 	h.syncNow(acc)
 	f := h.folderOf(acc, "archive")
 	h.env.IMAP(acc.ID).SetPassword("x")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.waitMail("the inline error", func() bool {
 		return slices.ContainsFunc(h.tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "没能加载更早的邮件") })
 	})
@@ -1451,7 +1494,7 @@ func TestLoadOlderInFolder(t *testing.T) {
 	}
 
 	// Another view drops a fetch under way; the unified inbox never fetches.
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
 	h.advance(refreshEvery)
 	if h.app.mail.older.read.loading || h.app.mail.olderFolder() != 0 {
 		t.Fatalf("unified inbox fetches: %+v", h.app.mail.older)
@@ -1464,8 +1507,13 @@ func TestEmptyFolderLoadingOlder(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	h.syncNow(accs[0])
 	f := h.folderOf(accs[0], "trash")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.until("the folder", func() bool { return h.app.mail.view.FolderID == f.ID && !h.app.mail.list.loading })
+	// its own fetch of older mail over first, or its end would take back the loading set below
+	h.until("its fetch over", func() bool {
+		o := &h.app.mail.older
+		return !o.read.loading && (o.done[f.ID] || o.err != nil || o.notYet == f.ID)
+	})
 	h.post(func() { h.app.mail.older.read.loading = true })
 	h.advance(refreshEvery)
 	for _, s := range h.tt.Texts() {
@@ -1520,7 +1568,7 @@ func (h *harness) rightClickBelow(first, last string) {
 	if !ok {
 		h.t.Fatalf("%q shows: %q", last, h.tt.Texts())
 	}
-	h.tt.RightClickAt(a.X+20, b.Y+(b.Y-a.Y)+10)
+	h.tt.RightClickAt(ui.Point{X: a.X + 20, Y: b.Y + (b.Y - a.Y) + 10})
 }
 
 // TestContextMenuBlankListMarkAllRead verifies that a right-click on the
@@ -1631,7 +1679,7 @@ func TestContextMenuBlankListNoMarkAllRead(t *testing.T) {
 	h.post(p.closeSearch)
 
 	sent := h.folderOf(accs[0], "sent")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: sent.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: sent.ID}}) })
 	h.waitMail("sent mail", func() bool { return len(h.items()) == 2 && h.tt.HasText("sent two") })
 	h.rightClickBelow("sent one", "sent two")
 	if menu := h.tt.Menu(); slices.Contains(menu, markRead) {
@@ -1639,7 +1687,7 @@ func TestContextMenuBlankListNoMarkAllRead(t *testing.T) {
 	}
 
 	trash := h.folderOf(accs[0], "trash")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: trash.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: trash.ID}}) })
 	h.waitMail("trashed mail", func() bool { return len(h.items()) == 2 && h.tt.HasText("trashed two") })
 	h.rightClickBelow("trashed one", "trashed two")
 	if menu := h.tt.Menu(); slices.Contains(menu, markRead) {
@@ -1666,7 +1714,7 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 	if h.app.route.ThreadID != chosen.ID {
 		t.Fatalf("route %+v, want thread %d", h.app.route, chosen.ID)
 	}
-	if y := h.app.mail.main.scroll.Y; y != 0 {
+	if y := h.app.mail.main.scroll.Y(); y != 0 {
 		t.Fatalf("initial scroll.Y = %v, want 0", y)
 	}
 	msg0Before, ok := h.tt.Find("msg 000")
@@ -1685,7 +1733,7 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 	h.waitMail("fresh arrival at top", func() bool { return len(h.items()) == 31 && h.items()[0].Subject == "Fresh arrival" })
 	h.tt.Frame()
 
-	if y := h.app.mail.main.scroll.Y; y > 0.5 {
+	if y := h.app.mail.main.scroll.Y(); y > 0.5 {
 		t.Fatalf("after arrival at top: scroll.Y = %v, want 0", y)
 	}
 	if first, _ := h.app.mail.main.list.Visible(); first != 0 {
@@ -1708,12 +1756,14 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 
 	// Scroll down slightly (not even a full row): new mail must stay out of frame
 	// above and leave the current viewport anchored.
-	h.tt.Wheel(freshRect.X+freshRect.W/2, freshRect.Y+freshRect.H/2, 0, 20)
-	h.until("wheel glide settled", func() bool {
-		h.advance(50 * time.Millisecond)
-		return h.app.mail.main.scroll.Y >= 19.9
-	})
-	scrolledY := h.app.mail.main.scroll.Y
+	h.tt.Wheel(ui.Point{X: freshRect.X + freshRect.W/2, Y: freshRect.Y + freshRect.H/2}, 0, 20, false, 0)
+	// The glide runs on the frame clock, not the App's: stepping h.advance moved
+	// it 1/60s a step, and those full-frame steps passed 10s under -race.
+	h.tt.Advance(time.Second)
+	if y := h.app.mail.main.scroll.Y(); y < 19.9 {
+		t.Fatalf("after the wheel glide: scroll.Y = %v, want 20", y)
+	}
+	scrolledY := h.app.mail.main.scroll.Y()
 	freshScrolled, ok := h.tt.Find("Fresh arrival")
 	if !ok {
 		t.Fatal("Fresh arrival should still be partially visible after small scroll")
@@ -1728,7 +1778,7 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 	h.waitMail("second arrival while scrolled", func() bool { return len(h.items()) == 32 && h.items()[0].Subject == "Second arrival" })
 	h.tt.Frame()
 
-	if y := h.app.mail.main.scroll.Y; y <= scrolledY+10 {
+	if y := h.app.mail.main.scroll.Y(); y <= scrolledY+10 {
 		t.Fatalf("expected scroll.Y to grow past %v to keep anchor, got %v", scrolledY, y)
 	}
 	freshStill, ok := h.tt.Find("Fresh arrival")
@@ -1740,10 +1790,10 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 	}
 
 	// Scroll back to the very top: the next arrival should again appear at row 0.
-	h.app.mail.main.list.ScrollTo(0, ui.Start)
+	h.app.mail.main.list.ScrollTo(0, style.Start)
 	h.until("back at top", func() bool {
 		h.tt.Frame()
-		return h.app.mail.main.scroll.Y <= 0.5
+		return h.app.mail.main.scroll.Y() <= 0.5
 	})
 	h.put(accs[0], "INBOX", coretest.Msg(
 		"frank@example.com", "alice@example.com",
@@ -1754,7 +1804,7 @@ func TestMailListStaysAtTopOnNewMail(t *testing.T) {
 	h.waitMail("third arrival at top", func() bool { return len(h.items()) == 33 && h.items()[0].Subject == "Third arrival" })
 	h.tt.Frame()
 
-	if y := h.app.mail.main.scroll.Y; y > 0.5 {
+	if y := h.app.mail.main.scroll.Y(); y > 0.5 {
 		t.Fatalf("after returning to top: scroll.Y = %v, want 0", y)
 	}
 	if first, _ := h.app.mail.main.list.Visible(); first != 0 {
@@ -1795,13 +1845,13 @@ func TestMailListStayAtTopAcrossDateGroupAndSettings(t *testing.T) {
 		coretest.Date(base.Add(-2*time.Minute)),
 	))
 	h.syncNow(accs[0])
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
 	h.waitMail("today arrival after returning from settings", func() bool {
 		return len(h.items()) == 26 && h.items()[0].Subject == "Today arrival"
 	})
 	h.tt.Frame()
 
-	if y := h.app.mail.main.scroll.Y; y > 0.5 {
+	if y := h.app.mail.main.scroll.Y(); y > 0.5 {
 		t.Fatalf("returning from settings at top: scroll.Y = %v, want 0", y)
 	}
 	if first, _ := h.app.mail.main.list.Visible(); first != 0 {
@@ -1815,11 +1865,11 @@ func TestMailListStayAtTopAcrossDateGroupAndSettings(t *testing.T) {
 	// the scrolled row must remain anchored instead of being reset by TrackScroll.
 	es := h.app.mail.entries(h.items())
 	at := slices.IndexFunc(es, func(e listEntry) bool { return e.head == "" && e.row == 12 })
-	h.app.mail.main.list.ScrollTo(at, ui.Start)
+	h.app.mail.main.list.ScrollTo(at, style.Start)
 	h.until("scrolled to row 12", func() bool {
 		h.tt.Frame()
 		first, _ := h.app.mail.main.list.Visible()
-		return first > at-3 && first <= at && h.app.mail.main.scroll.Y > 100
+		return first > at-3 && first <= at && h.app.mail.main.scroll.Y() > 100
 	})
 	top0, _ := h.app.mail.main.list.Visible()
 	anchorID := h.items()[rowOf(es, top0)].ID
@@ -1831,7 +1881,7 @@ func TestMailListStayAtTopAcrossDateGroupAndSettings(t *testing.T) {
 		coretest.Date(base),
 	))
 	h.syncNow(accs[0])
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
 	h.waitMail("second today after returning from settings", func() bool {
 		return len(h.items()) == 27 && h.items()[0].Subject == "Second today"
 	})
@@ -2121,7 +2171,7 @@ func TestOptimisticDeleteReconcilesAndPartialFailureKeepsSucceededHidden(t *test
 			}
 			return false
 		})
-		h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: work.ID}}) })
+		h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: work.ID}}) })
 		h.waitMail("in Work folder", func() bool { return h.app.mail.view.FolderID == work.ID && h.tt.HasText("work item") })
 
 		p := h.app.mail
@@ -2351,4 +2401,200 @@ func TestOptimisticDeleteRapidAdvanceAndEmptyStates(t *testing.T) {
 		close(gate)
 		h.waitMail("both deleted in saved view", func() bool { return len(p.items) == 0 && len(p.leaving) == 0 })
 	})
+}
+
+func TestMailListContextMenuUnsubscribe(t *testing.T) {
+	h, link, posts := unsubHarness(t, http.StatusOK)
+	acc := h.app.accounts[0]
+	base := h.clock.Now()
+	oneClick := []coretest.MsgOption{
+		coretest.Header("List-Unsubscribe: <" + link + ">"),
+		coretest.Header("List-Unsubscribe-Post: List-Unsubscribe=One-Click"),
+		coretest.Header("List-Id: Shop Deals <deals.shop.example>"),
+	}
+	webOnly := []coretest.MsgOption{
+		coretest.Header("List-Unsubscribe: <https://news.example.com/unsub?id=42>"),
+	}
+	mailtoOnly := []coretest.MsgOption{
+		coretest.Header("List-Unsubscribe: <mailto:leave@lists.example.com?subject=unsubscribe>"),
+	}
+	h.put(acc, "INBOX", coretest.Msg("Shop <news@shop.example>", acc.Email, "Deals", "Sale!", append([]coretest.MsgOption{at(base, 4)}, oneClick...)...))
+	h.put(acc, "INBOX", coretest.Msg("Digest <digest@news.example.com>", acc.Email, "WebNews", "Read.", append([]coretest.MsgOption{at(base, 3)}, webOnly...)...))
+	h.put(acc, "INBOX", coretest.Msg("List <list@lists.example.com>", acc.Email, "MailNews", "Notes.", append([]coretest.MsgOption{at(base, 2)}, mailtoOnly...)...))
+	h.put(acc, "INBOX", coretest.Msg("Bob <bob@example.com>", acc.Email, "PlainMail", "Hi.", at(base, 1)))
+	if err := h.env.IMAP(acc.ID).User.Create("Junk", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.put(acc, "Junk", coretest.Msg("Spam <spam@bad.example>", acc.Email, "SpamDeals", "Buy!", append([]coretest.MsgOption{at(base, 0)}, oneClick...)...))
+	h.syncNow(acc)
+	h.waitMail("all four inbox rows loaded", func() bool { return len(h.items()) == 4 })
+
+	unsubLabel := i18n.T("reader.unsubscribe")
+	junkLabel := i18n.T("mail.action.junk")
+	delLabel := i18n.T("mail.action.delete")
+
+	// 1. One-click newsletter: Unsubscribe appears directly under Move to Junk (before Delete),
+	// opens confirmation dialog before POSTing, and POSTs once upon confirmation.
+	if err := h.tt.RightClick("Deals"); err != nil {
+		t.Fatal(err)
+	}
+	menu := h.tt.Menu()
+	ji, uiIdx, di := slices.Index(menu, junkLabel), slices.Index(menu, unsubLabel), slices.Index(menu, delLabel)
+	if ji < 0 || uiIdx != ji+1 || di != uiIdx+1 {
+		t.Fatalf("expected %q right after %q and before %q; menu = %q", unsubLabel, junkLabel, delLabel, menu)
+	}
+	if err := h.tt.ChooseMenuItem(unsubLabel); err != nil {
+		t.Fatal(err)
+	}
+	h.see("127.0.0.1")
+	if posts.Load() != 0 {
+		t.Fatal("posted before confirming one-click unsubscribe dialog")
+	}
+	h.tt.Key(0, ui.KeyEnter)
+	h.see("已向 127.0.0.1 发送退订请求")
+	if n := posts.Load(); n != 1 {
+		t.Fatalf("expected 1 one-click POST, got %d", n)
+	}
+
+	// 2. Web-only newsletter: choosing Unsubscribe opens the link confirmation dialog.
+	if err := h.tt.RightClick("WebNews"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.tt.ChooseMenuItem(unsubLabel); err != nil {
+		t.Fatal(err)
+	}
+	h.until("web unsubscribe link dialog shown", func() bool {
+		h.tt.Frame()
+		return h.app.linkOpen && h.app.link == "https://news.example.com/unsub?id=42"
+	})
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+
+	// 3. Mailto-only newsletter: choosing Unsubscribe opens a compose draft (never auto-sends).
+	if err := h.tt.RightClick("MailNews"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.tt.ChooseMenuItem(unsubLabel); err != nil {
+		t.Fatal(err)
+	}
+	d := h.draft(h.composeOpened(0))
+	if len(d.To) != 1 || d.To[0] != "leave@lists.example.com" {
+		t.Fatalf("mailto unsubscribe draft To = %v, want [leave@lists.example.com]", d.To)
+	}
+
+	// 4. Plain email without List-Unsubscribe: menu omits Unsubscribe.
+	if err := h.tt.RightClick("PlainMail"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.tt.Menu(), unsubLabel) {
+		t.Fatalf("plain email should not offer %q: %q", unsubLabel, h.tt.Menu())
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+
+	// 5. Multi-selection: menu omits Unsubscribe even when selected rows have the header.
+	h.click("Deals")
+	h.click("Deals")
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Frame()
+	if err := h.tt.RightClick("Deals"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.tt.Menu(), unsubLabel) {
+		t.Fatalf("multi-selection should not offer %q: %q", unsubLabel, h.tt.Menu())
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+
+	// 6. Junk folder: never offers Unsubscribe.
+	h.click(i18n.T("mail.folder.junk"))
+	h.waitMail("junk row loaded", func() bool { return len(h.items()) == 1 && h.tt.HasText("SpamDeals") })
+	if err := h.tt.RightClick("SpamDeals"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.tt.Menu(), unsubLabel) {
+		t.Fatalf("junk folder should not offer %q: %q", unsubLabel, h.tt.Menu())
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+
+	// 6b (F1): searching while viewing Junk still offers Unsubscribe on Inbox hits,
+	// while omitting it on Junk hits.
+	p := h.app.mail
+	h.post(func() {
+		p.searchOpen = true
+		p.query = "Deals"
+		p.runSearch()
+	})
+	h.until("Deals search results loaded", func() bool {
+		h.tt.Frame()
+		return p.searched && h.tt.HasText("Deals") && h.tt.HasText("SpamDeals")
+	})
+	if err := h.tt.RightClick("Deals"); err != nil {
+		t.Fatal(err)
+	}
+	searchMenu := h.tt.Menu()
+	if uiIdx, di := slices.Index(searchMenu, unsubLabel), slices.Index(searchMenu, delLabel); uiIdx < 0 || di != uiIdx+1 {
+		t.Fatalf("inbox search hit from Junk view should offer %q before %q; menu = %q", unsubLabel, delLabel, searchMenu)
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+	if err := h.tt.RightClick("SpamDeals"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.tt.Menu(), unsubLabel) {
+		t.Fatalf("junk search hit should not offer %q: %q", unsubLabel, h.tt.Menu())
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.post(func() { p.closeSearch() })
+	h.drain()
+	h.tt.Frame()
+
+	// 7. Flat message mode (ThreadView = false): Inbox row still shows Unsubscribe under Move to Junk.
+	h.click(i18n.T("mail.unified.inbox"))
+	h.waitMail("back in inbox", func() bool { return len(h.items()) == 4 })
+	st := h.app.settings
+	st.ThreadView = false
+	h.post(func() { h.app.changeSettings(st) })
+	h.waitMail("flat message mode loaded", func() bool { return !h.app.mail.threads && len(h.items()) == 4 })
+	if err := h.tt.RightClick("Deals"); err != nil {
+		t.Fatal(err)
+	}
+	flatMenu := h.tt.Menu()
+	if ji, uiIdx := slices.Index(flatMenu, junkLabel), slices.Index(flatMenu, unsubLabel); ji < 0 || uiIdx != ji+1 {
+		t.Fatalf("flat mode expected %q right after %q; menu = %q", unsubLabel, junkLabel, flatMenu)
+	}
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+
+	// 8. In-flight list-menu unsubscribe syncs into the open reader's button state.
+	h.click("Deals")
+	h.until("reader loaded Deals unsubscribe header", func() bool {
+		h.tt.Frame()
+		return p.reader.unsubMessage() != 0
+	})
+	dealID := p.reader.unsubMessage()
+	h.post(func() {
+		h.app.closeToasts = append(h.app.closeToasts, i18n.Tf("reader.unsubscribe.sent", "127.0.0.1"))
+		live.Bump()
+		if p.unsubbing == nil {
+			p.unsubbing = map[int64]bool{}
+		}
+		p.unsubbing[dealID] = true
+		p.reader.unsubscribe(dealID)
+	})
+	h.drain()
+	h.tt.Frame()
+	if p.reader.unsubDlg {
+		t.Fatal("reader opened unsubscribe dialog while list-menu unsubscribe was in flight")
+	}
+	if h.tt.HasText(unsubLabel) {
+		t.Fatal("reader still showed clickable Unsubscribe button while list-menu unsubscribe was in flight")
+	}
+	h.post(func() { delete(p.unsubbing, dealID) })
+	h.drain()
+	h.tt.Frame()
+	if !h.tt.HasText(unsubLabel) {
+		t.Fatal("reader did not restore Unsubscribe button after list-menu unsubscribe finished")
+	}
 }

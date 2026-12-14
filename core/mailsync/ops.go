@@ -131,6 +131,11 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 	if wait, err := waiting(ctx, db, o); wait || err != nil {
 		return "", err
 	}
+	if p.stable {
+		if wait, err := unadopted(ctx, db, o.msg, o.src); wait || err != nil {
+			return "", err
+		}
+	}
 	if o.kind == "move" && p.stable {
 		return p.pushStableMove(ctx, o)
 	}
@@ -242,6 +247,13 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 		return "", moved(ctx, db, o, "")
 	}
 	if o.kind == "flags" {
+		if res.Reconcile {
+			_, err := db.Transaction(ctx, []sqlite.Statement{
+				opsTo(opDone, fromPending, "refusals = ?, last_error = NULL", "id = ?", o.refusals, o.id),
+				markSnapshotNeeded(o.msg),
+			})
+			return "", err
+		}
 		return "", finish(ctx, db, o, "done", "")
 	}
 	return "", moved(ctx, db, o, string(res.Ref))

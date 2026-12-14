@@ -95,8 +95,9 @@ const (
 	citeUnknown = "unknown"
 )
 
-// ErrRunActive: the conversation has a run that is running, waiting for
-// approvals or resuming.
+// ErrRunActive: the conversation has a run that is running or resuming, or
+// one waiting for approvals while an approved call of it still executes (a
+// new run closes one that only waits: runLedger.claim).
 var ErrRunActive = errors.New("the conversation already has an active run")
 
 // NewConversation starts an empty conversation: kind "ask" without a draft,

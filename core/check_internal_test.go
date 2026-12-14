@@ -61,11 +61,10 @@ func TestProtocolTable(t *testing.T) {
 	oldSender := func(acc Account, creds backend.CredentialsFunc, sent *backend.FolderRef) backend.Sender { // sendAuth.sender
 		switch acc.Sending.Protocol {
 		case auth.Graph:
-			u := graphSendURL
 			if acc.Receiving.Protocol == auth.Graph {
-				u = graphURL(acc.Receiving) + "/me/sendMail"
+				return graph.NewReadWrite(graphURL(acc.Receiving)+"/me/sendMail", creds)
 			}
-			return graph.New(u, creds)
+			return graph.New(graphSendURL, creds)
 		case auth.EWS:
 			return ews.NewSender(ews.Config{URL: ewsURL(acc), Credentials: creds})
 		case auth.GmailAPI:
@@ -107,10 +106,9 @@ func TestProtocolTable(t *testing.T) {
 		auth.JMAP:     {func(s Settings) bool { return s.ExperimentalJMAP }, ErrJMAPOff},
 		auth.EWS:      {func(s Settings) bool { return s.ExperimentalEWS }, ErrEWSOff},
 		auth.POP3:     {func(s Settings) bool { return s.ExperimentalPOP3 }, errPOP3Off},
-		auth.Graph:    {func(s Settings) bool { return s.ExperimentalGraph }, ErrGraphOff},
 		auth.GmailAPI: {func(s Settings) bool { return s.ExperimentalGmailAPI }, errGmailAPIOff},
 	}
-	allOn := Settings{ExperimentalJMAP: true, ExperimentalEWS: true, ExperimentalPOP3: true, ExperimentalGraph: true, ExperimentalGmailAPI: true}
+	allOn := Settings{ExperimentalJMAP: true, ExperimentalEWS: true, ExperimentalPOP3: true, ExperimentalGmailAPI: true}
 
 	sent := new(backend.FolderRef)
 	for _, p := range []string{"", auth.IMAP, auth.SMTP, auth.POP3, auth.JMAP, auth.EWS, auth.Graph, auth.GmailAPI, "bogus"} {

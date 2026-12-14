@@ -3,7 +3,9 @@ package kit
 import (
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // Tokens come in from the buttons, text is typed after them, and Backspace
@@ -12,10 +14,10 @@ func TestTemplateField(t *testing.T) {
 	value := "{date} "
 	opts := TemplateOpts{Label: "Naming", Insert: "Insert", Remove: func(l string) string { return "Remove " + l },
 		Tokens: []TemplateToken{{ID: "date", Label: "Date"}, {ID: "subject", Label: "Subject"}, {ID: "from", Label: "Sender"}}}
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	tt := ui.NewTester(themed(func() {
 		o := opts
-		o.Preview = "~/Mail/2026-11-03"
-		TemplateField(c, &value, o)
+		o.Preview = func() string { return "~/Mail/2026-11-03" }
+		TemplateField(live.Sig(&value), o)
 	}), 480, 200)
 	if !tt.HasText("Date") || tt.HasText("{date}") {
 		t.Fatalf("the date token is not a chip: %q", tt.Texts())
@@ -73,11 +75,12 @@ func TestParseTemplate(t *testing.T) {
 func TestTemplateFieldHeight(t *testing.T) {
 	value := "{date} {subject}"
 	var gap float32 // the field's column gap
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
 		gap = c.Theme().Space(1.5)
-		ui.Column(c).Fill().Padding(10).Gap(10).Children(func() {
-			Input(c, new(string), InputOpts{Flat: true}).Label("plain")
-			TemplateField(c, &value, TemplateOpts{Label: "Naming", Insert: "Insert", Remove: func(l string) string { return "Remove " + l },
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(10), style.Gap(10)).Children(func() {
+			Input(live.Sig(new(string)), InputOpts{Flat: true}).Label("plain")
+			TemplateField(live.Sig(&value), TemplateOpts{Label: "Naming", Insert: "Insert", Remove: func(l string) string { return "Remove " + l },
 				Tokens: []TemplateToken{{ID: "date", Label: "Date"}, {ID: "subject", Label: "Subject"}, {ID: "from", Label: "Sender"}}})
 		})
 	}), 480, 240)

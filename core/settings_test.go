@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -26,9 +27,40 @@ func TestSettingsDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Settings{Theme: "system", Density: "standard", FontSize: 14, SettingsVersion: 8, ReplyLanguage: "match",
 		BackgroundReceive: "until_quit", ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, ThreadCollapse: true, ThreadCollapseThreshold: 5, RemoteImages: "auto", AutoLabel: true, LabelDisplay: "both", JudgeThreshold: 0.8, BackgroundSync: "inbox",
-		MCPSend: "confirm", SummaryMode: "off", Masking: true, MaskCategories: defaultMaskCategories(),
+		MCPSend: "confirm", MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: "off", Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, ProxyMode: "system",
 		ModelCatalog: true, PluginRegistry: true, Gravatar: true, Favicons: true, BIMI: true, UpdateChecks: true}, got)
+}
+
+// The settings read again with no write to the store between come from
+// memory; any write through the store, by whatever statement, is read at
+// once.
+func TestSettingsReadAgainOnlyAfterAWrite(t *testing.T) {
+	s := settingsService(t, t.TempDir(), "")
+	ctx := t.Context()
+	_, err := s.loadSettings(ctx)
+	require.NoError(t, err)
+	gone, cancel := context.WithCancel(ctx)
+	cancel() // a query in it fails
+	_, err = s.loadSettings(gone)
+	require.NoError(t, err, "read again with no write between")
+
+	_, err = s.db.Execute(ctx, "INSERT INTO settings(key, value) VALUES ('app', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `{"Theme":"dark","SettingsVersion":8}`)
+	require.NoError(t, err)
+	_, err = s.loadSettings(gone)
+	require.ErrorIs(t, err, context.Canceled, "kept past a write")
+	got, err := s.loadSettings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "dark", got.Theme)
+	_, err = s.loadSettings(gone)
+	require.NoError(t, err)
+
+	_, err = s.db.Execute(ctx, `INSERT INTO model_services(name, slug, kind, base_url, managed_by, file_model) VALUES ('gw', 'gw', 'openai', '', 'corp', 'm1')`)
+	require.NoError(t, err)
+	got, err = s.loadSettings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "gw/m1", got.DefaultModel)
+	assert.Equal(t, "corp", got.DefaultModelBy)
 }
 
 func TestSettingsRoundTrip(t *testing.T) {
@@ -67,6 +99,39 @@ func TestSettingsRoundTrip(t *testing.T) {
 	assert.True(t, got.ShowTrayIcon, "older settings default to showing the menu bar icon")
 	assert.Equal(t, 0.8, got.JudgeThreshold, "settings with no threshold use the default")
 	assert.Equal(t, ProxySystem, got.ProxyMode, "settings stored before the proxy setting follow the system")
+}
+
+func TestSettingsAccountNotificationsPersist(t *testing.T) {
+	dir := t.TempDir()
+	s := settingsService(t, dir, "")
+	st, err := s.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, st.NotifyNewMailDisabledAccounts, "existing accounts stay enabled")
+	st.NotifyNewMailDisabledAccounts = map[int64]bool{1: true, 2: true}
+	_, err = s.SetSettings(t.Context(), st)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+	s = settingsService(t, dir, "")
+	st, err = s.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, map[int64]bool{1: true, 2: true}, st.NotifyNewMailDisabledAccounts)
+	delete(st.NotifyNewMailDisabledAccounts, 1)
+	st.NotifyNewMail = false
+	_, err = s.SetSettings(t.Context(), st)
+	require.NoError(t, err)
+	st, err = s.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.False(t, st.NotifyNewMailDisabledAccounts[1])
+	require.True(t, st.NotifyNewMailDisabledAccounts[2], "another account remains muted")
+	st.NotifyNewMail = true
+	_, err = s.SetSettings(t.Context(), st)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+	s = settingsService(t, dir, "")
+	st, err = s.GetSettings(t.Context())
+	require.NoError(t, err)
+	require.True(t, st.NotifyNewMail)
+	require.Equal(t, map[int64]bool{2: true}, st.NotifyNewMailDisabledAccounts)
 }
 
 func TestSettingsJudgeThresholdBounds(t *testing.T) {
@@ -436,11 +501,15 @@ func TestSettingsLayout(t *testing.T) {
 	assert.Equal(t, []string{"views", "labels", "accounts"}, SidebarOrder(st), "the default order")
 
 	st.SidebarOrder, st.ListRowOrder, st.ReaderWidth = "accounts,labels,views", ListRowSubject, ReaderWidthWide
+	st.SidebarFoldersClosed = map[int64][]string{1: {"Projects\x00Q4", "Work"}, 2: {"Archive"}}
 	got, err := s.SetSettings(t.Context(), st)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"accounts", "labels", "views"}, SidebarOrder(got))
 	assert.Equal(t, ListRowSubject, got.ListRowOrder)
 	assert.Equal(t, ReaderWidthWide, got.ReaderWidth)
+	reloaded, err := s.GetSettings(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, st.SidebarFoldersClosed, reloaded.SidebarFoldersClosed)
 
 	for name, mod := range map[string]func(*Settings){
 		"a section missing":  func(x *Settings) { x.SidebarOrder = "accounts,labels" },

@@ -20,6 +20,8 @@ Before reviewing code changes or re-reviewing fixes, read [docs/agents/code-revi
 
 A fresh worktree has no generated code (`undefined: Catalog`, missing `@/mygo`): run `mise run generate` before Go commands. Go and Bun come from mise; see README's Development section. Before pushing, run `mise run check`, which does what CI does; `mise run go:check` is the quick subset. Fake mail servers for tests (IMAP, SMTP, JMAP, Graph, EWS, POP3, Gmail, CardDAV) live in `core/internal/testmail`.
 
+A UI test that reads pixels (`Tester.Image()`) must not depend on CJK glyphs being drawn: the GitHub-hosted Ubuntu runners have no CJK font, so Chinese text lays out at its true size but draws nothing, and the test fails only in CI. Check an icon, a background or a scrim instead, or switch that test to English (`i18n.SetLanguage("en")`, then `live.Bump()`). Text, clicks and layout checks are unaffected: keep testing those in Chinese, the default language.
+
 ### Pull requests
 
 Review the change against `docs/agents/code-review.md` before opening its PR. A PR merges only when its checks pass and every review conversation is resolved, so call it ready only when `gh pr view <n> --json mergeStateStatus` says `CLEAN`. "开启 auto-fix" means: watch the PR, fix failing checks and act on review comments, until checks are green and no conversation is open. The merge stays with the user.

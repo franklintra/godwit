@@ -27,6 +27,7 @@ type oauthAccEnv struct {
 	parked chan struct{}
 	ch     <-chan events.Event
 	smtpNo atomic.Value // string: an access token the SMTP server alone refuses
+	imapNo atomic.Bool  // the IMAP server refuses every token, as Outlook now and then
 }
 
 func newOAuthEnv(t *testing.T, autoSync bool) *oauthAccEnv {
@@ -54,7 +55,9 @@ func newOAuthEnv(t *testing.T, autoSync bool) *oauthAccEnv {
 	t.Cleanup(unsub)
 	e := &oauthAccEnv{oa: oa, parked: parked, ch: ch}
 	e.smtpNo.Store("")
-	im := testmail.StartIMAP(t, testmail.WithXOAuth2Func(oa.ValidAccess))
+	im := testmail.StartIMAP(t, testmail.WithXOAuth2Func(func(tok string) bool {
+		return oa.ValidAccess(tok) && !e.imapNo.Load()
+	}))
 	smtpAddr, in := testmail.StartSMTP(t, testmail.WithXOAuth2Func(func(tok string) bool {
 		return oa.ValidAccess(tok) && tok != e.smtpNo.Load()
 	}))
@@ -284,6 +287,48 @@ func TestRevokedTokenNeedsReauth(t *testing.T) {
 	time.Sleep(500 * time.Millisecond) // backoff alone would retry several times
 	assert.Equal(t, n, e.oa.TokenRequests(), "no refresh while parked")
 	assert.ErrorIs(t, e.s.SyncNow(bg, e.acc.ID), auth.ErrInvalidGrant)
+}
+
+// TestRefusedTokenRetriesLater: a server refusing fresh tokens for a while
+// parks the worker on auth_rejected, which signs in again on its own later (#981).
+func TestRefusedTokenRetriesLater(t *testing.T) {
+	setFor(t, &oauthRefusedRetry, 300*time.Millisecond)
+	e := newOAuthEnv(t, true)
+	e.add(t)
+	waitEvent(t, e.ch, events.SyncFinished, 5*time.Second)
+	e.imapNo.Store(true)
+	e.s.wakeWorker(e.acc.ID)
+	waitSignal(t, e.parked, "worker parking", 5*time.Second)
+	a, err := e.s.account(bg, e.acc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"reauth_required", "auth_rejected"}, []string{a.Status, a.StatusDetail})
+
+	e.imapNo.Store(false)
+	e.put(t, "INBOX", msg("later@x"))
+	require.Eventually(t, func() bool {
+		return e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'later@x'") == 1
+	}, 5*time.Second, 20*time.Millisecond, "the worker signs in again with no SyncNow")
+	a, err = e.s.account(bg, e.acc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", a.Status)
+}
+
+// TestRefusedTokenRetryStopsWhenRevoked: a park that turns into a revoked grant
+// does not keep the retry of the refusal before it.
+func TestRefusedTokenRetryStopsWhenRevoked(t *testing.T) {
+	setFor(t, &oauthRefusedRetry, 300*time.Millisecond)
+	e := newOAuthEnv(t, true)
+	e.add(t)
+	waitEvent(t, e.ch, events.SyncFinished, 5*time.Second)
+	e.imapNo.Store(true)
+	e.s.wakeWorker(e.acc.ID)
+	waitSignal(t, e.parked, "worker parking", 5*time.Second)
+	require.NoError(t, e.s.setStatus(bg, e.acc.ID, "reauth_required", "token_revoked"))
+	e.s.wakeWorker(e.acc.ID)
+	waitSignal(t, e.parked, "worker parking again", 5*time.Second)
+	n := e.im.Logins()
+	time.Sleep(time.Second)
+	assert.Equal(t, n, e.im.Logins(), "no sign-in once the grant is revoked")
 }
 
 func TestRejectedAccessTokenRefreshesOnce(t *testing.T) {

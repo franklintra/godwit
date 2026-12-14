@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -35,14 +36,18 @@ var BackfillPage = 1000
 // next round goes on. Tests lower it.
 var BackfillPages = 2
 
-// headerFields are the header fields a sync stores of each message.
-var headerFields = []string{"MESSAGE-ID", "DATE", "SUBJECT", "FROM", "TO", "CC", "REFERENCES", "IN-REPLY-TO", "REPLY-TO", "LIST-UNSUBSCRIBE", "LIST-UNSUBSCRIBE-POST", "LIST-ID", "AUTO-SUBMITTED", "PRECEDENCE", "AUTHENTICATION-RESULTS", "DKIM-SIGNATURE", "RECEIVED", "MIME-VERSION", "CONTENT-TYPE", "X-GODWIT-RULE"}
+// headerFields are the header fields a sync stores of each message. The
+// X-SimpleLogin ones tell mail SimpleLogin forwarded from an alias
+// (mail.SimpleLoginAlias).
+var headerFields = []string{"MESSAGE-ID", "DATE", "SUBJECT", "FROM", "TO", "CC", "REFERENCES", "IN-REPLY-TO", "REPLY-TO", "LIST-UNSUBSCRIBE", "LIST-UNSUBSCRIBE-POST", "LIST-ID", "AUTO-SUBMITTED", "PRECEDENCE", "AUTHENTICATION-RESULTS", "DKIM-SIGNATURE", "RECEIVED", "MIME-VERSION", "CONTENT-TYPE", "X-GODWIT-RULE",
+	"X-SIMPLELOGIN-TYPE", "X-SIMPLELOGIN-ENVELOPE-TO", "X-SIMPLELOGIN-ORIGINAL-FROM"}
 
 // account is a sync's view of the account: limit > 0 keeps the newest limit
 // messages per folder, else months > 0 the mail since the cutoff, else all.
 type account struct {
 	id        int64
 	email     string
+	selves    []string // email and the account's 发件身份' addresses: the user's own
 	limit     int
 	months    int
 	cursor    string // the backend's account cursor
@@ -63,8 +68,9 @@ func (a *account) since(now time.Time) time.Time {
 // result collects what one sync changed, for the events it publishes.
 type result struct {
 	received, threads, changed, changedThreads []int64
-	orphans                                    []int64 // messages of a stable identity that lost a server location, for the round's end
-	expunged                                   []int64 // of them, gone from Trash or Spam: Gmail deleted them for good
+	inboxArrivals                              map[int64]bool // inbox-role folders with new arrivals awaiting early publish
+	orphans                                    []int64        // messages of a stable identity that lost a server location, for the round's end
+	expunged                                   []int64        // of them, gone from Trash or Spam: Gmail deleted them for good
 	conflicts                                  []string
 	// inboxOnly: the account's server has only an inbox (InboxOnly), so a
 	// location gone from it only loses its server_ref; originals keeps the
@@ -137,7 +143,7 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 	if r.inboxOnly = a.inboxOnly; r.inboxOnly && r.core != nil {
 		r.originals = r.core
 	}
-	s := &syncRun{ctx: ctx, db: db, a: a, r: &r, stash: map[int64][]stashed{}, deferred: map[int64]backend.FolderState{}}
+	s := &syncRun{ctx: ctx, db: db, bus: bus, older: older, a: a, r: &r, stash: map[int64][]stashed{}, deferred: map[int64]backend.FolderState{}}
 	if err := s.loadFolders(ctx); err != nil {
 		return false, err
 	}
@@ -180,6 +186,14 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 		}
 		r.orphans = purged
 	}
+	if s.stable { // mail kept moving to this backend that the full round did not Adopt is not on the server
+		if _, err := db.Execute(ctx, `DELETE FROM message_locations WHERE server_ref IS NULL
+			AND folder_id IN (SELECT id FROM folders WHERE account_id = ?1 AND server_ref IS NOT NULL)
+			AND EXISTS (SELECT 1 FROM messages WHERE id = message_locations.message_id AND server_id IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = message_locations.message_id AND state IN `+unfinished+`)`, accountID); err != nil {
+			return more, err
+		}
+	}
 	// An inbox-only account's mail without a location left stays: only a completed purge deletes it.
 	if err := dropOrphans(ctx, db, accountID, r.orphans, !r.inboxOnly, s.stable, s.allMail, &r); err != nil {
 		return more, err
@@ -196,6 +210,8 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 type syncRun struct {
 	ctx     context.Context
 	db      *store.DB
+	bus     *events.Bus
+	older   int
 	a       *account
 	r       *result
 	stable  bool // the account's identity is stable (Gmail, JMAP): orphans wait for the round's end (ADR 0034)
@@ -360,7 +376,7 @@ func (s *syncRun) commit(p backend.Page) error {
 			s.deferred[f.id] = st
 			continue
 		}
-		stmts, states[f] = append(stmts, stateStmt(f, st)), st
+		stmts, states[f] = append(stmts, s.stateStmt(f, st)), st
 	}
 	if p.Account != "" {
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET cursor = ? WHERE id = ?", Args: []any{string(p.Account), s.a.id}})
@@ -374,7 +390,33 @@ func (s *syncRun) commit(p backend.Page) error {
 	if p.Account != "" {
 		s.a.cursor = string(p.Account)
 	}
+	for f := range states {
+		s.publishInboxArrivals(ctx, f)
+	}
 	return nil
+}
+
+// publishInboxArrivals logs and announces newly arrived inbox mail as soon as
+// the inbox's state commits, instead of waiting for every other folder in a
+// full sync to finish. Only for location-identity accounts (!s.stable), where
+// a message's folder membership is complete with its own folder.
+func (s *syncRun) publishInboxArrivals(ctx context.Context, f *folder) {
+	if s.stable || s.older != 0 || s.bus == nil || !f.synced || !s.r.inboxArrivals[f.id] {
+		return
+	}
+	// A failure must not stop the round: the markers left wait for its logArrivals.
+	if err := s.r.logFolderArrivals(ctx, s.db, s.a.id, f.id); err == nil {
+		delete(s.r.inboxArrivals, f.id)
+	}
+	if len(s.r.received) > 0 {
+		// Receive rules start now, not at the round's end, so they act on the
+		// mail before notifications read the inbox NotifyWait later.
+		if s.r.core != nil {
+			s.r.core.ArrivalsLogged()
+		}
+		s.bus.Publish(events.Event{Type: events.MessageReceived, AccountID: s.a.id, MessageIDs: s.r.received, ThreadIDs: s.r.threads})
+		s.r.received, s.r.threads = nil, nil
+	}
 }
 
 func (s *syncRun) folder(ref backend.FolderRef) (*folder, error) {
@@ -385,7 +427,7 @@ func (s *syncRun) folder(ref backend.FolderRef) (*folder, error) {
 }
 
 func (s *syncRun) writeState(ctx context.Context, f *folder, st backend.FolderState) error {
-	if _, err := s.db.Transaction(ctx, []sqlite.Statement{stateStmt(f, st)}); err != nil {
+	if _, err := s.db.Transaction(ctx, []sqlite.Statement{s.stateStmt(f, st)}); err != nil {
 		return err
 	}
 	f.setState(st)
@@ -393,13 +435,24 @@ func (s *syncRun) writeState(ctx context.Context, f *folder, st backend.FolderSt
 }
 
 // stateStmt stores st as f's sync state.
-func stateStmt(f *folder, st backend.FolderState) sqlite.Statement {
+func (s *syncRun) stateStmt(f *folder, st backend.FolderState) sqlite.Statement {
 	var filled any
 	if !st.Filled.IsZero() {
 		filled = st.Filled.Unix()
 	}
-	return sqlite.Statement{SQL: "UPDATE folders SET cursor = ?, synced = ?, filled_since = ? WHERE id = ?",
-		Args: []any{nullable(string(st.Cursor)), st.Synced, filled, f.id}}
+	// A pending flags op suppresses all remote flags. Its eventual STORE can
+	// succeed without changing MODSEQ. Keep a snapshot due when committing
+	// past that change, or if the window changed while this round was running.
+	return sqlite.Statement{SQL: `UPDATE folders SET cursor = ?, synced = ?, filled_since = ?,
+		snapshot_needed = ? OR EXISTS (
+			SELECT 1 FROM accounts a WHERE a.id = folders.account_id AND a.recv_protocol = 'imap'
+			AND (a.sync_limit != ? OR a.sync_since_months != ? OR EXISTS (
+				SELECT 1 FROM ops o CROSS JOIN message_locations l ON l.message_id = o.message_id
+				WHERE o.account_id = a.id AND o.kind = 'flags' AND o.state = 'pending'
+				AND l.folder_id = folders.id AND l.server_ref IS NOT NULL
+			))
+		) WHERE id = ?`,
+		Args: []any{nullable(string(st.Cursor)), st.Synced, filled, st.SnapshotNeeded, s.a.limit, s.a.months, f.id}}
 }
 
 // appeared stores messages reported in one folder: those without content as
@@ -479,7 +532,10 @@ func (s *syncRun) flushStash(ctx context.Context, f *folder) error {
 	}
 	if st, ok := s.deferred[f.id]; ok {
 		delete(s.deferred, f.id)
-		return s.writeState(ctx, f, st)
+		if err := s.writeState(ctx, f, st); err != nil {
+			return err
+		}
+		s.publishInboxArrivals(ctx, f)
 	}
 	return nil
 }
@@ -516,6 +572,41 @@ func (s *syncRun) KnownIDs(ctx context.Context, ids []string) (map[string]bool, 
 	return out, nil
 }
 
+// Adopt is backend.Adopter's: a message shown in folder at no server location
+// there and without a server_id (one an account kept moving to another
+// backend) takes the server_id of ids with its Message-ID; locate then gives
+// it its location. Of twins the lowest id goes first, one per server_id. A
+// kept message moved before its folder's first sync lost its location there
+// (ShowIn): the only one of the account with that Message-ID and a move
+// queued takes it wherever ids are, and the move then pushes from there.
+func (s *syncRun) Adopt(ctx context.Context, ref backend.FolderRef, ids map[string]string) error {
+	f := s.folders[ref]
+	if f == nil || len(ids) == 0 {
+		return nil
+	}
+	// A location kept without its server_ref, of a message without a server_id.
+	const waiting = `FROM messages m JOIN message_locations l ON l.message_id = m.id
+		WHERE l.folder_id = ?2 AND l.server_ref IS NULL AND m.server_id IS NULL`
+	// A kept message at no server location with a move queued.
+	const moved = `FROM messages WHERE account_id = ?3 AND server_id IS NULL AND ` + unlocated + `
+		AND EXISTS (SELECT 1 FROM ops WHERE message_id = messages.id AND kind = 'move' AND state IN ` + unfinished + `)`
+	// Most folders have none. ?1 is the UPDATEs'.
+	r, err := s.db.Query(ctx, "SELECT EXISTS (SELECT 1 "+waiting+") OR EXISTS (SELECT 1 "+moved+")", nil, f.id, s.a.id)
+	if err != nil || len(r.Values) == 0 || store.Int(r.Values[0][0]) == 0 {
+		return err
+	}
+	const free = ` AND NOT EXISTS (SELECT 1 FROM messages WHERE account_id = ?3 AND server_id = ?1)`
+	var stmts []sqlite.Statement
+	for _, sid := range slices.Sorted(maps.Keys(ids)) {
+		args := []any{sid, f.id, s.a.id, ids[sid]}
+		stmts = append(stmts,
+			sqlite.Statement{SQL: `UPDATE messages SET server_id = ?1 WHERE id = (SELECT min(m.id) ` + waiting + ` AND m.account_id = ?3 AND m.message_id = ?4)` + free, Args: args},
+			sqlite.Statement{SQL: `UPDATE messages SET server_id = ?1 WHERE id = (SELECT min(id) ` + moved + ` AND message_id = ?4 AND ?2 IS NOT NULL HAVING count(*) = 1)` + free, Args: args})
+	}
+	_, err = s.db.Transaction(ctx, stmts)
+	return err
+}
+
 // HeldRefs is backend.Local's: which of refs folder has a location at.
 func (s *syncRun) HeldRefs(ctx context.Context, ref backend.FolderRef, refs []backend.MessageRef) (map[backend.MessageRef]bool, error) {
 	out := map[backend.MessageRef]bool{}
@@ -541,6 +632,15 @@ func (s *syncRun) HeldRefs(ctx context.Context, ref backend.FolderRef, refs []ba
 	return out, nil
 }
 
+// heldIDs is the stored server_ids of a folder's messages, read from the
+// index messages_server_id alone. A join of the locations with messages
+// read every location's message row, and server_id sits after the inline
+// bodies, so each read walked the body's overflow pages. +id keeps SQLite
+// from looking the folder's ids up in the table. Accounts without a stable
+// identity store no server_id: their range of the index is empty.
+const heldIDs = `SELECT id, server_id FROM messages WHERE account_id = ? AND server_id IS NOT NULL
+	AND +id IN (SELECT message_id FROM message_locations WHERE folder_id = ?)`
+
 // Held is backend.Local's: every server location in folder, with its message's server_id.
 func (s *syncRun) Held(ctx context.Context, ref backend.FolderRef) (map[backend.MessageRef]string, error) {
 	out := map[backend.MessageRef]string{}
@@ -548,13 +648,22 @@ func (s *syncRun) Held(ctx context.Context, ref backend.FolderRef) (map[backend.
 	if f == nil {
 		return out, nil
 	}
-	rows, err := s.db.Query(ctx, `SELECT l.server_ref, m.server_id FROM message_locations l JOIN messages m ON m.id = l.message_id
-		WHERE l.folder_id = ? AND l.server_ref IS NOT NULL`, f.id)
+	rows, err := s.db.Query(ctx, `SELECT server_ref, message_id FROM message_locations WHERE folder_id = ? AND server_ref IS NOT NULL`, f.id)
 	if err != nil {
 		return nil, err
 	}
+	ids := map[int64]string{}
+	if len(rows.Values) > 0 {
+		idRows, err := s.db.Query(ctx, heldIDs, s.a.id, f.id)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range idRows.Values {
+			ids[store.Int(v[0])] = store.Str(v[1])
+		}
+	}
 	for _, v := range rows.Values {
-		out[backend.MessageRef(store.Str(v[0]))] = store.Str(v[1])
+		out[backend.MessageRef(store.Str(v[0]))] = ids[store.Int(v[1])]
 	}
 	for _, it := range s.stash[f.id] { // stored once the folder's arrivals end
 		out[it.m.Ref] = it.m.ServerID
@@ -622,8 +731,17 @@ func loadAccount(ctx context.Context, db *store.DB, accountID int64) (*account, 
 	if len(rows.Values) == 0 {
 		return nil, fmt.Errorf("account %d not found", accountID)
 	}
-	return &account{id: accountID, email: store.Str(rows.Values[0][0]), limit: int(store.Int(rows.Values[0][1])),
-		months: int(store.Int(rows.Values[0][2])), cursor: store.Str(rows.Values[0][3]), inboxOnly: store.Int(rows.Values[0][4]) != 0}, nil
+	a := &account{id: accountID, email: store.Str(rows.Values[0][0]), limit: int(store.Int(rows.Values[0][1])),
+		months: int(store.Int(rows.Values[0][2])), cursor: store.Str(rows.Values[0][3]), inboxOnly: store.Int(rows.Values[0][4]) != 0}
+	ids, err := db.Query(ctx, "SELECT email FROM identities WHERE account_id = ?", accountID)
+	if err != nil {
+		return nil, err
+	}
+	a.selves = []string{a.email}
+	for _, r := range ids.Values {
+		a.selves = append(a.selves, store.Str(r[0]))
+	}
+	return a, nil
 }
 
 // resetFolder drops everything known about the folder's server locations, which
@@ -641,7 +759,7 @@ func resetFolder(ctx context.Context, db *store.DB, stable bool, accountID int64
 				OR NOT EXISTS (SELECT 1 FROM message_locations WHERE message_id = ops.message_id AND folder_id != ? AND server_ref IS NOT NULL))`,
 			accountID, f.id, f.id, f.id),
 		{SQL: "DELETE FROM message_locations WHERE folder_id = ? AND server_ref IS NOT NULL", Args: []any{f.id}},
-		{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL WHERE id = ?", Args: []any{f.id}},
+		{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL, snapshot_needed = 0 WHERE id = ?", Args: []any{f.id}},
 	}
 	if r.inboxOnly { // the mail stays where it shows, with no server location
 		stmts[1] = sqlite.Statement{SQL: "UPDATE message_locations SET server_ref = NULL WHERE folder_id = ?", Args: []any{f.id}}
@@ -695,50 +813,135 @@ func dropOrphans(ctx context.Context, db *store.DB, accountID int64, ids []int64
 				OR EXISTS (SELECT 1 FROM folders WHERE account_id = messages.account_id AND role = 'all'))`
 		args = append(args, anys(r.expunged)...)
 	}
-	gone, tids, err := doomed(ctx, db, where, args...)
+	gone, tidOf, err := doomedRows(ctx, db, where, args...)
 	if err != nil || len(gone) == 0 {
 		return err
 	}
-	files, err := db.Query(ctx, "SELECT cache_path FROM attachments WHERE cache_path IS NOT NULL AND message_id IN ("+marks(len(gone))+")", anys(gone)...)
-	if err != nil {
-		return err
-	}
-	hashes, err := db.Query(ctx, "SELECT content_hash FROM messages WHERE content_hash IS NOT NULL AND id IN ("+marks(len(gone))+")", anys(gone)...)
-	if err != nil {
-		return err
-	}
-	stmts := append([]sqlite.Statement{{SQL: "DELETE FROM messages WHERE id IN (" + marks(len(gone)) + ")", Args: anys(gone)}}, tidyThreads(accountID, tids)...)
-	if len(hashes.Values) > 0 {
-		_, err = db.DurableTransaction(ctx, stmts)
-	} else {
-		_, err = db.Transaction(ctx, stmts)
-	}
-	if err != nil {
-		return err
-	}
-	r.gone(gone, tids)
-	for _, h := range hashes.Values {
-		r.dropped = append(r.dropped, store.Str(h[0]))
-	}
-	for _, p := range files.Values {
-		os.Remove(store.Str(p[0])) // best effort, see above
+	// Short transactions of at most deleteBatch messages: each delete also
+	// removes the message's FTS row, attachments and locations, and one
+	// long transaction holds the writer the user's own writes wait for.
+	// The last batch also deletes every empty thread of the account, as one
+	// transaction did; a batch that fails leaves the earlier ones committed,
+	// and the next round's stray check finds the rest.
+	for i := 0; i < len(gone); i += deleteBatch {
+		j := min(i+deleteBatch, len(gone))
+		if err := dropBatch(ctx, db, accountID, gone[i:j], tidOf[i:j], j == len(gone), where, args, r); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+// dropBatch deletes the messages ids, of threads tidOf (0: none), with
+// their threads left empty, or with last every empty thread of the account.
+// The DELETE checks where (with args) again: a location or a pending op
+// added since the listing keeps its message. The originals and cached
+// files of the messages it kept stay: a file left behind is only
+// unreferenced, but one removed under a kept message is lost.
+func dropBatch(ctx context.Context, db *store.DB, accountID int64, ids, tidOf []int64, last bool, where string, args []any, r *result) error {
+	var tids []int64
+	for _, t := range tidOf {
+		if t != 0 {
+			tids = append(tids, t)
+		}
+	}
+	files, err := db.Query(ctx, "SELECT message_id, cache_path FROM attachments WHERE cache_path IS NOT NULL AND message_id IN ("+marks(len(ids))+")", anys(ids)...)
+	if err != nil {
+		return err
+	}
+	hashes, err := db.Query(ctx, "SELECT id, content_hash FROM messages WHERE content_hash IS NOT NULL AND id IN ("+marks(len(ids))+")", anys(ids)...)
+	if err != nil {
+		return err
+	}
+	tidy := tidyThreadsOf(tids)
+	if last {
+		tidy = tidyThreads(accountID, tids)
+	}
+	if BeforeDropBatch != nil {
+		BeforeDropBatch(ids)
+	}
+	del := sqlite.Statement{SQL: "DELETE FROM messages WHERE id IN (" + marks(len(ids)) + ") AND " + where, Args: append(anys(ids), args...)}
+	stmts := append([]sqlite.Statement{del}, tidy...)
+	var res []sqlite.Result
+	if len(hashes.Values) > 0 {
+		res, err = db.DurableTransaction(ctx, stmts)
+	} else {
+		res, err = db.Transaction(ctx, stmts)
+	}
+	if err != nil {
+		return err
+	}
+	kept := map[int64]bool{}
+	if int(res[0].Changes) != len(ids) {
+		rows, err := db.Query(ctx, "SELECT id FROM messages WHERE id IN ("+marks(len(ids))+")", anys(ids)...)
+		if err != nil {
+			r.gone(ids, tids) // committed: the list drops them; their files stay, unreferenced
+			return err
+		}
+		for _, v := range rows.Values {
+			kept[store.Int(v[0])] = true
+		}
+	}
+	r.gone(ids, tids)
+	for _, h := range hashes.Values {
+		if !kept[store.Int(h[0])] {
+			r.dropped = append(r.dropped, store.Str(h[1]))
+		}
+	}
+	for _, p := range files.Values {
+		if !kept[store.Int(p[0])] {
+			os.Remove(store.Str(p[1])) // best effort, see dropOrphans
+		}
+	}
+	return nil
+}
+
+// BeforeDropBatch, when set, runs before each orphan delete transaction
+// with its message ids. Tests only.
+var BeforeDropBatch func(ids []int64)
+
+// tidyThreadsOf is tidyThreads for the threads tids only: it deletes those
+// left without messages and recomputes last_date of the others.
+func tidyThreadsOf(tids []int64) []sqlite.Statement {
+	tids = slices.Compact(slices.Sorted(slices.Values(tids)))
+	if len(tids) == 0 {
+		return nil
+	}
+	out := []sqlite.Statement{{
+		SQL:  "DELETE FROM threads WHERE id IN (" + marks(len(tids)) + ") AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = threads.id)",
+		Args: anys(tids),
+	}}
+	for _, t := range tids {
+		out = append(out, sqlite.Statement{
+			SQL:  "UPDATE threads SET last_date = (SELECT max(date) FROM messages WHERE thread_id = threads.id) WHERE id = ?",
+			Args: []any{t},
+		})
+	}
+	return out
+}
+
 // doomed returns the IDs and thread IDs of the messages matching where.
 func doomed(ctx context.Context, db *store.DB, where string, args ...any) (ids, tids []int64, err error) {
+	ids, tidOf, err := doomedRows(ctx, db, where, args...)
+	for _, t := range tidOf {
+		if t != 0 {
+			tids = append(tids, t)
+		}
+	}
+	return ids, tids, err
+}
+
+// doomedRows returns the IDs of the messages matching where and, at the same
+// index, each one's thread ID (0: none).
+func doomedRows(ctx context.Context, db *store.DB, where string, args ...any) (ids, tidOf []int64, err error) {
 	rows, err := db.Query(ctx, "SELECT id, thread_id FROM messages WHERE "+where, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, v := range rows.Values {
-		ids = append(ids, store.Int(v[0]))
-		if t := store.Int(v[1]); t != 0 {
-			tids = append(tids, t)
-		}
+		ids, tidOf = append(ids, store.Int(v[0])), append(tidOf, store.Int(v[1]))
 	}
-	return ids, tids, nil
+	return ids, tidOf, nil
 }
 
 // twinKey is what a claim tells copies apart by: Message-ID and size.
@@ -796,6 +999,7 @@ func toParsed(c *backend.Content) *mail.Parsed {
 		p.AutoSubmitted, p.Precedence = h.AutoSubmitted, h.Precedence
 		p.AuthenticationResults, p.AuthenticationTrace, p.DKIMSigned = h.AuthenticationResults, h.AuthenticationTrace, h.DKIMSigned
 		p.RuleSent = h.RuleSent
+		p.SimpleLoginAlias, p.SimpleLoginOriginalFrom = h.SimpleLoginAlias, h.SimpleLoginOriginalFrom
 	}
 	if p.Date.IsZero() {
 		p.Date = c.Date

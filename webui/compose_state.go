@@ -5,6 +5,37 @@ type Account struct {
 	// ID and Email identify the account.
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
+	// Identities are the account's 发件身份 (ADR 0047): other names and
+	// addresses it sends as, each also a sender to pick.
+	Identities []Identity `json:"identities"`
+	// Aliases are the SimpleLogin aliases it can send from (ADR 0053): its
+	// address is one of their mailboxes. Empty while SimpleLogin is off.
+	Aliases []Alias `json:"aliases,omitempty"`
+	// SimpleLogin: the integration is on, so the From menu offers new
+	// aliases too.
+	SimpleLogin bool `json:"simpleLogin,omitempty"`
+}
+
+// Alias is a SimpleLogin alias an account can send from.
+type Alias struct {
+	// ID names it to SetAlias; Name ("" none) and Email are what the From
+	// menu shows, Note what its search finds too.
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Note  string `json:"note,omitempty"`
+	// LastSent is when it last sent, in Unix milliseconds, 0 for never: the
+	// From menu lists the few used last and finds the others by search.
+	LastSent int64 `json:"lastSent,omitempty"`
+}
+
+// Identity is another name and address an account sends as.
+type Identity struct {
+	// ID names it to SetFrom; Name ("" for the account's) and Email are
+	// what the From header shows.
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 // SignatureChoice is a signature the page can put in the draft.
@@ -12,6 +43,20 @@ type SignatureChoice struct {
 	// ID and Name identify the signature; Name is the user's.
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
+}
+
+// AliasOptions is what a new SimpleLogin alias can be: whether one can be
+// made, and the suffixes a custom one ends with.
+type AliasOptions struct {
+	CanCreate bool          `json:"canCreate"`
+	Suffixes  []AliasSuffix `json:"suffixes"`
+}
+
+// AliasSuffix is a suffix a custom alias can end with; SignedSuffix is what
+// NewAlias takes.
+type AliasSuffix struct {
+	Suffix       string `json:"suffix"`
+	SignedSuffix string `json:"signedSuffix"`
 }
 
 // Attachment is a file attached to the draft.
@@ -29,8 +74,20 @@ type ComposeState struct {
 	Accounts []Account `json:"accounts"`
 	// Signatures are the signatures to pick from, oldest first.
 	Signatures []SignatureChoice `json:"signatures"`
-	// From is the sending account's ID.
-	From int64 `json:"from"`
+	// From is the sending account's ID; Identity the account's identity the
+	// draft is sent as, 0 for the account's own address.
+	From        int64  `json:"from"`
+	Identity    int64  `json:"identity"`
+	FromAddress string `json:"fromAddress,omitempty"`
+	FromError   string `json:"fromError,omitempty"`
+	// Alias is the SimpleLogin alias the draft is sent from, 0 for none, -1 if unlisted: it
+	// then leaves from the account's address to reverse aliases (ADR 0053).
+	Alias int64 `json:"alias,omitempty"`
+	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
+	// 0058), AppleRelayAlias the alias ("" when unknown). It leaves from the
+	// account's address to Apple's relay addresses; another From ends it.
+	AppleRelay      bool   `json:"appleRelay,omitempty"`
+	AppleRelayAlias string `json:"appleRelayAlias,omitempty"`
 	// To, Cc, Bcc, ReplyTo and Subject are the header fields as stored.
 	To      []string `json:"to"`
 	Cc      []string `json:"cc"`
@@ -42,7 +99,10 @@ type ComposeState struct {
 	// Quote is read-only plain text. SignatureHTML is the signature as
 	// sanitized HTML, its images as data: URLs (core.SignatureShown), ""
 	// for none: the page shows it as is, read-only.
-	Quote         string `json:"quote"`
+	Quote string `json:"quote"`
+	// QuoteHTML is read-only sanitized HTML, with draft-scoped images as
+	// validated raster data URLs and links made inert. Quote is its text fallback.
+	QuoteHTML     string `json:"quoteHtml,omitempty"`
 	SignatureHTML string `json:"signatureHtml"`
 	// Attachments are the draft's files, its images in the body not among
 	// them; Images are those images as data: URLs by Content-ID, for showing
@@ -100,6 +160,19 @@ type Change struct {
 	UpdatedAt int64 `json:"updatedAt"`
 }
 
+// FromChange is the outcome of a sender switch (SetFrom).
+type FromChange struct {
+	Change
+	FromAddress string `json:"fromAddress,omitempty"`
+	// ReplyTo is the draft's stored Reply-To: the switch may have set the
+	// identity's, and the page then shows it.
+	ReplyTo string `json:"replyTo"`
+	// Cc is the draft's stored Cc: on a reply, the switch may have put the
+	// identity's group address in or taken the previous one's out (ADR
+	// 0052), and the page then shows it.
+	Cc []string `json:"cc"`
+}
+
 // AttachResult is the outcome of adding files: a partial success is no error.
 type AttachResult struct {
 	Change
@@ -133,7 +206,8 @@ type SendResult struct {
 	// Sent means it is in the outbox and the window closes.
 	Sent bool `json:"sent"`
 	// Conflict means the draft is not at the revision sent: nothing was sent.
-	Conflict bool `json:"conflict"`
+	Conflict  bool   `json:"conflict"`
+	FromError string `json:"fromError,omitempty"`
 	// Warnings, with Digest, need the user's go-ahead: Send again with Digest.
 	Warnings []SendWarning `json:"warnings"`
 	Digest   string        `json:"digest"`

@@ -38,3 +38,7 @@ func hasGraphicalSession() bool {
 }
 
 func disableAutomaticTermination() {}
+
+// quitEndsSession is macOS's: elsewhere MyGo reports the session's end
+// itself (QuitEvent.SessionEnding), or hears of none (Linux's SIGTERM).
+func quitEndsSession() bool { return false }

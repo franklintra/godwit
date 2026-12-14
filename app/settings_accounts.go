@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core"
@@ -21,6 +24,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -38,6 +42,8 @@ type accountForm struct {
 	okAt            uint64         // a.loads.Gen() when ok was confirmed; older loads are stale
 	edits           [3]fieldEdit   // fieldName, fieldAlias, fieldAI
 	syncBusy        int            // sync-range writes in flight
+	pollMinutes     int
+	pollBusy        int
 }
 
 // An account form's text fields: the indexes of its edits.
@@ -81,6 +87,8 @@ type serverForm struct {
 	jmapURL                                          string // a JMAP account's session URL, or an EWS one's EWS URL, in place of IMAP and SMTP
 	jmap, ews                                        bool   // jmapURL is a JMAP or EWS URL
 	imapSec, smtpSec                                 core.Security
+	sendLogin                                        bool   // SMTP signs in with a password: its own username and password may be set
+	smtpUsername, smtpSecret                         string // smtpSecret "" keeps the stored one
 }
 
 func (p *settingsPage) form(acc core.Account) *accountForm {
@@ -99,6 +107,9 @@ func (p *settingsPage) form(acc core.Account) *accountForm {
 	}
 	if f.syncBusy == 0 && acc.Sync != f.okSync {
 		f.sync, f.okSync = acc.Sync, acc.Sync
+	}
+	if f.pollBusy == 0 {
+		f.pollMinutes = acc.IMAPPollMinutes
 	}
 	return f
 }
@@ -172,6 +183,7 @@ func (p *settingsPage) signature(id int64) {
 // SignatureHTML is told the signature page asked for the HTML mode, its
 // edit saved: the native code editor takes its place.
 func (a *App) SignatureHTML() {
+	defer live.Bump() // called from the platform, outside the view's handlers
 	a.pages[PageSettings].(*settingsPage).openCode()
 }
 
@@ -261,6 +273,7 @@ func (p *settingsPage) write(id int64, patch core.AccountPatch, done func(saved 
 
 // mergeAccount shows acc in place of the account's older copy.
 func (a *App) mergeAccount(acc core.Account) {
+	a.accountsVer++
 	for i := range a.accounts {
 		if a.accounts[i].ID == acc.ID {
 			a.accounts[i] = acc
@@ -375,19 +388,67 @@ func (p *settingsPage) startReauth(acc core.Account, client core.OAuthClient) {
 	new(browserLogin).Start(a, signInRequest{Provider: acc.Provider, Hint: acc.Email, Client: client}, func(s signIn, err error) {
 		if err != nil {
 			delete(p.reauth, id)
+			delete(p.toGraph, id)
 			a.toastErr(err)
 			return
 		}
 		a.writes.Chain(accountRoute(id), func(ctx context.Context) error { return a.svc.Reauthorize(ctx, id, s.Flow) }, func(err error) {
 			delete(p.reauth, id)
-			if err != nil {
+			switch {
+			case err != nil:
+				delete(p.toGraph, id)
 				a.toastErr(err)
-			} else {
+			case p.toGraph[id]: // the switch asked for this sign-in
+				p.switchToGraph(acc, true)
+			default:
 				a.toastAs(kit.ToastSuccess, i18n.T("settings.account.reauth.done"))
 			}
 			a.load()
 		})
 	})
+}
+
+// canSwitchGraph reports that the account may move to Microsoft Graph in
+// place: an Outlook account receiving over IMAP with OAuth.
+func canSwitchGraph(acc core.Account, prov auth.Provider) bool {
+	return acc.AuthType == "oauth" && acc.Receiving.Protocol == auth.IMAP && canGraph(prov)
+}
+
+// switchToGraph moves the account to Microsoft Graph after its earlier
+// writes. A sign-in that does not allow Graph signs in again in the browser,
+// once, and then switches; signedIn is that second try.
+func (p *settingsPage) switchToGraph(acc core.Account, signedIn bool) {
+	a, id := p.a, acc.ID
+	if p.toGraph[id] && !signedIn { // one already runs, or waits for its sign-in
+		return
+	}
+	p.toGraph[id] = true // its buttons are disabled meanwhile, and signing in again
+	a.writes.Chain(accountRoute(id), func(ctx context.Context) error {
+		_, err := a.svc.SwitchToGraph(ctx, id)
+		return err
+	}, func(err error) {
+		switch {
+		case errors.Is(err, core.ErrGraphConsent) && !signedIn && acc.OAuthClientID == "":
+			a.toastAs(kit.ToastWarning, i18n.T("settings.account.graph.consent"))
+			p.startReauth(acc, core.OAuthClient{Account: id}) // toGraph stays: it switches once signed in
+		case err != nil:
+			delete(p.toGraph, id)
+			a.toastErr(err)
+		default:
+			delete(p.toGraph, id)
+			a.toastAs(kit.ToastSuccess, i18n.T("settings.account.graph.done"))
+		}
+		a.load()
+	})
+}
+
+// graphButton offers switchToGraph; banner: in a warning's tone.
+func (p *settingsPage) graphButton(acc core.Account, banner bool) {
+	o := kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Disabled: p.toGraph[acc.ID] || p.reauth[acc.ID]}
+	if banner && !o.Disabled {
+		o.Tone = kit.ToneWarning
+	}
+	kit.Button(i18n.T("settings.account.graph.switch"), o).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.switchToGraph(acc, false) })
 }
 
 // accountProvider is the account's provider, or "other IMAP".
@@ -420,15 +481,16 @@ func formatBytes(n int64) string {
 	return strconv.FormatFloat(v, 'f', 1, 64) + " " + string("KMGT"[unit]) + "B"
 }
 
-func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
+func (p *settingsPage) accountView(acc core.Account) {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	f := p.form(acc)
 	prov := accountProvider(a, acc)
 
-	ui.Column(c).Gap(theme.HeadingGap).Children(func() {
-		pageHeading(c, accountAddr(acc), "")
-		ui.Row(c).Wrap().Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(style.Gap(theme.HeadingGap)).Children(func() {
+		pageHeading(accountAddr(acc), "")
+		ui.Row().Style(style.Wrap(true), style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
 			meta := providerName(prov)
 			if isArchive(acc) {
 				meta = i18n.T("mail.archive.kind")
@@ -442,9 +504,9 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 			if acc.StatusDetail != "" {
 				meta += " · " + cmpTr("settings.account.detail."+acc.StatusDetail, acc.StatusDetail)
 			}
-			ui.Text(c, meta).TextColor(t.Muted)
+			ui.Text(meta).Style(style.TextColor(t.Muted))
 			if acc.ReceiveOnly {
-				kit.Badge(c, i18n.T("settings.account.receive_only"))
+				kit.Badge(i18n.T("settings.account.receive_only"))
 			}
 			if isArchive(acc) { // never syncs
 				return
@@ -456,10 +518,10 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 					text = i18n.Tf("shell.sync.synced", a.ago(at))
 				}
 			}
-			ui.Text(c, "·").TextColor(t.Muted)
-			ui.Row(c).Gap(th.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				kit.StatusDot(c, dot)
-				ui.Text(c, text).TextColor(t.Muted)
+			ui.Text("·").Style(style.TextColor(t.Muted))
+			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				kit.StatusDot(dot)
+				ui.Text(text).Style(style.TextColor(t.Muted))
 			})
 		})
 	})
@@ -476,18 +538,25 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 		if oauthRefused(acc) {
 			title, msg = "", i18n.T("shell.sync.refused.reason")
 		}
-		kit.TitledAlert(c, kit.ToneWarning, title, msg, func() { p.authButton(c, acc, prov, true) })
+		kit.TitledAlert(kit.ToneWarning, title, msg, func() {
+			if oauthRefused(acc) && canSwitchGraph(acc, prov) { // signing in again may not help; Graph may
+				p.graphButton(acc, true)
+			}
+			p.authButton(acc, prov, true)
+		})
 	}
 
 	row := func(label, desc string, control func() ui.Element) func() {
-		return func() { settingRow(c, label, desc, control) }
+		return func() { settingRow(label, desc, control) }
 	}
 	input := func(label, desc string, v *string, i int, placeholder string) func() {
 		return row(label, desc, func() ui.Element {
-			field := kit.Input(c, v, kit.InputOpts{Placeholder: placeholder}).Width(theme.SettingsControlWidth).Label(label)
-			if field.Changed() {
+			field := kit.Input(live.Sig(v), kit.InputOpts{Placeholder: placeholder}).Style(style.Width(theme.SettingsControlWidth)).Label(label)
+			field.OnChange(func() {
+				live.Sync()
+				defer live.Typed() // typing: the page stays, and the field its focus
 				p.edited(acc.ID, f, i)
-			}
+			})
 			return field
 		})
 	}
@@ -495,15 +564,17 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 		input(i18n.T("settings.account.name"), i18n.T("settings.account.name.help"), &f.name, fieldName, ""),
 		input(i18n.T("settings.account.alias"), "", &f.alias, fieldAlias, accountAddr(acc)), // the sidebar shows the address until a name is set
 		row(i18n.T("settings.account.icon"), i18n.T("settings.account.icon.help"), func() ui.Element {
-			ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(theme.MarkMd, theme.MarkMd).Children(func() {
-					a.accountIcon(c, acc, theme.MarkMd)
+			ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(theme.MarkMd), style.Height(theme.MarkMd)).Children(func() {
+					a.accountIcon(acc, theme.MarkMd)
 				})
-				rowButton(c, i18n.T("settings.account.icon.choose"), kit.Outline, false).OnClick(func() {
+				rowButton(i18n.T("settings.account.icon.choose"), kit.Outline, false).OnClick(func() {
+					defer live.Bump()
 					p.openDialog("icon", acc)
 				})
 				if acc.Icon != "" {
-					rowButton(c, i18n.T("settings.account.icon.reset"), kit.Outline, false).OnClick(func() {
+					rowButton(i18n.T("settings.account.icon.reset"), kit.Outline, false).OnClick(func() {
+						defer live.Bump()
 						empty := ""
 						p.patch(acc.ID, core.AccountPatch{Icon: &empty}, nil)
 					})
@@ -514,15 +585,37 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 	}
 	if !isArchive(acc) { // never the default
 		basic = append(basic, func() {
+			on := !a.settings.NotifyNewMailDisabledAccounts[acc.ID]
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, i18n.T("settings.notify_new_mail"), "", "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				st := a.settings
+				st.NotifyNewMailDisabledAccounts = maps.Clone(st.NotifyNewMailDisabledAccounts)
+				if st.NotifyNewMailDisabledAccounts == nil {
+					st.NotifyNewMailDisabledAccounts = map[int64]bool{}
+				}
+				if on {
+					delete(st.NotifyNewMailDisabledAccounts, acc.ID)
+				} else {
+					st.NotifyNewMailDisabledAccounts[acc.ID] = true
+				}
+				a.changeSettings(st)
+			})
+		})
+		basic = append(basic, func() {
 			on := acc.IsDefault
-			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on, Disabled: acc.IsDefault || acc.ReceiveOnly}, i18n.T("settings.account.make_default"), i18n.T("settings.account.make_default.help"), "", nil).Changed() && !acc.IsDefault && !acc.ReceiveOnly {
-				p.makeDefault(acc.ID)
-			}
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on), Disabled: acc.IsDefault || acc.ReceiveOnly}, i18n.T("settings.account.make_default"), i18n.T("settings.account.make_default.help"), "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				if !acc.IsDefault && !acc.ReceiveOnly {
+					p.makeDefault(acc.ID)
+				}
+			})
 		})
 	}
-	settingsSection(c, i18n.T("settings.account.basic"), "", basic...)
-	p.addressBooks.accountSection(c, acc)
-	p.accountScopeSection(c, acc)
+	settingsSection(i18n.T("settings.account.basic"), "", basic...)
+	p.addressBooks.accountSection(acc)
+	p.accountScopeSection(acc)
 	usage := "…"
 	if n, ok := p.usage[acc.ID]; ok {
 		usage = formatBytes(n)
@@ -532,76 +625,106 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 		removeHelp = i18n.T("settings.account.archive.remove.help")
 	}
 	removeRow := row(i18n.T("settings.account.remove.row"), strings.TrimRight(removeHelp, "。."), func() ui.Element {
-		kit.Button(c, i18n.T("settings.account.remove.button"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Tone: kit.ToneDanger}).Label(i18n.Tf("settings.account.remove.aria", accountAddr(acc))).OnClick(func() { p.openDialog("remove", acc) })
+		kit.Button(i18n.T("settings.account.remove.button"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Tone: kit.ToneDanger}).Label(i18n.Tf("settings.account.remove.aria", accountAddr(acc))).OnClick(func() { defer live.Bump(); p.openDialog("remove", acc) })
 		return ui.Element{}
 	})
 	if isArchive(acc) { // no servers, sync, sending or mailbox roles: only its storage
-		settingsSection(c, i18n.T("settings.account.archive.storage"), "",
-			row(i18n.T("settings.account.usage"), i18n.T("settings.account.archive.usage.help"), func() ui.Element { ui.Text(c, usage).TextColor(t.Muted); return ui.Element{} }))
-		settingsSection(c, i18n.T("settings.account.remove"), "", removeRow)
+		settingsSection(i18n.T("settings.account.archive.storage"), "",
+			row(i18n.T("settings.account.usage"), i18n.T("settings.account.archive.usage.help"), func() ui.Element {
+				ui.Text(usage).Style(style.TextColor(t.Muted))
+				return ui.Element{}
+			}))
+		settingsSection(i18n.T("settings.account.remove"), "", removeRow)
 		return
 	}
-	p.accountSignatureView(c, acc)
+	p.accountSignatureView(acc)
+	p.identitiesSection(acc)
 	// The text area is the section's body, with no card around it, as macOS shows a long text.
-	ui.Column(c).Gap(theme.SectionGap).Children(func() {
-		sectionTitle(c, i18n.T("settings.account.ai"))
-		long := aiTooLong(f.ai)
-		if kit.TextArea(c, &f.ai, kit.InputOpts{Placeholder: i18n.T("settings.account.ai.placeholder"), Invalid: long}).
-			Height(th.Space(28)).Radius(t.Radius.Xl).Label(i18n.T("settings.account.ai")).Changed() { // a settings card's corners
+	ui.Column().Style(style.Gap(theme.SectionGap)).Children(func() {
+		sectionTitle(i18n.T("settings.account.ai"))
+		kit.TextArea(live.Sig(&f.ai), kit.InputOpts{Placeholder: i18n.T("settings.account.ai.placeholder"), InvalidIf: live.F(func() bool { return aiTooLong(f.ai) })}).
+			Style(style.Height(th.Space(28)), style.Radius(t.Radius.Xl)).Label(i18n.T("settings.account.ai")).OnChange(func() { // a settings card's corners
+			live.Sync()
+			defer live.Typed() // typing: the page stays, and the field its focus
 			p.edited(acc.ID, f, fieldAI)
-		}
-		if long {
-			kit.Text(c, i18n.Tf("settings.account.ai.long", core.MaxAIInstructions), t.Text.Xs).TextColor(t.Danger).PaddingX(th.Space(4))
-		}
-		kit.Text(c, i18n.T("settings.account.ai.help"), t.Text.Xs).TextColor(t.Muted).PaddingX(th.Space(4))
+		})
+		live.Show(func() bool { return aiTooLong(f.ai) }, func() {
+			kit.Text(i18n.Tf("settings.account.ai.long", core.MaxAIInstructions), t.Text.Xs).Style(style.TextColor(t.Danger)).Style(style.PaddingX(th.Space(4)))
+		})
+		kit.Text(i18n.T("settings.account.ai.help"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingX(th.Space(4)))
 	})
 	desc := p.syncState(acc)
 	if acc.Status == "ok" {
 		desc = strings.Join(slices.DeleteFunc([]string{desc, i18n.Tf("mail.unread_count", a.unread[acc.ID])}, func(s string) bool { return s == "" }), " · ")
 	}
-	settingsSection(c, i18n.T("settings.account.sync"), "",
+	settingsSection(i18n.T("settings.account.sync"), "",
 		row(i18n.T("settings.account.sync.status"), desc, func() ui.Element {
-			rowButton(c, i18n.T("settings.account.sync_now"), kit.Outline, a.syncBusy(acc.ID)).OnClick(func() { a.syncNow(acc.ID) })
+			rowButton(i18n.T("settings.account.sync_now"), kit.Outline, a.syncBusy(acc.ID)).OnClick(func() { defer live.Bump(); a.syncNow(acc.ID) })
 			return ui.Element{}
 		}),
-		row(i18n.T("settings.account.sync.range"), "", func() ui.Element {
-			sel := settingSelect(c, i18n.T("settings.account.sync.range"), &f.sync, rangeOptions(f.sync))
-			if sel.Changed() {
-				p.setSync(acc.ID, f)
+		func() {
+			if acc.Receiving.Protocol != "imap" {
+				return
 			}
+			row(i18n.T("settings.imap_poll"), i18n.T("settings.imap_poll.help"), func() ui.Element {
+				sel := settingSelect(i18n.T("settings.imap_poll"), &f.pollMinutes, []kit.Option[int]{
+					{Value: 0, Label: i18n.T("settings.imap_poll.push")},
+					{Value: 1, Label: i18n.Tf("settings.imap_poll.minutes", 1)},
+					{Value: 5, Label: i18n.Tf("settings.imap_poll.minutes", 5)},
+					{Value: 15, Label: i18n.Tf("settings.imap_poll.minutes", 15)},
+				})
+				sel.OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					n := f.pollMinutes
+					f.pollBusy++
+					p.patch(acc.ID, core.AccountPatch{IMAPPollMinutes: &n}, func(error) { f.pollBusy-- }) // form re-reads the saved value
+				})
+				return sel
+			})()
+		},
+		row(i18n.T("settings.account.sync.range"), "", func() ui.Element {
+			sel := settingSelect(i18n.T("settings.account.sync.range"), &f.sync, rangeOptions(f.sync))
+			sel.OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				p.setSync(acc.ID, f)
+			})
 			return sel
 		}),
 		func() {
 			on := acc.LabelKeywords
-			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on}, i18n.T("settings.account.label_keywords"), i18n.T("settings.account.label_keywords.help"), "", nil).Changed() {
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, i18n.T("settings.account.label_keywords"), i18n.T("settings.account.label_keywords.help"), "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
 				p.setLabelKeywords(acc.ID, on)
-			}
+			})
 		},
 		row(i18n.T("settings.account.usage"), i18n.T("settings.account.usage.help"), func() ui.Element {
-			ui.Row(c).Gap(th.Space(3)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, usage).TextColor(t.Muted)
-				rowButton(c, i18n.T("settings.account.clear_cache"), kit.Outline, false).OnClick(func() { p.openDialog("cache", acc) })
+			ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+				ui.Text(usage).Style(style.TextColor(t.Muted))
+				rowButton(i18n.T("settings.account.clear_cache"), kit.Outline, false).OnClick(func() { defer live.Bump(); p.openDialog("cache", acc) })
 			})
 			return ui.Element{}
 		}))
-	p.mailboxSection(c, acc.ID)
+	p.mailboxSection(acc.ID)
 	endpoint := func(s core.Server) string {
 		return s.Host + ":" + strconv.Itoa(s.Port) + " · " + cmpTr("onboarding.security."+string(s.Security), string(s.Security))
 	}
 	server := func(proto string, s core.Server, desc string) func() {
 		return row(proto, desc, func() ui.Element {
-			kit.Text(c, endpoint(s), t.Text.Xs).Font(theme.Mono).TextColor(t.Muted)
+			kit.Text(endpoint(s), t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted))
 			return ui.Element{}
 		})
 	}
 	editServers := func() ui.Element {
-		rowButton(c, i18n.T("settings.account.edit_servers"), kit.Outline, false).OnClick(func() { p.openDialog("servers", acc) })
+		rowButton(i18n.T("settings.account.edit_servers"), kit.Outline, false).OnClick(func() { defer live.Bump(); p.openDialog("servers", acc) })
 		return ui.Element{}
 	}
 	recv := server("IMAP", acc.Receiving, "")
 	if pr := acc.Receiving.Protocol; pr == auth.JMAP || pr == auth.EWS {
 		recv = row(strings.ToUpper(pr), "", func() ui.Element {
-			kit.Text(c, sessionURL(acc.Receiving), t.Text.Xs).Font(theme.Mono).TextColor(t.Muted)
+			kit.Text(sessionURL(acc.Receiving), t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted))
 			return ui.Element{}
 		})
 	} else if acc.Receiving.Protocol == auth.Graph {
@@ -610,7 +733,7 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 	if acc.Receiving.Protocol == auth.GmailAPI {
 		recv = server("Gmail API", acc.Receiving, "")
 	}
-	login := []func(){row(i18n.T("settings.account.login.method"), p.authText(acc, prov), func() ui.Element { p.authButton(c, acc, prov, false); return ui.Element{} })}
+	login := []func(){row(i18n.T("settings.account.login.method"), p.authText(acc, prov), func() ui.Element { p.authButton(acc, prov, false); return ui.Element{} })}
 	pr := acc.Sending.Protocol
 	sendsByServer := pr != auth.EWS && pr != auth.JMAP && pr != auth.GmailAPI && acc.Receiving.Protocol != auth.Graph // EWS, JMAP, Graph and Gmail API send through the server they receive from
 	_, hasBook := a.linkedBook(acc.ID)
@@ -628,13 +751,13 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 		}
 		if ab, ok := a.linkedBook(acc.ID); ok {
 			login = append(login, row("CardDAV", "", func() ui.Element {
-				kit.Text(c, abHost(ab), t.Text.Xs).Font(theme.Mono).TextColor(t.Muted)
+				kit.Text(abHost(ab), t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted))
 				return ui.Element{}
 			}))
 		}
 		if acc.ReceiveOnly { // OAuth has no servers to change: it tries SMTP again as it is
 			login = append(login, row(i18n.T("settings.account.receive_only"), "", func() ui.Element {
-				rowButton(c, i18n.T("settings.account.receive_only.recheck"), kit.Outline, p.rechecking[acc.ID]).OnClick(func() { p.recheckSending(acc.ID) })
+				rowButton(i18n.T("settings.account.receive_only.recheck"), kit.Outline, p.rechecking[acc.ID]).OnClick(func() { defer live.Bump(); p.recheckSending(acc.ID) })
 				return ui.Element{}
 			}))
 		}
@@ -642,14 +765,17 @@ func (p *settingsPage) accountView(c *ui.Context, acc core.Account) {
 			login = append(login, row(i18n.T("settings.account.servers"), i18n.T("settings.account.servers.help"), editServers))
 		}
 	}
-	settingsSection(c, i18n.T("settings.account.login"), "", login...)
-	settingsSection(c, i18n.T("settings.account.export"), "",
+	if canSwitchGraph(acc, prov) {
+		login = append(login, row("Microsoft Graph", i18n.T("settings.account.graph.help"), func() ui.Element { p.graphButton(acc, false); return ui.Element{} }))
+	}
+	settingsSection(i18n.T("settings.account.login"), "", login...)
+	settingsSection(i18n.T("settings.account.export"), "",
 		row(i18n.T("settings.account.export.row"), i18n.T("settings.account.export.help"), func() ui.Element {
-			rowButton(c, i18n.T("settings.account.export.button"), kit.Outline, p.exporting).OnClick(p.exportAccounts)
+			rowButton(i18n.T("settings.account.export.button"), kit.Outline, p.exporting).OnClick(live.H(p.exportAccounts))
 			return ui.Element{}
 		}),
 		row(i18n.T("settings.account.import.row"), i18n.T("settings.account.import.help"), func() ui.Element {
-			rowButton(c, i18n.T("settings.account.import.button"), kit.Outline, p.importing).OnClick(p.importAccounts)
+			rowButton(i18n.T("settings.account.import.button"), kit.Outline, p.importing).OnClick(live.H(p.importAccounts))
 			return ui.Element{}
 		}),
 		removeRow)
@@ -745,65 +871,74 @@ func importServersLabel(e core.AccountImportEntry) string {
 	return recv + " · " + strings.ToUpper(e.SendingProtocol) + " " + net.JoinHostPort(e.SendingHost, strconv.Itoa(e.SendingPort))
 }
 
-func (p *settingsPage) importDialog(c *ui.Context) {
-	if p.importPath == "" {
-		return
-	}
-	if !p.importOpen {
-		p.closeImportDialog()
-		return
-	}
-	t, th := theme.Of(c), c.Theme()
-	kit.Dialog(c, &p.importOpen, i18n.T("settings.account.import.title"),
+// It is made as it opens, its body and buttons anew as the import goes, and
+// the import is forgotten as it closes.
+func (p *settingsPage) importDialog() {
+	ui.Watch(live.F(func() bool { return p.importOpen }), func(on, was bool) {
+		if was && !on {
+			p.closeImportDialog()
+			live.Bump()
+		}
+	})
+	live.Show(func() bool { return p.importPath != "" && p.importOpen }, p.importView)
+}
+
+func (p *settingsPage) importView() {
+	kit.Dialog(live.Sig(&p.importOpen), i18n.T("settings.account.import.title"),
 		kit.DialogOpts{Size: kit.DialogMd, Desc: i18n.T("settings.account.import.desc"), Close: i18n.T("common.close")},
-		func() {
-			if len(p.importPreview.Accounts) == 0 {
-				kit.Text(c, i18n.T("settings.account.import.empty"), t.Text.Xs).TextColor(t.Muted)
-			} else {
-				kit.Block(c, ui.Column(c), kit.ToneOutline).Clip().Children(func() {
-					for i, entry := range p.importPreview.Accounts {
-						if i > 0 {
-							hairline(c)
+		func() { live.Page(p.importBody) }, func() { live.Page(p.importButtons) })
+}
+
+func (p *settingsPage) importBody() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	if len(p.importPreview.Accounts) == 0 {
+		kit.Text(i18n.T("settings.account.import.empty"), t.Text.Xs).Style(style.TextColor(t.Muted))
+	} else {
+		kit.Block(ui.Column(), kit.ToneOutline).Style(style.Overflow(style.Clip)).Children(func() {
+			for i, entry := range p.importPreview.Accounts {
+				if i > 0 {
+					hairline()
+				}
+				ui.Column().Style(style.Width(style.Fill), style.Padding(th.Space(3), th.Space(3.5)), style.Gap(th.Space(1))).Children(func() {
+					ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center), style.Wrap(true)).Children(func() {
+						kit.Text(entry.Email, t.Text.Sm)
+						if entry.Name != "" {
+							kit.Text(entry.Name, t.Text.Xs).Style(style.TextColor(t.Muted))
 						}
-						ui.Column(c).FillWidth().Padding(th.Space(3), th.Space(3.5)).Gap(th.Space(1)).Children(func() {
-							ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Wrap().Children(func() {
-								kit.Text(c, entry.Email, t.Text.Sm)
-								if entry.Name != "" {
-									kit.Text(c, entry.Name, t.Text.Xs).TextColor(t.Muted)
-								}
-								if entry.ReceiveOnly {
-									kit.Badge(c, i18n.T("settings.account.receive_only"))
-								}
-								if entry.AIInstructions { // text Wit reads on every run of the account
-									kit.Badge(c, i18n.T("settings.account.import.ai_instructions"))
-								}
-								if entry.Signature != "" { // added to every mail sent
-									kit.Badge(c, i18n.Tf("settings.account.import.signature", entry.Signature))
-								}
-								if entry.ExistingProtocol != "" {
-									kit.Badge(c, i18n.Tf("settings.account.import.protocol", strings.ToUpper(entry.ExistingProtocol)))
-								} else if entry.Existing {
-									kit.Badge(c, i18n.T("settings.account.import.existing"))
-								}
-							})
-							if entry.Username != "" && entry.Username != entry.Email {
-								kit.Text(c, i18n.Tf("settings.account.import.username", entry.Username), t.Text.Xs).TextColor(t.Muted)
-							}
-							kit.Text(c, importServersLabel(entry), t.Text.Xs).Font(theme.Mono).TextColor(t.Muted)
-						})
+						if entry.ReceiveOnly {
+							kit.Badge(i18n.T("settings.account.receive_only"))
+						}
+						if entry.AIInstructions { // text Wit reads on every run of the account
+							kit.Badge(i18n.T("settings.account.import.ai_instructions"))
+						}
+						if entry.Signature != "" { // added to every mail sent
+							kit.Badge(i18n.Tf("settings.account.import.signature", entry.Signature))
+						}
+						if entry.ExistingProtocol != "" {
+							kit.Badge(i18n.Tf("settings.account.import.protocol", strings.ToUpper(entry.ExistingProtocol)))
+						} else if entry.Existing {
+							kit.Badge(i18n.T("settings.account.import.existing"))
+						}
+					})
+					if entry.Username != "" && entry.Username != entry.Email {
+						kit.Text(i18n.Tf("settings.account.import.username", entry.Username), t.Text.Xs).Style(style.TextColor(t.Muted))
 					}
+					kit.Text(importServersLabel(entry), t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted))
 				})
 			}
-			if p.importErr != nil {
-				kit.Alert(c, kit.ToneDanger, humanize(p.importErr), nil)
-			}
-		},
-		func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline, Disabled: p.importBusy}).OnClick(p.closeImportDialog)
-			kit.Button(c, i18n.T("settings.account.import.confirm"), kit.ButtonOpts{
-				Disabled: p.importBusy || len(p.importPreview.Accounts) == 0,
-			}).OnClick(p.confirmAccountImport)
 		})
+	}
+	if p.importErr != nil {
+		kit.Alert(kit.ToneDanger, humanize(p.importErr), nil)
+	}
+}
+
+func (p *settingsPage) importButtons() {
+	kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline, Disabled: p.importBusy}).OnClick(live.H(p.closeImportDialog))
+	kit.Button(i18n.T("settings.account.import.confirm"), kit.ButtonOpts{
+		Disabled: p.importBusy || len(p.importPreview.Accounts) == 0,
+	}).OnClick(live.H(p.confirmAccountImport))
 }
 
 func (p *settingsPage) confirmAccountImport() {
@@ -948,14 +1083,14 @@ func accountSecretName(acc core.Account, pr auth.Provider) string {
 }
 
 // authButton signs in again (OAuth) or updates the password.
-func (p *settingsPage) authButton(c *ui.Context, acc core.Account, prov auth.Provider, banner bool) {
+func (p *settingsPage) authButton(acc core.Account, prov auth.Provider, banner bool) {
 	o := kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}
 	if acc.AuthType != "oauth" {
 		text, open := i18n.Tf("settings.account.login.update", accountSecretName(acc, prov)), func() { p.openDialog("password", acc) }
 		if banner {
-			kit.Button(c, text, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Shrink(0).OnClick(open)
+			kit.Button(text, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Style(style.NoShrink(true)).OnClick(live.H(open))
 		} else {
-			kit.Button(c, text, o).OnClick(open)
+			kit.Button(text, o).OnClick(live.H(open))
 		}
 		return
 	}
@@ -966,11 +1101,12 @@ func (p *settingsPage) authButton(c *ui.Context, acc core.Account, prov auth.Pro
 	if p.reauth[acc.ID] {
 		label, o.Disabled = i18n.T("settings.account.reauth.waiting"), true
 	}
+	o.Disabled = o.Disabled || p.toGraph[acc.ID] // the switch signs in again itself if it must
 	if banner && !o.Disabled {
-		kit.Button(c, label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Shrink(0).OnClick(func() { p.reauthorize(acc) })
+		kit.Button(label, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneWarning}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.reauthorize(acc) })
 		return
 	}
-	kit.Button(c, label, o).OnClick(func() { p.reauthorize(acc) })
+	kit.Button(label, o).OnClick(func() { defer live.Bump(); p.reauthorize(acc) })
 }
 
 func (p *settingsPage) openDialog(kind string, acc core.Account) {
@@ -986,10 +1122,11 @@ func (p *settingsPage) openDialog(kind string, acc core.Account) {
 	p.showSecret = false
 	p.iconSelected, p.iconUpload, p.iconPreview = acc.Icon, nil, nil
 	p.servers = serverForm{imapHost: acc.Receiving.Host, imapPort: strconv.Itoa(acc.Receiving.Port), smtpHost: acc.Sending.Host,
-		smtpPort: strconv.Itoa(acc.Sending.Port), username: acc.Username, imapSec: acc.Receiving.Security, smtpSec: acc.Sending.Security}
+		smtpPort: strconv.Itoa(acc.Sending.Port), username: acc.Username, imapSec: acc.Receiving.Security, smtpSec: acc.Sending.Security, smtpUsername: acc.SendUsername}
 	if pr := acc.Receiving.Protocol; pr == auth.JMAP || pr == auth.EWS {
 		p.servers.jmapURL, p.servers.jmap, p.servers.ews = sessionURL(acc.Receiving), pr == auth.JMAP, pr == auth.EWS
 	}
+	p.servers.sendLogin = acc.AuthType != core.AuthOAuth && !p.servers.jmap && !p.servers.ews
 }
 
 // sessionURL is a JMAP slot's session URL, or an EWS slot's EWS URL, as the user types it.
@@ -1034,19 +1171,75 @@ func (p *settingsPage) act(id int64, fn func(ctx context.Context) error, ok func
 	})
 }
 
-func (p *settingsPage) dialogView(c *ui.Context) {
-	if p.dialog == "" {
-		return
-	}
-	if !p.open { // Escape or a click outside
-		p.closeDialog()
-		return
+// dialogView is the account dialog open, if any: made as it opens, its body
+// made anew as the state changes and its confirm reading the fields as they
+// are then. Closed (Escape or a click outside), it is forgotten.
+func (p *settingsPage) dialogView() {
+	ui.Watch(live.F(func() bool { return p.open }), func(on, was bool) {
+		if was && !on && p.dialog != "" {
+			p.closeDialog()
+			live.Bump()
+		}
+	})
+	live.On(func() string {
+		if _, ok := p.dialogParts(); !ok {
+			return ""
+		}
+		return fmt.Sprint(p.dialog, p.dlgAcc, p.dlgGen)
+	}, func(key string) {
+		if key != "" {
+			p.dialogShell()
+		}
+	})
+}
+
+func (p *settingsPage) dialogShell() {
+	d, _ := p.dialogParts()
+	confirmOnly := p.dialog == "remove" || p.dialog == "cache" || p.dialog == "identity_remove" // a question to answer, not a form to close
+	kit.Dialog(live.Sig(&p.open), d.title, kit.DialogOpts{Size: d.size, Desc: d.desc, Close: i18n.T("common.close"), Alert: confirmOnly}, func() {
+		live.Page(func() {
+			if d, ok := p.dialogParts(); ok && d.body != nil {
+				d.body()
+			}
+			if p.dlgErr != nil {
+				kit.Alert(kit.ToneDanger, humanize(p.dlgErr), nil)
+			}
+		})
+	}, func() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(p.closeDialog))
+		kit.Button(d.label, d.opts).Disabled(live.F(func() bool {
+			d, ok := p.dialogParts()
+			return !ok || p.busy || d.incomplete // the fields as they are typed
+		})).OnClick(func() {
+			live.Sync()
+			defer live.Bump()
+			if d, ok := p.dialogParts(); ok {
+				d.confirm()
+			}
+		})
+	})
+}
+
+// accountDialog is what the account dialog shows and does now.
+type accountDialog struct {
+	title, desc   string
+	size          kit.DialogSize
+	label         string
+	opts          kit.ButtonOpts
+	body, confirm func()
+	incomplete    bool // the confirm button waits for the fields
+}
+
+// dialogParts works the account dialog out of the state; ok is false with
+// none open.
+func (p *settingsPage) dialogParts() (d accountDialog, ok bool) {
+	if p.dialog == "" || !p.open {
+		return d, false
 	}
 	a := p.a
-	acc, ok := a.accountByID(p.dlgAcc)
-	if !ok {
-		p.closeDialog()
-		return
+	acc, found := a.accountByID(p.dlgAcc)
+	if !found {
+		return d, false
 	}
 	id := acc.ID
 	prov := accountProvider(a, acc)
@@ -1061,10 +1254,10 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 		name, update := accountSecretName(acc, prov), a.svc.UpdatePassword
 		title = i18n.Tf("settings.account.login.update", name)
 		body = func() {
-			formRow(c, name, func() ui.Element { return secretInput(c, &p.secret, &p.showSecret) }, func() {
-				kit.Text(c, i18n.T("onboarding.secret.help"), theme.Of(c).Text.Xs).TextColor(theme.Of(c).Muted)
+			formRow(name, func() ui.Element { return secretInput(&p.secret, &p.showSecret).Element }, func() {
+				kit.Text(i18n.T("onboarding.secret.help"), theme.Of().Text.Xs).Style(style.TextColor(theme.Of().Muted))
 			})
-			secretWhitespaceHint(c, &p.secret)
+			secretWhitespaceHint(&p.secret)
 		}
 		secret := p.secret
 		confirm = func() {
@@ -1086,8 +1279,8 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 			secretHelp = i18n.T("onboarding.secret.help")
 		}
 		body = func() {
-			p.client.choice(c, pub)
-			p.client.view(c, a, secretHelp, pub)
+			p.client.choice(pub)
+			p.client.view(a, secretHelp, pub)
 		}
 		client := p.client.client(pub)
 		incomplete = client.ID == "" || client.Secret == "" && (missing || client.ID != acc.OAuthClientID) // a new or unstored client needs its secret
@@ -1101,13 +1294,16 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 	case "servers":
 		title, size = i18n.T("settings.account.servers"), kit.DialogMd
 		desc = i18n.T("settings.account.servers.help")
-		body = func() { p.serversForm(c) }
+		body = func() { p.serversForm() }
 		sf, update := p.servers, p.update
 		confirm = func() {
 			ip, _ := strconv.Atoi(strings.TrimSpace(sf.imapPort))
 			sp, _ := strconv.Atoi(strings.TrimSpace(sf.smtpPort))
 			ss := core.ServerSettings{Username: strings.TrimSpace(sf.username), Receiving: core.Server{Host: strings.TrimSpace(sf.imapHost), Port: ip, Security: sf.imapSec},
 				Sending: core.Server{Host: strings.TrimSpace(sf.smtpHost), Port: sp, Security: sf.smtpSec}}
+			if sf.sendLogin {
+				ss.SendUsername, ss.SendPassword = new(strings.TrimSpace(sf.smtpUsername)), sf.smtpSecret
+			}
 			switch {
 			case sf.ews:
 				ss.Receiving, _ = ewsServer(sf.jmapURL) // invalid, its empty host fails the check
@@ -1142,6 +1338,8 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 				}
 			})
 		}
+	case "identity", "identity_remove":
+		title, desc, label, opts, body, confirm, incomplete = p.identityDialog(acc)
 	case "cache":
 		title = i18n.T("settings.account.clear_cache.title")
 		desc = i18n.T("settings.account.clear_cache.body")
@@ -1153,20 +1351,21 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 		title, size = i18n.T("settings.account.icon.title"), kit.DialogMd
 		desc = i18n.T("settings.account.icon.desc")
 		body = func() {
-			th := c.Theme()
+			th := ui.Untrack(ui.Current().Theme) // the body is made in the window
 			tempAcc := acc
 			tempAcc.Icon = p.iconSelected
-			kit.Block(c, ui.Row(c), kit.ToneCard).Gap(th.Space(4)).AlignItems(ui.Center).Padding(th.Space(3)).Children(func() {
+			kit.Block(ui.Row(), kit.ToneCard).Style(style.Gap(th.Space(4))).Style(style.Align(style.Center)).Style(style.Padding(th.Space(3))).Children(func() {
 				if p.iconPreview != nil {
-					markTile(c, p.iconPreview, theme.MarkLg)
+					markTile(p.iconPreview, theme.MarkLg)
 				} else {
-					a.accountIcon(c, tempAcc, theme.MarkLg)
+					a.accountIcon(tempAcc, theme.MarkLg)
 				}
-				ui.Column(c).Gap(th.Space(1)).Grow(1).Children(func() {
-					ui.Row(c).Gap(th.Space(2)).Children(func() {
-						kit.Button(c, i18n.T("settings.account.icon.upload"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(p.uploadAccountIcon)
+				ui.Column().Style(style.Gap(th.Space(1)), style.Grow(1)).Children(func() {
+					ui.Row().Style(style.Gap(th.Space(2))).Children(func() {
+						kit.Button(i18n.T("settings.account.icon.upload"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(p.uploadAccountIcon))
 						if p.iconSelected != "" || p.iconUpload != nil {
-							kit.Button(c, i18n.T("settings.account.icon.default"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+							kit.Button(i18n.T("settings.account.icon.default"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() {
+								defer live.Bump()
 								p.pickIcon("")
 							})
 						}
@@ -1180,15 +1379,15 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 					name = providerName(pr)
 				}
 				b := icons.Brand(id)
-				brands = append(brands, iconChoice{"brand:" + id, name, func() { markTile(c, b, theme.MarkMd) }})
+				brands = append(brands, iconChoice{"brand:" + id, name, func() { markTile(b, theme.MarkMd) }})
 			}
 			for _, name := range core.LabelIcons {
 				symbols = append(symbols, iconChoice{"label:" + name, name, func() {
-					ui.Icon(c, icons.Get("label-"+name)).Size(theme.IconLg, theme.IconLg)
+					ui.Icon(icons.Get("label-"+name)).Style(style.Width(theme.IconLg), style.Height(theme.IconLg))
 				}})
 			}
-			kit.Field(c.Key("brands"), i18n.T("settings.account.icon.brands"), "", "", func() { p.iconGrid(c, brands) })
-			kit.Field(c.Key("symbols"), i18n.T("settings.account.icon.symbols"), "", "", func() { p.iconGrid(c, symbols) })
+			kit.Field(i18n.T("settings.account.icon.brands"), "", "", func() { p.iconGrid(brands) })
+			kit.Field(i18n.T("settings.account.icon.symbols"), "", "", func() { p.iconGrid(symbols) })
 		}
 		confirm = func() {
 			patch := core.AccountPatch{IconImage: p.iconUpload}
@@ -1202,21 +1401,7 @@ func (p *settingsPage) dialogView(c *ui.Context) {
 			}, nil)
 		}
 	}
-	content := body
-	if p.dlgErr != nil {
-		content = func() {
-			if body != nil {
-				body()
-			}
-			kit.Alert(c, kit.ToneDanger, humanize(p.dlgErr), nil)
-		}
-	}
-	confirmOnly := p.dialog == "remove" || p.dialog == "cache" // a question to answer, not a form to close
-	kit.Dialog(c, &p.open, title, kit.DialogOpts{Size: size, Desc: desc, Close: i18n.T("common.close"), Alert: confirmOnly}, content, func() {
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(p.closeDialog)
-		opts.Disabled = p.busy || incomplete
-		kit.Button(c, label, opts).OnClick(confirm)
-	})
+	return accountDialog{title: title, desc: desc, size: size, label: label, opts: opts, body: body, confirm: confirm, incomplete: incomplete}, true
 }
 
 // iconChoice is an icon the icon dialog offers: key is an Account.Icon.
@@ -1226,25 +1411,26 @@ type iconChoice struct {
 }
 
 // iconGrid is the icon dialog's choices, eight a row; a short last row keeps the cell width.
-func (p *settingsPage) iconGrid(c *ui.Context, choices []iconChoice) {
+func (p *settingsPage) iconGrid(choices []iconChoice) {
+	c := ui.Current()
 	const perRow = 8
-	t, th := theme.Of(c), c.Theme()
-	ui.Column(c).Gap(th.Space(1)).Children(func() {
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Column().Style(style.Gap(th.Space(1))).Children(func() {
 		for start := 0; start < len(choices); start += perRow {
-			ui.Row(c.Key(start)).Gap(th.Space(1)).Children(func() {
+			ui.Row().Key(start).Style(style.Gap(th.Space(1))).Children(func() {
 				row := choices[start:min(start+perRow, len(choices))]
 				for _, ch := range row {
 					on := p.iconUpload == nil && p.iconSelected == ch.key
-					cell := kit.Pressable(c.Key(ch.key), kit.PressableOpts{Bare: true, Selected: on, OnClick: func() { p.pickIcon(ch.key) }}).
-						Label(ch.name).Checked(on).Height(theme.LabelIconCell).Grow(1).Basis(0).Radius(t.Radius.Lg).Justify(ui.Center).AlignItems(ui.Center).
-						TextColor(t.Foreground)
+					cell := kit.Pressable(kit.PressableOpts{Bare: true, Selected: on, OnClick: func() { defer live.Bump(); p.pickIcon(ch.key) }}).
+						Label(ch.name).Checked(on).Style(style.Height(theme.LabelIconCell)).Style(style.Grow(1)).Style(style.Basis(0)).Style(style.Radius(t.Radius.Lg)).Style(style.Justify(style.Center)).Style(style.Align(style.Center)).
+						Style(style.TextColor(t.Foreground))
 					if on {
-						cell.Background(t.Hover)
+						cell.Style(style.Background(t.Hover))
 					}
 					cell.Children(ch.draw)
 				}
 				for i := len(row); i < perRow; i++ {
-					ui.Box(c.Key(i)).Height(theme.LabelIconCell).Grow(1).Basis(0)
+					ui.Box().Key(i).Style(style.Height(theme.LabelIconCell), style.Grow(1), style.Basis(0))
 				}
 			})
 		}
@@ -1275,7 +1461,7 @@ func (p *settingsPage) uploadAccountIcon() {
 		if data, err = os.ReadFile(path); err != nil {
 			return err
 		}
-		ct := "image/png" // any bitmap: DecodeBitmap sniffs
+		ct := "image/png" // any bitmap: decoding sniffs
 		if strings.EqualFold(filepath.Ext(path), ".svg") {
 			ct = "image/svg+xml"
 		}
@@ -1292,38 +1478,43 @@ func (p *settingsPage) uploadAccountIcon() {
 	})
 }
 
-func (p *settingsPage) serversForm(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *settingsPage) serversForm() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	opts := make([]kit.Option[core.Security], len(securities))
 	for i, s := range securities {
 		opts[i] = kit.Option[core.Security]{Value: s.Value, Label: i18n.T(s.Label)}
 	}
 	row := func(label string, fields func()) {
-		ui.Row(c).Gap(th.Space(4)).AlignItems(ui.Center).Children(func() {
-			kit.Text(c, label, t.Text.Sm).Width(theme.FormLabelWidth).Shrink(0)
-			ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(th.Space(2)).Children(fields)
+		ui.Row().Style(style.Gap(th.Space(4)), style.Align(style.Center)).Children(func() {
+			kit.Text(label, t.Text.Sm).Style(style.Width(theme.FormLabelWidth)).Style(style.NoShrink(true))
+			ui.Row().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(2))).Children(fields)
 		})
 	}
 	server := func(proto string, host, port *string, sec *core.Security) {
 		row(strings.ToUpper(proto), func() {
-			kit.Input(c, host, kit.InputOpts{}).Grow(1).Shrink(1).MinWidth(0).Label(i18n.T("onboarding." + proto + ".host"))
-			kit.Input(c, port, kit.InputOpts{}).Width(theme.ServerPortWidth).Shrink(0).Label(i18n.T("onboarding." + proto + ".port"))
-			kit.Select(c, sec, opts).Width(theme.SelectMinWidth).Shrink(0).Label(i18n.T("onboarding." + proto + ".security"))
+			kit.Input(live.Sig(host), kit.InputOpts{}).Style(style.Grow(1)).Style(style.Shrink(1)).Style(style.MinWidth(0)).Label(i18n.T("onboarding." + proto + ".host"))
+			kit.Input(live.Sig(port), kit.InputOpts{}).Style(style.Width(theme.ServerPortWidth)).Style(style.NoShrink(true)).Label(i18n.T("onboarding." + proto + ".port"))
+			kit.Select(live.SigChoice(sec), opts).Style(style.Width(theme.SelectMinWidth)).Style(style.NoShrink(true)).Label(i18n.T("onboarding." + proto + ".security"))
 		})
 	}
 	sf := &p.servers
 	switch {
 	case sf.ews:
-		row(i18n.T("onboarding.ews.url"), func() { kit.Input(c, &sf.jmapURL, kit.InputOpts{}).Grow(1).Label(i18n.T("onboarding.ews.url")) })
+		row(i18n.T("onboarding.ews.url"), func() {
+			kit.Input(live.Sig(&sf.jmapURL), kit.InputOpts{}).Style(style.Grow(1)).Label(i18n.T("onboarding.ews.url"))
+		})
 	case sf.jmap:
-		row(i18n.T("onboarding.jmap.url"), func() { kit.Input(c, &sf.jmapURL, kit.InputOpts{}).Grow(1).Label(i18n.T("onboarding.jmap.url")) })
+		row(i18n.T("onboarding.jmap.url"), func() {
+			kit.Input(live.Sig(&sf.jmapURL), kit.InputOpts{}).Style(style.Grow(1)).Label(i18n.T("onboarding.jmap.url"))
+		})
 	default:
-		ui.Row(c).Gap(th.Space(4)).Children(func() { // the columns' names over the first row's fields
-			ui.Box(c).Width(theme.FormLabelWidth).Shrink(0)
-			ui.Row(c).Grow(1).Shrink(1).Gap(th.Space(2)).Children(func() {
-				kit.Text(c, i18n.T("settings.account.servers.host"), t.Text.Xs).TextColor(t.Muted).Grow(1)
-				kit.Text(c, i18n.T("settings.account.servers.port"), t.Text.Xs).TextColor(t.Muted).Width(theme.ServerPortWidth).Shrink(0)
-				kit.Text(c, i18n.T("settings.account.servers.security"), t.Text.Xs).TextColor(t.Muted).Width(theme.SelectMinWidth).Shrink(0)
+		ui.Row().Style(style.Gap(th.Space(4))).Children(func() { // the columns' names over the first row's fields
+			ui.Box().Style(style.Width(theme.FormLabelWidth), style.NoShrink(true))
+			ui.Row().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(2))).Children(func() {
+				kit.Text(i18n.T("settings.account.servers.host"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1))
+				kit.Text(i18n.T("settings.account.servers.port"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Width(theme.ServerPortWidth)).Style(style.NoShrink(true))
+				kit.Text(i18n.T("settings.account.servers.security"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Width(theme.SelectMinWidth)).Style(style.NoShrink(true))
 			})
 		})
 		server("imap", &sf.imapHost, &sf.imapPort, &sf.imapSec)
@@ -1331,7 +1522,18 @@ func (p *settingsPage) serversForm(c *ui.Context) {
 	if !sf.ews && !sf.jmap { // EWS and JMAP send through the server they receive from
 		server("smtp", &sf.smtpHost, &sf.smtpPort, &sf.smtpSec)
 	}
-	row(i18n.T("onboarding.username"), func() { kit.Input(c, &sf.username, kit.InputOpts{}).Grow(1).Label(i18n.T("onboarding.username")) })
+	row(i18n.T("onboarding.username"), func() {
+		kit.Input(live.Sig(&sf.username), kit.InputOpts{}).Style(style.Grow(1)).Label(i18n.T("onboarding.username"))
+	})
+	if sf.sendLogin {
+		row(i18n.T("onboarding.smtp.username"), func() {
+			kit.Input(live.Sig(&sf.smtpUsername), kit.InputOpts{Placeholder: i18n.T("onboarding.smtp.username.placeholder")}).Style(style.Grow(1)).Label(i18n.T("onboarding.smtp.username"))
+		})
+		row(i18n.T("onboarding.smtp.password"), func() {
+			kit.Input(live.Sig(&sf.smtpSecret), kit.InputOpts{Password: true, Placeholder: i18n.T("settings.account.servers.smtp_password.help")}).Style(style.Grow(1)).Label(i18n.T("onboarding.smtp.password"))
+		})
+		secretWhitespaceHint(&sf.smtpSecret)
+	}
 }
 
 // mailbox is an account's 邮箱行为 as read: its folders (roles resolved),
@@ -1432,7 +1634,7 @@ func purgeOptions() []kit.Option[int] {
 
 // mailboxSection is 邮箱行为: a select per role, and the junk and trash purges
 // under their roles.
-func (p *settingsPage) mailboxSection(c *ui.Context, id int64) {
+func (p *settingsPage) mailboxSection(id int64) {
 	b := p.boxes[id]
 	if b == nil {
 		b = &mailbox{}
@@ -1441,12 +1643,14 @@ func (p *settingsPage) mailboxSection(c *ui.Context, id int64) {
 		r := mailboxRoles[i]
 		label := i18n.T("mail.folder." + r)
 		return func() {
-			settingRow(c, label, cmpTr("settings.account.mailbox."+r+".help", ""), func() ui.Element {
-				sel := settingSelect(c, label, &b.roles[i], roleOptions(b, i))
-				if sel.Changed() {
+			settingRow(label, cmpTr("settings.account.mailbox."+r+".help", ""), func() ui.Element {
+				sel := settingSelect(label, &b.roles[i], roleOptions(b, i))
+				sel.OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					folder := b.roles[i]
 					p.writeMailbox(id, b, func(ctx context.Context) error { return p.a.svc.SetRoleFolder(ctx, id, r, folder) })
-				}
+				})
 				return sel
 			})
 		}
@@ -1459,12 +1663,14 @@ func (p *settingsPage) mailboxSection(c *ui.Context, id int64) {
 			desc = i18n.T("settings.account.purge.blocked")
 		}
 		return func() {
-			settingRow(c, label, desc, func() ui.Element {
-				sel := settingSelect(c, label, &b.purge[i], purgeOptions())
-				if sel.Changed() {
+			settingRow(label, desc, func() ui.Element {
+				sel := settingSelect(label, &b.purge[i], purgeOptions())
+				sel.OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					days := b.purge[i]
 					p.writeMailbox(id, b, func(ctx context.Context) error { return p.a.svc.SetPurge(ctx, id, r, days) })
-				}
+				})
 				return sel
 			})
 		}
@@ -1473,5 +1679,5 @@ func (p *settingsPage) mailboxSection(c *ui.Context, id int64) {
 	if p.a.unsupported(id, backend.FeaturePurge) != "" { // the server cannot expunge: no purge at all
 		rows = []func(){role(0), role(1), role(2), role(3), role(4)}
 	}
-	settingsSection(c, i18n.T("settings.account.mailbox"), i18n.T("settings.account.mailbox.help"), rows...)
+	settingsSection(i18n.T("settings.account.mailbox"), i18n.T("settings.account.mailbox.help"), rows...)
 }

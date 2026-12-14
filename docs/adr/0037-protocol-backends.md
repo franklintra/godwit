@@ -59,7 +59,8 @@ EWS 是接在这个接缝上的第二种协议，设计过程记在 #634 及其�
 
 Microsoft Graph 收信后端（`backend/graph`）让新添加的 Outlook 个人账户完全不走 IMAP 和 SMTP，收发都走 Graph REST API。
 
-- **上线方式**：先作为实验性功能（`ExperimentalGraph`）上线，只在新添加 Outlook 账户时提供选择；已有的 IMAP 账户不原地切换。Graph 账户的发信槽固定为 `graph`，用 `sendMail` 投递并由服务器自动存已发送副本。
+- **上线方式**：先作为实验性功能（`ExperimentalGraph`）上线，只在新添加 Outlook 账户时提供选择，当时已有的 IMAP 账户不能原地切换（后来可以，见下）。2026-12 起转为正式功能，去掉开关，新添加的 Outlook 账户默认用 Graph、IMAP 仍可选：个人 Outlook.com 的 IMAP 会在认证成功后随机拒绝会话（`User is authenticated but not connected`，#981），Graph 不经过 IMAP。Graph 账户的发信槽固定为 `graph`，用 `sendMail` 投递并由服务器自动存已发送副本。
+- **已有 IMAP 账户原地切换**：Outlook 的 IMAP + OAuth 账户可以在设置和同步状态里「改用 Microsoft Graph」（`SwitchToGraph`），账户、文件夹、邮件、草稿和发件箱都保留。切换前先用账户的 refresh token 换取带 `Mail.ReadWrite`、`Mail.Send` 的 Graph 令牌，换不到就报 `ErrGraphConsent`、什么都不改，界面先让用户重新登录再切换。切换时列出 Graph 文件夹，已有文件夹按角色、其次按路径名改指向 Graph 的文件夹 id；邮件保留显示位置但去掉服务器位置，排队的改动按「换了服务器」记为冲突。之后第一轮 Graph 同步里，后端把列表里的 `internetMessageId` 交给本地（`backend.Adopter`），没有 `server_id` 的旧邮件按 Message-ID 认领 ImmutableId，不再重新下载；整轮结束仍没认领到的，说明服务器上已经没有，照常删除。
 - **权限与已有账户**：Outlook 的 OAuth 授权范围加入 `Mail.ReadWrite`。按 Microsoft 单一令牌只能对应单一资源的规定，初始授权码仍换取 `outlook.office.com` 令牌，Graph 收发令牌再由账户的 refresh token 单独换取。因此旧版已添加、未授权过 `Mail.ReadWrite` 的 IMAP 账户刷新令牌时仍只请求 `outlook.office.com` 权限，继续正常工作；若 Graph 账户缺少 `Mail.ReadWrite` 授权或令牌失效，直接走现有的「需要重新授权」流程。
 - **身份、游标与轮询**：所有请求固定带 `Prefer: IdType="ImmutableId"`，跨文件夹移动后邮件 id 不变，身份属于「账户内稳定」。账户级游标取 `/me/mailFolders/delta` 的 `deltaLink`，文件夹级游标取各文件夹 `/me/mailFolders/{id}/messages/delta` 的 `deltaLink`；`deltaLink` 失效（HTTP 410 或 `syncStateNotFound`）时报「文件夹重置」。桌面端无法接收 Graph 的 webhook 推送，`Watch` 返回不支持，按每 1 分钟轮询。
 - **内容与写回**：整封邮件通过 `/me/messages/{id}/$value` 拉取原始 MIME，部件结构由 `backend/graph` 自行解析。已读和旗标用 `PATCH` 更新 `isRead` 与 `flag`，移动用 `/move`，删除移入 `deleteditems`、永久删除用 `/permanentDelete`；自定义关键字映射到 Outlook `categories`（在能力表里声明为「支持但有说明」）。同一账户的请求串行发送，遇到 429 或 503 按 `Retry-After` 退避重试。

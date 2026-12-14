@@ -15,6 +15,7 @@ import (
 
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/plugins"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 var regT0 = time.Date(2026, 10, 14, 8, 0, 0, 0, time.UTC)
@@ -79,6 +80,7 @@ func TestRegistryNativeChangedFilesShowRisk(t *testing.T) {
 		return ok && info.Trust == "listed" && info.Error != ""
 	})
 	p.ext.plugin = "dlx"
+	live.Bump()
 	h.see("the installed files were changed or damaged")
 	h.see("也可能让 Godwit 崩溃")
 	if h.tt.HasText("已审核：Godwit 插件目录。") {
