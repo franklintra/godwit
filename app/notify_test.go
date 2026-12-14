@@ -12,6 +12,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // notifyHarness is a mail harness with one account, no background sync and
@@ -231,6 +232,7 @@ func TestNotifyEachMessage(t *testing.T) {
 	t.Run("foreground", func(t *testing.T) {
 		h, acc := notifyHarness(t, nil)
 		h.app.SetForeground(true)
+		live.Bump()
 		h.arrive(acc, "Seen it")
 		if notes := h.notesAfter(0); len(notes) != 0 {
 			t.Fatalf("notes %+v while in front", notes)
@@ -243,6 +245,7 @@ func TestNotificationClickOpens(t *testing.T) {
 	h.arrive(acc, "Open me")
 	notes := h.notesAfter(1)
 	h.app.NotificationClicked(notes[0].ID)
+	live.Bump()
 	h.until("the message open", func() bool {
 		return h.app.route.Page == PageMail && h.app.route.ThreadID != 0 && h.tt.HasText("body of Open me")
 	})
@@ -255,6 +258,7 @@ func TestNotificationClickOpens(t *testing.T) {
 	for i, subject := range []string{"A", "B"} {
 		n := notes[i+1]
 		h.app.NotificationClicked(n.ID)
+		live.Bump()
 		h.until("the clicked message", func() bool {
 			return h.app.route.ThreadID != 0 && h.app.mail.reader.subject == subject
 		})
@@ -265,6 +269,7 @@ func TestNotificationClickOpens(t *testing.T) {
 	}
 	// Notifications left by older versions still open the account's inbox.
 	h.app.NotificationClicked("account:" + strconv.FormatInt(acc.ID, 10))
+	live.Bump()
 	inbox := h.folderOf(acc, "inbox")
 	h.until("the account's inbox", func() bool {
 		r := h.app.route
@@ -301,7 +306,9 @@ func TestNotificationClickLatestWins(t *testing.T) {
 	release := gateClicks(h.app)
 
 	h.app.NotificationClicked(first)
+	live.Bump()
 	h.app.NotificationClicked(second)
+	live.Bump()
 	release(second)
 	h.until("the second message", func() bool { return h.app.route.ThreadID != 0 && h.app.mail.reader.subject == "Second" })
 	want := h.app.route
@@ -316,7 +323,8 @@ func TestNotificationClickLatestWins(t *testing.T) {
 	h.arrive(acc, "Third")
 	third := h.notesAfter(3)[2].ID
 	h.app.NotificationClicked(third)
-	h.app.navigate(Route{Page: PageSettings, Settings: "general"}) // the user moves on meanwhile
+	live.Bump()
+	h.navigate(Route{Page: PageSettings, Settings: "general"}) // the user moves on meanwhile
 	release(third)
 	time.Sleep(20 * time.Millisecond)
 	h.drain()
@@ -327,7 +335,7 @@ func TestNotificationClickLatestWins(t *testing.T) {
 
 func TestNotificationClickNowhere(t *testing.T) {
 	h, _ := notifyHarness(t, nil)
-	h.app.navigate(Route{Page: PageSettings, Settings: "general"})
+	h.navigate(Route{Page: PageSettings, Settings: "general"})
 	h.settle()
 	before := h.app.route
 	looked := make(chan struct{}, 1)
@@ -338,6 +346,7 @@ func TestNotificationClickNowhere(t *testing.T) {
 	}
 	for _, id := range []string{"bogus", "message:x", "other:1", "account:999"} { // account 999 has no inbox
 		h.app.NotificationClicked(id)
+		live.Bump()
 		<-looked
 		h.queued("the lookup's result", 1) // nothing else posts: no sync runs
 		h.drain()
@@ -359,6 +368,7 @@ func TestNotificationClickBeforeLoad(t *testing.T) {
 		id = page.Items[0].ID
 	})
 	h.app.NotificationClicked("message:" + strconv.FormatInt(id, 10)) // the click that launched the app
+	live.Bump()
 	// the inbox shows first, its row's snippet the same text as the body
 	h.until("the message open", func() bool { return h.app.route.ThreadID != 0 && h.tt.HasText("body of Cold start") })
 }
@@ -486,6 +496,7 @@ func slowSettings(h *harness, fail error) (started, release chan struct{}) {
 	st := h.app.settings
 	st.Theme = "dark"
 	h.app.changeSettings(st)
+	live.Bump()
 	return started, release
 }
 
@@ -576,6 +587,7 @@ func TestCloseAsksWhenWriteStartedWhileWaitingFails(t *testing.T) {
 	st := h.app.settings
 	st.Theme = "light"
 	h.app.changeSettings(st) // waits behind the running save
+	live.Bump()
 	close(release)
 	h.see("有修改没有保存")
 	if closed {

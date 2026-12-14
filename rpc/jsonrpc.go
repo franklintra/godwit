@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/godwit-email/godwit/internal/perftrace"
 )
 
 // WireError is a JSON-RPC error object.
@@ -58,7 +60,7 @@ type ConnOptions struct {
 	MaxMessage    int           // largest inbound line, 16 MB
 	MaxActive     int           // in-flight requests plus live streams, 32
 	QueueMessages int           // send queue, 1024 messages …
-	QueueBytes    int           // … or 32 MB; overflow drops the connection
+	QueueBytes    int           // … or 32 MB; overflow drops the connection (stream events wait at half: waitRoom)
 	WriteTimeout  time.Duration // per write, 10 s
 	// Hello, if set, must authenticate the connection: the first request
 	// must be "hello"; its allow func then runs before every later call is
@@ -122,6 +124,10 @@ type message struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *WireError      `json:"error,omitempty"`
+	// Lane is a request's lane hint (WithLaneHint): Godwit's own member,
+	// which the server may use to lower the call's priority, never to
+	// raise it.
+	Lane string `json:"lane,omitempty"`
 }
 
 var nullID = json.RawMessage("null")
@@ -148,11 +154,16 @@ type conn struct {
 	kill    context.CancelCauseFunc // closes rwc via AfterFunc
 	wg      sync.WaitGroup
 
+	// callHook, set by hello, wraps each dispatched call's ctx with its
+	// method and lane hint (ServerOptions.CallContext).
+	callHook func(ctx context.Context, method, hint string) context.Context
+
 	qmu    sync.Mutex
 	queue  [][]byte // nil entry = close after flushing what precedes it
 	qbytes int
 	qdone  bool
 	qready chan struct{}
+	qroom  chan struct{} // closed by writeLoop after a write, waking waitRoom; nil: nobody waits
 
 	mu         sync.Mutex
 	active     int
@@ -312,7 +323,11 @@ func (c *conn) handle(line []byte) bool {
 		c.replyError(m.ID, &WireError{Code: CodeTooMany, Message: "too many requests", Data: &WireErrorData{Code: "too_many_requests"}})
 		return true
 	}
-	ctx, cancel := context.WithCancel(c.callCtx)
+	ctx, cancel := context.WithCancel(perftrace.WithRPC(c.callCtx, m.Method))
+	if c.callHook != nil {
+		// On the call's own ctx, so what it attaches ends with the call.
+		ctx = c.callHook(ctx, m.Method, m.Lane)
+	}
 	c.requests[id] = cancel
 	c.active++
 	c.mu.Unlock()
@@ -449,7 +464,7 @@ func (c *conn) run(id uint64, rawID json.RawMessage, meth *method, ctx context.C
 		}
 		if ec, ok := v.Interface().(interface{ StreamError() error }); ok {
 			if err := ec.StreamError(); err != nil {
-				if c.endStream(sid) {
+				if c.waitRoom(ctx) && c.endStream(sid) {
 					c.notify("$/stream.end", sid, c.opts.EncodeError(err))
 				}
 				s.stop()
@@ -461,15 +476,17 @@ func (c *conn) run(id uint64, rawID json.RawMessage, meth *method, ctx context.C
 			err = ErrTooLarge
 		}
 		if err == nil {
-			c.notify("$/stream", sid, json.RawMessage(ev))
+			if c.waitRoom(ctx) {
+				c.notify("$/stream", sid, json.RawMessage(ev))
+			}
 			continue
 		}
-		if c.endStream(sid) {
+		if c.waitRoom(ctx) && c.endStream(sid) {
 			c.notify("$/stream.end", sid, c.opts.EncodeError(err))
 		}
 		s.stop()
 	}
-	if ctx.Err() == nil && c.endStream(sid) {
+	if ctx.Err() == nil && c.waitRoom(ctx) && c.endStream(sid) {
 		c.notify("$/stream.end", sid)
 	}
 	s.stop()
@@ -582,6 +599,35 @@ func (c *conn) writeLoop() {
 		}
 		c.qmu.Lock()
 		c.qbytes -= len(b)
+		if c.qroom != nil {
+			close(c.qroom)
+			c.qroom = nil
+		}
 		c.qmu.Unlock()
+	}
+}
+
+// waitRoom holds a stream's pump while the send queue is over half full, so
+// a reader that falls behind backs up into the stream's source, which may
+// drop its oldest events (as the event bus does), instead of overflowing the
+// queue and losing the whole connection to errSlow. False: ctx ended first,
+// and what waited must not be queued.
+func (c *conn) waitRoom(ctx context.Context) bool {
+	for {
+		c.qmu.Lock()
+		if c.qdone || 2*len(c.queue) < c.opts.QueueMessages && 2*c.qbytes < c.opts.QueueBytes { // not /2: a 1-message queue would never have room
+			c.qmu.Unlock()
+			return true
+		}
+		if c.qroom == nil {
+			c.qroom = make(chan struct{})
+		}
+		room := c.qroom
+		c.qmu.Unlock()
+		select {
+		case <-room:
+		case <-ctx.Done():
+			return false
+		}
 	}
 }

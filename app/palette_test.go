@@ -99,7 +99,7 @@ func TestPaletteOpensAndCloses(t *testing.T) {
 	h.click("关闭")
 	h.until("the palette closed", func() bool { return !paletteShown(h) })
 
-	h.app.navigate(Route{Page: PageSettings})
+	h.navigate(Route{Page: PageSettings})
 	h.tt.Frame()
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.until("the palette over settings", func() bool { return paletteShown(h) })
@@ -177,7 +177,7 @@ func TestPaletteGroups(t *testing.T) {
 func TestPaletteKeysOpen(t *testing.T) {
 	h, _ := invoices(t)
 	again := func() {
-		h.tt.Move(1, 1) // off the rows, which it would choose
+		h.tt.MoveTo(ui.Point{X: 1, Y: 1}) // off the rows, which it would choose
 		h.tt.Key(ui.Cmd, ui.KeyK)
 		h.until("the palette", func() bool { return paletteShown(h) })
 		h.typeText("invoice")
@@ -186,7 +186,7 @@ func TestPaletteKeysOpen(t *testing.T) {
 	h.typeText("invoice")
 	h.see("附件 · 1")
 	r, _ := h.tt.Find("Bob · Invoice 3") // the attachment's line: only the palette has it
-	h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.tt.Frame()
 	h.tt.Key(0, ui.KeyEnter)
 	routeTo(h, "Invoice 3")
@@ -244,7 +244,7 @@ func TestPaletteOpensEachKind(t *testing.T) {
 	}
 	for range ch {
 	}
-	h.app.navigate(Route{Page: PageSettings})
+	h.navigate(Route{Page: PageSettings})
 	h.tt.Frame()
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.until("the palette", func() bool { return paletteShown(h) })
@@ -273,7 +273,7 @@ func TestPaletteContactSearchesEveryAccount(t *testing.T) {
 	}
 	h.waitMail("two threads", func() bool { return len(h.items()) == 2 })
 	f := h.folderOf(accs[0], "inbox")
-	h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: f.ID}}) })
 	h.waitMail("alice's inbox", func() bool { return len(h.items()) == 1 })
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.until("the palette", func() bool { return paletteShown(h) })

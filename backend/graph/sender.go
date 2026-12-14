@@ -33,14 +33,22 @@ var graphClient = conn.NewHTTPClient(conn.HTTPTransport(), nil)
 // Sender submits through Graph's sendMail with the Token its credentials
 // give. Graph files the sent copy itself (saveToSentItems).
 type Sender struct {
-	url   string
-	creds backend.CredentialsFunc
+	url       string
+	creds     backend.CredentialsFunc
+	readWrite bool // the token also grants Mail.ReadWrite: a message over sendMail's limit goes through a draft
 }
 
 var _ backend.Sender = (*Sender)(nil)
 
 // New is a Sender posting to url, normally SendURL.
-func New(url string, creds backend.CredentialsFunc) *Sender { return &Sender{url, creds} }
+func New(url string, creds backend.CredentialsFunc) *Sender { return &Sender{url: url, creds: creds} }
+
+// NewReadWrite is New for a token that also grants Mail.ReadWrite, as a Graph
+// receiving account's: a message over sendMail's 4 MB is sent as Outlook
+// does, through a draft its attachments are uploaded to.
+func NewReadWrite(url string, creds backend.CredentialsFunc) *Sender {
+	return &Sender{url: url, creds: creds, readWrite: true}
+}
 
 func (*Sender) SavesSent() bool { return true }
 
@@ -50,8 +58,12 @@ func (*Sender) SavesSent() bool { return true }
 // from the headers, so rcpts not in To or Cc are added as Bcc to the copy
 // Graph gets (Exchange strips it); from is the mailbox's own.
 func (s *Sender) Send(ctx context.Context, _ string, rcpts []string, raw []byte) error {
-	body := base64.StdEncoding.EncodeToString(withBcc(raw, rcpts))
+	raw = withBcc(raw, rcpts)
+	body := base64.StdEncoding.EncodeToString(raw)
 	if len(body) > graphMaxBody {
+		if s.readWrite {
+			return s.sendLarge(ctx, raw)
+		}
 		return &backend.RejectedError{Stage: "DATA", Code: 552, Enhanced: "5.3.4",
 			Message: "the message is over the 4 MB Microsoft Graph sends"}
 	}
@@ -59,14 +71,25 @@ func (s *Sender) Send(ctx context.Context, _ string, rcpts []string, raw []byte)
 	if err != nil {
 		return err
 	}
+	return submit(ctx, s.url, cr.Token, strings.NewReader(body))
+}
+
+// submit posts body (a sendMail's MIME, or nil for a draft's send) to u and
+// reads Graph's verdict as Send says.
+func submit(ctx context.Context, u, tok string, body io.Reader) error {
 	var wrote atomic.Bool // set on the transport's goroutine
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(i httptrace.WroteRequestInfo) { wrote.Store(i.Err == nil) }})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, strings.NewReader(body))
+	if body == nil {
+		body = http.NoBody
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+cr.Token)
-	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	if body != http.NoBody {
+		req.Header.Set("Content-Type", "text/plain")
+	}
 	req.Header.Set("Prefer", `IdType="ImmutableId"`)
 	resp, err := graphClient.Do(req)
 	if err != nil {
@@ -76,10 +99,12 @@ func (s *Sender) Send(ctx context.Context, _ string, rcpts []string, raw []byte)
 		return fmt.Errorf("graph send: %w", err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	e := readGraphError(resp.Body)
 	switch c := resp.StatusCode; {
 	case c == http.StatusAccepted:
 		return nil
+	case c == http.StatusForbidden && e.Code == "ErrorSendAsDenied": // this message's From, not the sign-in: refuse it alone
+		return &backend.RejectedError{Stage: "DATA", Code: 550, Enhanced: "5.7.60", Message: e.Code + ": " + e.Message}
 	case c == http.StatusUnauthorized, c == http.StatusForbidden: // no Mail.Send consent, or a stale token
 		return fmt.Errorf("graph: %w", backend.ErrAuthFailed)
 	case c == http.StatusTooManyRequests, c == http.StatusServiceUnavailable: // throttled before it was taken; Graph says retry
@@ -87,12 +112,18 @@ func (s *Sender) Send(ctx context.Context, _ string, rcpts []string, raw []byte)
 	case c >= 500: // it reached Graph, which may have sent it (ADR 0006)
 		return fmt.Errorf("%w: graph answered %d", backend.ErrUncertain, c)
 	default:
-		var e struct {
-			Error struct{ Code, Message string } `json:"error"`
-		}
-		json.Unmarshal(b, &e)
-		return &backend.RejectedError{Stage: "DATA", Code: 554, Message: fmt.Sprintf("%d %s: %s", c, e.Error.Code, e.Error.Message)}
+		return &backend.RejectedError{Stage: "DATA", Code: 554, Message: fmt.Sprintf("%d %s: %s", c, e.Code, e.Message)}
 	}
+}
+
+// graphError is the error object of a Graph answer.
+type graphError struct{ Code, Message string }
+
+func readGraphError(r io.Reader) graphError {
+	b, _ := io.ReadAll(io.LimitReader(r, 16<<10))
+	var e struct{ Error graphError }
+	json.Unmarshal(b, &e)
+	return e.Error
 }
 
 // withBcc is raw with a Bcc header naming the rcpts its To and Cc do not.

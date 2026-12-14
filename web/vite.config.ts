@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { i18nSplit } from "./scripts/i18n-split.ts";
 
 // Pages make no remote request (ADR 0013): the built HTML carries this CSP. godwit-img: is Go's
 // image proxy, which serves a mail body's remote images; on Windows MyGo serves it at the loopback
@@ -35,7 +36,14 @@ const cspMeta = (content: string, apply: Plugin["apply"]): Plugin => ({
 });
 
 export default defineConfig({
-  plugins: [cspMeta(csp, "build"), cspMeta(devCsp, "serve"), react(), tailwindcss()],
+  plugins: [
+    cspMeta(csp, "build"),
+    cspMeta(devCsp, "serve"),
+    // a build ships each language's messages in a chunk of its own (scripts/i18n-split.ts)
+    i18nSplit(fileURLToPath(new URL("src/i18n.ts", import.meta.url))),
+    react(),
+    tailwindcss(),
+  ],
   server: { fs: { allow: [".", "../site/public/godwit.glb"] } }, // the About page's bird is the site's
   resolve: { alias: { "@": fileURLToPath(new URL("src", import.meta.url)) } },
   build: {

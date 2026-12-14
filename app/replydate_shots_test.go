@@ -10,6 +10,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -107,6 +108,7 @@ func TestReplyDateUIShots(t *testing.T) {
 		}
 		follow := threadOf(h, "Re: 年度合同续签")
 		h.app.setReplyDate(follow, core.Deadline{Date: day(3).Format(time.DateOnly)})
+		live.Bump()
 		h.until("the user's date", func() bool { d := h.replyDateIn(follow); return d != nil && d.Source == core.DeadlineManual })
 
 		h.click("11 月差旅报销补充凭证")
@@ -133,6 +135,7 @@ func TestReplyDateUIShots(t *testing.T) {
 		h.waitMail("the model in the settings", func() bool { return h.app.settings.DefaultModel != "" })
 		p := h.openSettings("features")
 		p.st.SummaryMode = core.SummaryArrive
+		live.Bump() // as the control does
 		h.drain()
 		h.tt.Frame()
 		shot(h, "S1-settings-ai-features-arrive", "更早的邮件")

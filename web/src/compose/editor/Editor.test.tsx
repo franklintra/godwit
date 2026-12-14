@@ -19,6 +19,7 @@ const mod = /Mac|iPhone|iPad/.test(navigator.userAgent) ? { metaKey: true } : { 
 function setup(initial = "<p>hello world</p>", readOnly = false) {
   const onChange = vi.fn();
   const onComposing = vi.fn();
+  const onFocusChange = vi.fn();
   const ref = createRef<EditorHandle>();
   const ui = (ro: boolean) => (
     <Editor
@@ -28,6 +29,7 @@ function setup(initial = "<p>hello world</p>", readOnly = false) {
       placeholder="p"
       onChange={onChange}
       onComposing={onComposing}
+      onFocusChange={onFocusChange}
       t={t}
     />
   );
@@ -37,6 +39,7 @@ function setup(initial = "<p>hello world</p>", readOnly = false) {
     box,
     onChange,
     onComposing,
+    onFocusChange,
     ref,
     unmount,
     setReadOnly: (ro: boolean) => rerender(ui(ro)),
@@ -72,6 +75,28 @@ describe("Editor", () => {
     await waitFor(() => expect(last(onChange)).toBe("<p><strong>hello</strong> world</p>"));
     fireEvent.keyDown(box, { key: "b", code: "KeyB", ...mod });
     await waitFor(() => expect(last(onChange)).toBe("<p>hello world</p>"));
+  });
+
+  it("the Format menu's commands act as the toolbar, and Link as ⌘K; the focus is told", async () => {
+    const { box, onChange, onFocusChange, ref, setReadOnly } = setup();
+    await select(box, 0, 5);
+    expect(onFocusChange).toHaveBeenLastCalledWith(true);
+    act(() => ref.current?.format("bold"));
+    await waitFor(() => expect(last(onChange)).toBe("<p><strong>hello</strong> world</p>"));
+    act(() => ref.current?.format("italic"));
+    await waitFor(() => expect(last(onChange)).toMatch(/<em>hello<\/em>/));
+    act(() => ref.current?.format("blockquote"));
+    await waitFor(() => expect(last(onChange)).toMatch(/^<blockquote>/));
+    act(() => ref.current?.format("link"));
+    expect(await screen.findByPlaceholderText("https://")).toBeInTheDocument();
+    setReadOnly(true);
+    await waitFor(() => expect(screen.queryByPlaceholderText("https://")).toBeNull());
+    const n = onChange.mock.calls.length;
+    act(() => ref.current?.format("bold")); // read-only: nothing
+    await act(async () => {});
+    expect(onChange.mock.calls.length).toBe(n);
+    act(() => box.blur());
+    expect(onFocusChange).toHaveBeenLastCalledWith(false);
   });
 
   it("typing calls onChange with HTML", async () => {

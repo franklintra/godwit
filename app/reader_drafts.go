@@ -3,11 +3,13 @@ package app
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/richtext"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -30,16 +32,17 @@ func newProgramReply(ds []core.Draft) programReply {
 }
 
 // programReplyRow heads the reply bar while a program's reply waits.
-func (r *reader) programReplyRow(c *ui.Context) {
+func (r *reader) programReplyRow() {
+	c := ui.Current()
 	pr := r.programReply
 	if pr.id == 0 {
 		return
 	}
-	t, th := theme.Of(c), c.Theme()
-	kit.Block(c, ui.Row(c), kit.ToneInfo).AlignItems(ui.Center).Gap(th.Space(2)).Padding(th.Space(1), th.Space(1), th.Space(1), th.Space(3)).Children(func() {
-		ui.Icon(c, icons.Get("square-pen")).Size(theme.IconSm, theme.IconSm)
-		kit.Text(c, i18n.Tf("reader.program_reply", pr.preview), t.Text.Sm).SingleLine().Grow(1).Shrink(1)
-		kit.Button(c, i18n.T("reader.program_reply_open"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneInfo}).Shrink(0).
-			OnClick(func() { r.p.a.OpenDraft(pr.id) })
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	kit.Block(ui.Row(), kit.ToneInfo).Style(s.Align(s.Center)).Style(s.Gap(th.Space(2))).Style(s.Padding(th.Space(1), th.Space(1), th.Space(1), th.Space(3))).Children(func() {
+		ui.Icon(icons.Get("square-pen")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm))
+		kit.Text(i18n.Tf("reader.program_reply", pr.preview), t.Text.Sm).Style(s.SingleLine(true)).Style(s.Grow(1)).Style(s.Shrink(1))
+		kit.Button(i18n.T("reader.program_reply_open"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Tone: kit.ToneInfo}).Style(s.NoShrink(true)).
+			OnClick(func() { defer live.Bump(); r.p.a.OpenDraft(pr.id) })
 	})
 }

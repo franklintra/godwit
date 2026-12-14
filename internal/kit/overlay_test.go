@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -14,10 +16,10 @@ import (
 // below its anchor, its corner not filled.
 func TestPopoverRadiusAndPadding(t *testing.T) {
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Fill().Background(theme.Light().Foreground).Padding(40).Children(func() {
-			b := Button(c, "Anchor", ButtonOpts{})
-			Popover(c, b, &open, func() { ui.Box(c).Width(100).Height(40).Label("body") })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.Light().Foreground), s.Padding(40)).Children(func() {
+			b := Button("Anchor", ButtonOpts{})
+			Popover(b, live.Sig(&open), func() { ui.Box().Style(s.Width(100), s.Height(40)).Label("body") })
 		})
 	}), 400, 300)
 	tt.Advance(2 * theme.MotionFast)
@@ -56,12 +58,12 @@ func firstFilled(img *image.RGBA, y int, backdrop color.RGBA) int {
 func TestPanelRadius(t *testing.T) {
 	for _, name := range []string{"dialog", "palette"} {
 		open, query := true, ""
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(theme.Of(c).Background)
+		tt := ui.NewTester(themed(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.Of().Background))
 			if name == "dialog" {
-				Dialog(c, &open, "Panel", DialogOpts{Size: DialogSm, Close: "Close"}, nil, nil)
+				Dialog(live.Sig(&open), "Panel", DialogOpts{Size: DialogSm, Close: "Close"}, nil, nil)
 			} else {
-				Palette(c, &open, &query, PaletteOpts{Label: "Panel", Placeholder: "Search", Close: "Close"}, nil, nil)
+				Palette(live.Sig(&open), live.Sig(&query), PaletteOpts{Label: "Panel", Placeholder: "Search", Close: "Close"}, nil, nil)
 			}
 		}), 800, 600)
 		tt.SetDark(true)
@@ -71,7 +73,7 @@ func TestPanelRadius(t *testing.T) {
 			title, _ := tt.Find("Panel")
 			top = title.Y - 16
 		} else {
-			info, _ := tt.Access("Panel")
+			info, _ := tt.AccessNamed("Panel")
 			top = info.Bounds.Y
 		}
 		img := tt.Image()
@@ -87,9 +89,9 @@ func TestPanelRadius(t *testing.T) {
 // A dialog panel's edge is GlassBorder, not the plain border, over its fill.
 func TestDialogEdgeIsGlassBorder(t *testing.T) {
 	open := true
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(theme.Of(c).Background)
-		Dialog(c, &open, "Panel", DialogOpts{Size: DialogSm, Close: "Close"}, nil, nil)
+	tt := ui.NewTester(themed(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.Of().Background))
+		Dialog(live.Sig(&open), "Panel", DialogOpts{Size: DialogSm, Close: "Close"}, nil, nil)
 	}), 800, 600)
 	tt.SetDark(true)
 	tt.Advance(2 * theme.MotionBase)
@@ -108,14 +110,14 @@ func TestDialogEdgeIsGlassBorder(t *testing.T) {
 // A HoverCard shows after 600 ms of hover and at once on keyboard focus, and
 // the pointer passes through it.
 func TestHoverCardShows(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(4).Children(func() {
-			anchor := Button(c, "Anchor", ButtonOpts{})
-			HoverCard(c, anchor, theme.SecurityCardWidth, func() { ui.Text(c, "Card text") })
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Padding(20), s.Gap(4)).Children(func() {
+			anchor := Button("Anchor", ButtonOpts{})
+			HoverCard(anchor, "Card", theme.SecurityCardWidth, func() { ui.Text("Card text") })
 		})
 	}), 500, 300)
 	r, _ := tt.Find("Anchor")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(500 * time.Millisecond)
 	if tt.HasText("Card text") {
 		t.Fatal("the card shows before 600 ms of hover")
@@ -125,10 +127,10 @@ func TestHoverCardShows(t *testing.T) {
 		t.Fatalf("no card after 700 ms of hover: %q", tt.Texts())
 	}
 
-	tt = ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(4).Children(func() {
-			anchor := Button(c, "Anchor", ButtonOpts{})
-			HoverCard(c, anchor, theme.SecurityCardWidth, func() { ui.Text(c, "Card text") })
+	tt = ui.NewTester(themed(func() {
+		ui.Column().Style(s.Padding(20), s.Gap(4)).Children(func() {
+			anchor := Button("Anchor", ButtonOpts{})
+			HoverCard(anchor, "Card", theme.SecurityCardWidth, func() { ui.Text("Card text") })
 		})
 	}), 500, 300)
 	tt.Key(0, ui.KeyTab)
@@ -140,13 +142,13 @@ func TestHoverCardShows(t *testing.T) {
 
 func TestHoverCardPassesPointerThrough(t *testing.T) {
 	n := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Padding(20).Gap(4).Children(func() {
-			anchor := Button(c, "Anchor", ButtonOpts{})
-			HoverCard(c, anchor, theme.SecurityCardWidth, func() { ui.Text(c, "Card text") })
-			if Button(c, "Under", ButtonOpts{}).Clicked() {
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Padding(20), s.Gap(4)).Children(func() {
+			anchor := Button("Anchor", ButtonOpts{})
+			HoverCard(anchor, "Card", theme.SecurityCardWidth, func() { ui.Text("Card text") })
+			Button("Under", ButtonOpts{}).OnClick(func() {
 				n++
-			}
+			})
 		})
 	}), 500, 300)
 	tt.Key(0, ui.KeyTab)
@@ -159,7 +161,7 @@ func TestHoverCardPassesPointerThrough(t *testing.T) {
 	if card.Y > under.Y+under.H || card.Y+card.H < under.Y {
 		t.Fatalf("the card (%+v) does not cover the button (%+v)", card, under)
 	}
-	tt.ClickAt(under.X+under.W/2, under.Y+under.H/2)
+	tt.ClickAt(ui.Point{X: under.X + under.W/2, Y: under.Y + under.H/2})
 	tt.Frame()
 	if n != 1 {
 		t.Errorf("the button under the card was clicked %d times, want 1", n)

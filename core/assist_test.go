@@ -343,6 +343,32 @@ func TestApplyEditedProposal(t *testing.T) {
 	assert.Equal(t, "<p>Hello there, <b>my friend</b>.</p><blockquote>forged</blockquote>", ed)
 }
 
+// Edited arguments cannot move a draft-bound approval to another draft or
+// revision: execute's guard checks only the bound one.
+func TestEditedDraftArgsStayBound(t *testing.T) {
+	e := newAssistEnv(t)
+	d := e.replyDraft(t, "<p>Draft A.</p>")
+	other := e.replyDraft(t, "<p>Draft B.</p>")
+	a := e.propose(t, d.ID, "<p>Draft A, improved.</p>").Approvals[0]
+	for _, args := range []any{
+		updateArgs{DraftID: other.ID, Revision: other.Revision, HTML: "<p>Hijacked.</p>"},
+		updateArgs{DraftID: d.ID, Revision: d.Revision + 5, HTML: "<p>Hijacked.</p>"},
+		map[string]string{"html": "<p>Hijacked.</p>"},
+		map[string]any{"draft_id": d.ID, "html": "<p>Hijacked.</p>"},
+	} {
+		b, err := json.Marshal(args)
+		require.NoError(t, err)
+		require.Error(t, e.s.ResolveApprovalWithArgs(t.Context(), a.ID, true, b), string(b))
+	}
+	ap, err := e.s.getApproval(t.Context(), a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", ap.State)
+	ed, _, _ := parts(t, e.getDraft(t, other.ID).HTML)
+	assert.Equal(t, "<p>Draft B.</p>", ed)
+	ed, _, _ = parts(t, e.getDraft(t, d.ID).HTML)
+	assert.Equal(t, "<p>Draft A.</p>", ed)
+}
+
 func TestUndoLastAssist(t *testing.T) {
 	e := newAssistEnv(t)
 	d := e.replyDraft(t, "<p>Version one.</p>")

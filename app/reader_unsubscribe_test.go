@@ -105,7 +105,7 @@ func TestReaderUnsubscribePerMessage(t *testing.T) {
 	h.seeBody(news.ID)
 	h.seeBody(reply.ID)
 	h.see("退订")
-	if n := h.countTexts("退订"); n != 2 { // one button: its label and its text
+	if n := h.countTexts("退订"); n != 1 { // one button (its label is its text)
 		t.Fatalf("%d 退订 texts for one newsletter and one reply", n)
 	}
 
@@ -132,7 +132,7 @@ func TestReaderUnsubscribeOncePerThread(t *testing.T) {
 	h.seeBody(news.ID)
 	h.seeBody(next.ID)
 	h.until("both unsubscribe headers loaded", func() bool { return r.unsubMessage() == next.ID })
-	if n := h.countTexts("退订"); n != 2 { // one button: its label and its text
+	if n := h.countTexts("退订"); n != 1 { // one button (its label is its text)
 		t.Fatalf("%d 退订 texts; want one button", n)
 	}
 }

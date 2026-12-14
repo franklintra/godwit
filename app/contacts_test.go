@@ -132,7 +132,7 @@ func TestContactsMailReadsOn(t *testing.T) {
 	p := h.app.contacts()
 	h.until("the first page", func() bool { return len(p.mail) == contactMailPage && p.cursor != "" })
 	h.until("the rest, read on at the end", func() bool {
-		h.tt.Scroll(1100, 400, 0, 100000)
+		h.tt.Scroll(ui.Point{X: 1100, Y: 400}, 0, 100000)
 		h.drain()
 		h.tt.Frame()
 		return len(p.mail) == n && p.cursor == ""

@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/godwit-email/godwit/backend"
+	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/backend/imapbackend"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/events"
@@ -108,7 +110,8 @@ func TestWorkerPicksUpNewMail(t *testing.T) {
 	assert.Equal(t, e.acc.ID, ev.AccountID)
 	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'new@x'"))
 	time.Sleep(300 * time.Millisecond) // settled: back in IDLE, not syncing in a loop
-	assert.LessOrEqual(t, len(ofType(collect(ch), events.SyncStarted)), 1)
+	// Round ends, as a routine round says no SyncStarted: this round's and at most one more.
+	assert.LessOrEqual(t, len(ofType(collect(ch), events.SyncFinished)), 2)
 }
 
 func TestWorkerPushesLocalChangesPromptly(t *testing.T) {
@@ -134,14 +137,20 @@ func TestWorkerReconnectsAfterServerRestart(t *testing.T) {
 }
 
 func TestCloseStopsWorkers(t *testing.T) {
-	e, ch := newWorkerEnv(t)
+	e, _ := newWorkerEnv(t)
 	// New starts a worker for an account that already exists.
-	require.NoError(t, e.s.Close())
+	require.NoError(t, e.s.Close()) // its worker has exited: what signals below is the new one's
+	synced := make(chan struct{}, 1)
+	setFor(t, &afterWorkerSync, func(int64, []backend.FolderRef) {
+		select {
+		case synced <- struct{}{}:
+		default:
+		}
+	})
+	// The first sync can end before New returns, so wait on the hook, not an event.
 	s, err := New(bg, Options{DataDir: e.dir, AutoSync: true, ImageClient: loopbackImageClient()})
 	require.NoError(t, err)
-	ch, unsub := s.Subscribe()
-	defer unsub()
-	waitEvent(t, ch, events.SyncFinished, 5*time.Second) // now idling
+	waitSignal(t, synced, "first sync", 5*time.Second) // now idling
 
 	done := make(chan error)
 	go func() { done <- s.Close() }()
@@ -218,7 +227,7 @@ func lockedWorkerEnv(t *testing.T) *workerEnv {
 	t.Cleanup(unlock)
 	e.put(t, "INBOX", msg("wait@x")) // IDLE ends; the next round waits for the lock
 	time.Sleep(200 * time.Millisecond)
-	assert.Empty(t, ofType(collect(ch), events.SyncStarted), "the round must be waiting for the lock")
+	assert.Empty(t, ofType(collect(ch), events.SyncFinished), "the round must be waiting for the lock")
 	return e
 }
 
@@ -388,7 +397,16 @@ func TestSyncNowQueuedBeforeParkStillResumes(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- e.s.SyncNow(bg, e.acc.ID) }() // starts while the account is fine
 	waitSignal(t, e.lockWait, "SyncNow waiting for the lock", 5*time.Second)
-	parkWorker(t, e, ch) // the worker's IDLE login fails without needing the lock; it parks
+	require.NoError(t, keyring.Set(keyringService, e.s.keyringUser(e.acc.ID), "wrong"))
+	// Drop the persistent IDLE connection so Watch reconnects without needing the lock, fails login, and parks.
+	e.im.Stop()
+	e.im.Restart()
+	waitEvent(t, ch, events.SyncFailed, 5*time.Second)
+	require.Eventually(t, func() bool {
+		a, err := e.s.account(bg, e.acc.ID)
+		return err == nil && a.Status == "reauth_required"
+	}, 5*time.Second, 10*time.Millisecond)
+	waitSignal(t, e.parked, "worker parking", 5*time.Second)
 	require.NoError(t, keyring.Set(keyringService, e.s.keyringUser(e.acc.ID), "secret"))
 	unlock()
 	require.NoError(t, <-done)
@@ -625,9 +643,9 @@ func TestSyncNowDoesNotTriggerDuplicateWorkerSync(t *testing.T) {
 	case <-time.After(250 * time.Millisecond):
 	}
 
-	// Verify worker remains functional for real incoming server events
+	// Verify worker remains functional for real incoming server events (a
+	// routine round, which says its end only: quietRound)
 	e.put(t, "INBOX", msg("after-syncnow@x"))
-	waitSignal(t, syncStarted, "worker handles new incoming mail", 5*time.Second)
 	waitSignal(t, syncFinished, "worker finished incoming mail sync", 5*time.Second)
 	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'after-syncnow@x'"))
 }
@@ -679,7 +697,7 @@ func TestWorkerPacesServerChatter(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	// backoff 20ms doubling to 200ms: about 8 rounds in the second, not one per change
-	assert.LessOrEqual(t, len(ofType(collect(ch), events.SyncStarted)), 12)
+	assert.LessOrEqual(t, len(ofType(collect(ch), events.SyncFinished)), 12)
 
 	// A local change still goes out at once.
 	require.NoError(t, e.s.SetFlags(bg, []int64{e.idOf(t, "c@x")}, []string{"\\Seen"}, nil))
@@ -687,4 +705,337 @@ func TestWorkerPacesServerChatter(t *testing.T) {
 		got := e.onServer(t, "INBOX")
 		return len(got) == 1 && strings.Contains(got[0], "\\Seen")
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// Scheduled polling must not reopen an IDLE session. An explicit sync still
+// fetches immediately, even when a long automatic interval is selected.
+func TestWorkerIMAPPollingKeepsManualSyncImmediate(t *testing.T) {
+	e, ch := newWorkerEnv(t)
+	id := e.acc.ID
+	e.s.stopWorker(id)
+	minutes := 15
+	_, err := e.s.UpdateAccount(bg, id, AccountPatch{IMAPPollMinutes: &minutes})
+	require.NoError(t, err)
+	require.Equal(t, 15*time.Minute, e.s.imapPollInterval(bg, id))
+	invalid := 2
+	_, err = e.s.UpdateAccount(bg, id, AccountPatch{IMAPPollMinutes: &invalid})
+	require.Error(t, err)
+	// Import a second, unsigned-in account. It must keep Automatic.
+	doc := []byte(`{"version":1,"accounts":[{"email":"test@example.invalid","username":"test","receiving":{"protocol":"imap","host":"imap.example.invalid","port":993,"security":"tls","auth":"password"},"sending":{"protocol":"smtp","host":"smtp.example.invalid","port":465,"security":"tls","auth":"password"},"sync":{"limit":2000}}]}`)
+	_, err = e.s.ImportAccounts(bg, doc)
+	require.NoError(t, err)
+	accts, err := e.s.ListAccounts(bg)
+	require.NoError(t, err)
+	require.Len(t, accts, 2)
+	for _, acc := range accts {
+		if acc.ID != id {
+			require.Zero(t, e.s.imapPollInterval(bg, acc.ID))
+		}
+	}
+	collect(ch)
+	e.s.startWorker(id)
+	waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	e.put(t, "INBOX", msg("paced@x"))
+	assert.Never(t, func() bool { // a routine round says no SyncStarted, only its end
+		return len(ofType(collect(ch), events.SyncFinished)) > 0
+	}, 300*time.Millisecond, 10*time.Millisecond)
+	require.NoError(t, e.s.SyncNow(bg, id))
+	waitEvent(t, ch, events.MessageReceived, 5*time.Second)
+}
+
+// Choosing a polling interval closes the open IDLE session (the worker keeps
+// Watch across rounds), and going back to Automatic dials a new one, so
+// arriving mail is pushed again.
+func TestWorkerIMAPPollingClosesWatch(t *testing.T) {
+	e, ch := newWorkerEnv(t)
+	id := e.acc.ID
+	set := func(minutes int) {
+		t.Helper()
+		collect(ch)
+		_, err := e.s.UpdateAccount(bg, id, AccountPatch{IMAPPollMinutes: &minutes})
+		require.NoError(t, err)
+		waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	}
+	set(15)
+	base := e.im.Logins()
+	set(0)
+	// A lingering Watch would be reused: only the sync's login.
+	assert.Equal(t, int64(2), e.im.Logins()-base, "Automatic should dial a new Watch and sync")
+	e.put(t, "INBOX", msg("pushed@x"))
+	waitEvent(t, ch, events.MessageReceived, 5*time.Second)
+}
+
+func TestIMAPPollRetryDelay(t *testing.T) {
+	for _, tc := range []struct {
+		interval time.Duration
+		want     []time.Duration
+	}{
+		{0, []time.Duration{backoffMin, 2 * backoffMin, 4 * backoffMin}},
+		{time.Minute, []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute}},
+		{15 * time.Minute, []time.Duration{15 * time.Minute, 30 * time.Minute, 30 * time.Minute}},
+	} {
+		var delay time.Duration
+		for _, want := range tc.want {
+			delay = syncRetryDelay(delay, tc.interval)
+			require.Equal(t, want, delay)
+		}
+	}
+}
+
+// Watch stays connected across IDLE wakes instead of tearing down and redialing
+// a fresh Watch login on every arriving message.
+func TestWorkerKeepsWatchConnectionAcrossWakes(t *testing.T) {
+	e, ch := newWorkerEnv(t)
+	baseLogins := e.im.Logins()
+	for i := range 3 {
+		id := fmt.Sprintf("keep%d@x", i)
+		e.put(t, "INBOX", msg(id))
+		waitEvent(t, ch, events.MessageReceived, 5*time.Second)
+		waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	}
+	// Each arrival runs one syncAccount login; Watch does not redial per wake
+	// (re-dialing Watch would cost 2 logins per arrival = 6 logins).
+	got := e.im.Logins() - baseLogins
+	assert.Equal(t, int64(3), got, "Watch should stay connected across IDLE wakes")
+}
+
+// redialWorker drops any open Watch and resets partial-folder state so the next
+// round runs a full sync (not a stale partial Only list from before the redial).
+func TestRedialWorkerForcesFullRound(t *testing.T) {
+	synced := make(chan []backend.FolderRef, 8)
+	setFor(t, &afterWorkerSync, func(_ int64, only []backend.FolderRef) {
+		synced <- only
+	})
+	e, ch := newWorkerEnv(t)
+	<-synced // initial full round
+	e.put(t, "Archive", msg("arch-after-redial@x"))
+	e.s.redialWorker(e.acc.ID)
+	select {
+	case only := <-synced:
+		assert.Nil(t, only, "redial should run a full round")
+	case <-time.After(5 * time.Second):
+		t.Fatal("redial did not run a sync")
+	}
+	waitEvent(t, ch, events.MessageReceived, 5*time.Second)
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'arch-after-redial@x'"))
+}
+
+// When another call marks the account reauth_required while Watch is open,
+// parking in awaitCredentials closes the lingering Watch before waiting.
+func TestWorkerClosesWatchWhenParkingOnExternalReauth(t *testing.T) {
+	e, _ := newWorkerEnv(t)
+	require.NoError(t, keyring.Set(keyringService, e.s.keyringUser(e.acc.ID), "wrong"))
+	require.ErrorIs(t, e.s.SyncNow(bg, e.acc.ID), backend.ErrAuthFailed)
+
+	e.s.wakeWorker(e.acc.ID)
+	waitSignal(t, e.parked, "worker parking on external reauth", 5*time.Second)
+
+	// Fixing credentials and waking SyncNow resumes and re-establishes Watch.
+	require.NoError(t, keyring.Set(keyringService, e.s.keyringUser(e.acc.ID), "secret"))
+	require.NoError(t, e.s.SyncNow(bg, e.acc.ID))
+	workerResumed(t, e, "after-external-reauth@x")
+}
+
+// Changing proxy settings via SetSettings redials running workers so active
+// Watch connections pick up the new proxy right away; unrelated settings do not.
+func TestSetSettingsProxyChangeRedialsWorkers(t *testing.T) {
+	e, ch := newWorkerEnv(t)
+	collect(ch)
+	baseLogins := e.im.Logins()
+
+	// Unrelated setting change does not redial.
+	st, err := e.s.GetSettings(bg)
+	require.NoError(t, err)
+	st.FontSize = 16
+	st, err = e.s.SetSettings(bg, st)
+	require.NoError(t, err)
+	time.Sleep(150 * time.Millisecond)
+	assert.Equal(t, baseLogins, e.im.Logins(), "unrelated setting should not redial Watch")
+
+	// Proxy setting change drops Watch and redials (1 Watch login + 1 sync login).
+	st.ProxyMode = ProxyOff
+	_, err = e.s.SetSettings(bg, st)
+	require.NoError(t, err)
+	waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	assert.Equal(t, int64(2), e.im.Logins()-baseLogins, "proxy change should redial Watch and run a sync")
+}
+
+// An active Watch session expires after watchMaxAge even when idleMax is longer,
+// so unhookable OS/PAC/VPN proxy changes still take effect promptly.
+func TestWorkerRecyclesWatchAtMaxAge(t *testing.T) {
+	setFor(t, &watchMaxAge, 150*time.Millisecond)
+	e, ch := newWorkerEnv(t)
+	collect(ch)
+	baseLogins := e.im.Logins()
+
+	waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	assert.GreaterOrEqual(t, e.im.Logins()-baseLogins, int64(2), "expired Watch should redial")
+}
+
+// A cached ErrUnsupported poll fallback expires after watchMaxAge so transient
+// push refusals (such as EWS subscription quotas) retry Watch instead of staying
+// on polling until restart.
+func TestWorkerRetriesWatchAfterUnsupportedExpires(t *testing.T) {
+	setFor(t, &imapbackend.PollInterval, 60*time.Millisecond)
+	setFor(t, &watchMaxAge, 220*time.Millisecond)
+
+	rounds := make(chan int64, 32)
+	var im atomic.Pointer[testmail.IMAP]
+	setFor(t, &afterWorkerSync, func(int64, []backend.FolderRef) {
+		if srv := im.Load(); srv != nil {
+			select {
+			case rounds <- srv.Logins():
+			default:
+			}
+		}
+	})
+	e, _ := newWorkerEnv(t, testmail.WithoutIdle())
+	prev := e.im.Logins()
+	im.Store(e.im)
+
+	var sawCached, sawRetry bool
+	deadline := time.After(5 * time.Second)
+	for !(sawCached && sawRetry) {
+		select {
+		case cur := <-rounds:
+			delta := cur - prev
+			prev = cur
+			if delta == 1 {
+				sawCached = true // poll round reused cached ErrUnsupported (syncNow only)
+			} else if delta >= 2 {
+				sawRetry = true // expired fallback retried Watch + ran syncNow
+			}
+		case <-deadline:
+			t.Fatalf("did not observe both cached poll (%v) and Watch retry (%v)", sawCached, sawRetry)
+		}
+	}
+}
+
+// Regression test for F1: when idleMax == watchMaxAge, a quiet periodic full
+// round recycles Watch in the same round instead of expiring Watch milliseconds
+// later and triggering an immediate back-to-back full sync.
+func TestWorkerIdleMaxDoesNotDoubleSyncOnWatchExpiry(t *testing.T) {
+	setFor(t, &idleMax, 180*time.Millisecond)
+	setFor(t, &watchMaxAge, 180*time.Millisecond)
+
+	times := make(chan time.Time, 16)
+	setFor(t, &afterWorkerSync, func(int64, []backend.FolderRef) {
+		select {
+		case times <- time.Now():
+		default:
+		}
+	})
+	e, _ := newWorkerEnv(t)
+	select {
+	case <-times: // initial sync
+	case <-time.After(5 * time.Second):
+		t.Fatal("initial sync did not complete")
+	}
+	baseLogins := e.im.Logins()
+
+	var t1, t2 time.Time
+	select {
+	case t1 = <-times:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first periodic sync did not run")
+	}
+	// Watch should have recycled on t1 (1 Watch login + 1 syncNow login).
+	assert.GreaterOrEqual(t, e.im.Logins()-baseLogins, int64(2), "periodic full round should recycle Watch")
+
+	select {
+	case t2 = <-times:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second periodic sync did not run")
+	}
+	assert.GreaterOrEqual(t, t2.Sub(t1), 120*time.Millisecond, "should wait a full idleMax interval rather than double-syncing immediately")
+}
+
+// A server that stops answering mid-round (a FETCH never answered, its
+// connection left open, as behind a proxy whose far end went) fails the round
+// as a timeout once imapbackend.StallTimeout passes, rather than holding it,
+// SyncStarted announced and the account's lock taken, until a restart: a Sync
+// now asked meanwhile goes on and gets the mail.
+func TestWorkerRecoversFromStalledServer(t *testing.T) {
+	setFor(t, &imapbackend.StallTimeout, 300*time.Millisecond)
+	e, ch := newWorkerEnv(t)
+	collect(ch)
+	entered, _ := e.im.StallFetchAfter(t, 0)
+	e.put(t, "INBOX", msg("stall@x"))
+	waitSignal(t, entered, "the stalled FETCH", 5*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- e.s.SyncNow(bg, e.acc.ID) }()
+	ev := waitEvent(t, ch, events.SyncFailed, 5*time.Second)
+	assert.Equal(t, string(conn.FailureTimeout), ev.Kind, ev.Error)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync now still waits behind the stalled round")
+	}
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'stall@x'"))
+}
+
+// The stall watchdog spares IDLE, where a quiet server owes nothing: a watch
+// left in it far longer than StallTimeout is not cut, and its next change
+// still wakes a round.
+func TestWorkerIdleOutlastsStallTimeout(t *testing.T) {
+	setFor(t, &imapbackend.StallTimeout, 100*time.Millisecond)
+	e, ch := newWorkerEnv(t)
+	collect(ch)
+	time.Sleep(800 * time.Millisecond)
+	assert.Empty(t, ofType(collect(ch), events.SyncFailed))
+	e.put(t, "INBOX", msg("quiet@x"))
+	waitEvent(t, ch, events.MessageReceived, 5*time.Second)
+	assert.Empty(t, ofType(collect(ch), events.SyncFailed))
+}
+
+// A routine background round, as new mail woken by IDLE, ends before
+// quietRound: it says SyncFinished, which keeps the status's last sync
+// current, and no SyncStarted, so the status does not flash 同步中.
+func TestWorkerRoutineRoundsStayQuiet(t *testing.T) {
+	setFor(t, &quietRound, 30*time.Second) // a loaded machine must not make a routine round a long one
+	e, ch := newWorkerEnv(t)
+	time.Sleep(100 * time.Millisecond)
+	collect(ch)
+	started := 0
+	for i := range 3 {
+		e.put(t, "INBOX", msg(fmt.Sprintf("quiet%d@x", i)))
+		for received, finished := false, false; !received || !finished; {
+			select {
+			case ev := <-ch:
+				started += len(ofType([]events.Event{ev}, events.SyncStarted))
+				received = received || ev.Type == events.MessageReceived
+				finished = finished || received && ev.Type == events.SyncFinished
+			case <-time.After(5 * time.Second):
+				t.Fatalf("round %d: received %v, finished %v", i, received, finished)
+			}
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	started += len(ofType(collect(ch), events.SyncStarted))
+	assert.Zero(t, started, "routine rounds said SyncStarted")
+}
+
+// A background round that runs past quietRound says SyncStarted while it
+// runs, and its end after that; Sync now says it at once.
+func TestWorkerLongRoundSaysSyncing(t *testing.T) {
+	setFor(t, &quietRound, 100*time.Millisecond)
+	e, ch := newWorkerEnv(t)
+	time.Sleep(100 * time.Millisecond)
+	collect(ch)
+	entered, release := e.im.StallFetchAfter(t, 0)
+	e.put(t, "INBOX", msg("slow@x"))
+	waitSignal(t, entered, "the held FETCH", 5*time.Second)
+	ev := waitEvent(t, ch, events.SyncStarted, 5*time.Second)
+	assert.Equal(t, e.acc.ID, ev.AccountID)
+	release()
+	waitEvent(t, ch, events.SyncFinished, 5*time.Second)
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'slow@x'"))
+
+	setFor(t, &quietRound, time.Hour)
+	collect(ch)
+	go func() { _ = e.s.SyncNow(bg, e.acc.ID) }()
+	evs := []string{waitEvent(t, ch, events.SyncStarted, 5*time.Second).Type}
+	evs = append(evs, waitEvent(t, ch, events.SyncFinished, 5*time.Second).Type)
+	assert.Equal(t, []string{events.SyncStarted, events.SyncFinished}, evs)
 }

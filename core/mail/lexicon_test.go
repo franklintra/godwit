@@ -59,6 +59,7 @@ func TestLexicons(t *testing.T) {
 		{"fr", []code{
 			{"Votre code de vérification", "Votre code de vérification est : 482913", "482913"},
 			{"Acme", "482913 est votre code de vérification.", "482913"},
+			{"Code de validation Acme", "Votre code de validation Acme est :\n\n482913", "482913"},
 			{"Soldes", "Votre code : SOLDES20", ""},
 		}, []link{
 			{"Votre lien de connexion", `<p>Ce lien expire dans 10 minutes.</p><a href="https://acme.example/l/1">Se connecter</a>`, "https://acme.example/l/1", mail.LinkSignIn},

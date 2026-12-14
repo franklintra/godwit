@@ -5,6 +5,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // The tray's recent codes and the code banner are the backend's (ADR 0038,
@@ -14,6 +15,7 @@ func TestSignInCodeTagCopies(t *testing.T) {
 	h, acc := notifyHarness(t, nil)
 	h.arrive(acc, "Your verification code: aB0123")
 	h.app.OpenMessage(h.newMail(acc.ID).msgs[0])
+	live.Bump()
 	h.until("the plugin's tag after the subject", func() bool { return h.tt.HasText("aB0123") && !h.tt.HasText("验证码 · 内置插件") })
 	h.click("aB0123")
 	if got := h.tt.Clipboard(); got != "aB0123" {
@@ -34,6 +36,7 @@ func TestSignInCodesPluginOffStopsEverySurface(t *testing.T) {
 		t.Fatalf("with the plugin off the code mail is ordinary mail: %+v", notes)
 	}
 	h.app.OpenMessage(notes[0].MessageID)
+	live.Bump()
 	h.until("the message", func() bool { return h.tt.HasText("验证码：001234") })
 	tags := func() []core.Tag {
 		if st := h.app.mail.reader.ai[notes[0].MessageID]; st != nil {

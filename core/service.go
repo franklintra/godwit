@@ -34,6 +34,7 @@ import (
 	"github.com/godwit-email/godwit/internal/avatar"
 	"github.com/godwit-email/godwit/internal/imagecache"
 	"github.com/godwit-email/godwit/internal/imagefetch"
+	"github.com/godwit-email/godwit/internal/perftrace"
 	"github.com/godwit-email/godwit/internal/sysproxy"
 )
 
@@ -119,6 +120,9 @@ type Options struct {
 	// TrayShown reports whether the backend's tray shows Godwit's icon; nil:
 	// it has none (no graphical session).
 	TrayShown func() bool
+	// MCPHTTPStatus reports the MCP endpoint over HTTP (ADR 0057) the
+	// backend serves; nil: this process serves none (MCPHTTPUnavailable).
+	MCPHTTPStatus func() MCPHTTPStatus
 	// StopUIBackend shuts this backend down through its usual close path; set
 	// when the interface started it (ADR 0038). nil: the user started it, and
 	// the ui role's StopUIBackend is refused.
@@ -138,6 +142,8 @@ type Service struct {
 	skillsMu  sync.Mutex
 	db        *store.DB
 	bus       *events.Bus
+	journal   *journal   // what each published event changed (Changes, ADR 0051)
+	replies   replyCache // what 回复状态 reads from the mail, kept current from the journal
 	dataDir   string
 	opts      Options
 	installID string // namespaces this data directory's keychain entries
@@ -149,6 +155,7 @@ type Service struct {
 	cacheMu sync.Mutex              // a cached file and its row change together: evict holds no account lock
 
 	settingsMu sync.Mutex                  // settings read then written (SetSettings, the trusted senders)
+	settingsAt settingsReads               // what loadSettings read, while the store has not written since
 	proxy      atomic.Pointer[proxyConfig] // the saved proxy (loadProxy, SetSettings), read by Proxy
 	editMu     sync.Mutex                  // local changes (SetFlags, Move, Delete, drafts, Send) read then write
 	ruleRunMu  sync.Mutex                  // one rule run at a time (runRule): the consumer, a retry, a run over existing mail
@@ -168,9 +175,11 @@ type Service struct {
 	extSeen     map[string]string // each external file's stamp at its last sync
 	extBy       atomic.Pointer[string]
 	extDirty    atomic.Bool                         // the user changed a service or server: a name an entry was skipped for may be free now
+	extWake     chan struct{}                       // check the external folder now (wakeExternal)
+	extByRead   bool                                // extBy holds what the external.by row says; under extMu
 	extModels   atomic.Pointer[map[string]OwnModel] // managed services' models by base URL + "\n" + ID, for historyBudget
 	modelMu     sync.RWMutex                        // writers: a model service's row and key change together; readers see both or neither (ponytail: global, per-id if contended)
-	modelHTTP   *http.Client                        // model-service HTTP; nil = ai.NoRedirectClient; tests swap it
+	modelHTTP   *http.Client                        // model-service HTTP through the user's proxy (New); tests swap it
 	aiMu        sync.Mutex
 	ai          *ai.Engine         // created on first use; see aiEngine
 	appleClient *http.Client       // cached client for Apple Intelligence on-device model
@@ -235,7 +244,9 @@ type Service struct {
 	hookWakes         map[chan struct{}]struct{} // each running dispatcher's wake-up
 	labelsMu          sync.Mutex                 // label writes: a name is checked and saved under it
 	sigMu             sync.Mutex                 // signature writes (read, images stored, HTML saved, unused images cleaned), and a draft taking a signature; before editMu
+	identityMu        sync.Mutex                 // identity writes: the uniqueness check and the write
 	labelWake         chan struct{}              // wakes the label classifier
+	labelQuiet        quietSince                 // its last look found no work (pollWait)
 	summaryWake       chan struct{}              // wakes 收到就总结's summarizer
 	securityMu        sync.Mutex                 // scan admission and progress scope
 	securityRunning   bool
@@ -244,6 +255,7 @@ type Service struct {
 	securityThrough   int64
 	securityTotal     int
 	securityWake      chan struct{} // wakes the security scanner
+	securityQuiet     quietSince    // its last look found no work (pollWait)
 	reclaimWake       chan struct{} // wakes the free-space reclaimer (reclaimSoon)
 	labelJudge        func(context.Context) (ai.Judge, error)
 	summaryBare       bool // summarize without replyByFormat: the reply-date eval's baseline
@@ -283,6 +295,8 @@ type Service struct {
 	abWake           chan struct{}           // wakes the background address-book sync loop
 	addressBooksHook func(context.Context)   // optional instance callback invoked on AddressBooksChanged
 
+	sl simpleLoginState // the SimpleLogin integration (simplelogin.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -293,6 +307,14 @@ var (
 )
 
 func ownerProxy(u *url.URL) *url.URL { return proxyOwner.Load().Proxy(u) }
+
+// modelTransport carries requests to model services (listing models, judges,
+// runs) through the user's proxy, as mail goes (conn.HTTPTransport): a
+// provider reachable only through the system or custom proxy would otherwise
+// fail or answer from the wrong region, e.g. HTTP 451 (#1021).
+// http.DefaultTransport follows *_PROXY only, which an app started from the
+// Dock or Start menu does not have.
+func modelTransport() *http.Transport { return conn.HTTPTransport() }
 
 // New creates DataDir if needed and opens DataDir/godwit.db.
 func New(ctx context.Context, opts Options) (*Service, error) {
@@ -309,6 +331,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	perftrace.Mark("core.store.Open")
 	install, err := loadInstallID(ctx, db)
 	if err != nil {
 		db.Close()
@@ -316,11 +339,16 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	}
 	s := &Service{db: db, bus: events.New(), dataDir: opts.DataDir, opts: opts, installID: install, streamsEnd: make(chan struct{}),
 		clock: testClock, hookClock: testHookClock, pluginClock: testPluginClock, labelWake: make(chan struct{}, 1), summaryWake: make(chan struct{}, 1), securityWake: make(chan struct{}, 1), reclaimWake: make(chan struct{}, 1), abWake: make(chan struct{}, 1)}
+	perftrace.Mark("core.install_id")
+	s.extWake = make(chan struct{}, 1)
+	s.journal = newServiceJournal()
+	s.bus.Tap(s.journal.record)
 	s.ledger = &runLedger{db: db, host: s}
 	if err := s.recoverOutbox(ctx); err != nil {
 		db.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.recover_outbox")
 	s.labelJudge = s.defaultLabelJudge
 	s.securityJudge = s.defaultSecurityJudge
 	s.securityRaw = s.GetRawMessage
@@ -349,6 +377,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	// set once and read the owner atomically, as an earlier Service's dial may still run
 	proxyOwner.Store(s)
 	proxyHooks.Do(func() { conn.SystemProxy, imagefetch.SystemProxy = ownerProxy, ownerProxy })
+	s.modelHTTP = &http.Client{Transport: modelTransport(), CheckRedirect: ai.NoRedirectClient.CheckRedirect}
 	if opts.ImageClient == nil {
 		s.opts.ImageClient = imagefetch.NewClient(false)
 		if opts.LookupTXT == nil {
@@ -361,72 +390,90 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	if opts.RecognitionModelClient == nil {
 		s.opts.RecognitionModelClient = &http.Client{Transport: imagefetch.NewTransport(false)} // no overall limit: downloadFile stops a stalled one
 	}
+	perftrace.Mark("core.proxy_and_clients")
 	if err := s.openImageCache(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("image cache: %w", err)
 	}
+	perftrace.Mark("core.image_cache")
 	s.registerAskTools()
 	s.registerAssistTools()
 	s.registerQuestionTool()
+	perftrace.Mark("core.register_tools")
 	if err := s.backfillHistories(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("conversation histories: %w", err)
 	}
+	perftrace.Mark("core.backfill_histories")
 	if err := s.backfillPi(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("conversation histories: %w", err)
 	}
+	perftrace.Mark("core.backfill_pi")
 	if err := s.backfillSlugs(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("model service slugs: %w", err)
 	}
+	perftrace.Mark("core.backfill_slugs")
 	if err := s.captureAliases(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("model service aliases: %w", err)
 	}
+	perftrace.Mark("core.capture_aliases")
 	if err := s.fixSignatureNames(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("signature names: %w", err)
 	}
+	perftrace.Mark("core.fix_signature_names")
 	if err := s.seedLabels(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("labels: %w", err)
 	}
+	perftrace.Mark("core.seed_labels")
 	if err := s.seedSavedViews(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("views: %w", err)
 	}
+	perftrace.Mark("core.seed_saved_views")
 	if err := s.sweepModelKeys(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("model service keys: %w", err)
 	}
+	perftrace.Mark("core.sweep_model_keys")
 	if err := s.cleanOrphans(ctx); err != nil {
 		db.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.clean_orphans")
 	if opts.Registry != nil {
 		if err := s.applyCachedRegistry(ctx); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("plugin registry: %w", err)
 		}
 	}
+	perftrace.Mark("core.registry_cache")
 	s.sweepAssets(ctx) // best effort: what is left is only disk space
 	// 保留 30 天 holds with masking or the AI off since, when nothing reads or writes the log.
+	perftrace.Mark("core.sweep_assets")
 	if err := s.exec(ctx, pruneMaskLog()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("masking log: %w", err)
 	}
+	perftrace.Mark("core.prune_mask_log")
 	if err := s.startPlugins(ctx); err != nil {
 		s.Close() // stops dispatchers already started
 		return nil, err
 	}
+	perftrace.Mark("core.start_plugins")
 	if err := s.loadMCPSecrets(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.mcp_secrets")
 	s.startJanitor()
 	s.startExternalSync()
 	s.startReclaim()
+	s.startBackfills()
 	s.startImageRetention()
 	if err := s.startRules(ctx); err != nil {
 		s.Close()
@@ -449,6 +496,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		s.loadCatalog()
 		s.startCatalogRefresh()
 	}
+	perftrace.Mark("core.start_background")
 	accs, err := s.ListAccounts(ctx)
 	if err != nil {
 		s.Close()
@@ -459,11 +507,16 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 			s.startWorker(a.ID)
 		}
 	}
+	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
+	perftrace.Mark("core.address_books")
+	s.startSimpleLogin()
+	s.startAppleRelay()
 	if err := s.ledger.recover(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
+	perftrace.Mark("core.ledger_recover")
 	return s, nil
 }
 
@@ -749,13 +802,23 @@ func (s *Service) keepConn(id int64, k *downloadConn) {
 // notification, and every other folder would cost a round each. Turning it
 // off wakes every worker so the folders catch up at once. SyncNow is never
 // narrowed: a sync the user asks for is whole.
-func (s *Service) SetInboxOnly(on bool) {
+func (s *Service) SetInboxOnly(on bool) { s.setInboxOnly(on, 0) }
+
+// setInboxOnly is SetInboxOnly whose catch-up leaves out an account whose
+// last sync of every folder ended less than fresh ago: the window coming to
+// the front (focusCatchUp), which happens far more often than its folders
+// change. Their full rounds come when due, and SyncNow is never held back.
+func (s *Service) setInboxOnly(on bool, fresh time.Duration) {
 	if s.inboxRounds.Swap(on) == on || on {
 		return // unchanged, or narrowed: the next rounds follow on their own
 	}
+	now := time.Now()
 	s.workersMu.Lock()
 	defer s.workersMu.Unlock()
 	for _, w := range s.workers {
+		if at := w.fullAt.Load(); fresh > 0 && at != 0 && now.Sub(time.Unix(0, at)) < fresh {
+			continue
+		}
 		w.full.Store(true)
 		select {
 		case w.wake <- struct{}{}:
@@ -782,8 +845,18 @@ func (s *Service) SyncNow(ctx context.Context, accountID int64) error {
 	return s.syncNow(ctx, accountID, true, nil)
 }
 
+// quietRound is how long a background round runs before it says so
+// (SyncStarted): a routine round, as an IDLE wake's or a local change's,
+// ends sooner and the sync status goes on showing when the account last
+// synced. One that runs longer is fetching something the user may wait for,
+// or the server is slow, and shows as syncing until it ends. Tests lower it.
+var quietRound = 3 * time.Second
+
 // syncNow is SyncNow for the worker (explicit false), fetching only the
-// folders in only (nil: all). A cancelled sync is a shutdown, not a failure.
+// folders in only (nil: all). An explicit sync says SyncStarted once it has
+// the account; a worker's round only past quietRound. Either ends with
+// SyncFinished or SyncFailed, which come after any SyncStarted. A cancelled
+// sync is a shutdown, not a failure.
 func (s *Service) syncNow(ctx context.Context, accountID int64, explicit bool, only []backend.FolderRef) error {
 	unlock, err := s.lockAccount(ctx, accountID)
 	if err != nil {
@@ -794,15 +867,42 @@ func (s *Service) syncNow(ctx context.Context, accountID int64, explicit bool, o
 	s.securitySyncs++
 	s.securityMu.Unlock()
 	defer func() { s.securityMu.Lock(); s.securitySyncs--; s.securityMu.Unlock() }()
-	s.bus.Publish(events.Event{Type: events.SyncStarted, AccountID: accountID})
+	var mu sync.Mutex // the end waits for a SyncStarted being published
+	ended := false
+	started := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !ended {
+			s.bus.Publish(events.Event{Type: events.SyncStarted, AccountID: accountID})
+		}
+	}
+	end := func(ev events.Event) {
+		mu.Lock()
+		ended = true
+		mu.Unlock()
+		if ev.Type != "" {
+			s.bus.Publish(ev)
+		}
+	}
+	if explicit {
+		started()
+	} else {
+		t := time.AfterFunc(quietRound, started)
+		defer t.Stop()
+	}
 	if err := s.syncAccount(ctx, accountID, explicit, only); err != nil {
+		var ev events.Event
 		if ctx.Err() == nil {
 			// Safe to show: conn never includes server text or the password in login errors.
-			s.bus.Publish(events.Event{Type: events.SyncFailed, AccountID: accountID, Error: err.Error(), Kind: string(conn.Classify(err))})
+			ev = events.Event{Type: events.SyncFailed, AccountID: accountID, Error: err.Error(), Kind: string(conn.Classify(err))}
 		}
+		end(ev)
 		return err
 	}
-	s.bus.Publish(events.Event{Type: events.SyncFinished, AccountID: accountID})
+	if only == nil {
+		s.fullSynced(accountID)
+	}
+	end(events.Event{Type: events.SyncFinished, AccountID: accountID})
 	return nil
 }
 
@@ -846,14 +946,21 @@ func (s *Service) dialAccount(ctx context.Context, accountID int64) (recv backen
 			if reply := conn.RefusalReply(err); reply != "" { // why, for an error report; the error drops it
 				slog.Info("the server refused the login", "account", accountID, "host", acc.Receiving.Host, "reply", reply)
 			}
+			// Only while the account still receives as dialed: one that moved to
+			// Graph meanwhile (SwitchToGraph) is not refused by its old server.
 			err = errors.Join(err, s.ifCurrent(accountID, ver, func() error {
-				return s.setStatus(ctx, accountID, "reauth_required", "auth_rejected")
+				_, err := s.execAccount(ctx, accountID, `UPDATE accounts SET status = 'reauth_required', status_detail = 'auth_rejected'
+					WHERE id = ? AND recv_protocol = ? AND (status IS NOT 'reauth_required' OR status_detail IS NOT 'auth_rejected')`, accountID, acc.Receiving.Protocol)
+				return err
 			}))
 		}
 		return nil, nil, err
 	}
 	if err := s.ifCurrent(accountID, ver, func() error {
-		_, err := s.db.Execute(ctx, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(d), accountID)
+		// Each sign-in describes the same server: rewrite the row only when
+		// that changed, not once per worker round.
+		f := encodeFeatures(d)
+		_, err := s.execAccount(ctx, accountID, "UPDATE accounts SET features = ? WHERE id = ? AND recv_protocol = ? AND features IS NOT ?", f, accountID, acc.Receiving.Protocol, f)
 		return err
 	}); err != nil {
 		recv.Close()
@@ -862,7 +969,7 @@ func (s *Service) dialAccount(ctx context.Context, accountID int64) (recv backen
 	// The credentials work: clear reauth_required as it is now, not as it was read
 	// above, since another login may have failed meanwhile. A parked worker resumes.
 	// SMTP's refusal (smtp_reauth) is separate and stays until checkSMTP clears it.
-	r, err := s.db.Execute(ctx, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'reauth_required'", accountID)
+	r, err := s.execAccount(ctx, accountID, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'reauth_required'", accountID)
 	if err != nil {
 		recv.Close()
 		return nil, nil, err
@@ -947,7 +1054,10 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 			}
 			s.workersMu.Unlock()
 		}
-		s.wakeWorker(accountID) // the backfill yielded: the worker's next round goes on with it
+		// Let the next scheduled poll continue the backfill in paced IMAP mode.
+		if s.imapPollInterval(ctx, accountID) == 0 {
+			s.wakeWorker(accountID)
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1008,7 +1118,7 @@ func (s *Service) checkSMTP(ctx context.Context, accountID int64, explicit bool)
 	if err != nil {
 		return false, err
 	}
-	_, err = s.db.Execute(ctx, "UPDATE accounts SET smtp_reauth = 0 WHERE id = ?", accountID)
+	_, err = s.execAccount(ctx, accountID, "UPDATE accounts SET smtp_reauth = 0 WHERE id = ? AND smtp_reauth <> 0", accountID)
 	return err == nil, err
 }
 
@@ -1046,7 +1156,8 @@ func (s *Service) announce(ctx context.Context, accountID int64, ids []int64) {
 }
 
 func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail string) error {
-	_, err := s.db.Execute(ctx, "UPDATE accounts SET status = ?, status_detail = ? WHERE id = ?", status, detail, accountID)
+	_, err := s.execAccount(ctx, accountID, "UPDATE accounts SET status = ?, status_detail = ? WHERE id = ? AND (status IS NOT ? OR status_detail IS NOT ?)",
+		status, detail, accountID, status, detail)
 	return err
 }
 
@@ -1066,19 +1177,42 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	}
 	type counts struct{ unread, total int }
 	byFolder := make(map[int64]counts, len(rows.Values))
-	crows, err := s.db.Query(ctx, `SELECT l.folder_id,
-		SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
-		COUNT(*)
-		FROM folders f
-		JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
-		JOIN messages m ON m.id = l.message_id
-		WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
-		GROUP BY l.folder_id`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range crows.Values {
-		byFolder[store.Int(r[0])] = counts{unread: int(store.Int(r[1])), total: int(store.Int(r[2]))}
+	if sc == nil {
+		// No scope: the counts read no message row they can do without.
+		// The totals come from the locations alone and the unread counts
+		// read the account's unread mail through messages_unseen, so both
+		// scale with what they count, not with the account's mail.
+		totals, err := s.db.Query(ctx, folderTotals, accountID)
+		if err != nil {
+			return nil, err
+		}
+		unread, err := s.db.Query(ctx, folderUnread, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range totals.Values {
+			byFolder[store.Int(r[0])] = counts{total: int(store.Int(r[1]))}
+		}
+		for _, r := range unread.Values {
+			c := byFolder[store.Int(r[0])]
+			c.unread = int(store.Int(r[1]))
+			byFolder[store.Int(r[0])] = c
+		}
+	} else {
+		crows, err := s.db.Query(ctx, `SELECT l.folder_id,
+			SUM(CASE WHEN instr(m.flags, '\Seen') = 0 THEN 1 ELSE 0 END),
+			COUNT(*)
+			FROM folders f
+			JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+			JOIN messages m ON m.id = l.message_id
+			WHERE f.account_id = ? AND `+notPurgedCond+` AND `+sc.messages("m")+`
+			GROUP BY l.folder_id`, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range crows.Values {
+			byFolder[store.Int(r[0])] = counts{unread: int(store.Int(r[1])), total: int(store.Int(r[2]))}
+		}
 	}
 	// Resolve each overridable role with the same precedence as mailsync.RoleFolder:
 	// role_override == role, else role_override == '' and role == role, else AltRole(role), lowest id first.
@@ -1121,13 +1255,43 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 		out = append(out, Folder{ID: id, AccountID: store.Int(r[1]), Name: store.Str(r[2]),
 			Role: cmp.Or(roles[id], det), Delim: store.Str(r[5]), Unread: cnt.unread, Total: cnt.total})
 	}
+	if err := s.hideMailboxUnread(ctx, accountID, out); err != nil { // an only identity's mail counts on its row
+		return nil, err
+	}
+	if err := s.hideListMailFromSent(ctx, accountID, out); err != nil { // as Sent lists it (ADR 0052)
+		return nil, err
+	}
 	return out, nil
 }
 
+// locPurgeWaits is mailsync.PurgeWaits on location alias l: a permanent
+// delete of its message waits to be pushed. It needs no message row.
+const locPurgeWaits = "EXISTS (SELECT 1 FROM ops o WHERE o.message_id = l.message_id AND o.kind = 'purge' AND o.state = 'pending')"
+
+// folderTotals counts, per folder of account ?, the shown locations whose
+// message notPurgedCond keeps. It reads no message row.
+const folderTotals = `SELECT l.folder_id, count(*)
+	FROM folders f JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
+	WHERE f.account_id = ? AND NOT ` + locPurgeWaits + ` GROUP BY l.folder_id`
+
+// folderUnread counts, per folder, the shown locations of account ?'s
+// unread messages that notPurgedCond keeps. A location's message is in its
+// folder's account, so the account's unread mail is the folder's. The term
+// instr(m.flags, '\Seen') = 0 is messages_unseen's condition as written, so
+// the query reads unread mail only.
+const folderUnread = `SELECT l.folder_id, count(*) FROM messages m JOIN message_locations l ON l.message_id = m.id AND l.shown = 1
+	WHERE m.account_id = ? AND instr(m.flags, '\Seen') = 0 AND ` + notPurgedCond + ` GROUP BY l.folder_id`
+
+// starredCountsSQL is StarredCounts' query. Its WHERE holds the term of the
+// partial index messages_flagged as written, and the index holds every
+// column the query reads, so it counts from the index alone;
+// TestStarredPlans checks the plan.
+const starredCountsSQL = `SELECT m.account_id, count(*) FROM messages m
+	WHERE instr(m.flags, '\Seen') = 0 AND instr(m.flags, '\Flagged') > 0 AND ` + notPurgedCond + ` GROUP BY m.account_id`
+
 // StarredCounts returns the unread count of starred messages by account ID, and total unread across all accounts.
 func (s *Service) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
-	rows, err := s.db.Query(ctx, `SELECT account_id, count(*) FROM messages m
-		WHERE instr(flags, '\Flagged') > 0 AND instr(flags, '\Seen') = 0 AND `+notPurgedCond+` GROUP BY account_id`)
+	rows, err := s.db.Query(ctx, starredCountsSQL)
 	if err != nil {
 		return nil, 0, err
 	}

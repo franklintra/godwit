@@ -9,8 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -66,7 +68,7 @@ func TestMailRowAvatarIsDecoration(t *testing.T) {
 	if h.countExact("bob@example.com") != 1 {
 		t.Fatalf("the sender is named %d times: %q", h.countExact("bob@example.com"), h.tt.Texts())
 	}
-	h.tt.ClickAt(initial.X+initial.W/2, initial.Y+initial.H/2)
+	h.tt.ClickAt(ui.Point{X: initial.X + initial.W/2, Y: initial.Y + initial.H/2})
 	h.until("the thread opened", func() bool {
 		h.tt.Frame()
 		return h.app.mail.reader.key[0] == m.ThreadID
@@ -189,6 +191,7 @@ func TestMailRowAvatarPolicy(t *testing.T) {
 			st := h.app.settings
 			st.RemoteImages = "auto"
 			h.app.changeSettings(st)
+			live.Bump()
 			h.until("list avatar after switching to auto", func() bool { h.drain(); h.tt.Frame(); return hits.Load() > 0 && !initial() })
 		})
 	}
@@ -206,7 +209,7 @@ func TestMailRowAvatarPolicy(t *testing.T) {
 		h.syncNow(acc)
 		h.env.Deliver(t, acc.ID, "Junk", coretest.Msg("Spammer <spam@example.org>", acc.Email, "Offer", "spam"))
 		junk := h.folderOf(acc, "junk")
-		h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{FolderID: junk.ID}}) })
+		h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: junk.ID}}) })
 		h.waitMail("junk row", func() bool { return len(h.items()) == 1 })
 		for range 5 {
 			h.tt.Frame()

@@ -67,6 +67,47 @@ var errUnsubscribeChanged = errors.New("the unsubscribe address changed since it
 // oneClickBody is RFC 8058's request body, the only one sent.
 const oneClickBody = "List-Unsubscribe=One-Click"
 
+// listUnsubscribeCol reads m.list_unsubscribe only when non-empty (octet_length
+// reads the SQLite record header without touching overflow pages after inline
+// bodies). Without a comma: msgColCount counts msgCols by commas.
+const listUnsubscribeCol = `CASE WHEN octet_length(m.list_unsubscribe) > 0 THEN m.list_unsubscribe ELSE '' END`
+
+// noUnsubscribeFolders returns every folder ID where unsubscribing is refused:
+// junk (detected or overridden) and any folder of a local archive account.
+func (s *Service) noUnsubscribeFolders(ctx context.Context) (map[int64]bool, error) {
+	frows, err := s.db.Query(ctx, `SELECT f.id FROM folders f JOIN accounts a ON a.id = f.account_id
+		WHERE f.role = 'junk' OR f.role_override = 'junk' OR a.kind = ?`, KindLocalArchive)
+	if err != nil {
+		return nil, err
+	}
+	blocked := make(map[int64]bool, len(frows.Values))
+	for _, r := range frows.Values {
+		blocked[store.Int(r[0])] = true
+	}
+	return blocked, nil
+}
+
+// clearBlockedUnsubscribe clears HasUnsubscribe on summaries living in a junk
+// folder (detected or overridden) or a local archive, matching UnsubscribeMethod.
+func (s *Service) clearBlockedUnsubscribe(ctx context.Context, items []MessageSummary) error {
+	if !slices.ContainsFunc(items, func(m MessageSummary) bool { return m.HasUnsubscribe }) {
+		return nil
+	}
+	blocked, err := s.noUnsubscribeFolders(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if !items[i].HasUnsubscribe {
+			continue
+		}
+		if blocked[items[i].FolderID] || slices.ContainsFunc(items[i].FolderIDs, func(f int64) bool { return blocked[f] }) {
+			items[i].HasUnsubscribe = false
+		}
+	}
+	return nil
+}
+
 // UnsubscribeMethod is how message can be unsubscribed from; none in a junk
 // folder or a local archive. A message synced before these headers were stored has them fetched
 // first, from its account's IMAP server only; one not there (not pushed yet,

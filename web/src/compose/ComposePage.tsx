@@ -1,6 +1,6 @@
 import { RiArrowRightSLine, RiAttachment2, RiImageLine, RiRefreshLine } from "@remixicon/react";
 import { cn } from "cn";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useDefaultLayout } from "react-resizable-panels";
 import { Alert } from "@/components/alert";
@@ -25,14 +25,24 @@ import {
 import { type T, timeZone, useT } from "@/shared/i18n";
 import { material } from "@/shared/material";
 import { applyTheme, type Theme } from "@/shared/theme";
-import { formRound, Panel as WitPanel, witError } from "@/wit/Panel";
+import { witError } from "@/wit/errors";
+import type { Kept } from "@/wit/Panel";
+import { formRound } from "@/wit/questions";
 import { useResume } from "@/wit/resume";
 import { approvalsOf, WitTransport } from "@/wit/transport";
+import { AliasDialog, AliasPicker, type NewAlias } from "./AliasDialog";
 import { Attachments } from "./Attachments";
 import { ProgramBanner, WitBanner } from "./Banner";
 import { type CmdKSelection, Editor, type EditorHandle } from "./editor/Editor";
 import { IdleToolbar } from "./editor/Toolbar";
-import { Fields, type FieldsEdit, type FieldsHandle } from "./fields/Fields";
+import {
+  aliasAccount,
+  allAliases,
+  Fields,
+  type FieldsEdit,
+  type FieldsHandle,
+  fromAddress,
+} from "./fields/Fields";
 import { useFileDrop } from "./fileDrop";
 import { Notices } from "./Notices";
 import { OpenPGP } from "./OpenPGP";
@@ -43,12 +53,28 @@ import { createSaver, type Saver } from "./saver";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** What the toasts rise above and line up with: the bottom bar, and the send button in it. */
-interface Dock {
-  bar: RefObject<HTMLDivElement | null>;
-  send: RefObject<HTMLDivElement | null>;
+// The Wit panel and what it needs (the AI SDK, Markdown, the trace and question cards) load on
+// demand: the editor does not wait for them. A draft with Wit enabled starts the import as soon as
+// the draft is loaded, while the editor renders. Not React.lazy: React holds a resolved Suspense
+// boundary back up to 300 ms (its reveal throttle), which showed in the panel's arrival.
+type WitPanelType = typeof import("@/wit/Panel").Panel;
+let witPanel: WitPanelType | undefined;
+let witPanelLoading: Promise<WitPanelType> | undefined;
+function loadWitPanel(): Promise<WitPanelType> {
+  witPanelLoading ??= import("@/wit/Panel").then(
+    (m) => {
+      witPanel = m.Panel;
+      return m.Panel;
+    },
+    (e) => {
+      witPanelLoading = undefined; // a later call imports again
+      throw e;
+    },
+  );
+  return witPanelLoading;
 }
 
+/** What the toasts rise above and line up with: the bottom bar, and the send button in it. */
 /** What a closing needs of the editor: whether input is frozen, the IME composition in progress, and where the settling's blur took focus from. */
 interface CloseGate {
   frozen: boolean;
@@ -86,7 +112,6 @@ export function ComposePage() {
   const saver = useRef<Saver>(undefined);
   const gate = useRef<CloseGate>({ frozen: false, closings: 0 });
   const load = useRef<() => void>(() => {});
-  const dock = useRef<Dock>({ bar: { current: null }, send: { current: null } });
 
   useEffect(() => {
     const g = gate.current;
@@ -137,7 +162,9 @@ export function ComposePage() {
       setFailed(undefined);
       api.load().then(
         (st) => {
-          if (n === req) setState(st);
+          if (n !== req) return;
+          if (st.wit.enabled) void loadWitPanel().catch(() => {}); // the Compose's effect reports a failure
+          setState(st);
         },
         (e) => {
           if (n === req) setFailed(message(e));
@@ -165,8 +192,13 @@ export function ComposePage() {
 
   if (failed !== undefined) return <Failed error={failed} retry={() => load.current()} />;
   if (!state) return <main />;
+  return <Compose state={state} saver={saver} gate={gate.current} frozen={frozen} />;
+}
+
+/** The Wit panel's card while its code loads: the same place, empty, so nothing moves when it comes. */
+function WitPanelLoading() {
   return (
-    <Compose state={state} saver={saver} gate={gate.current} frozen={frozen} dock={dock.current} />
+    <div className="h-full w-full rounded-xl border-[0.5px] bg-background shadow-(--shadow-xs)" />
   );
 }
 
@@ -236,6 +268,37 @@ const fmt = (d: Date) =>
 
 /** The read-only signature: Go's sanitized HTML (core.SignatureShown), "" for none. */
 const sigOf = (s: { signatureHtml: string }) => s.signatureHtml;
+function senderOf(draft: ComposeState | BodyChange) {
+  const { from, identity, alias = 0 } = draft;
+  const relay = draft.appleRelay ? (draft.appleRelayAlias ?? "") : undefined;
+  const address =
+    draft.fromAddress ?? relay ?? fromAddress(draft.accounts, from, identity, alias).email ?? "";
+  return { from, identity, alias, relay, address };
+}
+
+function senderAccounts(accounts: ComposeState["accounts"], sender: ReturnType<typeof senderOf>) {
+  const { from, identity, alias, address, relay } = sender;
+  if (
+    relay !== undefined ||
+    !address ||
+    fromAddress(accounts, from, identity, alias).email === address
+  )
+    return accounts;
+  return accounts.map((account) => {
+    if (alias) {
+      const aliases = account.aliases?.map((item) =>
+        item.id === alias ? { ...item, email: address } : item,
+      );
+      return { ...account, aliases };
+    }
+    if (account.id !== from) return account;
+    if (!identity) return { ...account, email: address };
+    const identities = account.identities.map((item) =>
+      item.id === identity ? { ...item, email: address } : item,
+    );
+    return { ...account, identities };
+  });
+}
 
 const editOf = (s: ComposeEdit): ComposeEdit => ({
   to: s.to,
@@ -288,18 +351,53 @@ function AdjustInput({
   );
 }
 
+/**
+ * The page's colour scheme and text colour as applyTheme set them, following them: the quote's
+ * iframe inherits neither, so its srcdoc gets them (a value goes in only if it can't leave its
+ * declaration).
+ */
+const pageColors = () => {
+  const root = document.documentElement;
+  const fg = getComputedStyle(root).getPropertyValue("--foreground").trim();
+  return {
+    scheme: root.classList.contains("dark") ? ("dark" as const) : ("light" as const),
+    fg: /^[#\w\s(),.%/+-]+$/.test(fg) ? fg : "CanvasText",
+  };
+};
+
+/**
+ * Whether the sanitized quote sets its own text or background colours. A dark page's light text
+ * would meet those unadapted (white on a receipt's white table), and the sandboxed frame can't be
+ * adapted like the reader's, so such a quote is shown on a light canvas instead.
+ */
+const authoredColors = (html: string) =>
+  /\bbgcolor\s*=|\b(?:color|background(?:-color|-image)?)\s*:/i.test(html);
+
+function usePageColors(): { scheme: "light" | "dark"; fg: string } {
+  const [colors, setColors] = useState(pageColors);
+  useEffect(() => {
+    const mo = new MutationObserver(() =>
+      setColors((c) => {
+        const n = pageColors();
+        return n.scheme === c.scheme && n.fg === c.fg ? c : n;
+      }),
+    );
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+    return () => mo.disconnect();
+  }, []);
+  return colors;
+}
+
 function Compose({
   state,
   saver,
   gate,
   frozen,
-  dock,
 }: {
   state: ComposeState;
   saver: { current: Saver | undefined };
   gate: CloseGate;
   frozen: boolean;
-  dock: Dock;
 }) {
   const t = useT(state.locale);
   const currentT = useRef(t);
@@ -311,15 +409,37 @@ function Compose({
   const [f, setF] = useState(cur.current);
   const [initial, setInitial] = useState({ body: state.body, n: 0 }); // n remounts the editor
   const [fieldsKey, setFieldsKey] = useState(0); // remounts the fields
-  const [from, setFrom] = useState(state.from);
-  const [accounts, setAccounts] = useState(state.accounts);
+  const [sender, setSender] = useState(() => senderOf(state));
+  const [accounts, setAccounts] = useState(() => senderAccounts(state.accounts, sender));
+  const { from, identity, alias, relay, address } = sender;
+  const [fromCheck, setFromCheck] = useState({ pending: false, error: state.fromError ?? "" });
+  const currentCheck = useRef(fromCheck);
+  const checkFrom = (error: string, pending = false) => {
+    currentCheck.current = { error, pending };
+    setFromCheck(currentCheck.current);
+  };
+  const adoptSender = (draft: ComposeState | BodyChange) => {
+    const next = senderOf(draft);
+    const error = currentCheck.current.error || ("fromError" in draft && draft.fromError) || "";
+    setSender(next);
+    setAccounts(senderAccounts(draft.accounts, next));
+    checkFrom(error && next.address !== address ? "error.stale_draft" : error);
+  };
+  const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
+  const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
   const [signatures, setSignatures] = useState(state.signatures);
   const [fromProgram, setFromProgram] = useState(state.fromProgram); // ADR 0043: check before sending
   const [pgp, setPgp] = useState(state.openpgp); // ADR 0046: signed, encrypted
   const [pgpMissing, setPgpMissing] = useState<string[]>([]); // recipients without a key
   const [signature, setSignature] = useState(sigOf(state));
   const [quote, setQuote] = useState(state.quote);
+  const [quoteHtml, setQuoteHtml] = useState(state.quoteHtml ?? "");
   const [showQuote, setShowQuote] = useState(false);
+  const quoteColors = usePageColors();
+  const quoteCanvas =
+    quoteColors.scheme === "dark" && authoredColors(quoteHtml)
+      ? { scheme: "light", fg: "#000", bg: "#fff" }
+      : { ...quoteColors, bg: "transparent" };
   const [attachments, setAttachments] = useState<Attachment[]>(state.attachments);
   const [tooLarge, setTooLarge] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
@@ -343,8 +463,9 @@ function Compose({
   const busy = useRef(false);
   const [savedAt, setSavedAt] = useState(() => fmt(new Date(state.updatedAt)));
   const [, rerender] = useState(0);
-  const refresh = useRef(false); // a reload skipped while the saver was busy: retried once idle
-  const reloadRef = useRef(async () => {});
+  // a reload skipped while the saver was busy, retried once idle: elsewhere is its own (reload)
+  const refresh = useRef<{ elsewhere: boolean }>(undefined);
+  const reloadRef = useRef(async (_elsewhere?: boolean) => {});
 
   // Created in an effect so StrictMode's discarded mount is disposed, not left with a live timer; a
   // layout one, re-rendered at once, so no input reaches the editor before the saver (an edit then is lost).
@@ -361,9 +482,10 @@ function Compose({
     const off = n.onChange(() => {
       if (n.status === "saved" && last === "saving") setSavedAt(fmt(new Date()));
       last = n.status;
-      if (!n.busy && refresh.current) {
-        refresh.current = false;
-        void reloadRef.current(); // a reload skipped while busy: read again, checked again
+      const r = refresh.current;
+      if (!n.busy && r) {
+        refresh.current = undefined;
+        void reloadRef.current(r.elsewhere); // a reload skipped while busy: read again, checked again
       }
       rerender((i) => i + 1);
     });
@@ -379,6 +501,9 @@ function Compose({
   // Wit, when a model is configured. The page tracks what locks the body: a run streaming in the
   // panel or a ⌘K run, an edit waiting (reviewed in place of the body), a reload in flight.
   const [wit, setWit] = useState<{ tr: WitTransport; history: WitHistory; n: number }>();
+  // what the panel's input and queue hold, kept across its remount after ⌘K
+  const kept = useRef<Kept>({ draft: "", quoted: [], queue: [] });
+  const [WitPanel, setWitPanel] = useState(() => witPanel); // its code, once loaded
   // The conversation's model and reasoning effort, as the next question asks on them (the Wit
   // page's chip): the history's, until one is picked.
   const pick = useRef({ model: "", effort: "" });
@@ -437,13 +562,13 @@ function Compose({
     cur.current = editOf(l);
     flushSync(() => {
       setF(cur.current);
-      setAccounts(l.accounts); // the account may be one added since the window opened
       setSignatures(l.signatures);
-      setFrom(l.from);
+      adoptSender(l);
       setFromProgram(l.fromProgram);
       setPgp(l.openpgp);
       setSignature(sigOf(l));
       setQuote(l.quote);
+      setQuoteHtml(l.quoteHtml ?? "");
       setAttachments(l.attachments);
       if ("images" in l) addImages(l.images);
       setSavedAt(fmt(new Date(l.updatedAt)));
@@ -455,8 +580,9 @@ function Compose({
 
   // Reads the draft after a run or a decision; the newest read wins. Skipped in conflict, when the
   // stored revision is not newer, or with a local edit since the run; while the saver is busy,
-  // read again once it is idle.
-  const reload = async () => {
+  // read again once it is idle. elsewhere: the draft changed outside this window (Wit's edit_draft,
+  // bound to the revision the window saved): no run of its own, so only unsaved input keeps it.
+  const reload = async (elsewhere = false) => {
     const n = ++reloads.current;
     setReloading(true);
     setReloadErr("");
@@ -465,10 +591,14 @@ function Compose({
       const s = saver.current;
       if (n !== reloads.current || !s) return;
       if (s.busy) {
-        refresh.current = true;
+        refresh.current = { elsewhere: elsewhere || !!refresh.current?.elsewhere };
         return;
       }
       if (s.status === "conflict" || s.dirty || l.revision <= s.revision) return;
+      if (elsewhere) {
+        setApplied(false); // an undo of an earlier run would be stale now
+        return take(l);
+      }
       if (edits.current !== runEdits.current) return;
       take(l);
       setApplied(true);
@@ -484,6 +614,9 @@ function Compose({
   };
 
   reloadRef.current = reload;
+  useEffect(() => events.draftChanged.on(() => void reloadRef.current(true)), []);
+  // The Format menu's commands, sent only while the body has the focus (onFocusChange).
+  useEffect(() => events.format.on((key) => editorRef.current?.format(key)), []);
 
   // The panel follows the draft's conversation again (after ⌘K: the one its edit waits in).
   const refollow = () => {
@@ -546,6 +679,11 @@ function Compose({
     });
     trRef.current = tr;
     let live = true;
+    // The panel's code and the conversation, side by side (ComposePage started the import).
+    loadWitPanel().then(
+      (P) => live && setWitPanel(() => P),
+      (e) => live && toast.error(witError(message(e), currentT.current)),
+    );
     tr.follow().then(
       (history) => {
         if (!live || !history) return;
@@ -581,7 +719,8 @@ function Compose({
 
   const sv = saver.current;
   const locked = frozen || done || resolving || !!sv?.frozen;
-  const running = panelRunning || cmdkRun !== 0;
+  // the panel reports its run once its code is there; until then a run the history has locks the page
+  const running = (WitPanel ? panelRunning : !!wit?.history.running) || cmdkRun !== 0;
   const witLocked = running || !!current || reloading || sending;
   const anyLocked = witLocked || resolving || !!sv?.frozen;
   useEffect(() => {
@@ -637,39 +776,82 @@ function Compose({
 
   /** Sends now, or at at (unix ms) for Send later; digest goes ahead despite its warnings. */
   const send = async (digest = "", at = 0) => {
-    if (!sv || locked || sending) return;
+    const allowed = () =>
+      currentCheck.current === fromCheck && !fromCheck.pending && !fromCheck.error;
+    if (!sv || locked || sending || !allowed()) return;
     setSending(true);
     try {
-      const r = await sv.run((rev) =>
-        api.send(rev, digest, at).then((s) => ({ ...s, revision: rev })),
-      );
-      if (!r) return; // not saved: the status says why
-      if (r.sent) finish();
-      setWarnings({ list: r.warnings ?? [], digest: r.digest, at });
-      setBlocked(r.blocked);
+      const sent = await sv.run(async (revision) => {
+        const result = allowed() ? await api.send(revision, digest, at) : undefined;
+        return { revision, conflict: !!result?.conflict, result };
+      });
+      const result = sent?.result;
+      if (!result) return;
+      if (result.sent) finish();
+      if (result.fromError) checkFrom(result.fromError);
+      setWarnings({ list: result.warnings ?? [], digest: result.digest, at });
+      setBlocked(result.blocked);
     } catch (e) {
       failure(e);
     } finally {
       setSending(false);
     }
   };
-  const onFrom = async (id: number) => {
-    if (!sv || id === from) return;
-    const prev = from;
-    setFrom(id);
+  const chooseSender = async (choice?: { account: number; identity: number; alias: number }) => {
+    if (!sv || gate.frozen || busy.current || doneRef.current || currentCheck.current.pending)
+      return;
+    if (currentCheck.current !== fromCheck || (!choice && !fromCheck.error)) return;
+    checkFrom(currentCheck.current.error, true);
+    setWarnings({ list: [], digest: "", at: 0 });
+    setBlocked(null);
     try {
-      const r = await sv.run((rev) => api.setAccount(id, rev));
-      if (!r || r.conflict) setFrom(prev);
-      else {
-        setPgp(r.openpgp); // the new account's key, or none
-        setSignature(sigOf(r));
-        setSavedAt(fmt(new Date(r.updatedAt)));
-      }
+      const result = await sv.run(async (revision) => {
+        if (!choice) return api.confirmFrom(revision, address);
+        const { account, identity, alias } = choice;
+        const change = alias
+          ? await api.setAlias(account, alias, revision)
+          : await api.setFrom(account, identity, revision);
+        if (change.conflict) return change;
+        const snapshot = {
+          ...cur.current,
+          revision: change.revision,
+          cc: change.cc ?? [],
+          replyTo: change.replyTo,
+        };
+        cur.current = snapshot;
+        const next = {
+          from: account,
+          identity,
+          alias,
+          relay: undefined,
+          address:
+            change.fromAddress ?? fromAddress(accounts, account, identity, alias).email ?? "",
+        };
+        flushSync(() => {
+          setF(snapshot);
+          setSender(next);
+          setAccounts((previous) => senderAccounts(previous, next));
+          setPgp(change.openpgp); // the new account's key, or none
+          setSignature(sigOf(change));
+          setSavedAt(fmt(new Date(change.updatedAt)));
+        });
+        return { ...change, snapshot };
+      });
+      if (result && !result.conflict) checkFrom("");
+      else if (sv.status === "conflict") checkFrom("error.stale_draft");
+      else checkFrom("compose.status.unsaved");
     } catch (e) {
-      setFrom(prev);
-      failure(e);
+      checkFrom(message(e) || "error.generic");
     }
   };
+  const onFrom = (account: number, identity: number) =>
+    chooseSender({ account, identity, alias: 0 });
+  const onAlias = (account: number, alias: number) =>
+    account === from && alias === sender.alias
+      ? chooseSender()
+      : chooseSender({ account, identity: 0, alias });
+  const createAlias = async (a: NewAlias) =>
+    api.newAlias(aliasFor, a.random, a.prefix, a.signedSuffix, a.note);
   const onSignature = async (id: number) => {
     if (!sv) return;
     try {
@@ -856,13 +1038,13 @@ function Compose({
       if (saver.current !== sv) return;
       setLatestFailed(false);
       flushSync(() => {
-        setAccounts(l.accounts);
         setSignatures(l.signatures);
-        setFrom(l.from);
+        adoptSender(l);
         setFromProgram(l.fromProgram);
         setPgp(l.openpgp);
         setSignature(sigOf(l));
         setQuote(l.quote);
+        setQuoteHtml(l.quoteHtml ?? "");
         setAttachments(l.attachments);
         addImages(l.images);
       });
@@ -945,7 +1127,18 @@ function Compose({
             />
             {t("compose.quote.show")}
           </Button>
-          {showQuote && <div className="mt-2 whitespace-pre-wrap border-l-2 pl-3">{quote}</div>}
+          {showQuote &&
+            (quoteHtml ? (
+              <iframe
+                title={t("compose.quote.show")}
+                sandbox=""
+                className="mt-2 h-80 w-full border-l-2 pl-3"
+                style={{ colorScheme: quoteCanvas.scheme }} // as the srcdoc's, else the canvas is opaque
+                srcDoc={`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>html{color-scheme:${quoteCanvas.scheme};color:${quoteCanvas.fg};background:${quoteCanvas.bg}}</style></head><body>${quoteHtml}</body></html>`}
+              />
+            ) : (
+              <div className="mt-2 whitespace-pre-wrap border-l-2 pl-3">{quote}</div>
+            ))}
         </div>
       )}
     </>
@@ -1004,9 +1197,17 @@ function Compose({
                 accounts={accounts}
                 menu={api.popupMenu}
                 from={from}
+                identity={identity}
+                address={address}
+                onKeepFrom={fromCheck.error ? () => void chooseSender() : undefined}
                 onFrom={onFrom}
                 signatures={signatures}
                 onSignature={onSignature}
+                alias={alias}
+                relay={relay}
+                onAlias={onAlias}
+                onNewAlias={setAliasFor}
+                onPickAlias={() => setPickAlias(true)}
                 to={f.to}
                 cc={f.cc}
                 bcc={f.bcc}
@@ -1014,6 +1215,56 @@ function Compose({
                 subject={f.subject}
                 onChange={(e: FieldsEdit) => edit(e)}
                 onSearch={api.searchContacts}
+                t={t}
+              />
+              {fromCheck.error && (
+                <Alert tone="warning" className="mx-4 mt-2">
+                  <p className="font-medium [overflow-wrap:anywhere]">
+                    {fromCheck.error === "error.stale_draft"
+                      ? `${t("compose.from")} ${address || t("compose.from.apple_relay")}`
+                      : t("compose.from.failed", address || t("compose.from.apple_relay"))}
+                  </p>
+                  <p className="[overflow-wrap:anywhere]">{witError(fromCheck.error, t)}</p>
+                  <Button
+                    className="mt-1 self-start"
+                    size="sm"
+                    variant="outline"
+                    disabled={locked || fromCheck.pending}
+                    onClick={() => void chooseSender()}
+                  >
+                    {t(
+                      fromCheck.error === "error.stale_draft"
+                        ? "common.confirm"
+                        : "compose.from.keep",
+                    )}
+                  </Button>
+                </Alert>
+              )}
+              <AliasPicker
+                open={pickAlias}
+                aliases={allAliases(accounts)}
+                onPick={(x) => {
+                  setPickAlias(false);
+                  onAlias(aliasAccount(accounts, x.alias.id, from), x.alias.id);
+                }}
+                onClose={() => setPickAlias(false)}
+                t={t}
+              />
+              <AliasDialog
+                open={aliasFor !== 0}
+                options={api.aliasOptions}
+                create={createAlias}
+                onCreated={(a) => {
+                  const account = aliasFor;
+                  setAliasFor(0);
+                  setAccounts((l) =>
+                    l.map((x) =>
+                      x.id === account ? { ...x, aliases: [...(x.aliases ?? []), a] } : x,
+                    ),
+                  );
+                  onAlias(account, a.id);
+                }}
+                onClose={() => setAliasFor(0)}
                 t={t}
               />
               {/* The body: locked while Wit writes or an edit waits (typing there toasts why, once). */}
@@ -1101,6 +1352,7 @@ function Compose({
                       }
                       images={images}
                       onImageFiles={locked || witLocked ? undefined : (fs) => void onImageFiles(fs)}
+                      onFocusChange={(on) => void api.editing(on).catch(() => {})}
                       popover={
                         cmdk &&
                         !locked &&
@@ -1124,6 +1376,7 @@ function Compose({
                   failed={failed}
                   notImage={notImage}
                   frozen={locked}
+                  onOpen={(id) => void api.openAttachment(id).catch(failure)}
                   onRemove={(id) =>
                     change((rev) =>
                       api.removeAttachment(id, rev).then((c) => ({
@@ -1151,11 +1404,7 @@ function Compose({
               </div>
             </div>
             {/* The toolbar (rendered by the editor into the slot, or idle while none shows), then Send. */}
-            <div
-              ref={dock.bar}
-              data-bar
-              className="mx-4 flex shrink-0 flex-wrap items-center gap-2 py-3"
-            >
+            <div data-bar className="mx-4 flex shrink-0 flex-wrap items-center gap-2 py-3">
               <div ref={setToolbarSlot} data-toolbar className="contents">
                 {!showEditor && <IdleToolbar t={t} attach={attach} />}
               </div>
@@ -1169,9 +1418,8 @@ function Compose({
                 t={t}
               />
               <SendBar
-                anchor={dock.send}
                 sending={sending}
-                frozen={locked}
+                frozen={locked || fromCheck.pending || !!fromCheck.error}
                 anyway={warned}
                 scheduledFor={state.scheduledFor}
                 onSend={() => (warned ? send(warnings.digest, warnings.at) : send())}
@@ -1187,95 +1435,102 @@ function Compose({
         {wit && <ResizableHandle label={t("shell.resize")} />}
         {wit && (
           <ResizablePanel id="wit" defaultSize={320} minSize={280} maxSize="50%">
-            <WitPanel
-              info={state.wit}
-              history={wit.history}
-              key={wit.n}
-              locked={locked || witLocked}
-              review={
-                reviewing
-                  ? {
-                      approval: reviewing.approval,
-                      summary: reviewSummary(reviewing, t),
-                      // only Wit's own update_draft is in the history the follow-up runs on: a
-                      // skill's proposal is not, and a ⌘K one is in a conversation of its own
-                      onAdjust:
-                        current?.tool === "update_draft" && current.callId !== "skill"
-                          ? () => setAdjusting((v) => !v)
-                          : undefined,
-                      adjusting: adjusting && (
-                        <AdjustInput
-                          busy={deciding}
-                          onSend={adjust}
-                          onCancel={() => setAdjusting(false)}
-                          t={t}
-                        />
-                      ),
-                      actions: (
-                        <>
-                          <Button
-                            size="sm"
-                            disabled={deciding}
-                            onClick={() => decide((id) => api.decide(id, true), true)}
-                          >
-                            {t("wit.compose.accept_all")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={deciding}
-                            onClick={() => decide((id) => api.decide(id, false), false)}
-                          >
-                            {t("wit.compose.reject_all")}
-                          </Button>
-                        </>
-                      ),
-                    }
-                  : undefined
-              }
-              ask={handed}
-              onAsked={() => setHanded(undefined)}
-              resume={witResume.resume}
-              onLink={(url) => api.openLink(url)}
-              onCite={(id) =>
-                api.openCited(id).catch((e) => {
-                  toast.error(witError(message(e), t));
-                  throw e;
-                })
-              }
-              onCheckCited={(id) =>
-                api.checkCited(id).catch((e) => {
-                  toast.error(witError(message(e), t));
-                  throw e;
-                })
-              }
-              models={{
-                ref: modelRef,
-                list: () => api.models(),
-                pick: (r) => {
-                  pick.current.model = r;
-                  setModelRef(r);
-                  void api.setModel(r).catch((e) => toast.error(witError(message(e), t)));
-                },
-              }}
-              effort={{
-                value: effort,
-                pick: (e) => {
-                  pick.current.effort = e;
-                  setEffort(e);
-                },
-              }}
-              onRunning={setPanelRunning}
-              onDecide={decideTool}
-              onAnswer={answerTool}
-              onSearch={(q) => api.searchMail(q)}
-              model={state.wit.model}
-              onModels={() =>
-                void api.openModels().catch((e) => toast.error(witError(message(e), t)))
-              }
-              transport={wit.tr}
-              t={t}
-            />
+            {!WitPanel ? (
+              <WitPanelLoading />
+            ) : (
+              <WitPanel
+                info={state.wit}
+                history={wit.history}
+                key={wit.n}
+                // its own run and a ⌘K one do not lock it: a question sent meanwhile waits for them
+                locked={locked || !!current || reloading || sending}
+                busy={cmdkRun !== 0}
+                kept={kept}
+                review={
+                  reviewing
+                    ? {
+                        approval: reviewing.approval,
+                        summary: reviewSummary(reviewing, t),
+                        // only Wit's own update_draft is in the history the follow-up runs on: a
+                        // skill's proposal is not, and a ⌘K one is in a conversation of its own
+                        onAdjust:
+                          current?.tool === "update_draft" && current.callId !== "skill"
+                            ? () => setAdjusting((v) => !v)
+                            : undefined,
+                        adjusting: adjusting && (
+                          <AdjustInput
+                            busy={deciding}
+                            onSend={adjust}
+                            onCancel={() => setAdjusting(false)}
+                            t={t}
+                          />
+                        ),
+                        actions: (
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={deciding}
+                              onClick={() => decide((id) => api.decide(id, true), true)}
+                            >
+                              {t("wit.compose.accept_all")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={deciding}
+                              onClick={() => decide((id) => api.decide(id, false), false)}
+                            >
+                              {t("wit.compose.reject_all")}
+                            </Button>
+                          </>
+                        ),
+                      }
+                    : undefined
+                }
+                ask={handed}
+                onAsked={() => setHanded(undefined)}
+                resume={witResume.resume}
+                onLink={(url) => api.openLink(url)}
+                onCite={(id) =>
+                  api.openCited(id).catch((e) => {
+                    toast.error(witError(message(e), t));
+                    throw e;
+                  })
+                }
+                onCheckCited={(id) =>
+                  api.checkCited(id).catch((e) => {
+                    toast.error(witError(message(e), t));
+                    throw e;
+                  })
+                }
+                models={{
+                  ref: modelRef,
+                  list: () => api.models(),
+                  pick: (r) => {
+                    pick.current.model = r;
+                    setModelRef(r);
+                    void api.setModel(r).catch((e) => toast.error(witError(message(e), t)));
+                  },
+                }}
+                effort={{
+                  value: effort,
+                  pick: (e) => {
+                    pick.current.effort = e;
+                    setEffort(e);
+                  },
+                }}
+                onRunning={setPanelRunning}
+                onDecide={decideTool}
+                onAnswer={answerTool}
+                onSearch={(q) => api.searchMail(q)}
+                model={state.wit.model}
+                onModels={() =>
+                  void api.openModels().catch((e) => toast.error(witError(message(e), t)))
+                }
+                transport={wit.tr}
+                t={t}
+              />
+            )}
           </ResizablePanel>
         )}
       </ResizablePanelGroup>
@@ -1289,7 +1544,7 @@ function Compose({
           {t("compose.attach.drop")}
         </div>
       )}
-      <NativeToasts api={api} bar={dock.bar} input={dock.send} />
+      <NativeToasts api={api} />
     </main>
   );
 }

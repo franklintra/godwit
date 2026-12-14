@@ -3,6 +3,7 @@ package i18n
 
 import (
 	"encoding/json"
+	"io/fs"
 	"runtime"
 	"strconv"
 	"strings"
@@ -146,6 +147,27 @@ func FormatDateIn(t, now time.Time, lang string) string {
 	return t.Format(l[1])
 }
 
+var region atomic.Value // mygoi18n.Region
+
+// SetRegion records the system's regional formats (mygo.App.Region), whose
+// hour cycle FormatTime follows.
+func SetRegion(r mygoi18n.Region) { region.Store(r) }
+
+// FormatTime is t's hour and minute in t's own zone, in the system's hour
+// cycle: "15:04", or in 12 hours the interface language's "3:04 PM",
+// "下午3:04". Until SetRegion says 12 (tests, the headless backend) it is 24.
+func FormatTime(t time.Time) string {
+	r, _ := region.Load().(mygoi18n.Region)
+	return formatTimeIn(t, Locale(), r)
+}
+
+func formatTimeIn(t time.Time, lang string, r mygoi18n.Region) string {
+	if r.HourCycle != 12 {
+		return t.Format("15:04")
+	}
+	return mygoi18n.FormatDate(r.FormatLocale(lang), t, mygoi18n.DateOptions{Skeleton: "jm"})
+}
+
 // FullDate is FullDateIn in the locale SetLanguage was given.
 func FullDate(t time.Time) string { return FullDateIn(t, locale.Load().(string)) }
 
@@ -183,7 +205,7 @@ func dateLayout(lang string) [2]string {
 
 // Keys returns the source catalog's message keys.
 func Keys() []string {
-	data, err := files.ReadFile("en.json")
+	data, err := fs.ReadFile(files, "en.json") // files is embed.FS in dev, *zip.Reader in mygo build
 	if err != nil {
 		panic(err)
 	}

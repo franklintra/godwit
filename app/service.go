@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
@@ -22,6 +21,7 @@ type Service interface {
 	SetAccountOpenPGP(ctx context.Context, accountID int64, o core.AccountOpenPGP) (core.AccountOpenPGP, error)
 	SetGPGPath(ctx context.Context, path string) (core.GPGInfo, error)
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
+	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)
 	AddMCPServer(ctx context.Context, in core.MCPServerInput) (core.MCPServer, error)
 	AddModelService(ctx context.Context, in core.ModelServiceInput) (core.ModelService, error)
@@ -37,6 +37,7 @@ type Service interface {
 	BlockSender(ctx context.Context, from string) error
 	BlockedSenders(ctx context.Context) ([]string, error)
 	CachedAttachments(ctx context.Context, attachmentIDs []int64) (map[int64]string, error)
+	DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]core.DraftFile, error)
 	CancelOAuth(flowID string)
 	CancelOutbox(ctx context.Context, id int64) error
 	CancelPluginLogin(ctx context.Context, name, flow string) error
@@ -92,7 +93,8 @@ type Service interface {
 	ListAccounts(ctx context.Context) ([]core.Account, error)
 	ListActions(ctx context.Context, kind string) ([]core.ActionInfo, error)
 	ListConversations(ctx context.Context, kind string) ([]core.Conversation, error)
-	ListDrafts(ctx context.Context, accountID int64) ([]core.Draft, error)
+	ListIdentities(ctx context.Context, accountID int64) ([]core.Identity, error)
+	ListDraftsPage(ctx context.Context, accountID int64, cursor string, limit int) (core.DraftPage, error)
 	ListFolders(ctx context.Context, accountID int64) ([]core.Folder, error)
 	ListLabels(ctx context.Context) ([]core.Label, error)
 	ListMCPServers(ctx context.Context) ([]core.MCPServer, error)
@@ -108,9 +110,24 @@ type Service interface {
 	ListThreads(ctx context.Context, v core.View, cursor string, limit int) (core.ThreadPage, error)
 	ListTranslators(ctx context.Context) ([]core.TranslatorInfo, error)
 	LoadOlder(ctx context.Context, folderID int64) (more bool, err error)
+	MailboxUnread(ctx context.Context) (map[int64]int, error)
+	// SimpleLogin (ADR 0053).
+	SimpleLogin(ctx context.Context) (core.SimpleLoginState, error)
+	SetSimpleLogin(ctx context.Context, in core.SimpleLoginSetup) (core.SimpleLoginState, error)
+	SetSimpleLoginMailbox(ctx context.Context, mode string) (core.SimpleLoginState, error)
+	RefreshSimpleLogin(ctx context.Context) (core.SimpleLoginState, error)
+	ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]core.SimpleLoginAlias, error)
+	ToggleSimpleLoginAlias(ctx context.Context, aliasID int64, enabled bool) (core.SimpleLoginAlias, error)
+	SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginBox, error)
+	// Apple's private relay (ADR 0058).
+	AppleRelay(ctx context.Context) (core.AppleRelayState, error)
+	SetAppleRelayMailbox(ctx context.Context, mode string) (core.AppleRelayState, error)
+	AppleRelayMailboxes(ctx context.Context) ([]core.AppleRelayBox, error)
 	MarkAllAsRead(ctx context.Context, v core.View) (int, error)
 	MarkViewRead(ctx context.Context, id int64) (int, error)
 	MaskingLog(ctx context.Context) ([]core.MaskRecord, error)
+	MCPHTTPStatus(ctx context.Context) (core.MCPHTTPStatus, error)
+	MCPHTTPToken(ctx context.Context) (string, error)
 	MCPScope(ctx context.Context) (core.MCPScope, error)
 	MessageGist(ctx context.Context, messageID int64) (string, error)
 	MessageLabels(ctx context.Context, ids []int64) (map[int64][]core.AppliedLabel, error)
@@ -137,7 +154,6 @@ type Service interface {
 	QuickReplies(ctx context.Context, messageID int64) ([]core.QuickReply, error)
 	Reauthorize(ctx context.Context, id int64, flowID string) error
 	RecentLog() string
-	RecentSignInCodes(ctx context.Context, now time.Time) ([]core.SignInCode, error)
 	RecheckSending(ctx context.Context, id int64) (core.CheckReport, error)
 	RecognitionModelBackend(ctx context.Context) (*core.RecognitionModelBackend, error)
 	RecognitionModelError() error
@@ -146,6 +162,7 @@ type Service interface {
 	RefreshMCPTools(ctx context.Context, id int64) error
 	RefreshPluginRegistry(ctx context.Context) error
 	RemoveAccount(ctx context.Context, id int64) error
+	RemoveIdentity(ctx context.Context, id int64) error
 	RemoveAppAndWitDeadlines(ctx context.Context) ([]core.RemovedDeadline, error)
 	RemoveMCPServer(ctx context.Context, id int64) error
 	RemoveModelFiles(ctx context.Context, ref string) error
@@ -208,6 +225,7 @@ type Service interface {
 	TestCapability(ctx context.Context, id int64, in core.ModelServiceInput, c string) (core.CapStatus, error)
 	TestPluginModel(ctx context.Context, ref string) (core.CapStatus, error)
 	ThreadLabels(ctx context.Context, threadIDs []int64) (map[int64][]core.AppliedLabel, error)
+	OpenThread(ctx context.Context, threadID, messageID int64) (core.OpenedThread, error)
 	TrustImageSender(ctx context.Context, from string) error
 	TrustedImageSenders(ctx context.Context) ([]string, error)
 	UnblockSender(ctx context.Context, addr string) error
@@ -221,6 +239,8 @@ type Service interface {
 	UnsubscribeMethod(ctx context.Context, messageID int64) (core.Unsubscribe, error)
 	UntrustImageSender(ctx context.Context, addr string) error
 	UpdateAccount(ctx context.Context, id int64, p core.AccountPatch) (core.Account, error)
+	SwitchToGraph(ctx context.Context, id int64) (core.Account, error)
+	UpdateIdentity(ctx context.Context, id int64, p core.IdentityPatch) (core.Identity, error)
 	UpdateLabel(ctx context.Context, id int64, in core.LabelInput) (core.Label, error)
 	UpdateMCPServer(ctx context.Context, id int64, in core.MCPServerInput) (core.MCPServer, error)
 	UpdateModelService(ctx context.Context, id int64, in core.ModelServiceInput) (core.ModelService, error)
@@ -235,12 +255,13 @@ type Service interface {
 	SetThreadDeadline(ctx context.Context, threadID int64, d core.Deadline) (core.RemovedDeadline, error)
 	UndoSetThreadDeadline(ctx context.Context, before core.RemovedDeadline) error
 	AddAddressBook(ctx context.Context, in core.AddressBookInput) (core.AddressBook, error)
-	ContactAvatar(ctx context.Context, addr string) (core.Avatar, error)
+	ContactAvatars(ctx context.Context, addrs []string) ([]core.Avatar, error)
 	ListAddressBookPresets() []core.AddressBookPreset
 	ListAddressBooks(ctx context.Context) ([]core.AddressBook, error)
 	RemoveAddressBook(ctx context.Context, id int64) error
 	RenameAddressBook(ctx context.Context, id int64, name string) error
 	ReorderAccountEntries(ctx context.Context, entries []core.AccountEntry) error
+	RotateMCPHTTPToken(ctx context.Context) (string, error)
 	SetAddressBookCollectionEnabled(ctx context.Context, collectionID int64, enabled bool) error
 	SyncAddressBook(ctx context.Context, id int64) error
 	UpdateAddressBookAuth(ctx context.Context, id int64, password, oauthFlowID string, client core.OAuthClient) (core.AddressBook, error)

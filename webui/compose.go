@@ -8,13 +8,15 @@ import (
 	netmail "net/mail"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/imagefetch"
 )
 
 var (
@@ -37,6 +39,9 @@ type session struct {
 	mu               sync.Mutex // serializes the window's calls and its release
 	draftID          int64
 	quote, signature string // HTML, kept as loaded
+	fromAddress      string
+	fromError        string
+	confirmedFrom    *string
 	loaded           bool
 	closed           bool            // released: calls get ErrNoDraft
 	gone             bool            // sent: calls get ErrNoDraft, nothing to release
@@ -46,6 +51,11 @@ type session struct {
 // adopt keeps d's quote and signature as the ones the page does not edit.
 func (s *session) adopt(d core.Draft) (editable string) {
 	editable, s.quote, s.signature = mail.SplitDraft(d.HTML)
+	address := draftFromAddress(d)
+	if (s.fromError != "" || s.confirmedFrom != nil) && s.loaded && address != s.fromAddress {
+		s.fromError = "error.stale_draft"
+	}
+	s.fromAddress = address
 	s.loaded = true
 	return editable
 }
@@ -219,11 +229,16 @@ type PageDeps struct {
 	// message id in its reader.
 	OpenModels  func()
 	OpenMessage func(id int64)
-	// Toast, ToastBar and TitleBar hand window winID's toasts, where its send
-	// bar is, and its title bar's text to native, which draws them.
+	// OpenAttachment opens attachment id of draft draftID with its
+	// application (app.App.OpenDraftAttachment in production).
+	OpenAttachment func(ctx context.Context, draftID, id int64) error
+	// Toast and TitleBar hand window winID's toasts and its title bar's text
+	// to native, which draws them.
 	Toast    func(winID int, kind, text string)
-	ToastBar func(winID int, bar, field ui.Rect)
 	TitleBar func(winID int, title, status string)
+	// Editing is told whether window winID's body editor has the focus
+	// (the Format menu); nil tells nothing.
+	Editing func(winID int, on bool)
 }
 
 // ComposePage is what compose pages call (mygo.Bind); every method acts on
@@ -293,17 +308,35 @@ func (p *ComposePage) Load(ctx context.Context) (ComposeState, error) {
 	if err != nil {
 		return ComposeState{}, err
 	}
-	out := ComposeState{SignatureHTML: sig, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
-		ReplyTo: d.ReplyTo, Subject: d.Subject, Body: editable, Quote: mail.HTMLToText(s.quote),
+	out := ComposeState{SignatureHTML: sig, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
+		FromAddress: s.fromAddress, FromError: s.fromError, ReplyTo: d.ReplyTo, Subject: d.Subject, Body: editable, Quote: mail.HTMLToText(s.quote),
 		Attachments: attachments(d), Revision: d.Revision,
 		UpdatedAt: d.UpdatedAt.UnixMilli(), Theme: ThemeOf(st), Locale: i18n.Language(), FromProgram: d.FromProgram, OpenPGP: pgp}
 	if !d.ScheduledFor.IsZero() {
 		out.ScheduledFor = d.ScheduledFor.UnixMilli()
 	}
-	if out.Images, err = draftImageURLs(ctx, svc, d.ID, mail.CIDs(editable)); err != nil {
+	if out.Images, err = draftImageURLs(ctx, svc, d.ID, append(mail.CIDs(editable), mail.CIDs(s.quote)...)); err != nil {
 		return ComposeState{}, err
 	}
+	// Render the quote with draft-scoped local images only. The reader
+	// sanitizer makes links inert and validates raster data URLs; it never
+	// loads remote resources. The stored quote remains CID-based.
+	out.QuoteHTML = quoteShown(s.quote, out.Images)
 	return out, nil
+}
+
+func quoteShown(quote string, images map[string]string) string {
+	// The sanitizer's image budget, taken before expanding: one stored image
+	// referenced thousands of times must not become thousands of data URLs.
+	budget := imagefetch.NewBudget()
+	local := mail.ReplaceImages(quote, func(src string) string {
+		if u := images[strings.TrimPrefix(src, "cid:")]; strings.HasPrefix(src, "cid:") && u != "" && budget.TakeInline(int64(len(u))*3/4, 0) == nil {
+			return u
+		}
+		return ""
+	})
+	safe, _, _ := mail.Sanitize(mail.StripMarkers(local), nil, false)
+	return safe
 }
 
 func draftImageURLs(ctx context.Context, svc Service, draftID int64, cids []string) (map[string]string, error) {
@@ -325,16 +358,43 @@ func draftImageURLs(ctx context.Context, svc Service, draftID int64, cids []stri
 	return urls, nil
 }
 
-// senders are the accounts a draft can be sent from.
+// senders are the accounts a draft can be sent from, each with its
+// identities.
 func senders(ctx context.Context, svc Service) ([]Account, error) {
 	accs, err := svc.ListAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
+	ids, err := svc.ListIdentities(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	sl, err := svc.SimpleLogin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var aliases []core.SimpleLoginAlias
+	if sl.Enabled {
+		if aliases, err = svc.ListSimpleLoginAliases(ctx, 0); err != nil {
+			return nil, err
+		}
+	}
 	var out []Account
 	for _, a := range accs {
 		if a.Kind != core.KindLocalArchive && !a.ReceiveOnly { // no sender
-			out = append(out, Account{ID: a.ID, Email: a.Email})
+			acc := Account{ID: a.ID, Email: a.Email, Identities: []Identity{}, Aliases: []Alias{}}
+			for _, i := range ids {
+				if i.AccountID == a.ID {
+					acc.Identities = append(acc.Identities, Identity{ID: i.ID, Name: i.Name, Email: i.Email})
+				}
+			}
+			for _, al := range aliases {
+				if slices.Contains(al.AccountIDs, a.ID) {
+					acc.Aliases = append(acc.Aliases, aliasOfCore(al))
+				}
+			}
+			acc.SimpleLogin = sl.Enabled && slices.ContainsFunc(sl.Mailboxes, func(m core.SimpleLoginMailbox) bool { return m.AccountID == a.ID })
+			out = append(out, acc)
 		}
 	}
 	return out, nil
@@ -351,6 +411,41 @@ func signatureChoices(ctx context.Context, svc Service) ([]SignatureChoice, erro
 		out = append(out, SignatureChoice{ID: s.ID, Name: s.Name})
 	}
 	return out, nil
+}
+
+// aliasOfCore is a as the page lists it.
+func aliasOfCore(a core.SimpleLoginAlias) Alias {
+	out := Alias{ID: a.ID, Name: a.Name, Email: a.Email, Note: a.Note}
+	if !a.LastSentAt.IsZero() {
+		out.LastSent = a.LastSentAt.UnixMilli()
+	}
+	return out
+}
+
+func draftFromAddress(d core.Draft) string {
+	if d.AppleRelay {
+		return d.AppleRelayAlias
+	}
+	if parsed, err := netmail.ParseAddress(d.From); err == nil {
+		return parsed.Address
+	}
+	return d.From
+}
+
+// aliasOf is the id of the SimpleLogin alias d is sent from among accs'
+// aliases, 0 for none, -1 for an alias no longer listed.
+func aliasOf(accs []Account, d core.Draft) int64 {
+	if d.SimpleLoginAlias == "" {
+		return 0
+	}
+	for _, a := range accs {
+		for _, al := range a.Aliases {
+			if strings.EqualFold(al.Email, d.SimpleLoginAlias) {
+				return al.ID
+			}
+		}
+	}
+	return -1
 }
 
 // Latest is the draft as stored now, as Load, for resolving a conflict: its
@@ -397,9 +492,9 @@ func (p *ComposePage) Save(ctx context.Context, e ComposeEdit) (SaveResult, erro
 	return SaveResult{Revision: d.Revision}, nil
 }
 
-// SetAccount moves the calling window's draft to account id, whose
-// signature replaces the old one; revision must be the stored one, else
-// Conflict.
+// SetAccount moves the calling window's draft to account id, sent as its
+// default identity, whose signature replaces the old one; revision must be
+// the stored one, else Conflict.
 func (p *ComposePage) SetAccount(ctx context.Context, id, revision int64) (Change, error) {
 	_, svc, s, err := p.open(ctx)
 	if err != nil {
@@ -407,14 +502,72 @@ func (p *ComposePage) SetAccount(ctx context.Context, id, revision int64) (Chang
 	}
 	defer s.mu.Unlock()
 	d, err := svc.SetDraftAccount(ctx, s.draftID, id, revision)
-	if errors.Is(err, core.ErrStaleDraft) {
-		return conflict, nil
-	}
+	change, err := s.changedFrom(ctx, svc, revision, d, err)
+	return change.Change, err
+}
+
+// SetAlias sends the calling window's draft from SimpleLogin alias alias
+// through account, as the From menu picks it (ADR 0053): account's address
+// must be one of the alias's mailboxes. A draft on another account (or sent
+// as a 发件身份) moves to account's own address in the same write, so a
+// failure leaves it as it was (#1080). revision must be the stored one,
+// else Conflict.
+func (p *ComposePage) SetAlias(ctx context.Context, account, alias, revision int64) (FromChange, error) {
+	_, svc, s, err := p.open(ctx)
 	if err != nil {
-		return Change{}, err
+		return FromChange{}, err
 	}
-	s.adopt(d)
-	return changeOf(ctx, svc, d)
+	defer s.mu.Unlock()
+	d, err := svc.SetDraftFromSimpleLoginAlias(ctx, s.draftID, account, alias, revision)
+	return s.changedFrom(ctx, svc, revision, d, err)
+}
+
+// AliasOptions is what a new SimpleLogin alias can be: the suffixes a
+// custom one ends with. It asks SimpleLogin.
+func (p *ComposePage) AliasOptions(ctx context.Context) (AliasOptions, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return AliasOptions{}, err
+	}
+	s.mu.Unlock()
+	o, err := svc.SimpleLoginAliasOptions(ctx, "")
+	if err != nil {
+		return AliasOptions{}, err
+	}
+	out := AliasOptions{CanCreate: o.CanCreate, Suffixes: []AliasSuffix{}}
+	for _, x := range o.Suffixes {
+		out.Suffixes = append(out.Suffixes, AliasSuffix{Suffix: x.Suffix, SignedSuffix: x.SignedSuffix})
+	}
+	return out, nil
+}
+
+// NewAlias creates a SimpleLogin alias forwarding to account's address
+// (random, or Prefix with one of AliasOptions' suffixes), for the From menu
+// to send from. The draft is not changed: SetAlias picks it.
+func (p *ComposePage) NewAlias(ctx context.Context, account int64, random bool, prefix, signedSuffix, note string) (Alias, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return Alias{}, err
+	}
+	s.mu.Unlock()
+	st, err := svc.SimpleLogin(ctx)
+	if err != nil {
+		return Alias{}, err
+	}
+	in := core.SimpleLoginAliasInput{Random: random, Prefix: prefix, SignedSuffix: signedSuffix, Note: note}
+	for _, m := range st.Mailboxes {
+		if m.AccountID == account {
+			in.MailboxIDs = []int64{m.ID}
+		}
+	}
+	if len(in.MailboxIDs) == 0 {
+		return Alias{}, core.ErrSimpleLoginMailbox
+	}
+	a, err := svc.CreateSimpleLoginAlias(ctx, in)
+	if err != nil {
+		return Alias{}, err
+	}
+	return aliasOfCore(a), nil
 }
 
 // SetSignature puts signature id (0 for none) in the calling window's draft
@@ -490,6 +643,67 @@ func openpgpOf(ctx context.Context, svc Service, d core.Draft) (OpenPGP, error) 
 		return OpenPGP{}, err
 	}
 	return OpenPGP{Available: a.Key != "", Sign: d.OpenPGP.Sign, Encrypt: d.OpenPGP.Encrypt}, nil
+}
+
+// SetFrom sends the calling window's draft from account as its identity
+// (0: the account's own address), as the From menu picks it: the
+// identity's signature (else the account's) replaces the old one, and its
+// Reply-To may replace the draft's (Change.ReplyTo). revision must be the
+// stored one, else Conflict.
+func (p *ComposePage) SetFrom(ctx context.Context, account, identity, revision int64) (FromChange, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return FromChange{}, err
+	}
+	defer s.mu.Unlock()
+	d, err := svc.SetDraftFrom(ctx, s.draftID, account, identity, revision)
+	return s.changedFrom(ctx, svc, revision, d, err)
+}
+
+func (s *session) changedFrom(ctx context.Context, svc Service, revision int64, d core.Draft, err error) (FromChange, error) {
+	s.fromError = "error.stale_draft"
+	if errors.Is(err, core.ErrStaleDraft) {
+		return FromChange{Change: conflict}, nil
+	}
+	if err != nil {
+		stored, readErr := svc.GetDraft(ctx, s.draftID)
+		if readErr == nil && (stored.Revision != revision || s.loaded && draftFromAddress(stored) != s.fromAddress) {
+			return FromChange{Change: conflict}, nil
+		}
+		if key := errorKey(err); key != "" && key != "error.unknown" {
+			s.fromError = key
+			return FromChange{}, keyed(err)
+		}
+		s.fromError = "error.generic"
+		return FromChange{}, err
+	}
+	ch, err := changeOf(ctx, svc, d)
+	if err != nil {
+		return FromChange{Change: conflict}, nil
+	}
+	s.adopt(d)
+	s.fromError = ""
+	s.confirmedFrom = nil
+	return FromChange{Change: ch, FromAddress: s.fromAddress, ReplyTo: d.ReplyTo, Cc: nz(d.Cc)}, nil
+}
+
+func (p *ComposePage) ConfirmFrom(ctx context.Context, revision int64, address string) (SaveResult, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	defer s.mu.Unlock()
+	d, err := svc.GetDraft(ctx, s.draftID)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	if d.Revision != revision || draftFromAddress(d) != address {
+		s.fromError = "error.stale_draft"
+		return SaveResult{Conflict: true}, nil
+	}
+	s.fromError = ""
+	s.confirmedFrom = &address
+	return SaveResult{Revision: revision}, nil
 }
 
 // AddAttachments asks for files in a dialog on the calling window and adds
@@ -656,6 +870,22 @@ func (p *ComposePage) RemoveAttachment(ctx context.Context, id, revision int64) 
 	return ch, err
 }
 
+// OpenAttachment opens attachment id of the calling window's draft with its
+// application, to look at it before sending. It changes nothing in the draft,
+// so it needs no revision and works while the draft is locked.
+func (p *ComposePage) OpenAttachment(ctx context.Context, id int64) error {
+	_, _, s, err := p.open(ctx)
+	if err != nil {
+		return err
+	}
+	draftID := s.draftID
+	s.mu.Unlock() // the copy and the launch may take a while: other calls go on
+	if p.d.OpenAttachment == nil {
+		return ErrNotReady
+	}
+	return p.d.OpenAttachment(ctx, draftID, id)
+}
+
 // Send sends exactly revision of the calling window's draft, else Conflict.
 // digest, from an earlier SendResult's warnings, sends despite them. at, in
 // unix milliseconds, sends it later, then (core.Service.SendLater); 0 now.
@@ -664,6 +894,24 @@ func (p *ComposePage) Send(ctx context.Context, revision int64, digest string, a
 	win, svc, s, err := p.open(ctx)
 	if err != nil {
 		return SendResult{}, err
+	}
+	if s.fromError != "" {
+		result := SendResult{FromError: s.fromError}
+		s.mu.Unlock()
+		return result, nil
+	}
+	if s.confirmedFrom != nil {
+		draft, err := svc.GetDraft(ctx, s.draftID)
+		if err != nil {
+			s.mu.Unlock()
+			return SendResult{}, err
+		}
+		if draftFromAddress(draft) != *s.confirmedFrom {
+			s.fromError = "error.stale_draft"
+			result := SendResult{Conflict: true, FromError: s.fromError}
+			s.mu.Unlock()
+			return result, nil
+		}
 	}
 	if at != 0 {
 		err = svc.SendLater(ctx, s.draftID, revision, time.UnixMilli(at), digest)
