@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	netmail "net/mail"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +54,7 @@ func (s *Service) runSecurityScanner(ctx context.Context) {
 			failures = 0
 		case err == nil:
 			failures = 0
-			ok = s.hookWait(ctx, hookPoll, s.securityWake)
+			ok = s.pollWait(ctx, s.securityWake, &s.securityQuiet)
 		default:
 			failures++
 			ok = s.hookWait(ctx, hookBackoff(failures), nil)
@@ -82,13 +85,10 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	s.securityMu.Unlock()
 	defer func() { s.securityMu.Lock(); s.securityRunning = false; s.securityMu.Unlock() }()
 
-	settingsRow, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = 'app'")
+	at := s.db.Writes()
+	settingsSnapshot, _, err := s.settingsRow(ctx)
 	if err != nil {
 		return 0, err
-	}
-	settingsSnapshot := ""
-	if len(settingsRow.Values) > 0 {
-		settingsSnapshot = store.Str(settingsRow.Values[0][0])
 	}
 	st, err := s.loadSettings(ctx)
 	if err != nil {
@@ -97,28 +97,33 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	if !securityOn(st) {
 		return 0, nil
 	}
-
-	// Immediately mark any excluded folders (sent, drafts, trash) as scanned neutral if not already.
-	now := time.Now().Unix()
-	_, err = s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
-		WHERE security_scanned_at = 0
-		  AND NOT `+securityEligible, now)
-	if err != nil {
+	if err := s.requeueListMail(ctx); err != nil {
 		return 0, err
 	}
 
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim FROM messages m
+	// Immediately mark any excluded folders (sent, drafts, trash) as scanned neutral if not already.
+	now := time.Now().Unix()
+	if err := s.settleExcludedSecurity(ctx, now); err != nil {
+		return 0, err
+	}
+
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.from_addr, m.auth_results, m.security_verify_dkim, m.reply_to, m.account_id, `+listIDIfReplyTo+`,
+		`+shownIn("(SELECT id FROM folders WHERE role = 'sent')")+` FROM messages m
 		WHERE m.security_scanned_at = 0
-		  AND NOT `+shownIn("(SELECT id FROM folders WHERE role IN ('sent', 'drafts', 'trash'))")+`
+		  AND NOT `+shownIn("(SELECT id FROM folders WHERE role IN ('drafts', 'trash'))")+`
+		  AND (NOT `+shownIn("(SELECT id FROM folders WHERE role = 'sent')")+` OR `+shownIn("(SELECT id FROM folders WHERE role = 'inbox')")+`)
 		ORDER BY m.date DESC, m.id DESC LIMIT ?`, securityBatch)
 	if err != nil {
 		return 0, err
 	}
 	if len(rows.Values) == 0 {
+		s.securityQuiet.none(at)
 		return 0, nil
 	}
 
-	// Load own account addresses to normalize and avoid running AI scan on own mail
+	// Load own account addresses to normalize and avoid running AI scan on own mail.
+	// Not the 发件身份' addresses: this reads inbound mail only, and a shared
+	// or role address (billing@, support@) is what a phisher forges.
 	accountRows, err := s.db.Query(ctx, "SELECT email FROM accounts")
 	if err != nil {
 		return 0, err
@@ -126,6 +131,10 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	ownEmails := make(map[string]bool)
 	for _, ar := range accountRows.Values {
 		ownEmails[strings.ToLower(strings.TrimSpace(store.Str(ar[0])))] = true
+	}
+	sets, err := s.addressSets(ctx) // with the 发件身份: for the user's mail in Sent
+	if err != nil {
+		return 0, err
 	}
 
 	// Without a configured model the judge is nil: the native verdicts still land.
@@ -156,10 +165,21 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		fromAddr := store.Str(r[1])
 		authResults := store.Str(r[2])
 
+		// The user's own mail (mail.FromSelf): a list's mail through their
+		// address, with someone else's Reply-To, is that person's (ADR 0052).
 		parsedAddr, err := netmail.ParseAddress(fromAddr)
 		isOwnEmail := false
 		if err == nil {
 			isOwnEmail = ownEmails[strings.ToLower(strings.TrimSpace(parsedAddr.Address))]
+		}
+		if replyTo := strings.TrimSpace(store.Str(r[4])); isOwnEmail && replyTo != "" {
+			isOwnEmail = ownEmails[gomail.AddrKey(replyTo)]
+		}
+		// In Sent too (and an inbox, or it would not be scanned): the user's
+		// own unless a list sent it through their address (fromSelf), from
+		// any of the account's addresses, its 发件身份 included.
+		if store.Int(r[7]) != 0 {
+			isOwnEmail, _ = fromSelf(sets[store.Int(r[5])], fromAddr, store.Str(r[4]), store.Str(r[6]))
 		}
 
 		// Step 1: Native evaluation (Header, SPF/DKIM/DMARC, Spoofing, Freemail)
@@ -254,15 +274,139 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	return completed, scanErr
 }
 
+// securityQueueChunk is how many queued messages one statement of
+// settleExcludedSecurity reads: background statements stay short.
+const securityQueueChunk = 256
+
+// The statements of settleExcludedSecurity's chunks: the first dated one,
+// the next ones from the last row (date, date, id), then the undated ones
+// from the last id.
+const (
+	securityQueueCols    = `SELECT id, date, NOT ` + securityEligible + ` FROM messages WHERE security_scanned_at = 0`
+	securityQueueFirst   = securityQueueCols + ` AND date IS NOT NULL ORDER BY date DESC, id LIMIT ?`
+	securityQueueNext    = securityQueueCols + ` AND date <= ? AND (date < ? OR id > ?) ORDER BY date DESC, id LIMIT ?`
+	securityQueueUndated = securityQueueCols + ` AND date IS NULL AND id > ? ORDER BY id LIMIT ?`
+)
+
+// settleExcludedSecurity marks the queued messages (security_scanned_at = 0)
+// that show only in excluded folders (sent, drafts, trash) as scanned
+// neutral, as one UPDATE over the queue did. The queue can hold the whole
+// mailbox after a rescan, so it is read in chunks of securityQueueChunk
+// rows in the order of idx_messages_security (date DESC, then id; dated
+// rows first, then those with no date by id), so each chunk starts where
+// the last ended in the index, and only the excluded rows are written, in
+// batches of at most 100, each still guarded by the queue and folder
+// conditions. Like the single UPDATE it publishes no event: the scanner
+// never shows these rows a verdict.
+func (s *Service) settleExcludedSecurity(ctx context.Context, now int64) error {
+	var excluded []any
+	keep := func(rows [][]any) {
+		for _, v := range rows {
+			if store.Int(v[2]) != 0 {
+				excluded = append(excluded, v[0])
+			}
+		}
+	}
+	var date, id int64 // the last chunk's last row; started false before the first
+	started := false
+	var seen int64 // store.Chunks' key: rows seen so far, which always grows
+	err := store.Chunks(ctx, s.db, 0, securityQueueChunk, func(_ int64, limit int) (string, []any) {
+		if !started {
+			return securityQueueFirst, []any{limit}
+		}
+		return securityQueueNext, []any{date, date, id, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		last := rows.Values[len(rows.Values)-1]
+		started, id, date = true, store.Int(last[0]), store.Int(last[1])
+		keep(rows.Values)
+		seen += int64(len(rows.Values))
+		return seen, nil
+	})
+	if err != nil {
+		return err
+	}
+	err = store.Chunks(ctx, s.db, 0, securityQueueChunk, func(after int64, limit int) (string, []any) {
+		return securityQueueUndated, []any{after, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		keep(rows.Values)
+		return store.Int(rows.Values[len(rows.Values)-1][0]), nil
+	})
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(excluded, 100) {
+		_, err := s.db.Execute(ctx, `UPDATE messages SET security_scanned_at = ?, security_status = 'neutral', security_reason = 'unverified'
+			WHERE id IN (`+placeholders(len(batch))+`) AND security_scanned_at = 0 AND NOT `+securityEligible, append([]any{now}, batch...)...)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrSecurityScanBusy prevents a second request from resetting an active queue.
 var ErrSecurityScanBusy = errors.New("security scan or synchronization already in progress")
+
+// requeueListMail queues a fresh scan of the mail a list sent through one
+// of the user's addresses that is in Sent and an inbox (ADR 0052): the
+// scanner skipped mail in Sent, so it was marked neutral unscanned. It runs
+// once per set of the user's addresses (meta security_list_mail): a new
+// identity can make old mail a list's. The user's own verdicts stay, and so
+// does every verdict a scan gave.
+func (s *Service) requeueListMail(ctx context.Context) error {
+	own, err := s.ownAddrSet(ctx)
+	if err != nil {
+		return err
+	}
+	keys := slices.Sorted(maps.Keys(own))
+	b, _ := json.Marshal(keys)
+	rows, err := s.db.Query(ctx, "SELECT value FROM meta WHERE key = 'security_list_mail'")
+	if err != nil {
+		return err
+	}
+	if len(rows.Values) > 0 && store.Str(rows.Values[0][0]) == string(b) {
+		return nil
+	}
+	// Found on a reader in id order, then queued in short writes: one
+	// statement over every message would hold the writer the clicks wait on.
+	cond := `m.security_status = 'neutral' AND m.security_reason = 'unverified' AND m.security_scanned_at > 0 AND COALESCE(trim(m.reply_to), '') != ''
+		AND ` + shownIn("(SELECT id FROM folders WHERE role = 'sent')") + ` AND ` + shownIn("(SELECT id FROM folders WHERE role = 'inbox')") + `
+		AND ` + rewrittenLiteral(keys)
+	var found []any
+	err = store.Chunks(ctx, s.db, 0, securityQueueChunk, func(after int64, limit int) (string, []any) {
+		return "SELECT m.id FROM messages m WHERE m.id > ? AND " + cond + " ORDER BY m.id LIMIT ?", []any{after, limit}
+	}, func(rows sqlite.Rows) (int64, error) {
+		for _, r := range rows.Values {
+			found = append(found, r[0])
+		}
+		return store.Int(rows.Values[len(rows.Values)-1][0]), nil
+	})
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(found, 100) {
+		// The same condition again: a verdict given since the read stays.
+		if _, err := s.db.Execute(ctx, "UPDATE messages SET security_scanned_at = 0 WHERE id IN (SELECT m.id FROM messages m WHERE m.id IN ("+
+			placeholders(len(batch))+") AND "+cond+")", batch...); err != nil {
+			return err
+		}
+	}
+	// Written after the last batch: a failure half way runs it all again.
+	_, err = s.db.Execute(ctx, "INSERT OR REPLACE INTO meta(key, value) VALUES ('security_list_mail', ?)", string(b))
+	return err
+}
 
 // ErrSecurityScanDisabled is returned when attempting to scan while security is turned off.
 var ErrSecurityScanDisabled = errors.New("security scan disabled")
 
 // securityEligible is the condition on messages (unaliased) that the scanner
-// looks at it: it shows outside sent, drafts and trash.
-const securityEligible = "NOT EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role IN ('sent', 'drafts', 'trash')))"
+// looks at it: it shows outside drafts and trash, and outside Sent or in an
+// inbox too, where Gmail files a list's mail sent through the user's
+// address (ADR 0052).
+// It is parenthesized: callers write NOT before it.
+const securityEligible = "(NOT EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role IN ('drafts', 'trash')))" +
+	" AND (NOT EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role = 'sent'))" +
+	" OR EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = messages.id AND l.shown AND l.folder_id IN (SELECT id FROM folders WHERE role = 'inbox'))))"
 
 // SecurityScanProgress is the active manual run's fixed scope, plus global busy
 // state. Background/newly arrived messages cannot inflate its pending counter.

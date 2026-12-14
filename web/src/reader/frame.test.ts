@@ -1,6 +1,6 @@
 import { type ReaderBody, ReaderPage, type Theme } from "@/mygo";
 import { installFake } from "@/preview/fake";
-import { buildSrcdoc, foldQuotes, frameCSP, frameScheme, isTextHTML } from "./frame";
+import { buildSrcdoc, foldQuotes, frameCSP, frameScheme, isTextHTML, opensWithText } from "./frame";
 
 const theme = (over: Partial<Theme> = {}): Theme => ({
   mode: "light",
@@ -217,6 +217,32 @@ test("plain text links its web addresses and marks its quoted lines", () => {
   );
   expect(wrap?.textContent).toBe(plain.plain);
   expect(wrap?.querySelector("script,a")).toBeNull();
+});
+
+test("a laid-out body that opens with text keeps its first line off the corner", () => {
+  // text above an image signature or a signature table (#1026)
+  expect(opensWithText('<p>Thanks, see you</p><img src="data:," width="300">')).toBe(true);
+  expect(opensWithText("Hi Ana,<br/>below:<table><tr><td>x</td></tr></table>")).toBe(true);
+  // a mobile stylesheet first is not text
+  expect(opensWithText("<style>p{margin:0}</style>Hi<table><tr><td>x</td></tr></table>")).toBe(
+    true,
+  );
+  // the body's own layout first, even after a hidden preheader, a comment or a stylesheet
+  expect(opensWithText("<table><tr><td>Hello</td></tr></table>")).toBe(false);
+  expect(
+    opensWithText(
+      '<div style="display:none">Preview text</div><!-- x --><table><tr><td>x</td></tr></table>',
+    ),
+  ).toBe(false);
+  expect(opensWithText('<style>p{margin:0}</style>\n<div bgcolor="#eee">x</div>')).toBe(false);
+  expect(opensWithText('&nbsp;<br/><img src="data:," width="600">')).toBe(false);
+  const signed = parse(
+    buildSrcdoc(body({ html: 'Hi<br/><img src="data:," width="300">' }), theme({ mode: "light" })),
+  );
+  expect(signed.getElementById("godwit-body")?.className).toBe("godwit-light godwit-lead");
+  expect(styles(signed)).toContain("#godwit-body.godwit-lead{padding-top:6px}");
+  const designed = parse(buildSrcdoc(body(), theme({ mode: "light" })));
+  expect(designed.getElementById("godwit-body")?.className).toBe("godwit-light");
 });
 
 test("HTML of text and line breaks reads as plain text does", () => {

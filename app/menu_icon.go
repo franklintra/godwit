@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/godwit-email/godwit/core"
@@ -26,16 +27,17 @@ var menuIcons sync.Map // menuIconKey → *mygo.MenuIcon
 
 type menuIconKey struct {
 	name     string
-	ink      ui.Color
+	ink      s.Color
 	template bool
 }
 
 // menuIconPNG draws a line icon for a native menu item, at 2x for a
 // high-resolution display.
-func menuIconPNG(name string, ink ui.Color) ([]byte, error) {
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Icon(c, icons.Get(name)).Size(theme.Icon, theme.Icon).TextColor(ink)
+func menuIconPNG(name string, ink s.Color) ([]byte, error) {
+	img := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Icon(icons.Get(name)).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(ink))
 	}, theme.Icon, theme.Icon, 2)
 	var b bytes.Buffer
 	err := png.Encode(&b, img)

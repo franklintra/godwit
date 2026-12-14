@@ -3,7 +3,9 @@ package kit
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -20,11 +22,11 @@ func TestTabsKeyboard(t *testing.T) {
 	for name, o := range tabsLooks {
 		t.Run(name, func(t *testing.T) {
 			sel := 0
-			tt := ui.NewTester(themed(func(c *ui.Context) {
-				ui.Column(c).Width(300).Children(func() {
-					Button(c, "before", ButtonOpts{})
-					Tabs(c, &sel, o, TabLabels("One", "Two", "Three"))
-					Button(c, "after", ButtonOpts{})
+			tt := ui.NewTester(themed(func() {
+				ui.Column().Style(s.Width(300)).Children(func() {
+					Button("before", ButtonOpts{})
+					Tabs(live.Sig(&sel), o, TabLabels("One", "Two", "Three"))
+					Button("after", ButtonOpts{})
 				})
 			}), 400, 200)
 			tt.Key(0, ui.KeyTab)
@@ -53,8 +55,8 @@ func TestTabsKeyboard(t *testing.T) {
 // TestTabsDisabled: a disabled list takes neither clicks nor keys.
 func TestTabsDisabled(t *testing.T) {
 	sel := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		Tabs(c, &sel, TabsOpts{}, TabLabels("One", "Two")).Disabled(true)
+	tt := ui.NewTester(themed(func() {
+		Tabs(live.Sig(&sel), TabsOpts{}, TabLabels("One", "Two")).Disabled(true)
 	}), 300, 100)
 	_ = tt.Click("Two")
 	tt.Key(0, ui.KeyTab)
@@ -69,10 +71,10 @@ func TestTabsDisabled(t *testing.T) {
 func TestTabsPillLook(t *testing.T) {
 	for _, sel := range []int{0, 1} {
 		var tk theme.Tokens
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			tk = theme.Of(c)
-			ui.Column(c).Fill().Background(tk.Background).Children(func() {
-				Tabs(c, &sel, TabsOpts{Look: TabsPill}, TabLabels("One", "Two"))
+		tt := ui.NewTester(themed(func() {
+			tk = theme.Of()
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tk.Background)).Children(func() {
+				Tabs(live.Sig(&sel), TabsOpts{Look: TabsPill}, TabLabels("One", "Two"))
 			})
 		}), 300, 100)
 		tt.Frame()
@@ -115,9 +117,10 @@ func TestTabsPillLook(t *testing.T) {
 func TestTabsIconOnly(t *testing.T) {
 	sel := 0
 	var width float32
-	tt := ui.NewTester(themed(func(c *ui.Context) {
+	tt := ui.NewTester(themed(func() {
+		c := ui.Current()
 		width = c.Theme().Space(7)
-		Tabs(c, &sel, TabsOpts{}, []TabItem{{Icon: "mail", Label: "One"}, {Icon: "sparkles", Label: "Two"}, {Icon: "contacts", Label: "Three"}})
+		Tabs(live.Sig(&sel), TabsOpts{}, []TabItem{{Icon: "mail", Label: "One"}, {Icon: "sparkles", Label: "Two"}, {Icon: "contacts", Label: "Three"}})
 	}), 300, 100)
 	if r, ok := tt.Find("Two"); !ok || r.W != width {
 		t.Errorf("unchosen tab %+v, want %v wide", r, width)
@@ -136,11 +139,11 @@ func TestTabsIconOnly(t *testing.T) {
 // row's end and its chevron after the title.
 func TestSidebarGroup(t *testing.T) {
 	open := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(240).Children(func() {
-			SidebarItem(c, SidebarItemOpts{Muted: true, Open: &open, Count: "3",
-				Title: func() { ui.Text(c, "Accounts") },
-				Group: func() { SidebarItem(c, SidebarItemOpts{}).Children(func() { ui.Text(c, "Inbox") }) }})
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(240)).Children(func() {
+			SidebarItem(SidebarItemOpts{Muted: true, Open: live.Sig(&open), Count: "3",
+				Title: func() { ui.Text("Accounts") },
+				Group: func() { SidebarItem(SidebarItemOpts{}).Children(func() { ui.Text("Inbox") }) }})
 		})
 	}), 300, 200)
 	if tt.HasText("Inbox") {
@@ -171,9 +174,9 @@ func TestSidebarGroup(t *testing.T) {
 // TestChevronTurns: a Chevron points right shut and down open, turning over
 // MotionBase to where it is, and starts there without a turn.
 func TestChevronTurns(t *testing.T) {
-	open := false
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(100).Children(func() { Chevron(c, open, theme.IconXs).Label("chev") })
+	open := ui.NewSignal(false)
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(100)).Children(func() { Chevron(open.Get, theme.IconXs).Label("chev") })
 	}), 200, 100)
 	// span is the chevron's ink as wide and as high: a right arrow is higher
 	// than wide, a down arrow wider than high.
@@ -196,14 +199,14 @@ func TestChevronTurns(t *testing.T) {
 	if wide, high := span(tt); wide >= high {
 		t.Errorf("shut: ink %d wide, %d high, want a right arrow", wide, high)
 	}
-	open = true
+	open.Set(true)
 	tt.Frame()
 	tt.Advance(2 * theme.MotionBase)
 	if wide, high := span(tt); wide <= high {
 		t.Errorf("open: ink %d wide, %d high, want a down arrow", wide, high)
 	}
-	opened := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).Width(100).Children(func() { Chevron(c, true, theme.IconXs).Label("chev") })
+	opened := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Width(100)).Children(func() { Chevron(func() bool { return true }, theme.IconXs).Label("chev") })
 	}), 200, 100)
 	if wide, high := span(opened); wide <= high {
 		t.Errorf("built open: ink %d wide, %d high, want it down at once", wide, high)

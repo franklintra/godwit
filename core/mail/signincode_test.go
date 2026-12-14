@@ -13,6 +13,10 @@ func TestSignInCode(t *testing.T) {
 		{"letters only", "Verification code: XQWERT", "", "XQWERT"},
 		{"Chinese", "登录验证码", "验证码为：012345，5 分钟内有效。", "012345"},
 		{"code first", "482913 is your verification code", "", "482913"},
+		{"authorization code (Backblaze)", "Acme Authentication", "This Acme Authorization code is required for security purposes.\nAcme Authorization Code: 572238\nCode expires in 20 minutes.", "572238"},
+		{"card receipt", "Your receipt from Acme", "Visa •••• 4242\nAuthorization code: 052341\nTotal: $12.00", ""},
+		{"reverse card receipt", "Your receipt from Acme", "052341 is your authorization code.", ""},
+		{"a bank's licence in a footer (Revolut)", "New device login", "Acme Bank is a credit institution with company number 304580906 and authorisation code LB002119.", ""},
 		{"heading", "Your one-time code", "\nAb12Cd\n\nDo not share it.", "Ab12Cd"},
 		{"grouped", "Your security code", "123 456", "123456"},
 		{"repeated", "验证码：482913", "验证码：482913", "482913"},
@@ -97,10 +101,20 @@ func TestSignInCodeAloneOnItsLine(t *testing.T) {
 	if got := mail.SignInCode("欢迎来到 ID.me!", "", idme); got != "118169" {
 		t.Fatalf("ID.me code %q", got)
 	}
+	// Google's French mail: its name stands between the hint and the code.
+	google := `<p>Votre code de validation Google est :</p><div style="text-align: center;"><p dir="ltr"><strong style="font-size: 24px;">578152</strong></p></div><p>Ne transférez ce code à aucune autre personne.</p>`
+	if got := mail.SignInCode("Code de validation Google", "", google); got != "578152" {
+		t.Fatalf("Google code %q", got)
+	}
 	for _, tt := range []struct{ name, body string }{
 		{"no code words above", "Order shipped\n\n482913"},
 		{"too short", "Your card code\n\n1234"},
 		{"phone-like", "Call this code line\n\n13800138000"},
+		{"card receipt", "Approved. Authorization code for your purchase:\n\n052341"},
+		{"card receipt, code below", "Authorization code:\n\n052341"},
+		{"order number", "Order code:\n\n482913"},
+		{"booking reference", "Booking code for your stay:\n\n482 913"},
+		{"tracking number", "Your tracking code:\n\n12345678"},
 	} {
 		if got := mail.SignInCode("Hello", tt.body, ""); got != "" {
 			t.Errorf("%s: %q", tt.name, got)

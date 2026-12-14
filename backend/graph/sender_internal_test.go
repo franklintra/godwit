@@ -91,6 +91,19 @@ func TestSendGraphErrors(t *testing.T) {
 	}
 }
 
+// A From the mailbox may not send as fails that message alone, not the sign-in (#958).
+func TestSendGraphSendAsDenied(t *testing.T) {
+	graphServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"error":{"code":"ErrorSendAsDenied","message":"no send-as"}}`)
+	})
+	err := sendGraph("tok", []string{"b@x.com"}, []byte(graphRaw))
+	assert.NotErrorIs(t, err, backend.ErrAuthFailed)
+	var rej *backend.RejectedError
+	require.ErrorAs(t, err, &rej)
+	assert.Equal(t, 550, rej.Code)
+}
+
 func TestSendGraphTooLarge(t *testing.T) {
 	graphServer(t, func(w http.ResponseWriter, r *http.Request) { t.Error("sent") })
 	raw := graphRaw + strings.Repeat("x", 3<<20+1)

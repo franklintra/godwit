@@ -172,8 +172,8 @@ func (b *benchProbe) view(a *app.App) mygo.Content {
 	if b == nil {
 		return ui.View(a.View)
 	}
-	return ui.View(func(c *ui.Context) {
-		a.View(c)
+	return ui.View(func() {
+		a.View()
 		b.onFrame(a.MailReady())
 	})
 }

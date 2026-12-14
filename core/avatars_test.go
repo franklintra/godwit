@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/backend/conn"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/godwit-email/godwit/internal/imagecache"
@@ -283,6 +284,44 @@ func TestAvatarPolicyCachedAndChangedDuringFetch(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, got.Data)
 	assert.Len(t, f.hits(), 1)
+}
+
+// While nothing is written through the store, one avatar reads the image
+// policy once: every change to it (a setting, a trusted sender, a move to
+// Junk) is a store write, and the checks before and during each fetch ask
+// the database again only after one. A change made behind the store's back
+// (a raw connection) is not seen meanwhile.
+func TestAvatarPolicyReadAgainOnlyAfterAWrite(t *testing.T) {
+	good := avatarPNG(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	f := newAvatarFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(started); <-release })
+		w.Write(good)
+	})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	id := addMessage(t, f.s, "s", "bob@example.com", "", "", 1)
+	path, err := f.s.db.Path(t.Context())
+	require.NoError(t, err)
+	raw, err := sqlite.Open(t.Context(), path, sqlite.OpenOptions{})
+	require.NoError(t, err)
+	defer raw.Close()
+	done := make(chan Avatar, 1)
+	go func() { a, _ := f.s.SenderAvatar(bg, id, false); done <- a }()
+	waitSignal(t, started, "avatar request", time.Second)
+	_, err = raw.Execute(t.Context(), "UPDATE folders SET role = 'junk' WHERE id = 1")
+	require.NoError(t, err)
+	close(release)
+	assert.NotEmpty(t, (<-done).Data, "nothing written through the store: the policy as first read")
+	got, err := f.s.SenderAvatar(t.Context(), id, false)
+	require.NoError(t, err)
+	assert.Empty(t, got.Data, "the next avatar reads it afresh")
 }
 
 func TestAvatarCancellation(t *testing.T) {
@@ -892,4 +931,68 @@ func TestContactAvatarZeroMailConnectedComponentAndFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "favicon", got.Source)
 	assert.Equal(t, good, got.Data)
+}
+
+// ContactAvatars equals one ContactAvatar per address, in order, under each
+// image policy and with the remote avatar sources on and off; an address
+// asked twice gets the same answer twice.
+func TestContactAvatarsEqualsContactAvatar(t *testing.T) {
+	good := avatarPNG(t)
+	f := newAvatarFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "acme.example.com" || r.Host == "gravatar.com" {
+			w.Write(good)
+		} else {
+			http.NotFound(w, r)
+		}
+	})
+	_, err := f.s.db.Execute(t.Context(), `INSERT INTO folders(id, account_id, name, role) VALUES
+		(2, 1, 'Sent', 'sent'),
+		(3, 1, 'Spam', 'junk'),
+		(4, 1, 'Trash', 'trash')`)
+	require.NoError(t, err)
+	dav := newCardDAVServerForAvatarTest(t)
+	dav.PutCollection("contacts", "Contacts")
+	dav.PutCard("contacts", "zoe", vcardWithPhoto("Zoe", []string{"zoe@work.example", "zoe@personal.example"}, encodeB64(makePNGBytes(t, 26, 26)), ""))
+	dav.PutCard("contacts", "dan", vcardWithPhoto("Dan", []string{"dan@nomail.example", "dan@acme.example.com"}, "", ""))
+	dav.PutCard("contacts", "me", vcardWithPhoto("Me", []string{"me@example.com"}, encodeB64(makePNGBytes(t, 16, 16)), ""))
+	_, err = f.s.AddAddressBook(t.Context(), AddressBookInput{Preset: PresetCustom, URL: dav.URL(), Username: "alice", Password: "secret"})
+	require.NoError(t, err)
+	addMessage(t, f.s, "hello", "Dan <dan@acme.example.com>", "hi", "", 20)
+	addMessage(t, f.s, "hi", "Bob <bob@example.com>", "hi", "", 30)
+	addMessage(t, f.s, "yo", "Eve <eve@mail.example>", "hi", "", 40)
+	res, err := f.s.db.Execute(t.Context(), `INSERT INTO messages(account_id, subject, from_addr, date, body_text, body_html, snippet, has_attachments)
+		VALUES (1, 'spam', 'Mal <mal@acme.example.com>', 50, 'hi', '', 'snip', 0)`)
+	require.NoError(t, err)
+	showIn(t, f.s, res.LastInsertID, 3) // junk only
+
+	addrs := []string{"Zoe <zoe@personal.example>", "me@example.com", "dan@nomail.example", "bob@example.com",
+		"Eve <eve@mail.example>", "mal@acme.example.com", "nobody@nowhere.example", "not an address", "", "BOB@example.com"}
+	for _, tc := range []struct {
+		name    string
+		policy  string
+		trusted bool
+	}{
+		{"auto", "auto", false},
+		{"ask", "ask", false},
+		{"trusted", "trusted", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.policy(t, tc.policy, tc.trusted, false)
+			var want []Avatar
+			for _, a := range addrs {
+				av, err := f.s.ContactAvatar(t.Context(), a)
+				require.NoError(t, err)
+				want = append(want, av)
+			}
+			got, err := f.s.ContactAvatars(t.Context(), addrs)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+	_, err = f.s.ContactAvatars(t.Context(), nil)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = f.s.ContactAvatars(ctx, addrs)
+	require.Error(t, err)
 }

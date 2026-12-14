@@ -182,9 +182,16 @@ func cleanExportedAccount(ea ExportedAccount) (ExportedAccount, string, error) {
 		}
 	}
 	ea.Receiving, ea.Sending = recv, send
+	ea.SendUsername = strings.TrimSpace(ea.SendUsername)
+	if ea.SendUsername != "" && (send.Protocol != auth.SMTP || send.Auth == AuthOAuth) {
+		return ExportedAccount{}, "", errors.New("send_username requires smtp sending with a password")
+	}
 
 	sr := SyncRange{Limit: ea.Sync.Limit, Months: ea.Sync.Months}
 	if err := checkRange(&sr); err != nil {
+		return ExportedAccount{}, "", err
+	}
+	if err := checkIMAPPollMinutes(recv.Protocol, ea.IMAPPollMinutes); err != nil {
 		return ExportedAccount{}, "", err
 	}
 	ea.AIInstructions = strings.TrimSpace(ea.AIInstructions)
@@ -433,16 +440,16 @@ func (s *Service) ImportAccounts(ctx context.Context, data []byte) (AccountImpor
 		}
 
 		stmts = append(stmts, sqlite.Statement{
-			SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, status_detail, username,
-				recv_protocol, recv_host, recv_port, recv_security, recv_path, send_protocol, send_host, send_port, send_security, created_at, provider, oauth_client_id, features, receive_only, ai_instructions, label_keywords, server_drafts, signature_id, position)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reauth_required', 'credentials_missing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM accounts))`,
+			SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, status_detail, username, send_username,
+				recv_protocol, recv_host, recv_port, recv_security, recv_path, send_protocol, send_host, send_port, send_security, created_at, provider, oauth_client_id, features, receive_only, ai_instructions, label_keywords, server_drafts, signature_id, imap_poll_minutes, position)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reauth_required', 'credentials_missing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM accounts))`,
 			Args: []any{
 				ea.Email, ea.Name, ea.Alias, b2i(i == defaultIdx), ea.Sync.Limit, ea.Sync.Months,
-				ea.Receiving.Auth, ea.Sending.Auth, ea.Username,
+				ea.Receiving.Auth, ea.Sending.Auth, ea.Username, ea.SendUsername,
 				ea.Receiving.Protocol, ea.Receiving.Host, ea.Receiving.Port, string(ea.Receiving.Security), ea.Receiving.Path,
 				ea.Sending.Protocol, ea.Sending.Host, ea.Sending.Port, string(ea.Sending.Security),
 				now, ea.Provider, ea.OAuthClientID, b2i(ea.ReceiveOnly),
-				ea.AIInstructions, b2i(ea.LabelKeywords), b2i(ea.ServerDrafts), sigID,
+				ea.AIInstructions, b2i(ea.LabelKeywords), b2i(ea.ServerDrafts), sigID, ea.IMAPPollMinutes,
 			},
 		})
 		insertIdxs = append(insertIdxs, len(stmts)-1)
@@ -462,6 +469,7 @@ func (s *Service) ImportAccounts(ctx context.Context, data []byte) (AccountImpor
 	if err != nil {
 		return AccountImportResult{}, err
 	}
+	s.accountsChanged(0) // rows were added; one may have taken the default flag
 	if wroteSigs {
 		s.bus.Publish(events.Event{Type: events.SignaturesChanged})
 	}

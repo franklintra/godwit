@@ -3,17 +3,20 @@ package app
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -90,35 +93,69 @@ func (a *App) openPalette() {
 
 // view builds the palette (closed, it fades out), searching again when the
 // query or the kind changed.
-func (p *palette) view(c *ui.Context) {
-	if p.a == nil {
-		return // never opened
-	}
-	if !p.asking && slashed(p.typed, p.query) {
-		p.query, p.filtering, p.fsel = p.typed, true, 0
-	}
-	p.typed = p.query
-	if p.open && !p.asking && (!p.started || p.query != p.asked || p.kind != p.askedKind) {
-		p.find()
-	}
-	t, th := theme.Of(c), c.Theme()
-	groups := p.groups()
-	p.rows = p.rows[:0]
-	for _, g := range groups {
-		p.rows = append(p.rows, g.items...)
-	}
-	p.sel = min(max(p.sel, 0), max(len(p.rows)-1, 0))
-	p.m.acts = p.menuActs()
-	hover := -1
+func (p *palette) view() {
+	var groups []palGroup
+	live.Prepare(func() {
+		if !p.asking && slashed(p.typed, p.query) {
+			p.query, p.filtering, p.fsel = p.typed, true, 0
+		}
+		p.typed = p.query
+		if p.open && !p.asking && (!p.started || p.query != p.asked || p.kind != p.askedKind) {
+			p.find()
+		}
+		groups = p.groups()
+		p.rows = p.rows[:0]
+		for _, g := range groups {
+			p.rows = append(p.rows, g.items...)
+		}
+		p.sel = min(max(p.sel, 0), max(len(p.rows)-1, 0))
+		p.m.acts = p.menuActs()
+	})
+	// The panel is made anew as it opens to ask Wit or to search, its
+	// options and hints differing.
+	live.On(func() [2]bool { return [2]bool{p.asking, p.filtering} }, func([2]bool) { p.panel(&groups) })
+	live.On(func() int64 {
+		if p.open && !p.asking && !p.filtering && !p.m.open && p.sel < len(p.rows) && p.rows[p.sel].msg != nil { // the menu covers the card
+			return p.rows[p.sel].msg.ID
+		}
+		return 0
+	}, func(id int64) {
+		if id == 0 {
+			return
+		}
+		// Made anew as the hit changes (moved, read) and its avatar and attachments load.
+		kit.PalettePreview(func() {
+			live.Page(func() {
+				if p.sel < len(p.rows) && p.rows[p.sel].msg != nil {
+					p.preview(*p.rows[p.sel].msg)
+				}
+			})
+		})
+	})
+	p.menuFrame()
+}
+
+// panel is the palette's dialog: the search box and its chips, the kinds,
+// and the rows of groups.
+func (p *palette) panel(groups *[]palGroup) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	o := kit.PaletteOpts{
 		Label: i18n.T("palette.label"), Placeholder: i18n.T("palette.placeholder"), Close: i18n.T("common.close"),
-		OnKey: p.key, Chips: func() { p.chips(c) },
+		OnKey: func(k ui.TextKey) bool {
+			if !p.key(k) {
+				return false
+			}
+			live.Bump()
+			return true
+		},
+		Chips: func() { p.chips() },
 		Hints: []kit.PaletteHint{
 			{Label: i18n.T("palette.hint.close"), Key: "Esc"},
 			{Label: i18n.T("palette.hint.kind"), Key: "←→"},
 			{Label: i18n.T("palette.hint.filter"), Key: "/"},
 			{Label: i18n.T("palette.hint.actions"), Key: "⌥↵"},
-			{Label: i18n.T("palette.hint.wit"), Key: "Tab", OnClick: p.toggleAsk},
+			{Label: i18n.T("palette.hint.wit"), Key: "Tab", OnClick: live.H(p.toggleAsk)},
 		},
 	}
 	if p.filtering { // ←→, / and ⌥↵ do nothing over the list
@@ -129,79 +166,117 @@ func (p *palette) view(c *ui.Context) {
 		}
 	}
 	if p.asking {
-		o.Label, o.Placeholder, o.Send, o.OnSend, o.OnKey, o.Chips = i18n.T("wit.input"), i18n.T("wit.placeholder"), i18n.T("wit.send"), p.askWit, p.askKey, nil
+		askKey := func(k ui.TextKey) bool {
+			if !p.askKey(k) {
+				return false
+			}
+			live.Bump()
+			return true
+		}
+		o.Label, o.Placeholder, o.Send, o.OnSend, o.OnKey, o.Chips = i18n.T("wit.input"), i18n.T("wit.placeholder"), i18n.T("wit.send"), live.H(p.askWit), askKey, nil
 		o.Hints = []kit.PaletteHint{
 			{Label: i18n.T("compose.send"), Key: "↵"},
-			{Label: i18n.T("mail.search"), Key: "Tab", OnClick: p.toggleAsk},
+			{Label: i18n.T("mail.search"), Key: "Tab", OnClick: live.H(p.toggleAsk)},
 		}
 	}
-	if p.m.open {
-		o.Keys = p.menuShortcut
+	// While the menu shows, its keys run its items and type nothing.
+	o.KeysOn = live.F(func() bool { return p.m.open })
+	o.Keys = func(mods ui.Modifiers, key ui.Key) bool {
+		if !p.menuShortcut(mods, key) {
+			return false
+		}
+		live.Bump()
+		return true
 	}
-	kit.Palette(c, &p.open, &p.query, o, func() {
+	kit.Palette(live.Sig(&p.open), live.Sig(&p.query), o, func() {
 		kinds := make([]string, len(paletteKinds))
 		for i, k := range paletteKinds {
 			kinds[i] = kindLabel(k)
 		}
-		kit.Tabs(c, &p.kind, kit.TabsOpts{Look: kit.TabsPill}, kit.TabLabels(kinds...))
+		kit.Tabs(live.SigChoice(&p.kind), kit.TabsOpts{Look: kit.TabsPill}, kit.TabLabels(kinds...))
 	}, func() {
-		switch {
-		case p.filtering:
-			p.filterList(c)
-			return
-		case p.err != nil:
-			kit.Text(c, humanize(p.err), t.Text.Xs).TextColor(t.Danger).Padding(th.Space(2))
-			return
-		case len(p.rows) == 0 && p.hl != "":
-			ui.Column(c).Gap(th.Space(1)).Padding(th.Space(6), th.Space(4)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.Tf("palette.empty.title", p.hl)).FontWeight(500)
-				kit.Text(c, i18n.T("palette.empty.desc"), t.Text.Xs).TextColor(t.Muted)
-			})
-			return
-		case len(p.rows) == 0 && p.hf:
-			kit.Text(c, i18n.T("mail.search.empty_filtered"), t.Text.Xs).TextColor(t.Muted).Padding(th.Space(6), th.Space(4)).AlignSelf(ui.Center)
-			return
-		}
-		i := 0
-		for _, g := range groups {
-			head := g.title
-			if g.total > 0 {
-				head += " · " + strconv.Itoa(g.total)
+		live.On(func() string { return p.rowsKey(*groups) }, func(string) {
+			switch {
+			case p.filtering:
+				p.filterList()
+				return
+			case p.err != nil:
+				kit.Text(humanize(p.err), t.Text.Xs).Style(s.TextColor(t.Danger), s.Padding(th.Space(2)))
+				return
+			case len(p.rows) == 0 && p.hl != "":
+				ui.Column().Style(s.Gap(th.Space(1)), s.Padding(th.Space(6), th.Space(4)), s.Align(s.Center)).Children(func() {
+					ui.Text(i18n.Tf("palette.empty.title", p.hl)).Style(s.FontWeight(500))
+					kit.Text(i18n.T("palette.empty.desc"), t.Text.Xs).Style(s.TextColor(t.Muted))
+				})
+				return
+			case len(p.rows) == 0 && p.hf:
+				kit.Text(i18n.T("mail.search.empty_filtered"), t.Text.Xs).Style(s.TextColor(t.Muted), s.Padding(th.Space(6), th.Space(4)), s.AlignSelf(s.Center))
+				return
 			}
-			palHead(c, head)
-			for _, it := range g.items {
-				if p.row(c, i, it).Hovered() {
-					hover = i
+			i := 0
+			for _, g := range *groups {
+				head := g.title
+				if g.total > 0 {
+					head += " · " + strconv.Itoa(g.total)
 				}
-				i++
+				palHead(head)
+				for _, it := range g.items {
+					row := i
+					p.row(i, it).OnHover(func(in bool) {
+						if in && row != p.sel && !p.m.open { // the menu stays on its row
+							p.sel = row // the pointer moved onto a row; keys move it from there
+							live.Bump()
+						}
+					})
+					i++
+				}
 			}
-		}
+			p.scroll = false
+		})
 	})
-	if p.open && !p.asking && !p.filtering && !p.m.open && p.sel < len(p.rows) && p.rows[p.sel].msg != nil { // the menu covers the card
-		m := *p.rows[p.sel].msg
-		kit.PalettePreview(c, func() { p.preview(c, m) })
+}
+
+// rowsKey sums up what the palette's rows show: they are made anew as it
+// changes. The choice and its menu follow in the rows made.
+func (p *palette) rowsKey(groups []palGroup) string {
+	var b strings.Builder
+	fmt.Fprint(&b, p.filtering, p.err, p.hl, p.hf, p.fsel, len(p.rows))
+	for _, g := range groups {
+		fmt.Fprint(&b, "|", g.title, g.total)
+		for _, it := range g.items {
+			var id int64
+			img := false
+			if it.msg != nil {
+				id = it.msg.ID
+				img = p.cards[id] != nil && p.cards[id].avatar != nil
+			}
+			fmt.Fprint(&b, ";", it.icon, it.title, it.sub, it.whoFirst, it.avatar, it.bare, it.meta, it.kbd, it.when.Unix(), it.unread, id, img, it.acts != nil)
+		}
 	}
-	if hover >= 0 && hover != p.hover && !p.m.open { // the menu stays on its row
-		p.sel = hover // the pointer moved onto a row; keys move it from there
-	}
-	p.hover, p.scroll = hover, false
-	p.menuFrame(c)
+	return b.String()
 }
 
 // palHead is the heading over a group of the palette's rows.
-func palHead(c *ui.Context, title string) {
-	t, th := theme.Of(c), c.Theme()
-	kit.Text(c, title, t.Text.Xs).FontWeight(500).TextColor(t.Muted).Padding(th.Space(2), th.Space(2.5), th.Space(1), th.Space(2.5))
+func palHead(title string) {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	kit.Text(title, t.Text.Xs).Style(s.FontWeight(500)).Style(s.TextColor(t.Muted)).Style(s.Padding(th.Space(2), th.Space(2.5), th.Space(1), th.Space(2.5)))
 }
 
 // row is rows[i], one line: its icon, title, the muted line after it, an
 // unread dot and the time; selected, the menu's button and ↵ in its place.
-func (p *palette) row(c *ui.Context, i int, it palItem) ui.Element {
-	t, th := theme.Of(c), c.Theme()
-	r := kit.PaletteRow(c, i == p.sel).Label(it.title).Gap(th.Space(2.5)).OnClick(func() { p.choose(i) })
-	if i == p.sel && p.scroll {
-		r.ScrollIntoView()
-	}
+func (p *palette) row(i int, it palItem) ui.Element {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
+	chosen := live.F(func() bool { return i == p.sel })
+	r := kit.PaletteRow(chosen).Label(it.title).Style(s.Gap(th.Space(2.5))).OnClick(func() { defer live.Bump(); p.choose(i) })
+	// The keys moved the choice here: bring it into sight.
+	ui.Watch(live.F(func() bool { return i == p.sel && p.scroll }), func(scroll, _ bool) {
+		if scroll {
+			r.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			p.scroll = false
+		}
+	})
 	r.Children(func() {
 		switch {
 		case it.avatar != "":
@@ -209,47 +284,45 @@ func (p *palette) row(c *ui.Context, i int, it palItem) ui.Element {
 			if it.msg != nil && p.cards[it.msg.ID] != nil {
 				img = p.cards[it.msg.ID].avatar
 			}
-			kit.PaletteAvatar(c, it.avatar, img)
+			kit.PaletteAvatar(it.avatar, img)
 		case it.bare:
-			ui.Icon(c, icons.Get(it.icon)).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
+			ui.Icon(icons.Get(it.icon)).Style(s.Width(theme.Icon), s.Height(theme.Icon)).Style(s.TextColor(t.Muted))
 		default:
-			kit.Tile(c, th.Space(6), th.Space(6), kit.ToneCard).Children(func() {
-				ui.Icon(c, icons.Get(it.icon)).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
+			kit.Tile(th.Space(6), th.Space(6), kit.ToneCard).Children(func() {
+				ui.Icon(icons.Get(it.icon)).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Muted))
 			})
 		}
 		lead, second := it.title, it.sub
 		if it.whoFirst { // a mail hit, as the design has it: who it is with, then the subject
 			lead, second = it.sub, it.title
 		}
-		marked(c, lead, p.hl).SingleLine().Shrink(1)
+		marked(lead, p.hl).Style(s.SingleLine(true), s.Shrink(1))
 		if second != "" {
-			marked(c, second, p.hl).FontSize(t.Text.Xs).TextColor(t.Muted).SingleLine().Shrink(1)
+			marked(second, p.hl).Style(s.FontSize(t.Text.Xs), s.TextColor(t.Muted), s.SingleLine(true), s.Shrink(1))
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if it.unread {
-			ui.Box(c).Shrink(0).Size(th.Space(2), th.Space(2)).Radius(th.Space(1)).Background(t.Unread).Label(i18n.Tf("mail.row.unread", 1))
+			ui.Box().Style(s.NoShrink(true), s.Radius(th.Space(1)), s.Background(t.Unread)).Style(s.Width(th.Space(2)), s.Height(th.Space(2))).Label(i18n.Tf("mail.row.unread", 1))
 		}
-		if i == p.sel { // what the keys do in place of the time
+		ui.Show(chosen, func() { // what the keys do in place of the time
 			if it.acts != nil {
-				kit.IconButton(c, "ellipsis", i18n.T("palette.more"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(p.openMenu)
+				kit.IconButton("ellipsis", i18n.T("palette.more"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(live.H(p.openMenu))
 			}
-			kit.Kbd(c, "↵").Shrink(0)
-			return
-		}
-		meta := it.meta
-		if meta == "" && !it.when.IsZero() {
-			meta = listTime(p.a.clock.Now(), it.when)
-		}
-		if meta != "" {
-			kit.Text(c, meta, t.Text.Xs).TextColor(t.Muted).Shrink(0)
-		}
-		if it.kbd != "" {
-			kit.Kbd(c, it.kbd).Shrink(0)
-		}
+			kit.Kbd("↵").Style(s.NoShrink(true))
+		}, func() {
+			meta := it.meta
+			if meta == "" && !it.when.IsZero() {
+				meta = listTime(p.a.clock.Now(), it.when)
+			}
+			if meta != "" {
+				kit.Text(meta, t.Text.Xs).Style(s.TextColor(t.Muted)).Style(s.NoShrink(true))
+			}
+			if it.kbd != "" {
+				kit.Kbd(it.kbd).Style(s.NoShrink(true))
+			}
+		})
 	})
-	if i == p.sel && p.m.open {
-		p.menuView(c, r)
-	}
+	live.Show(func() bool { return i == p.sel && p.m.open }, func() { p.menuView(r) })
 	return r
 }
 

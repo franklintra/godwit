@@ -307,6 +307,27 @@ func TestSecurityOwnAddressHandling(t *testing.T) {
 	require.Equal(t, gomail.WarnAuthFailed, msg.Security.WarningKind)
 }
 
+// Inbound mail From a 发件身份's address is not exempt from the judge: a
+// shared or role address is what a phisher forges, and the scanner reads no
+// Sent mail.
+func TestSecurityIdentityAddressIsJudged(t *testing.T) {
+	ctx := t.Context()
+	s := newLabelService(t, "", "de")
+	enableSecurity(t, s)
+	_, err := s.AddIdentity(ctx, 1, IdentityInput{Email: "billing@company.example"})
+	require.NoError(t, err)
+	asked := 0
+	s.securityJudge = func(context.Context) (ai.Judge, error) {
+		return &mockSecurityJudge{fn: func(string) float64 { asked++; return 0 }}, nil
+	}
+	addMessage(t, s, "Invoice", "\"Billing\" <billing@company.example>", "Pay here", "", time.Now().Unix()-100)
+	_, err = s.RescanSecurity(ctx, 0, true)
+	require.NoError(t, err)
+	_, err = s.scanSecurityBatch(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, asked, "the judge reads it")
+}
+
 type mockSecurityJudge struct {
 	fn func(state string) float64
 }

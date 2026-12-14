@@ -19,8 +19,9 @@ const (
 // AccountInput is what the user supplies to add or test an account.
 type AccountInput struct {
 	Email, Name, Alias, Signature, Username, Password string // Password: Receiving.Auth's secret, an API token for AuthAPIToken
-	// SendPassword is the sending server's own password; "" signs in to it
-	// with Password.
+	// SendUsername and SendPassword are the sending server's own sign-in; ""
+	// signs in to it with Username and Password.
+	SendUsername       string
 	SendPassword       string
 	IsDefault          bool
 	Sync               *SyncRange // nil: the newest 2000 per folder
@@ -54,6 +55,7 @@ type AccountInput struct {
 type Account struct {
 	ID                                      int64
 	Email, Name, Alias, Signature, Username string // Signature is SignatureID's (Signature.HTML), "" for none
+	SendUsername                            string // the sending server's own username, "" Username
 	SignatureID                             int64  // its default signature, 0 none
 	Icon                                    string // '' the provider's mark, label:<name>, brand:<provider id> or image:<n> (AccountIcon)
 	AIInstructions                          string // the user's facts and guidelines for Wit drafting from this account
@@ -61,6 +63,7 @@ type Account struct {
 	LabelKeywords                           bool // labels and the server's IMAP keywords follow each other (ADR 0035)
 	ServerDrafts                            bool // its drafts are kept in its Drafts folder too, for other apps to see and change (ADR 0050)
 	Sync                                    SyncRange
+	IMAPPollMinutes                         int // zero uses IMAP IDLE when available
 	Folders                                 int // folders synced so far: 0 before the first sync
 	AuthType, Status                        string
 	SendRefused                             bool   // the reauth_required is only SMTP's (or Graph's) refusal: receiving signs in
@@ -89,12 +92,21 @@ type Folder struct {
 	Delim         string // the server's hierarchy delimiter in Name, "" when flat
 	Unread        int
 	Total         int
+	// MailboxUnread is an inbox's unread mail that shows under the
+	// mailboxes of its account's identities whose Mailbox is only, left out
+	// of Unread (ADR 0052): the unified inbox counts it back.
+	MailboxUnread int
 }
 
 // ServerSettings replaces an account's username and servers. An empty
-// Username means the email address.
+// Username means the email address. A nil SendUsername keeps the sending
+// server's stored username, and an empty one signs in to it with Username;
+// an empty SendPassword keeps the sending server's stored password (or the
+// receiving one when it has none).
 type ServerSettings struct {
 	Username           string
+	SendUsername       *string
+	SendPassword       string
 	Receiving, Sending Server
 }
 
@@ -102,8 +114,7 @@ type ServerSettings struct {
 // protocol and where its server is. Receiving is auth.IMAP, auth.JMAP
 // (only with Settings.ExperimentalJMAP to add one), auth.EWS (only with
 // Settings.ExperimentalEWS to add one), auth.POP3 (only with
-// Settings.ExperimentalPOP3) or auth.Graph (only with
-// Settings.ExperimentalGraph). JMAP, EWS and Graph accounts send through their
+// Settings.ExperimentalPOP3) or auth.Graph. JMAP, EWS and Graph accounts send through their
 // receiving protocol; other accounts send through auth.SMTP (or auth.Graph
 // once OAuth SMTP AUTH is refused). An empty Protocol in input is auth.IMAP
 // and auth.SMTP.
@@ -147,6 +158,7 @@ type AccountPatch struct {
 	SignatureID            *int64
 	IsDefault              *bool
 	Sync                   *SyncRange
+	IMAPPollMinutes        *int
 	Servers                *ServerSettings
 	Icon                   *string // '', label:<name> or brand:<provider id>
 	IconImage              []byte  // an uploaded png, jpeg, gif, webp or svg: Icon becomes image:<n>

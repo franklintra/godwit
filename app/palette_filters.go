@@ -1,14 +1,17 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -17,8 +20,8 @@ import (
 type palFilter struct {
 	kind, label string
 	icon        string
-	iconColor   func(theme.Tokens) ui.Color
-	renderIcon  func(c *ui.Context, selected bool)
+	iconColor   func(theme.Tokens) s.Color
+	renderIcon  func(selected bool)
 	set         func(*searchFilters)
 }
 
@@ -29,40 +32,40 @@ func labelIcon(icon string) string {
 	return "tag"
 }
 
-func (p *palette) renderAccountIcon(c *ui.Context, acc core.Account, selected bool) {
+func (p *palette) renderAccountIcon(acc core.Account, selected bool) {
 	if strings.HasPrefix(acc.Icon, "image:") {
 		if img := p.a.accountImage(acc); img != nil {
-			markTile(c, img, theme.IconSm)
+			markTile(img, theme.IconSm)
 			return
 		}
 	}
 	if id, ok := strings.CutPrefix(acc.Icon, "brand:"); ok {
 		if b := icons.Brand(id); b != nil {
-			markTile(c, b, theme.IconSm)
+			markTile(b, theme.IconSm)
 			return
 		}
 	}
 	prov := accountProvider(p.a, acc)
 	if acc.Icon == "" && prov.ID != "" && prov.ID != "other" {
 		if b := icons.Brand(prov.ID); b != nil {
-			markTile(c, b, theme.IconSm)
+			markTile(b, theme.IconSm)
 			return
 		}
 	}
-	t := theme.Of(c)
+	t := theme.Of()
 	if name, ok := strings.CutPrefix(acc.Icon, "label:"); ok && slices.Contains(core.LabelIcons, name) {
 		svg := icons.Get("label-" + name)
 		if selected {
 			svg = icons.FillOr("label-" + name)
 		}
-		ui.Icon(c, svg).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
+		ui.Icon(svg).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Muted))
 		return
 	}
 	svg := icons.Get("at")
 	if selected {
 		svg = icons.FillOr("at")
 	}
-	ui.Icon(c, svg).Size(theme.IconSm, theme.IconSm).TextColor(t.Muted)
+	ui.Icon(svg).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(t.Muted))
 }
 
 // sf is the chips as the list's search filters, which 查看全部 carries over.
@@ -90,8 +93,8 @@ func (p *palette) filterOpts() []palFilter {
 			kind:  "account",
 			label: name,
 			icon:  "at",
-			renderIcon: func(c *ui.Context, selected bool) {
-				p.renderAccountIcon(c, account, selected)
+			renderIcon: func(selected bool) {
+				p.renderAccountIcon(account, selected)
 			},
 			set: func(f *searchFilters) { f.acc, f.accSet = id, true },
 		})
@@ -103,7 +106,7 @@ func (p *palette) filterOpts() []palFilter {
 			kind:      "label",
 			label:     l.Name,
 			icon:      labelIcon(l.Icon),
-			iconColor: func(t theme.Tokens) ui.Color { return t.Label(color).Text },
+			iconColor: func(t theme.Tokens) s.Color { return t.Label(color).Text },
 			set:       func(f *searchFilters) { f.labelID = id },
 		})
 	}
@@ -203,29 +206,33 @@ func filterGroup(kind string) string {
 	return i18n.T("palette.filter.status")
 }
 
-// chips are the filters chosen, before the search box.
-func (p *palette) chips(c *ui.Context) {
-	for i, f := range p.filters {
-		kit.PaletteChip(c.Key(f.kind), f.label, i18n.Tf("palette.filter.remove", f.label)).OnClick(func() { p.removeFilter(i) })
-	}
+// chips are the filters chosen, before the search box, made anew as they
+// change: the panel around them, and its box, stay.
+func (p *palette) chips() {
+	live.On(func() string { return fmt.Sprint(p.filters) }, func(string) {
+		for i, f := range p.filters {
+			kit.PaletteChip(f.label, i18n.Tf("palette.filter.remove", f.label)).OnClick(func() { defer live.Bump(); p.removeFilter(i) })
+		}
+	})
 }
 
 // filterList is the palette's body while / shows the filters.
-func (p *palette) filterList(c *ui.Context) {
-	t, th := theme.Of(c), c.Theme()
+func (p *palette) filterList() {
+	c := ui.Current()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	opts := p.filterOpts()
 	p.fsel = min(p.fsel, len(opts)-1)
 	for i, f := range opts {
 		if g := filterGroup(f.kind); i == 0 || g != filterGroup(opts[i-1].kind) {
-			palHead(c, g)
+			palHead(g)
 		}
-		r := kit.PaletteRow(c.Key(f.kind+":"+f.label), i == p.fsel).Label(f.label).Gap(th.Space(2.5)).OnClick(func() { p.addFilter(f, func() {}) })
+		r := kit.PaletteRow(live.F(func() bool { return i == p.fsel })).Label(f.label).Style(s.Gap(th.Space(2.5))).OnClick(func() { defer live.Bump(); p.addFilter(f, func() {}) })
 		if i == p.fsel && p.scroll {
-			r.ScrollIntoView()
+			r.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		}
 		r.Children(func() {
 			if f.renderIcon != nil {
-				f.renderIcon(c, i == p.fsel)
+				f.renderIcon(i == p.fsel)
 			} else if f.icon != "" {
 				svg, color := icons.Get(f.icon), t.Muted
 				if f.iconColor != nil {
@@ -236,9 +243,9 @@ func (p *palette) filterList(c *ui.Context) {
 				if i == p.fsel {
 					svg = icons.FillOr(f.icon)
 				}
-				ui.Icon(c, svg).Size(theme.IconSm, theme.IconSm).TextColor(color)
+				ui.Icon(svg).Style(s.Width(theme.IconSm), s.Height(theme.IconSm)).Style(s.TextColor(color))
 			}
-			ui.Text(c, f.label).SingleLine()
+			ui.Text(f.label).Style(s.SingleLine(true))
 		})
 	}
 	p.scroll = false

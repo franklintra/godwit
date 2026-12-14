@@ -129,7 +129,7 @@ func TestAccountSidebarLabels(t *testing.T) {
 
 	// Navigate to the account label view
 	targetView := core.View{AccountID: acc.ID, LabelID: h.labelID("otp")}
-	h.app.navigate(Route{Page: PageMail, View: targetView})
+	h.navigate(Route{Page: PageMail, View: targetView})
 	h.until("the account label view", func() bool { return h.app.route.View == targetView })
 
 	if title, _ := h.app.mail.Title(); title != "验证码" {
@@ -193,7 +193,7 @@ func TestSearchLabelFilterDeleted(t *testing.T) {
 func TestLabelViewArchive(t *testing.T) {
 	h, acc, m := labeledMail(t)
 	h.autoLabel(m.ID, "otp")
-	h.app.navigate(Route{Page: PageMail, View: core.View{LabelID: h.labelID("otp")}})
+	h.navigate(Route{Page: PageMail, View: core.View{LabelID: h.labelID("otp")}})
 	p := h.app.mail
 	h.waitMail("the label view", func() bool { return len(p.items) == 1 })
 	p.batch("archive", p.items[:1])
@@ -210,12 +210,12 @@ func TestLabelViewDeleted(t *testing.T) {
 	h, _, m := labeledMail(t)
 	h.autoLabel(m.ID, "otp")
 	otp := h.labelID("otp")
-	h.app.navigate(Route{Page: PageMail, View: core.View{LabelID: otp}})
-	h.app.navigate(Route{Page: PageSettings, Settings: "labels"})
+	h.navigate(Route{Page: PageMail, View: core.View{LabelID: otp}})
+	h.navigate(Route{Page: PageSettings, Settings: "labels"})
 	if err := h.env.Svc.DeleteLabel(context.Background(), otp); err != nil {
 		t.Fatal(err)
 	}
-	h.app.navigate(Route{Page: PageMail, View: core.View{LabelID: otp}}) // a stale link
+	h.navigate(Route{Page: PageMail, View: core.View{LabelID: otp}}) // a stale link
 	h.waitMail("the inbox", func() bool { return h.app.route.View == core.View{Unified: "inbox"} })
 	for _, r := range h.app.history {
 		if r.View.LabelID == otp {

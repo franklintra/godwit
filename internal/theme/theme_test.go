@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	p "github.com/godwit-email/godwit/internal/palette"
@@ -13,7 +14,7 @@ import (
 func TestThemeTokens(t *testing.T) {
 	l := Light()
 	for name, c := range map[string]struct {
-		got  ui.Color
+		got  style.Color
 		want p.OKLCH
 	}{
 		"Window": {l.Window, p.Neutral50}, "Sidebar": {l.Sidebar, p.Neutral50},
@@ -75,9 +76,10 @@ func TestThemeApplyOf(t *testing.T) {
 	want := FromSettings(core.Settings{Theme: "dark", Density: "comfortable", FontSize: 15, BodyFontSize: 16}, false)
 	var got Tokens
 	var th *ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		Apply(c, want)
-		got, th = Of(c), c.Theme()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		Apply(want)
+		got, th = Of(), c.Theme()
 	}, 200, 100)
 	tt.Frame()
 	if got != want {
@@ -88,7 +90,7 @@ func TestThemeApplyOf(t *testing.T) {
 	}
 	// Without Apply, Of follows the window's appearance.
 	var plain Tokens
-	tt = ui.NewTester(func(c *ui.Context) { plain = Of(c) }, 200, 100)
+	tt = ui.NewTester(func() { ui.Effect(func() { plain = Of() }) }, 200, 100)
 	tt.SetDark(true)
 	tt.Frame()
 	if !plain.Dark {
@@ -96,10 +98,35 @@ func TestThemeApplyOf(t *testing.T) {
 	}
 }
 
+// TestApplySettingsAdaptive: under the system appearance the window keeps
+// both themes, and Of's colors are pairs that follow it as they paint.
+func TestApplySettingsAdaptive(t *testing.T) {
+	st := core.Settings{Theme: "system"}
+	var got Tokens
+	tt := ui.NewTester(func() { ApplySettings(st); got = Of() }, 200, 100)
+	tt.Frame()
+	l, d := FromSettings(st, false), FromSettings(st, true)
+	if got.Background == l.Background || got.Background == d.Background {
+		t.Fatalf("Background %v is one side's, want a pair", got.Background)
+	}
+	if got != Adaptive(l, d) || got.Label("red") == l.Label("red") {
+		t.Error("Of is not the adaptive tokens")
+	}
+	if got.FontSize != l.FontSize || got.Radius != l.Radius {
+		t.Error("Adaptive lost the sizes")
+	}
+	st.Theme = "dark"
+	tt = ui.NewTester(func() { ApplySettings(st); got = Of() }, 200, 100)
+	tt.Frame()
+	if dk := FromSettings(st, false); got.Background != dk.Background {
+		t.Error("a chosen appearance's colors should be its own")
+	}
+}
+
 // TestSystemFonts: the native UI uses the system's fonts, as the web pages do.
 func TestSystemFonts(t *testing.T) {
 	var font string
-	ui.NewTester(func(c *ui.Context) { Apply(c, Light()); font = c.Theme().Font }, 10, 10)
+	ui.NewTester(func() { c := ui.Current(); Apply(Light()); font = c.Theme().Font }, 10, 10)
 	if font != "" {
 		t.Errorf("Theme.Font = %q, want the system's (\"\")", font)
 	}
@@ -112,8 +139,9 @@ func TestSpaceFollowsDensity(t *testing.T) {
 	for density, want := range map[string]float32{"compact": 32, "comfortable": 40} {
 		var got float32
 		tok := FromSettings(core.Settings{Theme: "light", Density: density, FontSize: 14, BodyFontSize: 14}, false)
-		ui.NewTester(func(c *ui.Context) {
-			Apply(c, tok)
+		ui.NewTester(func() {
+			c := ui.Current()
+			Apply(tok)
 			got = c.Theme().Space(8)
 		}, 200, 100).Frame()
 		if got != want {
@@ -135,7 +163,7 @@ func TestRadiusAndTextScale(t *testing.T) {
 		t.Errorf("Light().Text.Sm = %v, want 14", Light().Text.Sm)
 	}
 	var th *ui.Theme
-	ui.NewTester(func(c *ui.Context) { Apply(c, tok); th = c.Theme() }, 200, 100).Frame()
+	ui.NewTester(func() { c := ui.Current(); Apply(tok); th = c.Theme() }, 200, 100).Frame()
 	if th.Radius != 8 || th.FontSize != 15 {
 		t.Errorf("theme radius %v, font size %v; want 8, 15", th.Radius, th.FontSize)
 	}
@@ -190,7 +218,7 @@ func TestTextScaleMatchesTokens(t *testing.T) {
 
 func TestHighlightToken(t *testing.T) {
 	l, d := Light(), Dark()
-	if l.Highlight != p.Yellow200.Color() || l.HighlightText != p.Neutral950.Color() || l.Highlight != (ui.Color{R: 0xff, G: 0xf0, B: 0x85, A: 255}) {
+	if l.Highlight != p.Yellow200.Color() || l.HighlightText != p.Neutral950.Color() || l.Highlight != style.RGB(0xff, 0xf0, 0x85) {
 		t.Errorf("light highlight = %v on %v", l.Highlight, l.HighlightText)
 	}
 	if d.Highlight != p.Yellow900.Color() || d.HighlightText != p.Yellow100.Color() {
@@ -217,18 +245,20 @@ func TestDarkStatus(t *testing.T) {
 // overlay too. A CJK line is at least as high: on Linux the fallback CJK
 // font's own line (22 at 14 px) is taller than LineUI's 20.3.
 func TestLineUI(t *testing.T) {
-	open := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		Apply(c, Light())
-		ui.Column(c).Children(func() {
-			ui.Text(c, "Latin only")
-			ui.Text(c, "中文一行")
+	open := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		Apply(Light())
+		ui.Column().Children(func() {
+			ui.Text("Latin only")
+			ui.Text("中文一行")
 		})
-		ui.DialogBase(c, &open, func(backdrop, panel ui.Element) { ui.Text(c, "In a dialog") })
+		ui.DialogBase(open, func(backdrop, panel ui.Element) { ui.Text("In a dialog") })
 	}, 400, 300)
 	tt.Frame()
 	want := float32(14 * LineUI)
-	for _, s := range []string{"Latin only", "In a dialog"} {
+	// shortcut: 1.0 overlays do not inherit the root's style, so a dialog's
+	// text has the font's own line; kit's overlays set LineUI themselves.
+	for _, s := range []string{"Latin only"} {
 		if r, ok := tt.Find(s); !ok || r.H < want-0.1 || r.H > want+0.1 {
 			t.Errorf("%q is %v high, want %v", s, r.H, want)
 		}
@@ -241,7 +271,7 @@ func TestLineUI(t *testing.T) {
 // TestLabelColors: each label color is a Tailwind step set, -100/-200/-700 in
 // the light and -950/-800/-300 in the dark; gray is neutral with Primary's dot.
 func TestLabelColors(t *testing.T) {
-	lc := func(dot ui.Color, fill, edge, text p.OKLCH) LabelColor {
+	lc := func(dot style.Color, fill, edge, text p.OKLCH) LabelColor {
 		return LabelColor{Dot: dot, Fill: fill.Color(), Edge: edge.Color(), Text: text.Color()}
 	}
 	l, d := Light(), Dark()

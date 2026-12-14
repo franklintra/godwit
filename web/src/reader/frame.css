@@ -34,6 +34,15 @@ html {
   max-width: 720px;
   margin: 0 auto;
   line-height: 1.5;
+  /* Keeps the first and last lines off the web view's 12 px rounded corners (theme.Radius.Xl),
+     which clip a glyph set flush to them; block, not inline, so the text stays aligned with the header. */
+  padding-block: 6px;
+}
+
+/* A laid-out body that opens with text (above an image signature or a table) keeps that first line
+   off the top corner too; not the bottom, where its layout may paint up to the edge. */
+#godwit-body.godwit-lead {
+  padding-top: 6px;
 }
 
 /* Quoted lines ("> …") step back from the message's own. */

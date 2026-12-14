@@ -193,8 +193,12 @@ func (s *Service) check(ctx context.Context, in AccountInput, token string) (Che
 			return conn.Classify(err), err
 		},
 		func() (conn.FailureKind, error) {
+			sendUser := cmp.Or(in.SendUsername, user)
+			if token != "" { // an OAuth sign-in is the grant's own: AddAccount drops SendUsername
+				sendUser = user
+			}
 			c, err := dialStep(ctx, func(ctx context.Context) (interface{ Close() error }, error) {
-				return conn.DialSMTP(ctx, conn.Endpoint{Host: in.Sending.Host, Port: in.Sending.Port, Security: in.Sending.Security, Username: user,
+				return conn.DialSMTP(ctx, conn.Endpoint{Host: in.Sending.Host, Port: in.Sending.Port, Security: in.Sending.Security, Username: sendUser,
 					Password: cmp.Or(in.SendPassword, in.Password), AccessToken: token})
 			})
 			if err == nil {
@@ -340,16 +344,14 @@ var protocols = map[string]protocol{
 			return ews.NewSender(ews.Config{URL: ewsURL(acc), Credentials: creds})
 		}},
 	auth.Graph: {sends: auth.Graph,
-		setting: func(s Settings) bool { return s.ExperimentalGraph }, off: ErrGraphOff,
 		receiver: func(srv Server, _ string, creds backend.CredentialsFunc) backend.Receiver {
 			return graph.NewReceiver(graph.Config{URL: graphURL(srv), Credentials: creds})
 		},
 		sender: func(acc Account, creds backend.CredentialsFunc, _ *backend.FolderRef) backend.Sender {
-			u := graphSendURL
-			if acc.Receiving.Protocol == auth.Graph {
-				u = graphURL(acc.Receiving) + "/me/sendMail"
+			if acc.Receiving.Protocol == auth.Graph { // its token reads mail too: big mail goes through a draft
+				return graph.NewReadWrite(graphURL(acc.Receiving)+"/me/sendMail", creds)
 			}
-			return graph.New(u, creds)
+			return graph.New(graphSendURL, creds)
 		}},
 	auth.GmailAPI: {sends: auth.GmailAPI,
 		setting: func(s Settings) bool { return s.ExperimentalGmailAPI }, off: errGmailAPIOff, checkRefuses: true,

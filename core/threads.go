@@ -14,7 +14,8 @@ import (
 )
 
 // View selects what a list shows: one folder, a unified view ("inbox",
-// "starred") or one label's mail across accounts. Exactly one is set.
+// "starred"), an identity's mailbox ("identity:<id>", IdentityView) or one
+// label's mail across accounts. Exactly one is set.
 type View struct {
 	FolderID  int64
 	Unified   string
@@ -33,6 +34,9 @@ type ThreadSummary struct {
 	LastDate         time.Time
 	HasAttachments   bool
 	Security         gomail.SecurityReport
+	// UnsubscribeMessageID is the newest non-junk, non-archive message in the
+	// thread with a valid stored List-Unsubscribe header (0 for none).
+	UnsubscribeMessageID int64 `json:",omitempty"`
 }
 
 // ThreadPage is one page of threads.
@@ -45,7 +49,8 @@ type ThreadPage struct {
 // server keeps in several folders (Gmail's INBOX, labels and All Mail) is one
 // message, in all of its FolderIDs. One in the account's Sent folder is your
 // own mail and reads as read (\Seen), as ListThreads counts it, whatever the
-// server's flags. ReplyTarget is the message a reply to the whole thread
+// server's flags; a list's mail through the user's address (fromSelf's
+// rewritten) does not. ReplyTarget is the message a reply to the whole thread
 // answers: the newest that is not the user's own forward, whose recipient the
 // reply is not for; 0 when all are, and the newest then is the one.
 type Thread struct {
@@ -61,24 +66,17 @@ type Thread struct {
 
 // ListThreads lists threads with at least one message in the view, newest first.
 func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit int) (ThreadPage, error) {
-	cond, args, err := viewCond(v)
+	sc := s.accessScope(ctx)
+	limit = clampLimit(limit)
+	lq, err := s.listCond(ctx, v) // viewCond, plus a folder's exclusions or an identity's mailbox (ADR 0052)
 	if err != nil {
 		return ThreadPage{}, err
 	}
-	sc := s.accessScope(ctx)
-	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID)
-	last := sc.lastDate("t") // the mail in the scope's: so a page is ordered, and a cursor reads
-	if cursor != "" {
-		d, id, err := decodeCursor(cursor)
-		if err != nil {
-			return ThreadPage{}, err
-		}
-		where += " AND (" + last + " < ? OR (" + last + " = ? AND t.id < ?))"
-		args = append(args, d, d, id)
+	q, args, err := threadsQuery(lq, v, sc, cursor, limit+1)
+	if err != nil {
+		return ThreadPage{}, err
 	}
-	limit = clampLimit(limit)
-	rows, err := s.db.Query(ctx, "SELECT t.id, "+sc.subject("t")+", "+last+", t.account_id FROM threads t WHERE "+where+
-		" ORDER BY "+last+" DESC, t.id DESC LIMIT ?", append(args, limit+1)...)
+	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		return ThreadPage{}, err
 	}
@@ -97,6 +95,52 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 	return page, nil
 }
 
+// listThreadsQuery is ListThreads's query of a view by viewCond alone (no
+// folderCond or identity mailbox): the view's threads in scope sc after the
+// cursor, newest first, at most n.
+func listThreadsQuery(v View, sc *accessScope, cursor string, n int) (string, []any, error) {
+	cond, args, err := viewCond(v)
+	if err != nil {
+		return "", nil, err
+	}
+	return threadsQuery(listQuery{cond: cond, args: args}, v, sc, cursor, n)
+}
+
+// threadsQuery is ListThreads's query of q, v's listQuery: the view's
+// threads in scope sc after the cursor, newest first, at most n.
+func threadsQuery(q listQuery, v View, sc *accessScope, cursor string, n int) (string, []any, error) {
+	cond, args := q.cond, slices.Clone(q.args)
+	where := "EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + cond + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID)
+	switch {
+	case q.threads != "": // a mailbox's conversations, read once, not every conversation walked
+		where = q.threads + " AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND " + q.inThread + " AND " + sc.messages("m") + ") AND " + sc.folder(v.FolderID)
+		args = append(slices.Clone(q.threadArgs), q.inArgs...)
+	case starredView(v):
+		// Starred mail is a small part of all mail: read its threads from
+		// messages_flagged (cond holds its term as written) instead of
+		// walking every thread and reading its message rows to test the
+		// flag. The same threads, so the same order and pages.
+		where = "t.id IN (SELECT m.thread_id FROM messages m WHERE " + cond + " AND " + sc.messages("m") + ")"
+	}
+	last := sc.lastDate("t") // the mail in the scope's: so a page is ordered, and a cursor reads
+	if cursor != "" {
+		d, id, err := decodeCursor(cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		where += " AND (" + last + " < ? OR (" + last + " = ? AND t.id < ?))"
+		args = append(args, d, d, id)
+	}
+	return "SELECT t.id, " + sc.subject("t") + ", " + last + ", t.account_id FROM threads t WHERE " + where +
+		" ORDER BY " + last + " DESC, t.id DESC LIMIT ?", append(args, n), nil
+}
+
+// starredView reports whether v is the unified starred view or one
+// account's ("starred:<id>").
+func starredView(v View) bool {
+	return v.FolderID == 0 && v.LabelID == 0 && (v.Unified == "starred" || strings.HasPrefix(v.Unified, "starred:"))
+}
+
 // fillThreads completes summaries holding their ID from the threads' messages
 // that aren't being purged and, when set, meet the condition only on messages m.
 func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only string) error {
@@ -112,13 +156,17 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 		only = " AND " + only
 	}
 	ms, err := s.db.Query(ctx, `SELECT thread_id, from_addr, snippet, flags, has_attachments, auth_results, security_status, security_reason, security_scanned_at,
-		(SELECT email FROM accounts WHERE id = m.account_id),
-		(SELECT COALESCE(NULLIF(role_override, ''), role, '') FROM folders WHERE id = `+shownFolder+`), `+shownFolders+`, m.account_id FROM messages m
+		m.account_id,
+		(SELECT COALESCE(NULLIF(role_override, ''), role, '') FROM folders WHERE id = `+shownFolder+`), `+shownFolders+`, m.reply_to, `+listIDIfReplyTo+`, m.id, `+listUnsubscribeCol+` FROM messages m
 		WHERE thread_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) AND `+notPurgedCond+only+` ORDER BY date DESC, id DESC`, ids...)
 	if err != nil {
 		return err
 	}
 	sentIDs, err := s.roleFolderIDs(ctx, "sent")
+	if err != nil {
+		return err
+	}
+	mine, err := s.addressSets(ctx) // the account's address and its identities': mail from them is the user's (fromSelf)
 	if err != nil {
 		return err
 	}
@@ -135,11 +183,30 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 	if err != nil {
 		return err
 	}
+	var froms []string
+	for _, r := range ms.Values {
+		froms = append(froms, store.Str(r[1]))
+	}
+	slPeople, err := s.simpleLoginPeople(ctx, froms) // a reverse alias shows as the person (ADR 0053)
+	if err != nil {
+		return err
+	}
+	var blockedFolders map[int64]bool
+	var unsubGuardsLoaded bool
+	loadUnsubGuards := func() error {
+		if unsubGuardsLoaded {
+			return nil
+		}
+		unsubGuardsLoaded = true
+		var err error
+		blockedFolders, err = s.noUnsubscribeFolders(ctx)
+		return err
+	}
 	seen := map[string]bool{}
 	for _, r := range ms.Values {
 		t := &items[idx[store.Int(r[0])]]
 		if t.AccountID == 0 {
-			t.AccountID = store.Int(r[12])
+			t.AccountID = store.Int(r[9])
 		}
 		fromAddr := store.Str(r[1])
 		secStatus := store.Str(r[6])
@@ -157,14 +224,18 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 		if t.Count == 0 {
 			t.Snippet = gomail.Snippet(store.Str(r[2])) // newest first; clean of what an older sync kept
 		}
-		if role := store.Str(r[10]); t.From == "" && role != "sent" && role != "drafts" && gomail.AddrKey(fromAddr) != gomail.AddrKey(store.Str(r[9])) {
+		// A list's mail through the user's address (Google Groups' "via") is
+		// its sender's, though Gmail files it in Sent too.
+		own, rewritten := fromSelf(mine[store.Int(r[9])], fromAddr, store.Str(r[12]), store.Str(r[13]))
+		if role := store.Str(r[10]); t.From == "" && role != "drafts" && !own && (role != "sent" || rewritten) {
 			t.From = fromAddr
 		}
 		t.Count++
 		// Read once it is in Sent: your own mail, which another client or an
 		// import can leave unflagged.
 		flags := store.Str(r[3])
-		inSent := slices.ContainsFunc(scanFolderIDs(r[11]), func(f int64) bool { return slices.Contains(sentIDs, any(f)) })
+		folderIDs := scanFolderIDs(r[11])
+		inSent := !rewritten && slices.ContainsFunc(folderIDs, func(f int64) bool { return slices.Contains(sentIDs, any(f)) })
 		if !strings.Contains(flags, `\Seen`) && !inSent {
 			t.Unread++
 		}
@@ -172,7 +243,17 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 			t.Flagged++
 		}
 		t.HasAttachments = t.HasAttachments || store.Int(r[4]) != 0
-		name := explicitHeaderName(fromAddr)
+		if t.UnsubscribeMessageID == 0 {
+			if raw := store.Str(r[15]); raw != "" && unsubscribeOf(raw, "", "").Method != "" {
+				if err := loadUnsubGuards(); err != nil {
+					return err
+				}
+				if !slices.ContainsFunc(folderIDs, func(f int64) bool { return blockedFolders[f] }) {
+					t.UnsubscribeMessageID = store.Int(r[14])
+				}
+			}
+		}
+		name := cmp.Or(simpleLoginName(slPeople, fromAddr), explicitHeaderName(fromAddr))
 		if name == "" {
 			name = cmp.Or(bookNames[gomail.AddrKey(fromAddr)], displayName(fromAddr))
 		}
@@ -194,25 +275,35 @@ func (s *Service) GetThread(ctx context.Context, id int64) (Thread, error) {
 	if len(rows.Values) == 0 {
 		return Thread{}, fmt.Errorf("thread %d not found", id)
 	}
-	t, self := Thread{ID: id, Subject: store.Str(rows.Values[0][0])}, store.Str(rows.Values[0][1])
+	t := Thread{ID: id, Subject: store.Str(rows.Values[0][0])}
 	sentID, _, err := mailsync.RoleFolder(ctx, s.db, store.Int(rows.Values[0][2]), "sent")
 	if err != nil {
 		return Thread{}, err
 	}
-	ms, err := s.db.Query(ctx, "SELECT "+msgCols+", m.in_reply_to, m.refs, m.reply_to FROM messages m WHERE m.thread_id = ? AND "+notPurgedCond+" AND "+sc.messages("m")+" ORDER BY m.date, m.id", id)
+	selves, err := s.accountAddresses(ctx, store.Int(rows.Values[0][2])) // the account's and its identities'
+	if err != nil {
+		return Thread{}, err
+	}
+	keys := map[string]bool{}
+	for _, a := range selves {
+		keys[gomail.AddrKey(a)] = true
+	}
+	ms, err := s.db.Query(ctx, "SELECT "+msgCols+", m.in_reply_to, m.refs, m.reply_to, "+listIDIfReplyTo+" FROM messages m WHERE m.thread_id = ? AND "+notPurgedCond+" AND "+sc.messages("m")+" ORDER BY m.date, m.id", id)
 	if err != nil {
 		return Thread{}, err
 	}
 	for _, r := range ms.Values {
 		m := scanSummary(r)
-		if sentID != 0 && slices.Contains(m.FolderIDs, sentID) && !slices.Contains(m.Flags, `\Seen`) {
+		inReplyTo, refs, replyTo := store.Str(r[msgColCount]), store.Str(r[msgColCount+1]), store.Str(r[msgColCount+2])
+		// Sent holds the user's mail, read; not a list's mail through their address.
+		_, m.ListMail = fromSelf(keys, m.From, replyTo, store.Str(r[msgColCount+3]))
+		if !m.ListMail && sentID != 0 && slices.Contains(m.FolderIDs, sentID) && !slices.Contains(m.Flags, `\Seen`) {
 			m.Flags = append(m.Flags, `\Seen`)
 		}
 		t.Messages = append(t.Messages, m)
-		inReplyTo, refs, replyTo := store.Str(r[msgColCount]), store.Str(r[msgColCount+1]), store.Str(r[msgColCount+2])
 		// A forward as enqueue sends it. With its subject edited it counts as mail
 		// to answer: the compose window still shows who the reply goes to.
-		forward := inReplyTo == "" && refs != "" && gomail.IsForwardSubject(m.Subject) && gomail.FromSelf(m.From, replyTo, self)
+		forward := inReplyTo == "" && refs != "" && gomail.IsForwardSubject(m.Subject) && gomail.FromSelf(m.From, replyTo, selves...)
 		if !forward {
 			t.ReplyTarget = m.ID
 		}

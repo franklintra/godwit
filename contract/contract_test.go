@@ -287,7 +287,7 @@ func opaque(format string, v string) string {
 var sentinels = map[string]error{
 	"use_assist": core.ErrUseAssist, "stale_approval": core.ErrStaleApproval, "too_large": core.ErrTooLarge,
 	"not_on_server_yet": core.ErrNotOnServerYet, "stale_draft": core.ErrStaleDraft, "run_active": core.ErrRunActive,
-	"keychain_unavailable": core.ErrKeychainUnavailable, "wrong_account": core.ErrWrongAccount,
+	"keychain_unavailable": core.ErrKeychainUnavailable, "wrong_account": core.ErrWrongAccount, "graph_consent": core.ErrGraphConsent,
 	"provider_mismatch": core.ErrProviderMismatch, "needs_grant": core.ErrNeedsGrant,
 	"plugin_not_found": core.ErrPluginNotFound, "mcp_not_found": core.ErrMCPNotFound,
 	"ai_not_configured": core.ErrAINotConfigured, "model_service_not_found": core.ErrModelServiceNotFound,

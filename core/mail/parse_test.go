@@ -46,6 +46,47 @@ func TestParseAlternative(t *testing.T) {
 	assert.Empty(t, p.Attachments)
 }
 
+// A Message-ID that is not a valid msg-id is kept as written, less its
+// angle brackets, not dropped.
+func TestParseMalformedMessageID(t *testing.T) {
+	for field, want := range map[string]string{
+		"<alt@example.com>":              "alt@example.com",
+		"<4f2a1c$9e3d=7b1c@example.net>": "4f2a1c$9e3d=7b1c@example.net",
+		"000000369":                      "000000369",
+		" <000000369> ":                  "000000369",
+		"<a b@example.com>":              "ab@example.com",
+		"<a\rb@example.com>":             "ab@example.com", // a bare CR would fail a reply's header
+		"(note) <a b>":                   "ab",
+		"<>":                             "",
+		"not an id":                      "",
+	} {
+		p, err := mail.Parse([]byte("Message-ID: " + field + "\r\nSubject: x\r\n\r\nbody\r\n"))
+		require.NoError(t, err)
+		assert.Equal(t, want, p.MessageID, "Message-ID: %s", field)
+	}
+}
+
+// In-Reply-To and References keep a malformed identifier too, and the valid
+// ones after it, so a reply to such a message threads with it.
+func TestParseMalformedReferences(t *testing.T) {
+	p, err := mail.Parse([]byte("In-Reply-To: 000000369\r\nReferences: <x@y> <000000369> <z@w>\r\n\r\nbody\r\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "000000369", p.InReplyTo)
+	assert.Equal(t, []string{"x@y", "000000369", "z@w"}, p.References)
+
+	p, err = mail.Parse([]byte("In-Reply-To: Your message of Monday\r\n\r\nbody\r\n"))
+	require.NoError(t, err)
+	assert.Empty(t, p.InReplyTo, "a phrase is not an identifier")
+
+	raw, _, err := mail.Build(mail.Outgoing{From: "me@x.com", To: []string{"a@y.com"},
+		InReplyTo: "000000369", References: []string{"x@y", "000000369"}}, time.Now())
+	require.NoError(t, err)
+	p, err = mail.Parse(raw)
+	require.NoError(t, err)
+	assert.Equal(t, "000000369", p.InReplyTo)
+	assert.Equal(t, []string{"x@y", "000000369"}, p.References)
+}
+
 func TestParseAttachment(t *testing.T) {
 	p := mustParse(t, "attachment.eml")
 	require.Len(t, p.Attachments, 1)
@@ -335,5 +376,29 @@ func TestDecodePartBase64IgnoresStrayBytes(t *testing.T) {
 		got, err := mail.DecodePart([]byte(data), "BASE64", "utf-8")
 		require.NoError(t, err, "%q", data)
 		assert.Equal(t, want, string(got), "%q", data)
+	}
+}
+
+// An address whose name is in encoded words net/mail cannot decode still
+// parses, with its name decoded (#1111).
+func TestParseAddressDecodesAnyCharset(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"=?gb18030?B?1tyzrA==?= <a@example.cn>":                  {"周超", "a@example.cn"},
+		"=?UTF-8?B?5Y2O6LCK5bu66K6+LVNBUOmhueebrumDqA==?= <b@x>": {"华谊建设-SAP项目部", "b@x"},
+		`"=?GBK?B?1tw=?= =?GBK?B?s6w=?=" <c@x>`:                  {"周超", "c@x"},
+		"=?GBK?B?1tw=?= =?GBK?B?s6w=?= <d@x>":                    {"周超", "d@x"},
+		"Bob <e@x>":                                              {"Bob", "e@x"},
+	} {
+		a, err := mail.ParseAddress(in)
+		if err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		if a.Name != want[0] || a.Address != want[1] {
+			t.Errorf("%s: %q <%s>, want %q <%s>", in, a.Name, a.Address, want[0], want[1])
+		}
+	}
+	if got := mail.AddrKey("=?gb18030?B?1tyzrA==?= <A@Example.cn>"); got != "a@example.cn" {
+		t.Errorf("AddrKey: %q", got)
 	}
 }

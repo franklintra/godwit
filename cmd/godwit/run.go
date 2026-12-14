@@ -20,6 +20,9 @@ const usage = `usage:
   godwit --headless [--data-dir DIR]                     serve the Local API without a window
   godwit call [--data-dir DIR] METHOD [JSON_ARGS_ARRAY]  call the running Godwit once
   godwit mcp [--data-dir DIR]                            an MCP server on stdio for agents: read mail, write drafts
+  godwit mcp --relay [--data-dir DIR] [--url URL]        the same tools on stdio, through Godwit's MCP over HTTP
+  godwit mcp token [--data-dir DIR] [--header-json] [--rotate]
+                                                         print (or first replace) the MCP over HTTP token
   godwit dev-sync-db                                    replace the dev database from production (stop both first)
   godwit --version
 `
@@ -49,8 +52,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "godwit: unknown command %q\n", fs.Arg(0))
+	// mailto: links, Godwit being the mail app, reach mygo's OnOpenURL (gui).
+	if i := slices.IndexFunc(fs.Args(), func(a string) bool { return !app.IsMailto(a) }); i >= 0 {
+		fmt.Fprintf(stderr, "godwit: unknown command %q\n", fs.Arg(i))
 		fs.Usage()
 		return 2
 	}

@@ -228,18 +228,19 @@ func TestSettings(t *testing.T) {
 		require.NoError(t, err)
 		out["before"] = before
 		st := core.Settings{Theme: "dark", Density: "comfortable", FontSize: 15, BodyFontSize: 17, CollapseQuotes: true, ImageRetentionDays: 14,
-			SidebarOrder: "accounts,labels,views", SidebarAccountsOpen: map[int64]bool{2: true}, ListRowOrder: core.ListRowSubject, ReaderWidth: core.ReaderWidthWide,
+			SidebarOrder: "accounts,labels,views", SidebarAccountsOpen: map[int64]bool{2: true}, SidebarFoldersClosed: map[int64][]string{2: {"Projects\x00Q4"}}, ListRowOrder: core.ListRowSubject, ReaderWidth: core.ReaderWidthWide,
 			SecurityAI: true, RuleAI: true,
 			UILanguage: "en", ReadingLanguage: "de", ReplyLanguage: "reading", NoTranslate: []string{"fr", "es"},
-			LaunchAtLogin: true, BackgroundReceive: core.BackgroundReceiveStopOnClose, ShowTrayIcon: false, UnreadInMenuBar: true,
+			LaunchAtLogin: true, BackgroundReceive: core.BackgroundReceiveStopOnClose, ShowTrayIcon: false, UnreadInMenuBar: true, QuitToMenuBar: true, StartHidden: true,
 			NotifyNewMail: false, NotifyPreview: false,
-			QuickReplies: true, SummaryMode: core.SummaryOpen, ThreadView: false,
-			DefaultModel: "svc/big", SmallModel: "svc/small", JudgeService: "judge", JudgeThreshold: 0.85, Translator: "plugin/dlx", LocalAPI: true, ExperimentalJMAP: true, ExperimentalEWS: true, ExperimentalPOP3: true, ExperimentalGraph: true, ExperimentalGmailAPI: true, SidebarWidth: 320, ListWidth: 400, SignatureDelimiter: true,
+			NotifyNewMailDisabledAccounts: map[int64]bool{2: true},
+			QuickReplies:                  true, SummaryMode: core.SummaryOpen, ThreadView: false,
+			DefaultModel: "svc/big", SmallModel: "svc/small", JudgeService: "judge", JudgeThreshold: 0.85, Translator: "plugin/dlx", LocalAPI: true, ExperimentalJMAP: true, ExperimentalEWS: true, ExperimentalPOP3: true, ExperimentalGmailAPI: true, SidebarWidth: 320, ListWidth: 400, SignatureDelimiter: true,
 			MaskCategories: core.MaskCategories{Names: core.MaskCategory{On: true, Action: core.MaskWarn}},
 			MaskWords:      []string{"Falcon"}, MaskWordsCase: true, MaskWordsWhole: true,
 			MaskRules: []mask.Rule{{Kind: "EMPLOYEE_ID", Regex: `E\d{6}`}}, MaskAllow: []string{"GitHub"}, RecognitionModel: true,
 			ProxyMode: core.ProxyCustom, ProxyURL: "socks5://127.0.0.1:7890", ProxyBypass: []string{"*.corp.example"},
-			ProxyUser: "alice", ProxyPassword: "pr0xy-pass", ProxyPasswordSet: true}
+			ProxyUser: "alice", ProxyPassword: "pr0xy-pass", ProxyPasswordSet: true, MCPHTTP: true, MCPHTTPPort: 47700}
 		// 识别模型 turns on only with its files here, as a download leaves them
 		models := filepath.Join(env.DataDir, "cache", "guard", guard.Revision)
 		require.NoError(t, os.MkdirAll(models, 0o700))

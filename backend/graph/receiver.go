@@ -520,6 +520,17 @@ func (r *Receiver) syncFolder(ctx context.Context, req backend.SyncRequest, fold
 					return err
 				}
 			}
+			if a, ok := req.Local.(backend.Adopter); ok && !st.Synced { // mail kept from IMAP waits for the folder's first sync
+				mids := map[string]string{}
+				for _, m := range live {
+					if mid := strings.Trim(strings.TrimSpace(m.InternetMessageID), "<>"); mid != "" {
+						mids[m.ID] = mid
+					}
+				}
+				if err := a.Adopt(ctx, folder, mids); err != nil {
+					return err
+				}
+			}
 			if known, err = req.Local.KnownIDs(ctx, ids); err != nil {
 				return err
 			}

@@ -6,11 +6,14 @@ CachedAttachments
 CachedImage
 CachedImageDims
 CancelTrayQuit
+Changes
 ConfirmSummaryService
 ContactAvatar
+ContactAvatars
 CountUnrepliedToSummarize
 DevPreviewSignInCode
 DownloadRecognitionModelStream
+DraftAttachmentFiles
 DraftImageFiles
 ExportAccountsFile
 FetchAttachmentsStream
@@ -21,7 +24,9 @@ ImportAccountsFile
 InboxOnly
 InlineImagesStream
 InstallPluginFromRegistryStream
+MCPHTTPToken
 ModelServiceAvatar
+OpenThread
 PluginReadme
 PrepareModelStream
 PreviewAccountImportFile
@@ -29,6 +34,7 @@ RawMessageFile
 RecentLog
 RemoveAppAndWitDeadlines
 ReplaceUIBackend
+RotateMCPHTTPToken
 SendLater
 SenderAvatar
 SetComposeOpen

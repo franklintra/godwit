@@ -1,5 +1,10 @@
 contacts.go 1
+deadline.go 1
 oauth_client_form.go 1
 onboarding.go 1
+reader_ai.go 3
 settings_general.go 1
+settings_rules.go 1
+settings_rules_editor.go 2
 shell.go 1
+sync_status.go 1
