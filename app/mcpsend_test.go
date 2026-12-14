@@ -14,6 +14,7 @@ import (
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // mcpSendHarness has an account and a draft to bob, with plan.pdf attached,
@@ -112,6 +113,7 @@ func TestMCPSendConfirmAfterLaunch(t *testing.T) {
 	n := len(h.plat.Calls())
 	h.connectUI() // the interface the click started
 	h.app.Open("mcp_send:" + strconv.FormatInt(ps[0].ID, 10))
+	live.Bump()
 	h.see("发送这封邮件？")
 	h.see("Quarterly plan")
 	h.drain()

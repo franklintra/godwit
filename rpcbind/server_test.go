@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/store"
 	"github.com/godwit-email/godwit/rpc"
@@ -72,9 +74,9 @@ func cacheFiles(dataDir string) int {
 
 // The mcp role's whole surface, compared with every method of *core.Service.
 func TestMCPAllowlistContents(t *testing.T) {
-	want := []string{"GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListFolders",
-		"ListMessages", "ListThreads", "NewDraft", "RequestMCPSend", "SaveDraft", "SavedViews", "Search", "SearchContacts",
-		"SetThreadDeadline", "ViewContents", "ViewGroupPage"}
+	want := []string{"GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListDraftsPage", "ListFolders",
+		"ListIdentities", "ListMessages", "ListSimpleLoginAliases", "ListThreads", "NewDraft", "RequestMCPSend", "SaveDraft", "SavedViews", "Search", "SearchContacts",
+		"SetDraftFrom", "SetDraftSimpleLoginAlias", "SetThreadDeadline", "ViewContents", "ViewGroupPage"}
 	newMode := []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`"new"`), json.RawMessage(`0`)}
 	var got []string
 	for m := range reflect.TypeFor[*core.Service]().Methods() {
@@ -1190,4 +1192,37 @@ func TestAuditAddressBookEgress(t *testing.T) {
 		assert.Equal(t, rpc.CodeInternal, we.Code, call.method)
 	}
 	assert.Len(t, srv.Requests(), reqsBefore, "no network traffic when audit_log fails")
+}
+
+// SwitchToGraph over the Local API reaches the provider's token endpoint and
+// Microsoft Graph: it writes its audit row with both hosts first, and stops
+// before them when audit_log fails (ADR 0003).
+func TestAuditSwitchToGraph(t *testing.T) {
+	logs(t)
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc, tokenURL, graphURL := e.AddOutlookIMAP(t, "alice@outlook.com")
+	full := dial(t, listen(t, e.Svc), rpc.RoleFull)
+
+	// Dropping audit_log stops the switch before it signs in to Graph.
+	db, err := store.Open(ctx, filepath.Join(e.DataDir, "godwit.db"))
+	require.NoError(t, err)
+	_, err = db.Execute(ctx, "ALTER TABLE audit_log RENAME TO audit_log_away")
+	require.NoError(t, err)
+	var we *rpc.WireError
+	require.ErrorAs(t, full.Call(ctx, "SwitchToGraph", nil, acc.ID), &we)
+	assert.Equal(t, rpc.CodeInternal, we.Code)
+	var accs []core.Account
+	require.NoError(t, full.Call(ctx, "ListAccounts", &accs))
+	require.Len(t, accs, 1)
+	assert.Equal(t, auth.IMAP, accs[0].Receiving.Protocol, "nothing switched")
+	_, err = db.Execute(ctx, "ALTER TABLE audit_log_away RENAME TO audit_log")
+	require.NoError(t, err)
+	db.Close()
+
+	var got core.Account
+	require.NoError(t, full.Call(ctx, "SwitchToGraph", &got, acc.ID))
+	assert.Equal(t, auth.Graph, got.Receiving.Protocol)
+	host := func(u string) string { p, _ := url.Parse(u); return p.Host }
+	assert.Equal(t, [][]any{{"local_api", "SwitchToGraph", acc.ID, host(tokenURL) + "," + host(graphURL)}}, auditRows(t, e.DataDir))
 }

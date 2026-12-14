@@ -90,9 +90,6 @@ var ErrEWSOff = errors.New("EWS is experimental: turn it on in settings to add a
 // hides POP3 while the setting is off, so only a program can meet it.
 var errPOP3Off = errors.New("POP3 is experimental: turn it on in settings to add a POP3 account")
 
-// ErrGraphOff refuses to add a Microsoft Graph account while Settings.ExperimentalGraph is off.
-var ErrGraphOff = errors.New("Microsoft Graph is experimental: turn it on in settings to add an Outlook (Graph) account")
-
 var errGmailAPIOff = errors.New("Gmail API is experimental: turn it on in settings to add a Gmail API account")
 
 var errGmailAPINeedsOwnClient = errors.New("Gmail API requires your own Google Cloud OAuth client")
@@ -314,6 +311,7 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 	if sendsViaReceiving(in.receiving()) {
 		in.Sending = in.Receiving // it sends through the receiving server
 		sendAuth = slotAuth(in.Sending)
+		in.SendUsername = ""
 	}
 	if in.OAuthFlowID != "" {
 		// Peeked for the check; taken now, so one grant adds one account.
@@ -321,7 +319,7 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 			return Account{}, ErrUnknownFlow
 		}
 		secret, in.Username, in.Provider = g.RefreshToken, g.Email, g.provider
-		recvAuth, sendAuth, in.SendPassword = AuthOAuth, AuthOAuth, ""
+		recvAuth, sendAuth, in.SendUsername, in.SendPassword = AuthOAuth, AuthOAuth, "", ""
 		in.oauthClientID = g.client.ID
 	}
 	if rest, ok := strings.CutPrefix(in.Signature, SignatureHTMLPrefix); ok {
@@ -357,10 +355,10 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET is_default = 0"})
 	}
 	stmts = append(stmts, sqlite.Statement{
-		SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, username,
+		SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, username, send_username,
 			recv_protocol, recv_host, recv_port, recv_security, recv_path, send_protocol, send_host, send_port, send_security, created_at, provider, oauth_client_id, features, receive_only, position)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (` + nextListPosition + `))`,
-		Args: []any{in.Email, in.Name, in.Alias, b2i(isDefault), sync.Limit, sync.Months, recvAuth, sendAuth, in.username(),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (` + nextListPosition + `))`,
+		Args: []any{in.Email, in.Name, in.Alias, b2i(isDefault), sync.Limit, sync.Months, recvAuth, sendAuth, in.username(), in.SendUsername,
 			in.receiving(), in.Receiving.Host, in.Receiving.Port, string(in.Receiving.Security), in.Receiving.Path, in.sending(), in.Sending.Host, in.Sending.Port, string(in.Sending.Security), time.Now().Unix(), in.Provider, in.oauthClientID, encodeFeatures(checked.desc), b2i(receiveOnly)},
 	})
 	inserted := len(stmts) - 1
@@ -392,6 +390,8 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		if _, derr := s.db.Transaction(uctx, stmts); derr != nil {
 			return errors.Join(err, derr)
 		}
+		// A reader may have seen the half-made account.
+		s.accountsChanged(0)
 		if sigID != 0 { // apart: the account goes even if this cannot
 			if _, derr := s.db.Transaction(uctx, []sqlite.Statement{
 				{SQL: "DELETE FROM signatures WHERE id = ?", Args: []any{sigID}}, unusedSignatureImages}); derr != nil {
@@ -430,6 +430,7 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 	if g.AccessToken != "" && in.receiving() != auth.Graph {
 		s.cacheToken(id, g.Grant)
 	}
+	s.accountsChanged(0) // a new default account clears the old one's flag
 	s.startWorker(id)
 	return s.account(ctx, id)
 }
@@ -459,6 +460,7 @@ func (s *Service) AddLocalArchive(ctx context.Context, name string) (Account, er
 	if err != nil {
 		return Account{}, err
 	}
+	s.accountsChanged(res[0].LastInsertID)
 	return s.account(ctx, res[0].LastInsertID)
 }
 
@@ -500,7 +502,7 @@ func b2i(b bool) int {
 const accountCols = `id, email, name, alias, COALESCE((SELECT html FROM signatures WHERE id = signature_id), ''), username, is_default, sync_limit, recv_auth, status,
 	recv_host, recv_port, recv_security, send_host, send_port, send_security, smtp_reauth, provider, status_detail,
 	sync_since_months, (SELECT count(*) FROM folders WHERE account_id = accounts.id), signature_id, icon, ai_instructions, oauth_client_id, label_keywords, kind, receive_only,
-	recv_protocol, send_protocol, features, recv_path, send_auth, position, compose_format`
+	recv_protocol, send_protocol, features, recv_path, send_auth, position, send_username, imap_poll_minutes, compose_format`
 
 // ErrAccountNotFound is returned for an account id that does not exist.
 var ErrAccountNotFound = errors.New("account not found")
@@ -529,7 +531,7 @@ func scanAccount(r []any) Account {
 		Sending:   Server{store.Str(r[29]), store.Str(r[13]), int(store.Int(r[14])), Security(store.Str(r[15])), "", store.Str(r[32])},
 		Provider:  store.Str(r[17]), StatusDetail: store.Str(r[18]), SignatureID: store.Int(r[21]), Icon: store.Str(r[22]),
 		AIInstructions: store.Str(r[23]), OAuthClientID: store.Str(r[24]), LabelKeywords: store.Int(r[25]) == 1, Kind: store.Str(r[26]),
-		ReceiveOnly: store.Int(r[27]) == 1, Position: int(store.Int(r[33])), ComposeFormat: store.Str(r[34]),
+		ReceiveOnly: store.Int(r[27]) == 1, Position: int(store.Int(r[33])), SendUsername: store.Str(r[34]), IMAPPollMinutes: int(store.Int(r[35])), ComposeFormat: store.Str(r[36]),
 	}
 	if sendsViaReceiving(a.Receiving.Protocol) {
 		// EWS, JMAP, Graph and Gmail API send through the receiving server, whose
@@ -599,8 +601,11 @@ func (s *Service) ReorderAccounts(ctx context.Context, ids []int64) error {
 	for i, id := range ids {
 		stmts[i] = sqlite.Statement{SQL: "UPDATE accounts SET position = ? WHERE id = ?", Args: []any{slots[i], id}}
 	}
-	_, err = s.db.Transaction(ctx, stmts)
-	return err
+	if _, err = s.db.Transaction(ctx, stmts); err != nil {
+		return err
+	}
+	s.accountsChanged(0)
+	return nil
 }
 
 // RemoveAccount deletes the account, its keychain entry, its cache directory
@@ -631,6 +636,9 @@ func (s *Service) RemoveAccount(ctx context.Context, id int64) error {
 	if _, err := s.db.DurableExecute(ctx, "DELETE FROM accounts WHERE id = ?", id); err != nil { // cascades to its address book
 		return err
 	}
+	// The account's row goes, and its mail with it (a default moves on).
+	s.accountsChanged(0)
+	s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: id})
 	var abErrs []error
 	for _, r := range linked.Values {
 		abErrs = append(abErrs, s.forgetAddressBook(store.Int(r[0])))
@@ -720,18 +728,18 @@ func (s *Service) updatePassword(ctx context.Context, id int64, password string,
 		return fmt.Errorf("save credentials to keychain: %w", err)
 	}
 	if !send {
-		if _, err := s.db.Execute(ctx, "UPDATE accounts SET receive_only = ?, features = COALESCE(?, features) WHERE id = ?", b2i(err != nil && !sendApart), encodeFeatures(r.desc), id); err != nil {
+		if _, err := s.execAccount(ctx, id, "UPDATE accounts SET receive_only = ?, features = COALESCE(?, features) WHERE id = ?", b2i(err != nil && !sendApart), encodeFeatures(r.desc), id); err != nil {
 			return err
 		}
 	} else if acc.ReceiveOnly != (err != nil) {
-		if _, err := s.db.Execute(ctx, "UPDATE accounts SET receive_only = ? WHERE id = ?", b2i(err != nil), id); err != nil {
+		if _, err := s.execAccount(ctx, id, "UPDATE accounts SET receive_only = ? WHERE id = ?", b2i(err != nil), id); err != nil {
 			return err
 		}
 	}
 	if err := s.credentialsUpdated(ctx, id, nil); err != nil || !sendApart {
 		return err
 	}
-	_, err = s.db.Execute(context.WithoutCancel(ctx), "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", id)
+	_, err = s.execAccount(context.WithoutCancel(ctx), id, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", id)
 	return err
 }
 
@@ -814,6 +822,17 @@ func (s *Service) Reauthorize(ctx context.Context, id int64, flowID string) erro
 	return nil
 }
 
+// restoreSendPassword puts back the account's sending password pw, or removes it for "".
+func (s *Service) restoreSendPassword(id int64, pw string) error {
+	if pw != "" {
+		return keychainSet(s.sendUser(id), pw)
+	}
+	if err := keychainDelete(s.sendUser(id)); !errors.Is(err, keyring.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
 // saveClient makes c the account's OAuth client: its ID on the account and its
 // secret in the keychain; with no secret (the provider's own client, or one
 // whose secret was lost) the keychain keeps none.
@@ -827,17 +846,21 @@ func (s *Service) saveClient(ctx context.Context, id int64, c OAuthClient) error
 	if err != nil {
 		return fmt.Errorf("save the OAuth client secret to keychain: %w", err)
 	}
-	_, err = s.db.Execute(ctx, "UPDATE accounts SET oauth_client_id = ? WHERE id = ?", c.ID, id)
+	_, err = s.execAccount(ctx, id, "UPDATE accounts SET oauth_client_id = ? WHERE id = ? AND oauth_client_id IS NOT ?", c.ID, id, c.ID)
 	return err
 }
 
 func (a Account) servers() ServerSettings {
-	return ServerSettings{a.Username, a.Receiving, a.Sending}
+	return ServerSettings{Username: a.Username, SendUsername: new(a.SendUsername), Receiving: a.Receiving, Sending: a.Sending}
 }
 
 // serverInput is the AccountInput that checks email's account on ss.
 func serverInput(email string, ss ServerSettings) AccountInput {
-	return AccountInput{Email: email, Username: ss.Username, Receiving: ss.Receiving, Sending: ss.Sending, allowed: true} // a stored account's
+	in := AccountInput{Email: email, Username: ss.Username, SendPassword: ss.SendPassword, Receiving: ss.Receiving, Sending: ss.Sending, allowed: true} // a stored account's
+	if ss.SendUsername != nil {
+		in.SendUsername = *ss.SendUsername
+	}
+	return in
 }
 
 // UpdateAccount writes p's fields in one transaction. New Servers are first
@@ -859,7 +882,7 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	if err := checkRange(p.Sync); err != nil {
 		return Account{}, err
 	}
-	if acc.Kind == KindLocalArchive && (p.Servers != nil || p.Sync != nil || p.IsDefault != nil && *p.IsDefault) {
+	if acc.Kind == KindLocalArchive && (p.Servers != nil || p.Sync != nil || p.IMAPPollMinutes != nil || p.IsDefault != nil && *p.IsDefault) {
 		return Account{}, ErrLocalArchive
 	}
 	if p.IsDefault != nil && !*p.IsDefault && acc.IsDefault {
@@ -919,8 +942,18 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		set("sync_limit", p.Sync.Limit)
 		set("sync_since_months", p.Sync.Months)
 	}
+	if p.IMAPPollMinutes != nil {
+		if err := checkIMAPPollMinutes(acc.Receiving.Protocol, *p.IMAPPollMinutes); err != nil {
+			return Account{}, err
+		}
+		set("imap_poll_minutes", *p.IMAPPollMinutes)
+	}
+	var sendPassword string // the sending server's own, saved with the servers
 	if p.Servers != nil {
 		in := serverInput(acc.Email, *p.Servers)
+		if p.Servers.SendUsername == nil {
+			in.SendUsername = acc.SendUsername
+		}
 		if in.Receiving.Protocol == "" {
 			in.Receiving.Protocol = acc.Receiving.Protocol
 		}
@@ -931,6 +964,10 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 			in.Sending = in.Receiving // the same endpoint; the stored sending slot has no path
 		}
 		in.Receiving.Auth, in.Sending.Auth = acc.Receiving.Auth, acc.Sending.Auth // the sign-in stays
+		if acc.AuthType == AuthOAuth || sendsViaReceiving(in.receiving()) {
+			in.SendUsername, in.SendPassword = "", ""
+		}
+		sendPassword = in.SendPassword
 		r, err := s.checkStored(ctx, acc, &in)
 		var ce *CheckError
 		if err != nil && !errors.As(err, &ce) {
@@ -947,6 +984,7 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		}
 		set("receive_only", b2i(err != nil))
 		set("username", in.username())
+		set("send_username", in.SendUsername)
 		set("recv_host", in.Receiving.Host)
 		set("features", encodeFeatures(r.desc))
 		set("recv_port", in.Receiving.Port)
@@ -968,25 +1006,21 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	}
 	stmts = append(stmts, images...)
 	stmts = append(stmts, iconStmts...)
+	if p.Sync != nil && *p.Sync != acc.Sync && acc.Receiving.Protocol == auth.IMAP {
+		// Held mail outside a new count window can mask holes within it.
+		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE folders SET snapshot_needed = 1 WHERE account_id = ?", Args: []any{id}})
+	}
 	if len(cols) > 0 {
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET " + strings.Join(cols, ", ") + " WHERE id = ?",
 			Args: append(args, id)})
 	}
-	if p.Servers != nil && (p.Servers.Receiving.Host != acc.Receiving.Host || p.Servers.Receiving.Port != acc.Receiving.Port ||
-		p.Servers.Receiving.Path != acc.Receiving.Path || serverInput(acc.Email, *p.Servers).username() != acc.Username) {
-		// Another mailbox: its server locations are not the old one's even where
-		// they read the same. They and the cursors are forgotten, as a
-		// FolderReset of every folder would, so downloads find no location,
-		// queued changes are conflicts and the next round syncs every folder
-		// from the start: a message it finds by identity (Gmail, JMAP) keeps
-		// its row, the rest is gone at the round's end.
-		stmts = append(stmts,
-			mailsync.ConflictAll(id, "the account moved to another server, so a change queued for the old one was not applied"),
-			sqlite.Statement{SQL: "UPDATE accounts SET cursor = NULL WHERE id = ?", Args: []any{id}},
-			sqlite.Statement{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL WHERE account_id = ?", Args: []any{id}},
-			// An inbox-only account (POP3) keeps its mail where it shows: it may exist nowhere else.
-			sqlite.Statement{SQL: "UPDATE message_locations SET server_ref = NULL WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?) AND " + mailsync.InboxOnly, Args: []any{id, id}},
-			sqlite.Statement{SQL: "DELETE FROM message_locations WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?) AND (server_ref IS NOT NULL OR shown = 0 OR NOT " + mailsync.InboxOnly + ")", Args: []any{id, id}})
+	moved := p.Servers != nil && (p.Servers.Receiving.Host != acc.Receiving.Host || p.Servers.Receiving.Port != acc.Receiving.Port ||
+		p.Servers.Receiving.Path != acc.Receiving.Path || serverInput(acc.Email, *p.Servers).username() != acc.Username)
+	if moved {
+		// Another mailbox: a message it finds by identity (Gmail, JMAP) keeps
+		// its row, the rest is gone at the round's end. An inbox-only account
+		// (POP3) keeps its mail where it shows: it may exist nowhere else.
+		stmts = append(stmts, forgetServer(id, "the account moved to another server, so a change queued for the old one was not applied", "shown AND "+mailsync.InboxOnly, id)...)
 		unlock, err := s.lockAccount(ctx, id) // no sync or download is using the old locations meanwhile
 		if err != nil {
 			return Account{}, err
@@ -999,7 +1033,23 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		s.tokMu.Lock()
 		s.credMu.Lock()
 		s.newCredentials(id, nil)
-		_, err = s.db.Transaction(ctx, stmts)
+		var prev string // the sending password a failed save puts back, "" none
+		if sendPassword != "" {
+			if prev, err = keychainGet(s.sendUser(id)); errors.Is(err, keyring.ErrNotFound) {
+				err = nil
+			}
+			if err == nil {
+				err = keychainSet(s.sendUser(id), sendPassword)
+			}
+			if err != nil {
+				err = fmt.Errorf("save the sending password to keychain: %w", err)
+			}
+		}
+		if err == nil {
+			if _, err = s.db.Transaction(ctx, stmts); err != nil && sendPassword != "" {
+				err = errors.Join(err, s.restoreSendPassword(id, prev))
+			}
+		}
 		s.credMu.Unlock()
 		s.tokMu.Unlock()
 	} else if len(stmts) > 0 {
@@ -1008,8 +1058,20 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	if err != nil {
 		return Account{}, err
 	}
-	if p.Servers != nil || p.Sync != nil {
-		s.wakeWorker(id) // the next round dials the new servers or backfills
+	if len(stmts) > 0 || p.Servers != nil {
+		if p.IsDefault != nil && *p.IsDefault {
+			s.accountsChanged(0) // the old default's flag went too
+		} else {
+			s.accountsChanged(id)
+		}
+	}
+	if moved { // the old server's locations went
+		s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: id})
+	}
+	if p.Servers != nil {
+		s.redialWorker(id) // the next round dials the new servers
+	} else if p.Sync != nil || p.IMAPPollMinutes != nil && *p.IMAPPollMinutes != acc.IMAPPollMinutes {
+		s.wakeWorker(id) // the next round backfills or switches between IDLE and polling
 	}
 	if p.LabelKeywords != nil && *p.LabelKeywords && !acc.LabelKeywords { // the keywords already synced show at once
 		if err := s.importKeywordLabels(ctx, id); err != nil {
@@ -1020,6 +1082,21 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		s.bus.Publish(events.Event{Type: events.SignaturesChanged})
 	}
 	return s.account(ctx, id)
+}
+
+// forgetServer forgets the account's server locations and cursors, as a
+// FolderReset of every folder would: downloads find no location, queued
+// changes are conflicts (why) and the next round syncs every folder from the
+// start. The locations where keep (an SQL condition on message_locations,
+// with args) holds stay, without their server_ref; the rest go.
+func forgetServer(id int64, why, keep string, args ...any) []sqlite.Statement {
+	return []sqlite.Statement{
+		mailsync.ConflictAll(id, why),
+		{SQL: "UPDATE accounts SET cursor = NULL WHERE id = ?", Args: []any{id}},
+		{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL, snapshot_needed = 0 WHERE account_id = ?", Args: []any{id}},
+		{SQL: "UPDATE message_locations SET server_ref = NULL WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?) AND (" + keep + ")", Args: append([]any{id}, args...)},
+		{SQL: "DELETE FROM message_locations WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?) AND (server_ref IS NOT NULL OR NOT (" + keep + "))", Args: append([]any{id}, args...)},
+	}
 }
 
 // AccountIconMax is the most bytes an uploaded account icon may have.

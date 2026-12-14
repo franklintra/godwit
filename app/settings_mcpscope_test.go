@@ -8,6 +8,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // scopeHarness has two accounts, alice and bob, and the mcp role's access
@@ -259,6 +260,7 @@ func TestMCPScopeAccountPageFolders(t *testing.T) {
 func (h *harness) addAccount(email string, allow bool) int64 {
 	h.t.Helper()
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("其他邮箱")
 	h.fill("邮箱地址", email)
 	h.manualServers()
@@ -302,6 +304,7 @@ func TestMCPScopeAddAccountUnscoped(t *testing.T) {
 	plaintext(t)
 	h, _, _ := scopeHarness(t, nil)
 	h.app.openAddAccount()
+	live.Bump()
 	h.click("其他邮箱")
 	h.fill("邮箱地址", "carol@example.com")
 	h.manualServers()

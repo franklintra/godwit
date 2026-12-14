@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/ai"
@@ -29,6 +30,18 @@ type Settings struct {
 	NoTranslate                                  []string
 	LaunchAtLogin, ShowTrayIcon, UnreadInMenuBar bool
 	UnreadOnAppIcon                              bool
+	// QuitToMenuBar is ⌘Q keeps Godwit in the menu bar (macOS): ⌘Q and the app
+	// menu's Quit hide every window and the Dock icon and leave Godwit running
+	// in the menu bar, still receiving mail, rather than quit. It holds only
+	// while the tray icon shows (the way back) and BackgroundReceive goes on
+	// after the window closes; otherwise Quit quits. Off by default.
+	QuitToMenuBar bool
+	// StartHidden is 启动时收起到菜单栏 (macOS): an interface the system opens
+	// at login (LaunchAtLogin) keeps its window closed, Godwit in the menu bar
+	// until the tray icon opens it. It holds only where the menu bar can keep
+	// Godwit (app.StartsHidden); a launch by the user opens the window. Off by
+	// default.
+	StartHidden bool
 	// BackgroundReceive is 后台收信, how long the backend keeps receiving
 	// once the interface goes: BackgroundReceiveStopOnClose,
 	// BackgroundReceiveUntilQuit (the default) or BackgroundReceiveAlways.
@@ -36,10 +49,13 @@ type Settings struct {
 	BackgroundReceive string
 	// BackgroundSync is what syncs while the window is behind another app:
 	// BackgroundSyncInbox (the default; "" too), whose other folders catch up
-	// when the window comes back, or BackgroundSyncAll.
+	// when the window comes back, once they have gone focusCatchUp without a
+	// sync, or BackgroundSyncAll.
 	BackgroundSync               string
 	NotifyNewMail, NotifyPreview bool
-	QuickReplies, ThreadView     bool
+	// NotifyNewMailDisabledAccounts contains accounts muted independently of the master switch.
+	NotifyNewMailDisabledAccounts map[int64]bool `json:",omitempty"`
+	QuickReplies, ThreadView      bool
 	// SummaryMode is 邮件总结: SummaryOff (the default; "" too), SummaryOpen
 	// (as mail opens) or SummaryArrive (收到就总结: new unreplied mail too, in
 	// the background, while SummaryOnArrival lets it be chosen).
@@ -72,10 +88,6 @@ type Settings struct {
 	// ExperimentalPOP3 (实验性 POP3) offers POP3 when adding an account; off
 	// by default. Off, POP3 accounts already added keep working.
 	ExperimentalPOP3 bool
-	// ExperimentalGraph (实验性 Microsoft Graph) offers Microsoft Graph when
-	// adding an Outlook account; off by default. Off, Graph accounts already
-	// added keep working.
-	ExperimentalGraph bool
 	// ExperimentalGmailAPI (实验性 Gmail API) offers Gmail API when adding a
 	// Gmail account with the user's own OAuth client; off by default. Off,
 	// Gmail API accounts already added keep working.
@@ -83,6 +95,11 @@ type Settings struct {
 	// MCPSend is what godwit mcp's send_draft does (通过 MCP 发送):
 	// MCPSendOff, MCPSendConfirm (the default; "" too) or MCPSendDirect.
 	MCPSend string
+	// MCPHTTP serves godwit mcp's tools over HTTP on 127.0.0.1:MCPHTTPPort
+	// while the backend runs and the Local API is on (ADR 0057); off by
+	// default. MCPHTTPPort 0 is DefaultMCPHTTPPort.
+	MCPHTTP     bool
+	MCPHTTPPort int
 	// SignatureDelimiter puts the RFC 3676 "-- " line before a new draft's
 	// signature, which clients such as Mutt and Thunderbird recognize and
 	// fold; off by default.
@@ -149,6 +166,10 @@ type Settings struct {
 	// by account ID, as the user left them; an account not in it takes the
 	// default (only the first is open).
 	SidebarAccountsOpen map[int64]bool
+	// SidebarFoldersClosed is which nested user folders are folded in the mail
+	// sidebar, by account ID and folder path key (segments joined by "\x00");
+	// folders not listed start open.
+	SidebarFoldersClosed map[int64][]string `json:",omitempty"`
 	// ListRowOrder is what leads a mail list row: ListRowSender (the default; "" too)
 	// puts who it is with first, ListRowSubject the subject.
 	ListRowOrder string
@@ -285,7 +306,7 @@ func defaultSettings() Settings {
 	return Settings{Theme: "system", Density: "standard", FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
 		BackgroundReceive: BackgroundReceiveUntilQuit, ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, BackgroundSync: BackgroundSyncInbox,
 		ThreadCollapse: true, ThreadCollapseThreshold: DefaultThreadCollapse, AutoLabel: true, LabelDisplay: LabelDisplayBoth, JudgeThreshold: 0.8,
-		MCPSend: MCPSendConfirm, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
+		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, SecurityAI: false, ProxyMode: ProxySystem}
 }
 
@@ -311,6 +332,8 @@ func (st Settings) validate(kept []mask.Rule) error {
 		return fmt.Errorf("invalid remote images mode %q", st.RemoteImages)
 	case !in(st.MCPSend, "", MCPSendOff, MCPSendConfirm, MCPSendDirect):
 		return fmt.Errorf("invalid MCP send level %q", st.MCPSend)
+	case st.MCPHTTPPort != 0 && (st.MCPHTTPPort < MinMCPHTTPPort || st.MCPHTTPPort > 65535):
+		return fmt.Errorf("the MCP port must be between %d and 65535", MinMCPHTTPPort)
 	case !in(st.ComposeFormat, "", FormatHTML, FormatPlain):
 		return fmt.Errorf("invalid compose format %q", st.ComposeFormat)
 	case summaryRank(st.SummaryMode) < 0:
@@ -416,11 +439,11 @@ func (s *Service) loadSettings(ctx context.Context) (Settings, error) {
 // storedSettings is the settings as saved, the user's own default model in them.
 func (s *Service) storedSettings(ctx context.Context) (Settings, error) {
 	st := defaultSettings()
-	rows, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = 'app'")
-	if err != nil || len(rows.Values) == 0 {
+	value, found, err := s.settingsRow(ctx)
+	if err != nil || !found {
 		return st, err
 	}
-	raw := []byte(rows.Values[0][0].(string))
+	raw := []byte(value)
 	var stored struct {
 		FontSize, SettingsVersion int
 		LightBackground           *bool // version 4's switch; off kept every folder syncing
@@ -464,6 +487,48 @@ func (s *Service) storedSettings(ctx context.Context) (Settings, error) {
 	st.ThreadCollapseThreshold = max(MinThreadCollapse, min(MaxThreadCollapse, st.ThreadCollapseThreshold))
 	st.SettingsVersion = settingsVersion
 	return st, nil
+}
+
+// settingsReads keeps the rows loadSettings reads, the settings row and the
+// gateway's default model, each with the count of the store's writes it was
+// read at (store.DB.Writes): while the count stays, the row is as read, for
+// one process owns the database (ownerlock). The loops that wake to look
+// for work read the settings each time, and the store mostly sits still
+// between them.
+type settingsReads struct {
+	mu      sync.Mutex
+	row, gw bool   // read, at rowAt and gwAt
+	rowAt   uint64 // the count of writes the row was read at
+	gwAt    uint64
+	value   string // the settings row's value; found: there is a row
+	found   bool
+	ref, by string // gatewayDefault's
+}
+
+// settingsRow is the settings row's value, found false for none.
+func (s *Service) settingsRow(ctx context.Context) (value string, found bool, err error) {
+	c := &s.settingsAt
+	at := s.db.Writes()
+	c.mu.Lock()
+	if c.row && c.rowAt == at {
+		value, found = c.value, c.found
+		c.mu.Unlock()
+		return value, found, nil
+	}
+	c.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = 'app'")
+	if err != nil {
+		return "", false, err
+	}
+	if found = len(rows.Values) > 0; found {
+		value = store.Str(rows.Values[0][0])
+	}
+	c.mu.Lock()
+	if !c.row || at >= c.rowAt { // a read at an older count keeps a newer one
+		c.row, c.rowAt, c.value, c.found = true, at, value, found
+	}
+	c.mu.Unlock()
+	return value, found, nil
 }
 
 // SetSettings validates and stores st, then announces settings.changed.
@@ -524,7 +589,7 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 		}
 		stmts = append(stmts, c)
 	}
-	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && (mcpSendRank(st.MCPSend) > mcpSendRank(stored.MCPSend) || arrive) {
+	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && (mcpSendRank(st.MCPSend) > mcpSendRank(stored.MCPSend) || arrive || st.MCPHTTP && !stored.MCPHTTP) {
 		stmts = append(stmts, gateway.Audit(e, s.secrets.Redact))
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
@@ -542,10 +607,17 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 	if err := s.saveProxyPassword(password, st, stored); err != nil {
 		return Settings{}, undo(err)
 	}
+	var prevPassword string
+	if prev := s.proxy.Load(); prev != nil {
+		prevPassword = prev.password
+	}
 	if password == "" && st.ProxyPasswordSet {
-		password = s.proxy.Load().password // kept as it is
+		password = prevPassword // kept as it is
 	}
 	s.setProxy(st, password)
+	if proxyChanged(st, stored, password, prevPassword) {
+		s.redialAllWorkers()
+	}
 	s.maskingChanged(st)
 	if (st.BackgroundSync == BackgroundSyncAll) != (stored.BackgroundSync == BackgroundSyncAll) {
 		s.applyUIBackgroundSync(st)

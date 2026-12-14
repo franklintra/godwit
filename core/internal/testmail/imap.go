@@ -87,6 +87,7 @@ type IMAP struct {
 	rejectGmailSearch atomic.Bool
 	rejectGmailSelect atomic.Bool
 	logins            atomic.Int64
+	stall             atomic.Pointer[fetchStall]
 	ids               []map[string]string // guarded by mu
 	validity          map[string]uint32   // UIDVALIDITY added per folder by ResetUIDValidity; guarded by mu
 	gmu               sync.Mutex
@@ -95,6 +96,36 @@ type IMAP struct {
 
 // Logins is how many LOGIN and AUTHENTICATE commands the server has handled.
 func (s *IMAP) Logins() int64 { return s.logins.Load() }
+
+type fetchStall struct {
+	entered, release chan struct{}
+	skip             atomic.Int32
+}
+
+// StallFetchAfter lets n FETCH commands through and holds the one after
+// without an answer, its connection open, until release is called or the
+// test ends: a server that stopped answering, or a connection whose far end
+// is gone behind a proxy that keeps the near end open. entered fires once
+// it is held.
+func (s *IMAP) StallFetchAfter(t testing.TB, n int) (entered <-chan struct{}, release func()) {
+	st := &fetchStall{entered: make(chan struct{}), release: make(chan struct{})}
+	st.skip.Store(int32(n))
+	s.stall.Store(st)
+	var once sync.Once
+	release = func() { once.Do(func() { close(st.release) }) }
+	t.Cleanup(release)
+	return st.entered, release
+}
+
+// holdFetch holds a FETCH StallFetchAfter picked.
+func (s *IMAP) holdFetch() {
+	st := s.stall.Load()
+	if st == nil || st.skip.Add(-1) >= 0 || !s.stall.CompareAndSwap(st, nil) {
+		return
+	}
+	close(st.entered)
+	<-st.release
+}
 
 // IDs returns the parameters of every ID command received, in order.
 func (s *IMAP) IDs() []map[string]string {
@@ -502,6 +533,7 @@ func (s session) Namespace() (*imap.NamespaceData, error) {
 }
 
 func (s session) Fetch(w *imapserver.FetchWriter, set imap.NumSet, o *imap.FetchOptions) error {
+	s.s.holdFetch()
 	for v := s.s.drop.Load(); v > 0; v = s.s.drop.Load() {
 		if s.s.drop.CompareAndSwap(v, v-1) {
 			if v == 1 {

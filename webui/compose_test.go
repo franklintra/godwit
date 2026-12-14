@@ -96,7 +96,7 @@ func TestComposeLoadOwnDraft(t *testing.T) {
 	st, err := f.page.Load(f.ctx(1))
 	require.NoError(t, err)
 	assert.Equal(t, d.ID, st.DraftID)
-	assert.Equal(t, []Account{{f.acc.ID, "alice@example.com"}}, st.Accounts)
+	assert.Equal(t, []Account{{ID: f.acc.ID, Email: "alice@example.com", Identities: []Identity{}, Aliases: []Alias{}}}, st.Accounts)
 	assert.Equal(t, f.acc.ID, st.From)
 	assert.Equal(t, d.Revision, st.Revision)
 	assert.Equal(t, d.UpdatedAt.UnixMilli(), st.UpdatedAt)
@@ -287,9 +287,9 @@ func TestComposeBoundSurface(t *testing.T) {
 		names = append(names, typ.Method(i).Name)
 	}
 	sort.Strings(names)
-	assert.Equal(t, []string{"AddAttachments", "AddImage", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "Decide", "DecideAll", "DecideWithArgs", "Finish", "Follow", "Latest", "Load",
-		"Models", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetFormat",
-		"SetModel", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "ToastBar", "Undo", "WitInfo"}, names)
+	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "ConfirmFrom", "Decide", "DecideAll", "DecideWithArgs", "Editing", "Finish", "Follow", "Latest", "Load",
+		"Models", "NewAlias", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias",
+		"SetFormat", "SetFrom", "SetModel", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -337,6 +337,30 @@ func TestComposeLoadRichBody(t *testing.T) {
 	assert.NotContains(t, st.SignatureHTML, "data-godwit", "no draft markers")
 	assert.Equal(t, "zh-Hans", st.Locale)
 	assert.Equal(t, []Attachment{}, st.Attachments)
+}
+
+func TestComposeSavePreservesStyledQuote(t *testing.T) {
+	f := newFixture(t)
+	d := f.replyDraft(t)
+	_, _, sig := splitOf(d.HTML)
+	quote := mail.QuoteHTMLIn(&mail.Parsed{From: "sender@example.org", HTML: `<style>p{font-size:28px;color:#123456;font-weight:bold}</style><p>quoted</p>`}, "en")
+	d.HTML = mail.JoinDraft("<p>original</p>", `<blockquote data-godwit="quote" style="margin:0;padding:0;border:0">`+quote+`</blockquote>`, sig)
+	d, err := f.e.Svc.SaveDraft(t.Context(), d)
+	require.NoError(t, err)
+	_, quote, _ = splitOf(d.HTML)
+	require.Contains(t, quote, "font-size: 28px")
+	require.Contains(t, quote, "color: #123456")
+	require.Contains(t, quote, "font-weight: bold")
+	f.c.Attach(1, d.ID)
+	st, err := f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	assert.NotContains(t, st.Body, "quoted")
+	assert.Contains(t, st.Quote, "quoted")
+	_, err = f.page.Save(f.ctx(1), ComposeEdit{Body: "<p>edited</p>", Revision: st.Revision})
+	require.NoError(t, err)
+	body, savedQuote, _ := splitOf(f.stored(t, d.ID).HTML)
+	assert.Equal(t, "<p>edited</p>", body)
+	assert.Equal(t, quote, savedQuote)
 }
 
 func TestComposeSaveRichBody(t *testing.T) {
@@ -398,6 +422,49 @@ func TestComposeSetAccountKeepsBody(t *testing.T) {
 	assert.Contains(t, sig, "Bob")
 }
 
+// The From menu lists each account's identities; picking one sends as it,
+// with its signature and Reply-To, and the account's own address undoes it.
+func TestComposeSetFrom(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	sig, err := f.e.Svc.CreateSignature(ctx, "Acme")
+	require.NoError(t, err)
+	_, err = f.e.Svc.UpdateSignature(ctx, sig.ID, core.SignaturePatch{HTML: ptr("Acme Inc")})
+	require.NoError(t, err)
+	id, err := f.e.Svc.AddIdentity(ctx, f.acc.ID, core.IdentityInput{Name: "Acme", Email: "contact@acme.example", ReplyTo: "team@acme.example", SignatureID: sig.ID})
+	require.NoError(t, err)
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	st, err := f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	assert.Equal(t, []Identity{{ID: id.ID, Name: "Acme", Email: "contact@acme.example"}}, st.Accounts[0].Identities)
+	assert.Zero(t, st.Identity)
+
+	ch, err := f.page.SetFrom(f.ctx(1), f.acc.ID, id.ID, st.Revision)
+	require.NoError(t, err)
+	assert.False(t, ch.Conflict)
+	assert.Contains(t, ch.SignatureHTML, "Acme Inc")
+	assert.Contains(t, ch.ReplyTo, "team@acme.example")
+	st, err = f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	assert.Equal(t, id.ID, st.Identity)
+	// The next save keeps the identity's signature.
+	_, err = f.page.Save(f.ctx(1), ComposeEdit{Body: "<p>B</p>", ReplyTo: ch.ReplyTo, Revision: ch.Revision})
+	require.NoError(t, err)
+	stored := f.stored(t, d.ID)
+	_, _, s := splitOf(stored.HTML)
+	assert.Contains(t, s, "Acme Inc")
+	assert.Equal(t, id.ID, stored.IdentityID)
+
+	ch, err = f.page.SetFrom(f.ctx(1), f.acc.ID, 0, stored.Revision)
+	require.NoError(t, err)
+	assert.NotContains(t, ch.SignatureHTML, "Acme Inc")
+	assert.Empty(t, ch.ReplyTo, "the identity's Reply-To goes with it")
+	ch, err = f.page.SetFrom(f.ctx(1), f.acc.ID, id.ID, stored.Revision)
+	require.NoError(t, err)
+	assert.True(t, ch.Conflict)
+}
+
 func TestComposeSetAccountStale(t *testing.T) {
 	f := newFixture(t)
 	acc2 := f.e.AddAccount(t, "bob@example.com")
@@ -407,6 +474,120 @@ func TestComposeSetAccountStale(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ch.Conflict)
 	assert.Equal(t, f.acc.ID, f.stored(t, d.ID).AccountID)
+}
+
+func TestComposeConfirmFromChecksIdentityAddress(t *testing.T) {
+	window := newFixture(t, coretest.WithoutAutoSync())
+	ctx := window.ctx(1)
+	service := window.e.Svc
+	identity, err := service.AddIdentity(ctx, window.acc.ID, core.IdentityInput{Name: "Acme", Email: "Orders@acme.example"})
+	require.NoError(t, err)
+	draft := window.draft(t, "new", 0)
+	window.c.Attach(1, draft.ID)
+	change, err := window.page.SetFrom(ctx, window.acc.ID, identity.ID, draft.Revision)
+	require.NoError(t, err)
+	require.Equal(t, identity.Email, change.FromAddress)
+	_, err = window.page.SetAlias(ctx, window.acc.ID, 99, change.Revision)
+	require.ErrorIs(t, err, core.ErrSimpleLoginOff)
+	require.NoError(t, service.RemoveIdentity(ctx, identity.ID))
+	confirmation, err := window.page.ConfirmFrom(ctx, change.Revision, change.FromAddress)
+	require.NoError(t, err)
+	require.True(t, confirmation.Conflict)
+	state, err := window.page.Latest(ctx)
+	require.NoError(t, err)
+	require.Equal(t, change.Revision+1, state.Revision)
+	assert.Equal(t, window.acc.Email, state.FromAddress)
+	assert.Equal(t, "error.stale_draft", state.FromError)
+	result, err := window.page.Send(ctx, state.Revision, "", 0)
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.FromError)
+	assert.False(t, result.Sent)
+	assert.False(t, window.queued(t, draft.ID))
+}
+
+func TestComposeSendChecksConfirmedIdentity(t *testing.T) {
+	for _, attempt := range []struct {
+		name   string
+		digest string
+		at     int64
+	}{
+		{"now", "", 0},
+		{"acknowledged", "prior-warning", 0},
+		{"later", "", time.Now().Add(time.Hour).UnixMilli()},
+	} {
+		t.Run(attempt.name, func(t *testing.T) {
+			window := newFixture(t, coretest.WithoutAutoSync())
+			ctx := window.ctx(1)
+			service := window.e.Svc
+			identity, err := service.AddIdentity(ctx, window.acc.ID, core.IdentityInput{Email: "team@example.org"})
+			require.NoError(t, err)
+			draft := window.draft(t, "new", 0)
+			window.c.Attach(1, draft.ID)
+			change, err := window.page.SetFrom(ctx, window.acc.ID, identity.ID, draft.Revision)
+			require.NoError(t, err)
+			_, err = window.page.SetAlias(ctx, window.acc.ID, 99, change.Revision)
+			require.ErrorIs(t, err, core.ErrSimpleLoginOff)
+			confirmed, err := window.page.ConfirmFrom(ctx, change.Revision, identity.Email)
+			require.NoError(t, err)
+			require.False(t, confirmed.Conflict)
+			saved, err := window.page.Save(ctx, ComposeEdit{Revision: confirmed.Revision, Body: "after confirmation", To: []string{"bob@example.com"}})
+			require.NoError(t, err)
+			require.False(t, saved.Conflict)
+			require.NoError(t, service.RemoveIdentity(ctx, identity.ID))
+			stored := window.stored(t, draft.ID)
+			require.Equal(t, saved.Revision+1, stored.Revision)
+			require.Equal(t, window.acc.Email, draftFromAddress(stored))
+			sent, err := window.page.Send(ctx, saved.Revision, attempt.digest, attempt.at)
+			require.NoError(t, err)
+			require.False(t, window.queued(t, draft.ID))
+			assert.False(t, sent.Sent)
+			assert.True(t, sent.Conflict)
+			assert.Equal(t, "error.stale_draft", sent.FromError)
+			assert.Empty(t, window.done)
+			latest, err := window.page.Latest(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, window.acc.Email, latest.FromAddress)
+			assert.NotEmpty(t, latest.FromError)
+			retry, err := window.page.Send(ctx, latest.Revision, "", 0)
+			require.NoError(t, err)
+			assert.False(t, retry.Sent)
+			assert.NotEmpty(t, retry.FromError)
+			assert.Equal(t, stored, window.stored(t, draft.ID))
+		})
+	}
+}
+
+type lostFromReply struct{ Service }
+
+func (service lostFromReply) SetDraftFrom(ctx context.Context, id, account, identity, revision int64) (core.Draft, error) {
+	if _, err := service.Service.SetDraftFrom(ctx, id, account, identity, revision); err != nil {
+		return core.Draft{}, err
+	}
+	return core.Draft{}, context.DeadlineExceeded
+}
+
+func TestComposeFromLostReplyRequiresReload(t *testing.T) {
+	window := newFixture(t, coretest.WithoutAutoSync())
+	ctx := window.ctx(1)
+	other := window.e.AddAccount(t, "other@example.com")
+	draft := window.draft(t, "new", 0)
+	window.c.Attach(1, draft.ID)
+	_, err := window.page.Load(ctx)
+	require.NoError(t, err)
+	window.c.SetService(lostFromReply{window.c.svc})
+	change, err := window.page.SetFrom(ctx, other.ID, 0, draft.Revision)
+	require.NoError(t, err)
+	require.True(t, change.Conflict)
+	state, err := window.page.Latest(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, other.Email, state.FromAddress)
+	assert.Equal(t, draft.Revision+1, state.Revision)
+	require.NotEmpty(t, state.FromError)
+	result, err := window.page.Send(ctx, state.Revision, "", 0)
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.FromError)
+	assert.False(t, result.Sent)
+	assert.False(t, window.queued(t, draft.ID))
 }
 
 func TestComposeSetSignature(t *testing.T) {
@@ -905,6 +1086,29 @@ func TestComposeInlineImages(t *testing.T) {
 	assert.Empty(t, st.Attachments)
 }
 
+// OpenAttachment opens an attachment of the calling window's draft only.
+func TestComposeOpenAttachment(t *testing.T) {
+	f := newFixture(t)
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	type opened struct{ draft, id int64 }
+	var got []opened
+	page := NewComposePage(f.c, PageDeps{
+		WinOf: func(ctx context.Context) (int, bool) {
+			w, ok := ctx.Value(winKey{}).(int)
+			return w, ok
+		},
+		OpenAttachment: func(_ context.Context, draftID, id int64) error {
+			got = append(got, opened{draftID, id})
+			return nil
+		},
+	})
+	require.NoError(t, page.OpenAttachment(f.ctx(1), 5))
+	assert.Equal(t, []opened{{d.ID, 5}}, got)
+	assert.ErrorIs(t, page.OpenAttachment(f.ctx(2), 5), ErrNoDraft, "a window without a draft opens nothing")
+	assert.Len(t, got, 1)
+}
+
 // SetFormat turns the window's draft plain and back: a plain draft's body is
 // its text's paragraphs, its quote the "> " lines it is sent with and its
 // signature text; a save of the page's text keeps it plain. A stale
@@ -931,6 +1135,7 @@ func TestComposeSetFormat(t *testing.T) {
 	assert.Equal(t, core.FormatPlain, ch.Format)
 	assert.Equal(t, mail.PlainHTML("Sure, see this (https://e.com)"), ch.Body)
 	assert.Regexp(t, `(?m)^> the plan$`, ch.Quote)
+	assert.Empty(t, ch.QuoteHTML, "a plain draft's quote shows as the text it is sent as, not rendered HTML")
 	assert.Equal(t, "Alice\nGodwit", ch.SignatureHTML, "the text it is sent as, for a pre-wrap block")
 	assert.Greater(t, ch.Revision, res.Revision)
 
@@ -940,10 +1145,12 @@ func TestComposeSetFormat(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, core.FormatPlain, st.Format)
 	assert.Equal(t, "Sure.\n\n  Two spaces", mail.PlainText(st.Body))
+	assert.Empty(t, st.QuoteHTML)
 
 	ch, err = f.page.SetFormat(f.ctx(1), core.FormatHTML, res.Revision)
 	require.NoError(t, err)
 	assert.Equal(t, core.FormatHTML, ch.Format)
 	assert.Equal(t, mail.PlainHTML("Sure.\n\n  Two spaces"), ch.Body, "the paragraphs, now HTML")
 	assert.Contains(t, ch.SignatureHTML, "Godwit")
+	assert.Contains(t, ch.QuoteHTML, "the plan", "an HTML draft's quote renders again")
 }

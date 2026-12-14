@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -166,18 +168,19 @@ func scopeSummary(sc core.MCPScope) string {
 
 // scopeLink is a row into the scope's page: the Local API page's, and an
 // account page's 文件夹和标签.
-func (p *settingsPage) scopeLink(c *ui.Context, title, help, summary string) {
-	t, th, a := theme.Of(c), c.Theme(), p.a
-	b := kit.Pressable(c, kit.PressableOpts{OnClick: func() { a.navigate(Route{Page: PageSettings, Settings: "mcpscope"}) }}).
-		FillWidth().MinHeight(th.Space(12)).Padding(th.Space(2), th.Space(4)).Gap(th.Space(6)).AlignItems(ui.Center).Radius(0).Label(title)
+func (p *settingsPage) scopeLink(title, help, summary string) {
+	c := ui.Current()
+	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
+	b := kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings, Settings: "mcpscope"}) }}).
+		Style(style.Width(style.Fill)).Style(style.MinHeight(th.Space(12))).Style(style.Padding(th.Space(2), th.Space(4))).Style(style.Gap(th.Space(6))).Style(style.Align(style.Center)).Style(style.Radius(0)).Label(title)
 	b.Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-			kit.Text(c, title, t.Text.Sm)
-			kit.Text(c, help, t.Text.Xs).TextColor(t.Muted)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+			kit.Text(title, t.Text.Sm)
+			kit.Text(help, t.Text.Xs).Style(style.TextColor(t.Muted))
 		})
-		ui.Row(c).Gap(th.Space(1)).AlignItems(ui.Center).Children(func() {
-			kit.Text(c, summary, t.Text.Sm).TextColor(t.Muted)
-			ui.Icon(c, icons.Get("chevron-right")).Size(theme.Icon, theme.Icon).TextColor(t.Muted)
+		ui.Row().Style(style.Gap(th.Space(1)), style.Align(style.Center)).Children(func() {
+			kit.Text(summary, t.Text.Sm).Style(style.TextColor(t.Muted))
+			ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Muted))
 		})
 	})
 }
@@ -185,17 +188,22 @@ func (p *settingsPage) scopeLink(c *ui.Context, title, help, summary string) {
 // scopeChoice is an account's 范围 select, named name: 整个账户, or 部分文件夹和标签
 // starting from the folders it has now. Chosen under 全部邮件 (an account
 // page), the scope narrows to the accounts, with scopeNarrowed's toast.
-func (p *settingsPage) scopeChoice(c *ui.Context, name string, e core.MCPScopeAccount, st scopeState) ui.Element {
-	a := p.a
+func (p *settingsPage) scopeChoice(name string, e core.MCPScopeAccount, st scopeState) ui.Element {
 	sel := "whole"
 	if st == scopePart {
 		sel = "part"
 	}
 	was := sel
-	el := settingSelect(c, name, &sel, []kit.Option[string]{
+	el := settingPick(name, &sel, []kit.Option[string]{
 		{Value: "whole", Label: i18n.T("settings.mcp_scope.whole")},
 		{Value: "part", Label: i18n.T("settings.mcp_scope.part")},
-	}).Disabled(st == scopeOut)
+	}, func() { p.applyScope(e, st, sel, was) }).Disabled(st == scopeOut)
+	return el
+}
+
+// applyScope applies sel, chosen for e's account in place of was.
+func (p *settingsPage) applyScope(e core.MCPScopeAccount, st scopeState, sel, was string) {
+	a := p.a
 	switch {
 	case sel == was:
 	case sel == "whole":
@@ -206,18 +214,20 @@ func (p *settingsPage) scopeChoice(c *ui.Context, name string, e core.MCPScopeAc
 	default:
 		a.setMCPScope(a.scopePart(a.mcpScope, e.AccountID))
 	}
-	return el
 }
 
 // scopeTree is a partial account's folders, nested as in the sidebar, and
 // the labels, each ticked in or out. Ticking a parent ticks the folders
 // under it now, not those created later.
-func (p *settingsPage) scopeTree(c *ui.Context, e core.MCPScopeAccount) {
-	t, th, a := theme.Of(c), c.Theme(), p.a
+func (p *settingsPage) scopeTree(e core.MCPScopeAccount) {
+	c := ui.Current()
+	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
 	rows := scopeFolders(e.AccountID, a.accountFolders[e.AccountID])
-	head := func(s string) { kit.Text(c, s, t.Text.Xs).TextColor(t.Muted).PaddingY(th.Space(1)) }
+	head := func(s string) {
+		kit.Text(s, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.PaddingY(th.Space(1)))
+	}
 	// Under the account's address: past the row's padding, checkbox and mark, with their gaps of 3.
-	ui.Column(c).FillWidth().Gap(th.Space(1)).Padding(0, th.Space(4), th.Space(3), 0).PaddingStart(th.Space(4) + theme.Control + theme.MarkSm + th.Space(6)).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(1)), style.Padding(0, th.Space(4), th.Space(3), 0), style.PaddingStart(th.Space(4)+theme.Control+theme.MarkSm+th.Space(6))).Children(func() {
 		if len(rows) > 0 {
 			head(i18n.T("settings.mcp_scope.folder_list"))
 		}
@@ -229,13 +239,17 @@ func (p *settingsPage) scopeTree(c *ui.Context, e core.MCPScopeAccount) {
 			}
 			was := on
 			indent := th.Space(6) * float32(f.depth-1) // a step per level
-			ui.Row(c.Key(fmt.Sprint("scope-folder-", e.AccountID, "-", f.key, "-", f.ID))).Gap(th.Space(2)).AlignItems(ui.Center).PaddingStart(indent).Children(func() {
-				if kit.Checkbox(c, &on, "").Label(f.name).Changed() && on != was {
-					e.FolderIDs = toggled(e.FolderIDs, sub, on)
-					a.setMCPScope(scopeSet(a.mcpScope, e))
-				}
-				ui.Icon(c, icons.Get(cmp.Or(folderIcons[f.Role], "folder"))).Size(theme.Icon, theme.Icon).Shrink(0).TextColor(t.Muted)
-				kit.Text(c, f.name, t.Text.Sm).SingleLine()
+			ui.Row().Key(fmt.Sprint("scope-folder-", e.AccountID, "-", f.key, "-", f.ID)).Style(style.Gap(th.Space(2)), style.Align(style.Center), style.PaddingStart(indent)).Children(func() {
+				kit.Checkbox(live.Sig(&on), "").Label(f.name).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if on != was {
+						e.FolderIDs = toggled(e.FolderIDs, sub, on)
+						a.setMCPScope(scopeSet(a.mcpScope, e))
+					}
+				})
+				ui.Icon(icons.Get(cmp.Or(folderIcons[f.Role], "folder"))).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
+				kit.Text(f.name, t.Text.Sm).Style(style.SingleLine(true))
 			})
 		}
 		if len(a.labels) > 0 {
@@ -244,15 +258,19 @@ func (p *settingsPage) scopeTree(c *ui.Context, e core.MCPScopeAccount) {
 		for _, l := range a.labels {
 			on := slices.Contains(e.LabelIDs, l.ID)
 			was := on
-			ui.Row(c.Key(fmt.Sprint("scope-label-", e.AccountID, "-", l.ID))).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-				if kit.Checkbox(c, &on, "").Label(l.Name).Changed() && on != was {
-					e.LabelIDs = slices.DeleteFunc(slices.Clone(e.LabelIDs), func(id int64) bool { return id == l.ID })
-					if on {
-						e.LabelIDs = append(e.LabelIDs, l.ID)
+			ui.Row().Key(fmt.Sprint("scope-label-", e.AccountID, "-", l.ID)).Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+				kit.Checkbox(live.Sig(&on), "").Label(l.Name).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if on != was {
+						e.LabelIDs = slices.DeleteFunc(slices.Clone(e.LabelIDs), func(id int64) bool { return id == l.ID })
+						if on {
+							e.LabelIDs = append(e.LabelIDs, l.ID)
+						}
+						a.setMCPScope(scopeSet(a.mcpScope, e))
 					}
-					a.setMCPScope(scopeSet(a.mcpScope, e))
-				}
-				kit.LabelChip(c, kit.LabelChipOpts{Text: l.Name, Icon: l.Icon, Display: a.settings.LabelDisplay, Color: t.Label(l.Color)})
+				})
+				kit.LabelChip(kit.LabelChipOpts{Text: l.Name, Icon: l.Icon, Display: a.settings.LabelDisplay, Color: t.Label(l.Color)})
 			})
 		}
 	})
@@ -260,28 +278,32 @@ func (p *settingsPage) scopeTree(c *ui.Context, e core.MCPScopeAccount) {
 
 // scopePage is AI 工具能访问的邮件, a subpage of 接入 AI 应用: 全部邮件, or
 // the accounts ticked; changes save at once.
-func (p *settingsPage) scopePage(c *ui.Context) {
-	t, th, a := theme.Of(c), c.Theme(), p.a
+func (p *settingsPage) scopePage() {
+	c := ui.Current()
+	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
 	sc := a.mcpScope
-	pageHeading(c, i18n.T("settings.mcp_scope"), i18n.T("settings.mcp_scope.sub"))
-	kit.Alert(c, kit.ToneInfo, i18n.T("settings.mcp_scope.bypass"), nil)
+	pageHeading(i18n.T("settings.mcp_scope"), i18n.T("settings.mcp_scope.sub"))
+	kit.Alert(kit.ToneInfo, i18n.T("settings.mcp_scope.bypass"), nil)
 	mode := 0
 	if sc.Scoped {
 		mode = 1
 	}
-	kit.Tabs(c, &mode, kit.TabsOpts{Look: kit.TabsSegmented}, kit.TabLabels(i18n.T("settings.mcp_scope.all"), i18n.T("settings.mcp_scope.selected"))).AlignSelf(ui.Start)
-	switch {
-	case mode == 0 && sc.Scoped:
-		a.setMCPScope(core.MCPScope{})
-	case mode == 1 && !sc.Scoped: // what the AI tools see stays as it was
-		a.setMCPScope(everyAccount(a.accounts))
-	}
+	kit.Tabs(live.SigChoice(&mode), kit.TabsOpts{Look: kit.TabsSegmented}, kit.TabLabels(i18n.T("settings.mcp_scope.all"), i18n.T("settings.mcp_scope.selected"))).OnChange(func() {
+		live.Sync()
+		defer live.Bump()
+		switch {
+		case mode == 0 && sc.Scoped:
+			a.setMCPScope(core.MCPScope{})
+		case mode == 1 && !sc.Scoped: // what the AI tools see stays as it was
+			a.setMCPScope(everyAccount(a.accounts))
+		}
+	}).Style(style.AlignSelf(style.Start))
 	if !a.mcpScope.Scoped {
-		kit.Text(c, i18n.Tf("settings.mcp_scope.all.desc", len(a.accounts)), t.Text.Sm).TextColor(t.Muted).PaddingX(th.Space(4))
+		kit.Text(i18n.Tf("settings.mcp_scope.all.desc", len(a.accounts)), t.Text.Sm).Style(style.TextColor(t.Muted)).Style(style.PaddingX(th.Space(4)))
 		return
 	}
 	if len(a.mcpScope.Accounts) == 0 {
-		kit.TitledAlert(c, kit.ToneWarning, i18n.T("settings.mcp_scope.empty"), i18n.T("settings.mcp_scope.empty.help"), nil)
+		kit.TitledAlert(kit.ToneWarning, i18n.T("settings.mcp_scope.empty"), i18n.T("settings.mcp_scope.empty.help"), nil)
 	}
 	rows := make([]func(), len(a.accounts))
 	for i, acc := range a.accounts {
@@ -289,30 +311,34 @@ func (p *settingsPage) scopePage(c *ui.Context) {
 			e, st := scopeOf(a.mcpScope, acc.ID)
 			in := st != scopeOut
 			desc := map[scopeState]string{scopeOut: i18n.T("settings.mcp_scope.off"), scopeWhole: i18n.T("settings.mcp_scope.whole"), scopePart: partSummary(e)}[st]
-			ui.Row(c.Key(fmt.Sprint("scope-", acc.ID))).FillWidth().Gap(th.Space(3)).Padding(th.Space(2), th.Space(4)).MinHeight(th.Space(12)).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key(fmt.Sprint("scope-", acc.ID)).Style(style.Width(style.Fill), style.Gap(th.Space(3)), style.Padding(th.Space(2), th.Space(4)), style.MinHeight(th.Space(12)), style.Align(style.Center)).Children(func() {
 				on := in
-				if kit.Checkbox(c, &on, "").Label(i18n.Tf("settings.mcp_scope.account.allow", accountAddr(acc))).Changed() && on != in {
-					a.setMCPScope(scopeWith(a.mcpScope, a.accounts, acc.ID, on))
-				}
-				ui.Box(c).Size(theme.MarkSm, theme.MarkSm).Shrink(0).Children(func() { a.accountIcon(c, acc, theme.MarkSm) })
-				ui.Column(c).Grow(1).Shrink(1).Gap(th.Space(0.5)).Children(func() {
-					kit.Text(c, accountAddr(acc), t.Text.Sm).SingleLine()
-					kit.Text(c, desc, t.Text.Xs).TextColor(t.Muted).SingleLine()
+				kit.Checkbox(live.Sig(&on), "").Label(i18n.Tf("settings.mcp_scope.account.allow", accountAddr(acc))).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
+					if on != in {
+						a.setMCPScope(scopeWith(a.mcpScope, a.accounts, acc.ID, on))
+					}
 				})
-				p.scopeChoice(c, i18n.T("settings.account.mcp.range")+" · "+accountAddr(acc), e, st)
+				ui.Box().Style(style.Width(theme.MarkSm), style.Height(theme.MarkSm)).Style(style.NoShrink(true)).Children(func() { a.accountIcon(acc, theme.MarkSm) })
+				ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(th.Space(0.5))).Children(func() {
+					kit.Text(accountAddr(acc), t.Text.Sm).Style(style.SingleLine(true))
+					kit.Text(desc, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
+				})
+				p.scopeChoice(i18n.T("settings.account.mcp.range")+" · "+accountAddr(acc), e, st)
 			})
 			if st == scopePart {
-				p.scopeTree(c, e)
+				p.scopeTree(e)
 			}
 		}
 	}
-	settingsSection(c, i18n.T("settings.accounts"), i18n.T("settings.mcp_scope.foot"), rows...)
+	settingsSection(i18n.T("settings.accounts"), i18n.T("settings.mcp_scope.foot"), rows...)
 }
 
 // accountScopeSection is an account page's AI 工具: whether the AI tools
 // read the account, and how much of it. Turned off under 全部邮件, the scope
 // becomes the other accounts, with a toast whose 撤销 puts 全部邮件 back.
-func (p *settingsPage) accountScopeSection(c *ui.Context, acc core.Account) {
+func (p *settingsPage) accountScopeSection(acc core.Account) {
 	a := p.a
 	sc := a.mcpScope
 	e, st := scopeOf(sc, acc.ID)
@@ -322,24 +348,28 @@ func (p *settingsPage) accountScopeSection(c *ui.Context, acc core.Account) {
 	rows := []func(){
 		func() {
 			was := on
-			if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on}, i18n.T("settings.account.mcp.allow"), help, "", nil).Changed() && on != was {
-				a.setMCPScope(scopeWith(sc, a.accounts, acc.ID, on))
-				if st == scopeAll {
-					p.scopeNarrowed(acc.ID, false)
+			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, i18n.T("settings.account.mcp.allow"), help, "", nil).OnChange(func() {
+				live.Sync()
+				defer live.Bump()
+				if on != was {
+					a.setMCPScope(scopeWith(sc, a.accounts, acc.ID, on))
+					if st == scopeAll {
+						p.scopeNarrowed(acc.ID, false)
+					}
 				}
-			}
+			})
 		},
 		func() {
-			settingRow(c, i18n.T("settings.account.mcp.range"), i18n.T("settings.account.mcp.range.help"), func() ui.Element {
-				return p.scopeChoice(c, i18n.T("settings.account.mcp.range"), e, st)
+			settingRow(i18n.T("settings.account.mcp.range"), i18n.T("settings.account.mcp.range.help"), func() ui.Element {
+				return p.scopeChoice(i18n.T("settings.account.mcp.range"), e, st)
 			})
 		}}
 	if st == scopePart {
 		rows = append(rows, func() {
-			p.scopeLink(c, i18n.T("settings.account.mcp.folders"), i18n.T("settings.account.mcp.folders.help"), partSummary(e))
+			p.scopeLink(i18n.T("settings.account.mcp.folders"), i18n.T("settings.account.mcp.folders.help"), partSummary(e))
 		})
 	}
-	settingsSection(c, i18n.T("settings.account.mcp"), i18n.T("settings.account.mcp.foot"), rows...)
+	settingsSection(i18n.T("settings.account.mcp"), i18n.T("settings.account.mcp.foot"), rows...)
 }
 
 // scopeNarrowed is the toast after an account page turned the account off,
@@ -366,5 +396,5 @@ func (p *settingsPage) scopeNarrowed(id int64, part bool) {
 	}
 	title := i18n.T("settings.account.mcp.narrowed")
 	a.toasts = append(a.toasts, ui.Toast{ID: title, Title: title, Description: desc, Action: i18n.T("compose.undo"),
-		Timeout: actionToastTime, OnAction: func() { a.setMCPScope(core.MCPScope{}) }})
+		Timeout: actionToastTime, OnAction: func() { defer live.Bump(); a.setMCPScope(core.MCPScope{}) }})
 }

@@ -31,7 +31,7 @@ func TestRecentSignInCodes(t *testing.T) {
 	require.True(t, slices.ContainsFunc(got, func(c SignInCode) bool { return c.Code == "555555" }), "a future Date header hid a code that just arrived")
 	require.True(t, slices.ContainsFunc(got, func(c SignInCode) bool { return c.Code == "666666" }), "a late Date header hid a code that just arrived")
 	code := got[slices.IndexFunc(got, func(c SignInCode) bool { return c.MessageID == e.idOf(t, "new@x") })]
-	require.Equal(t, SignInCode{MessageID: e.idOf(t, "new@x"), Code: "aB0123", From: "Login <login@example.com>", ReceivedAt: code.ReceivedAt}, code)
+	require.Equal(t, SignInCode{MessageID: e.idOf(t, "new@x"), AccountID: e.acc.ID, Code: "aB0123", From: "Login <login@example.com>", ReceivedAt: code.ReceivedAt}, code)
 	link := got[slices.IndexFunc(got, func(c SignInCode) bool { return c.MessageID == e.idOf(t, "link@x") })]
 	require.Equal(t, "https://acme.example/l/1", link.Link)
 	require.Empty(t, link.Code)

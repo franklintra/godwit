@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,8 +52,8 @@ func ParseProxyURL(s string) (*url.URL, error) {
 
 // Proxy is the proxy for a connection to u (http or https; a mail server is
 // asked as https://host:port), nil to connect direct. Mail, remote images,
-// unsubscribes and the update check all take it from here. Not exposed over
-// RPC: a custom proxy's URL carries its password.
+// unsubscribes, model services and the update check all take it from here.
+// Not exposed over RPC: a custom proxy's URL carries its password.
 func (s *Service) Proxy(u *url.URL) *url.URL {
 	// a server on this computer (a bridge such as Proton's) never goes through a proxy
 	h := u.Hostname()
@@ -79,6 +80,17 @@ type proxyConfig struct {
 	url      *url.URL // ProxyCustom's, with its credentials
 	bypass   []string
 	password string
+}
+
+// proxyChanged reports whether any proxy setting or credential changed between
+// stored and st so active Watch connections can be redialed through the new proxy.
+func proxyChanged(st, stored Settings, password, prevPassword string) bool {
+	return st.ProxyMode != stored.ProxyMode ||
+		st.ProxyURL != stored.ProxyURL ||
+		!slices.Equal(st.ProxyBypass, stored.ProxyBypass) ||
+		st.ProxyUser != stored.ProxyUser ||
+		st.ProxyPasswordSet != stored.ProxyPasswordSet ||
+		password != prevPassword
 }
 
 // setProxy makes st's proxy, with password, the one Proxy uses.

@@ -302,8 +302,8 @@ func TestWireCodesPinned(t *testing.T) {
 		"mask_kind": core.ErrMaskKind, "mask_reserved_kind": core.ErrMaskReservedKind, "mask_empty_match": core.ErrMaskEmptyMatch, "mask_too_many_rules": core.ErrMaskTooManyRules, "mask_too_many_allow": core.ErrMaskTooManyAllow,
 		"not_on_server_yet": core.ErrNotOnServerYet, "stale_draft": core.ErrStaleDraft, "not_program_draft": core.ErrNotProgramDraft, "run_active": core.ErrRunActive, "security_scan_busy": core.ErrSecurityScanBusy, "security_scan_disabled": core.ErrSecurityScanDisabled, "not_synced": core.ErrNotSynced,
 		"compacting": core.ErrCompacting, "nothing_to_compact": core.ErrNothingToCompact, "draft_gone": core.ErrDraftGone,
-		"keychain_unavailable": core.ErrKeychainUnavailable, "wrong_account": core.ErrWrongAccount,
-		"account_not_found": core.ErrAccountNotFound, "account_exists": core.ErrAccountExists, "bad_account_export": core.ErrBadAccountExport, "unsupported_export_version": core.ErrUnsupportedExportVersion, "address_book_not_found": core.ErrAddressBookNotFound, "no_address_books": core.ErrNoAddressBooks, "local_archive": core.ErrLocalArchive, "not_local_archive": core.ErrNotLocalArchive, "receive_only": core.ErrReceiveOnly, "jmap_off": core.ErrJMAPOff, "ews_off": core.ErrEWSOff, "graph_off": core.ErrGraphOff, "role_folder": core.ErrRoleFolder, "folder_not_empty": core.ErrFolderNotEmpty,
+		"keychain_unavailable": core.ErrKeychainUnavailable, "wrong_account": core.ErrWrongAccount, "graph_consent": core.ErrGraphConsent,
+		"account_not_found": core.ErrAccountNotFound, "account_exists": core.ErrAccountExists, "bad_account_export": core.ErrBadAccountExport, "unsupported_export_version": core.ErrUnsupportedExportVersion, "address_book_not_found": core.ErrAddressBookNotFound, "no_address_books": core.ErrNoAddressBooks, "local_archive": core.ErrLocalArchive, "not_local_archive": core.ErrNotLocalArchive, "receive_only": core.ErrReceiveOnly, "jmap_off": core.ErrJMAPOff, "ews_off": core.ErrEWSOff, "role_folder": core.ErrRoleFolder, "folder_not_empty": core.ErrFolderNotEmpty,
 		"folder_name_empty": core.ErrFolderNameEmpty, "folder_exists": core.ErrFolderExists,
 		"provider_mismatch": core.ErrProviderMismatch, "needs_grant": core.ErrNeedsGrant,
 		"plugin_not_found": core.ErrPluginNotFound, "mcp_not_found": core.ErrMCPNotFound,
@@ -322,6 +322,11 @@ func TestWireCodesPinned(t *testing.T) {
 		"skill_disabled": core.ErrSkillDisabled, "skill_not_found": core.ErrSkillNotFound, "closed": core.ErrClosed,
 		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount, "inline_image": core.ErrInlineImage,
 		"signature_not_found": core.ErrSignatureNotFound, "signature_name": core.ErrSignatureName,
+		"identity_not_found": core.ErrIdentityNotFound, "identity_exists": core.ErrIdentityExists, "identity_invalid": core.ErrIdentityInvalid,
+		"simplelogin_off": core.ErrSimpleLoginOff, "simplelogin_auth": core.ErrSimpleLoginAuth, "simplelogin_base_url": core.ErrSimpleLoginBaseURL,
+		"simplelogin_alias_not_found": core.ErrSimpleLoginAliasNotFound, "simplelogin_mailbox": core.ErrSimpleLoginMailbox,
+		"simplelogin_recipient": core.ErrSimpleLoginRecipient,
+		"apple_relay_account":   core.ErrAppleRelayAccount, "apple_relay_recipient": core.ErrAppleRelayRecipient,
 		"secret_not_found": core.ErrSecretNotFound,
 		"invalid_rule":     core.ErrInvalidRule,
 		"invalid_view":     core.ErrInvalidView,
@@ -346,8 +351,9 @@ func TestWireCodesPinned(t *testing.T) {
 		"ai_error":                 &ai.Error{Code: ai.CodeCanceled},
 		"no_role_folder":           &core.ErrNoRoleFolder{Role: "junk"},
 		"model_error":              &core.ModelError{Code: "model_not_ready"},
+		"simplelogin_error":        &core.SimpleLoginError{Status: 403, Message: "Please upgrade to create a reverse-alias"},
 	}
-	assert.Len(t, pinned, len(sentinels())+7, "every registration is pinned")
+	assert.Len(t, pinned, len(sentinels())+8, "every registration is pinned")
 	for code, err := range pinned {
 		we := c.Encode(err, nil)
 		assert.Equal(t, rpc.CodeApp, we.Code, code)

@@ -6,6 +6,9 @@ import { ComposePage } from "./ComposePage";
 const h = vi.hoisted(() => ({
   closing: undefined as undefined | ((gen: number) => void),
   theme: undefined as undefined | ((t: unknown) => void),
+  draftChanged: undefined as undefined | (() => void),
+  format: undefined as undefined | ((key: string) => void),
+  formatted: [] as string[],
 }));
 vi.mock("@/mygo", () => ({
   ComposePage: {
@@ -15,18 +18,24 @@ vi.mock("@/mygo", () => ({
     latest: vi.fn(),
     setAccount: vi.fn(),
     setSignature: vi.fn(),
+    setFrom: vi.fn(),
+    setAlias: vi.fn(),
+    confirmFrom: vi.fn(),
+    aliasOptions: vi.fn(),
+    newAlias: vi.fn(),
     setFormat: vi.fn(),
     addAttachments: vi.fn(),
     addImage: vi.fn(),
     attachDropped: vi.fn(),
     removeAttachment: vi.fn(),
+    openAttachment: vi.fn(),
     send: vi.fn(),
     popupMenu: vi.fn(),
     sendLater: vi.fn(),
     setModel: vi.fn(),
     titleBar: vi.fn(),
     toast: vi.fn(),
-    toastBar: vi.fn(),
+    editing: vi.fn(),
   },
   events: {
     closing: {
@@ -38,6 +47,18 @@ vi.mock("@/mygo", () => ({
     theme: {
       on: (f: (t: unknown) => void) => {
         h.theme = f;
+        return () => {};
+      },
+    },
+    draftChanged: {
+      on: (f: () => void) => {
+        h.draftChanged = f;
+        return () => {};
+      },
+    },
+    format: {
+      on: (f: (key: string) => void) => {
+        h.format = f;
         return () => {};
       },
     },
@@ -54,7 +75,12 @@ vi.mock("./editor/Editor", async () => {
       onChange(html: string): void;
       t(k: string): string;
       attach?: React.ReactNode;
-      ref?: React.Ref<{ setValue(html: string): void; insertImages(cids: string[]): void }>;
+      ref?: React.Ref<{
+        setValue(html: string): void;
+        insertImages(cids: string[]): void;
+        format(key: string): void;
+      }>;
+      onFocusChange?(on: boolean): void;
     }) {
       const [v, setV] = useState(p.initial);
       const now = useRef(v);
@@ -69,6 +95,9 @@ vi.mock("./editor/Editor", async () => {
             const next = now.current + cids.map((c) => `<img src="cid:${c}">`).join("");
             setV(next);
             on.current(next);
+          },
+          format(key: string) {
+            h.formatted.push(key);
           },
         }),
         [],
@@ -85,6 +114,8 @@ vi.mock("./editor/Editor", async () => {
               setV(e.target.value);
               p.onChange(e.target.value);
             }}
+            onFocus={() => p.onFocusChange?.(true)}
+            onBlur={() => p.onFocusChange?.(false)}
           />
         </div>
       );
@@ -99,11 +130,12 @@ const theme = { mode: "light", light: {}, dark: {}, fontSize: 14, bodyFontSize: 
 const state = {
   draftId: 1,
   accounts: [
-    { id: 1, email: "me@x.com" },
-    { id: 2, email: "work@x.com" },
+    { id: 1, email: "me@x.com", identities: [{ id: 5, name: "Acme", email: "contact@x.com" }] },
+    { id: 2, email: "work@x.com", identities: [] },
   ],
   signatures: [],
   from: 1,
+  identity: 0,
   to: ["a@x.com"],
   cc: [],
   bcc: [],
@@ -129,9 +161,14 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.load).mockResolvedValue(state);
   vi.mocked(api.save).mockResolvedValue({ revision: 8, conflict: false });
+  vi.mocked(api.confirmFrom).mockImplementation(async (revision) => ({
+    revision,
+    conflict: false,
+  }));
   vi.mocked(api.closed).mockResolvedValue();
   vi.mocked(api.send).mockResolvedValue({ ...noWarnings, sent: true });
-  for (const f of [api.titleBar, api.toast, api.toastBar]) vi.mocked(f).mockResolvedValue();
+  for (const f of [api.titleBar, api.toast, api.editing]) vi.mocked(f).mockResolvedValue();
+  h.formatted = [];
 });
 
 const body = () => screen.findByRole("textbox", { name: "正文" });
@@ -143,6 +180,68 @@ async function pickAccount(email: string) {
   );
   await userEvent.click(screen.getByRole("button", { name: "发件账户" }));
 }
+
+test("shows the sanitized quoted HTML and embedded images in an isolated preview", async () => {
+  const quoteHtml = '<p style="color:red">Receipt</p><img src="data:image/png;base64,AAAA">';
+  vi.mocked(api.load).mockResolvedValue({ ...state, quoteHtml });
+  render(<ComposePage />);
+  await body();
+  await userEvent.click(screen.getByRole("button", { name: "显示引用的原邮件（助手只读）" }));
+  const preview = screen.getByTitle("显示引用的原邮件（助手只读）");
+  expect(preview.tagName).toBe("IFRAME");
+  expect(preview).toHaveAttribute("sandbox", "");
+  expect(preview.getAttribute("srcdoc")).toContain(quoteHtml);
+  expect(preview.getAttribute("srcdoc")).toContain(
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+  );
+  expect(document.querySelector('img[src^="data:"]')).toBeNull();
+});
+
+test("the quote preview follows the page's appearance", async () => {
+  vi.mocked(api.load).mockResolvedValue({ ...state, quoteHtml: "<p>Receipt</p>" });
+  render(<ComposePage />);
+  await body();
+  await userEvent.click(screen.getByRole("button", { name: "显示引用的原邮件（助手只读）" }));
+  const preview = screen.getByTitle("显示引用的原邮件（助手只读）");
+  expect(preview.getAttribute("srcdoc")).toContain("color-scheme:light");
+  act(() => h.theme?.({ ...theme, mode: "dark", dark: { "--foreground": "oklch(0.985 0 0)" } }));
+  await waitFor(() =>
+    expect(preview.getAttribute("srcdoc")).toContain(
+      "color-scheme:dark;color:oklch(0.985 0 0);background:transparent",
+    ),
+  );
+  expect(preview.style.colorScheme).toBe("dark");
+});
+
+test("a dark page shows a quote with its own colours on a light canvas", async () => {
+  vi.mocked(api.load).mockResolvedValue({
+    ...state,
+    quoteHtml: '<table style="background:#ffffff"><tr><td><p>Total</p></td></tr></table>',
+  });
+  render(<ComposePage />);
+  await body();
+  await userEvent.click(screen.getByRole("button", { name: "显示引用的原邮件（助手只读）" }));
+  const preview = screen.getByTitle("显示引用的原邮件（助手只读）");
+  act(() => h.theme?.({ ...theme, mode: "dark", dark: { "--foreground": "oklch(0.985 0 0)" } }));
+  await waitFor(() =>
+    expect(preview.getAttribute("srcdoc")).toContain(
+      "color-scheme:light;color:#000;background:#fff",
+    ),
+  );
+  expect(preview.style.colorScheme).toBe("light");
+});
+
+test("the Format menu acts on the body, which tells native when it has the focus", async () => {
+  render(<ComposePage />);
+  const b = await body();
+  act(() => b.focus());
+  expect(api.editing).toHaveBeenLastCalledWith(true);
+  act(() => h.format?.("bold"));
+  act(() => h.format?.("link"));
+  expect(h.formatted).toEqual(["bold", "link"]);
+  act(() => screen.getByRole("textbox", { name: "主题" }).focus());
+  expect(api.editing).toHaveBeenLastCalledWith(false);
+});
 
 test("loads the draft", async () => {
   render(<ComposePage />);
@@ -628,24 +727,337 @@ test("an edit clears the warnings", async () => {
 });
 
 test("account switch keeps body", async () => {
-  vi.mocked(api.setAccount).mockResolvedValue({
+  vi.mocked(api.setFrom).mockResolvedValue({
     revision: 9,
     attachments: [],
     conflict: false,
     signatureHtml: '<p>-- work</p><img src="data:image/png;base64,AAAA">',
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: [],
   });
   render(<ComposePage />);
   const el = await body();
   fireEvent.change(el, { target: { value: "正文!" } });
   await pickAccount("work@x.com");
-  await waitFor(() => expect(api.setAccount).toHaveBeenCalledWith(2, 8));
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(2, 0, 8));
   expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ body: "正文!" }));
-  expect(order(vi.mocked(api.save))).toBeLessThan(order(vi.mocked(api.setAccount)));
+  expect(order(vi.mocked(api.save))).toBeLessThan(order(vi.mocked(api.setFrom)));
   const sig = (await screen.findByText("-- work")).closest('[data-slot="signature-preview"]');
   expect(sig?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
   expect(el).toHaveValue("正文!");
   await waitFor(() => expect(api.titleBar).toHaveBeenLastCalledWith("你好", "草稿已保存 · 11:42"));
+});
+
+const shop = { id: 41, email: "shop@sl.example", name: "Shop", lastSent: 1000 };
+const shopLabel = `Shop <${shop.email}>`;
+const withShop = {
+  ...state,
+  accounts: [state.accounts[0], { ...state.accounts[1], aliases: [shop] }],
+};
+const asShop = {
+  revision: 8,
+  attachments: [],
+  conflict: false,
+  fromAddress: shop.email,
+  signatureHtml: "<p>Work signature</p>",
+  updatedAt: state.updatedAt,
+  replyTo: "",
+  cc: ["manual@x.com"],
+};
+const sendButton = () => screen.getByRole("button", { name: "发送" });
+const optionsButton = () => screen.getByRole("button", { name: "发送选项" });
+const keepAddress = () => screen.getByRole("button", { name: "继续使用原地址" });
+
+test("a cancelled alias creation cannot replace a later failed choice", async () => {
+  vi.mocked(api.load).mockResolvedValue({
+    ...withShop,
+    accounts: [{ ...withShop.accounts[0], simpleLogin: true }, withShop.accounts[1]],
+  });
+  vi.mocked(api.aliasOptions).mockResolvedValue({ canCreate: false, suffixes: [] });
+  let created!: (alias: typeof shop) => void;
+  vi.mocked(api.newAlias).mockImplementationOnce(
+    () => new Promise((resolve) => (created = resolve)),
+  );
+  vi.mocked(api.setAlias)
+    .mockRejectedValueOnce(new Error("error.simplelogin_off"))
+    .mockResolvedValue({ ...asShop, fromAddress: "cancelled@sl.example" });
+  render(<ComposePage />);
+  const editor = await body();
+  await pickAccount("新建 SimpleLogin 别名…");
+  await userEvent.click(await screen.findByRole("button", { name: "创建" }));
+  expect(api.newAlias).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "取消" }));
+  await pickAccount(shopLabel);
+  expect(await screen.findByRole("alert")).toHaveTextContent("me@x.com");
+  await act(async () => created({ ...shop, id: 99, email: "cancelled@sl.example" }));
+  expect(api.setAlias).toHaveBeenCalledExactlyOnceWith(2, shop.id, 7);
+  expect(sendButton()).toBeDisabled();
+  fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+test("the menu confirms the identity address actually returned by the server", async () => {
+  vi.mocked(api.load).mockResolvedValue(withShop);
+  vi.mocked(api.setFrom).mockResolvedValue({ ...asShop, fromAddress: "updated@x.com" });
+  vi.mocked(api.setAlias).mockRejectedValueOnce(new Error("error.simplelogin_off"));
+  render(<ComposePage />);
+  await body();
+  await pickAccount("Acme <contact@x.com>");
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("updated@x.com");
+  await pickAccount(shopLabel);
+  expect(await screen.findByRole("alert")).toHaveTextContent("updated@x.com");
+  await pickAccount("Acme <contact@x.com>");
+  expect(api.confirmFrom).not.toHaveBeenCalled();
+  expect(sendButton()).toBeDisabled();
+  await pickAccount("Acme <updated@x.com>");
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(8, "updated@x.com");
+  expect(sendButton()).toBeEnabled();
+});
+
+test("a failed save on retry replaces the previous sender error", async () => {
+  vi.mocked(api.load).mockResolvedValue(withShop);
+  vi.mocked(api.setAlias).mockRejectedValueOnce(new Error("error.simplelogin_off"));
+  vi.mocked(api.save).mockRejectedValueOnce(new Error("disk full"));
+  render(<ComposePage />);
+  const editor = await body();
+  await pickAccount(shopLabel);
+  expect(await screen.findByRole("alert")).toHaveTextContent("尚未设置 SimpleLogin");
+  await userEvent.type(editor, "!");
+  await pickAccount(shopLabel);
+  expect(screen.getByRole("alert")).toHaveTextContent("未保存");
+  expect(screen.getByRole("alert")).not.toHaveTextContent("尚未设置 SimpleLogin");
+  expect(api.setAlias).toHaveBeenCalledOnce();
+  expect(editor).toHaveValue("正文!");
+  expect(sendButton()).toBeDisabled();
+});
+
+test("a failed alias switch keeps the sender and edits, then requires a separate send", async () => {
+  vi.mocked(api.load).mockResolvedValue(withShop);
+  vi.mocked(api.setAlias).mockRejectedValue(new Error("error.simplelogin_off"));
+  vi.mocked(api.save).mockImplementation(async (edit) => ({
+    conflict: false,
+    revision: edit.revision + 1,
+  }));
+  render(<ComposePage />);
+  const editor = await body();
+  await userEvent.type(editor, "!");
+  await pickAccount(shopLabel);
+  const notice = await screen.findByRole("alert");
+  expect(api.setAlias).toHaveBeenCalledExactlyOnceWith(2, shop.id, 8);
+  expect(api.setFrom).not.toHaveBeenCalled();
+  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ body: "正文!", revision: 7 }));
+  expect(notice).toHaveTextContent("me@x.com");
+  expect(notice).toHaveTextContent("尚未设置 SimpleLogin");
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("me@x.com");
+  expect(screen.getByText("-- me")).toBeInTheDocument();
+  expect(sendButton()).toBeDisabled();
+  expect(optionsButton()).toBeDisabled();
+  await userEvent.type(editor, "?");
+  expect(editor).toHaveValue("正文!?");
+  expect(notice).toBeInTheDocument();
+  await userEvent.click(sendButton());
+  await userEvent.click(optionsButton());
+  fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+  fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+  await userEvent.click(keepAddress());
+  expect(api.popupMenu).toHaveBeenCalledTimes(1);
+  expect(api.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ body: "正文!?", revision: 8 }),
+  );
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(9, "me@x.com");
+  expect(api.send).not.toHaveBeenCalled();
+  expect(notice).not.toBeInTheDocument();
+  expect(optionsButton()).toBeEnabled();
+  await userEvent.click(sendButton());
+  expect(api.send).toHaveBeenCalledExactlyOnceWith(9, "", 0);
+});
+
+test("a successful alias retry adopts the stored headers, signature and one revision", async () => {
+  vi.mocked(api.load).mockResolvedValue({
+    ...withShop,
+    identity: 5,
+    cc: ["contact@x.com", "manual@x.com"],
+    replyTo: "team@x.com",
+  });
+  vi.mocked(api.setAlias)
+    .mockRejectedValueOnce(new Error("error.simplelogin_mailbox"))
+    .mockResolvedValueOnce(asShop);
+  render(<ComposePage />);
+  const editor = await body();
+  await pickAccount(shopLabel);
+  expect(await screen.findByRole("alert")).toHaveTextContent("contact@x.com");
+  expect(sendButton()).toBeDisabled();
+  await pickAccount(shopLabel);
+  expect(api.setAlias).toHaveBeenLastCalledWith(2, shop.id, 7);
+  expect(api.setFrom).not.toHaveBeenCalled();
+  expect(api.confirmFrom).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent(shop.email);
+  expect(screen.getByText("Work signature")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "移除 team@x.com" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "移除 contact@x.com" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "移除 manual@x.com" })).toBeInTheDocument();
+  expect(api.save).not.toHaveBeenCalled();
+  expect(sendButton()).toBeEnabled();
+  expect(api.send).not.toHaveBeenCalled();
+  await userEvent.type(editor, "!");
+  await userEvent.click(sendButton());
+  expect(api.save).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ body: "正文!", cc: ["manual@x.com"], replyTo: "", revision: 8 }),
+  );
+});
+
+test("a sender failure invalidates open send menus and a previous plugin override", async () => {
+  vi.mocked(api.send).mockResolvedValueOnce({
+    ...noWarnings,
+    warnings: [{ plugin: "plugin", message: "check" }],
+    digest: "approval",
+  });
+  vi.mocked(api.setFrom).mockRejectedValueOnce(new Error("error.identity_not_found"));
+  let choose!: (id: string) => void;
+  vi.mocked(api.popupMenu).mockImplementationOnce(
+    () => new Promise((resolve) => (choose = resolve)),
+  );
+  render(<ComposePage />);
+  await body();
+  await userEvent.click(sendButton());
+  expect(screen.getByRole("button", { name: "仍然发送" })).toBeEnabled();
+  await userEvent.click(optionsButton());
+  await pickAccount("Acme <contact@x.com>");
+  expect(await screen.findByRole("alert")).toHaveTextContent("这个地址不属于该账户");
+  expect(screen.queryByRole("button", { name: "仍然发送" })).not.toBeInTheDocument();
+  expect(sendButton()).toBeDisabled();
+  await pickAccount("me@x.com");
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(7, "me@x.com");
+  await act(async () => choose("preset:0"));
+  expect(api.send).toHaveBeenCalledTimes(1);
+  await userEvent.click(sendButton());
+  expect(api.send).toHaveBeenLastCalledWith(7, "", 0);
+});
+
+test("a late send-later dialog and shortcuts cannot send through an alias failure", async () => {
+  vi.mocked(api.load).mockResolvedValue(withShop);
+  let fail!: (err: Error) => void;
+  vi.mocked(api.setAlias).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+  vi.mocked(api.popupMenu).mockResolvedValueOnce("later");
+  let schedule!: (at: number) => void;
+  vi.mocked(api.sendLater).mockImplementationOnce(() => new Promise((done) => (schedule = done)));
+  render(<ComposePage />);
+  const editor = await body();
+  await userEvent.click(optionsButton());
+  await pickAccount(shopLabel);
+  expect(sendButton()).toBeDisabled();
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("me@x.com");
+  fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+  await act(async () => fail(new Error("error.simplelogin_alias_not_found")));
+  await act(async () => schedule(Date.now() + 86_400_000));
+  expect(await screen.findByRole("alert")).toHaveTextContent("这个 SimpleLogin 别名");
+  expect(api.send).not.toHaveBeenCalled();
+  expect(sendButton()).toBeDisabled();
+  expect(editor).not.toHaveAttribute("readonly");
+});
+
+test("a failed flush before switching keeps input and still requires confirmation", async () => {
+  vi.mocked(api.load).mockResolvedValue(withShop);
+  vi.mocked(api.save).mockRejectedValueOnce(new Error("disk"));
+  render(<ComposePage />);
+  const editor = await body();
+  await userEvent.type(editor, "!");
+  await pickAccount(shopLabel);
+  expect(await screen.findByRole("alert")).toHaveTextContent("未保存");
+  expect(api.setAlias).not.toHaveBeenCalled();
+  expect(sendButton()).toBeDisabled();
+  await userEvent.type(editor, "?");
+  await userEvent.click(keepAddress());
+  expect(api.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ body: "正文!?", revision: 7 }),
+  );
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(8, "me@x.com");
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+test("a draft reload keeps the sender check even after a program edits the body", async () => {
+  vi.mocked(api.load).mockResolvedValue({ ...state, fromError: "error.simplelogin_off" });
+  vi.mocked(api.latest).mockResolvedValue({
+    ...state,
+    revision: 9,
+    fromProgram: true,
+    body: "updated externally",
+  });
+  render(<ComposePage />);
+  const editor = await body();
+  expect(sendButton()).toBeDisabled();
+  await act(async () => h.draftChanged?.());
+  await waitFor(() => expect(editor).toHaveValue("updated externally"));
+  expect(keepAddress()).toBeEnabled();
+  expect(sendButton()).toBeDisabled();
+  expect(optionsButton()).toBeDisabled();
+  fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+  await userEvent.click(keepAddress());
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(9, "me@x.com");
+  expect(api.send).not.toHaveBeenCalled();
+  expect(sendButton()).toBeEnabled();
+});
+
+test("a conflict during confirmation requires checking the newly loaded sender", async () => {
+  vi.mocked(api.load).mockResolvedValue(withShop);
+  vi.mocked(api.setAlias).mockRejectedValueOnce(new Error("error.simplelogin_off"));
+  vi.mocked(api.confirmFrom).mockResolvedValueOnce({ conflict: true, revision: 0 });
+  vi.mocked(api.latest).mockResolvedValue({
+    ...state,
+    from: 2,
+    fromAddress: "unlisted@sl.example",
+    alias: -1,
+    revision: 12,
+    body: "最新",
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount(shopLabel);
+  await userEvent.click(keepAddress());
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent("草稿在别处被修改");
+  await userEvent.click(screen.getByRole("button", { name: "使用最新版本" }));
+  expect(await body()).toHaveValue("最新");
+  expect(screen.getByRole("alert")).toHaveTextContent("unlisted@sl.example");
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("unlisted@sl.example");
+  expect(sendButton()).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "确认" }));
+  expect(api.confirmFrom).toHaveBeenLastCalledWith(12, "unlisted@sl.example");
+  expect(api.send).not.toHaveBeenCalled();
+  expect(sendButton()).toBeEnabled();
+});
+
+test("removing a confirmed identity before send requires a new address confirmation", async () => {
+  vi.mocked(api.load).mockResolvedValue({ ...withShop, identity: 5 });
+  vi.mocked(api.setAlias).mockRejectedValueOnce(new Error("error.simplelogin_off"));
+  vi.mocked(api.send).mockResolvedValueOnce({
+    ...noWarnings,
+    conflict: true,
+    fromError: "error.stale_draft",
+  });
+  vi.mocked(api.latest).mockResolvedValue({
+    ...state,
+    accounts: [{ ...state.accounts[0], identities: [] }, state.accounts[1]],
+    fromAddress: "me@x.com",
+    fromError: "error.stale_draft",
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount(shopLabel);
+  await userEvent.click(keepAddress());
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(7, "contact@x.com");
+  await userEvent.click(sendButton());
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent("草稿在别处被修改");
+  await userEvent.click(screen.getByRole("button", { name: "使用最新版本" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("me@x.com");
+  expect(sendButton()).toBeDisabled();
+  expect(optionsButton()).toBeDisabled();
+  fireEvent.keyDown(await body(), { key: "Enter", metaKey: true });
+  await userEvent.click(screen.getByRole("button", { name: "确认" }));
+  expect(api.confirmFrom).toHaveBeenLastCalledWith(7, "me@x.com");
+  expect(api.send).toHaveBeenCalledTimes(1);
+  expect(sendButton()).toBeEnabled();
 });
 
 test("picking a signature saves the body first and shows the new one", async () => {
@@ -681,6 +1093,7 @@ test("switches the body to plain text and back, saving first", async () => {
     accounts: state.accounts,
     signatures: [],
     from: 1,
+    identity: 0,
     quote: "> 原文",
     to: state.to,
     cc: [],
@@ -730,18 +1143,121 @@ test("a signature laid out with a table shows as its HTML, table kept", async ()
   expect(screen.getByText("CEO").tagName).toBe("TD");
 });
 
+test("picking an identity sends as it, with its signature and Reply-To", async () => {
+  vi.mocked(api.setFrom).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- Acme</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "team@x.com",
+    cc: [],
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount("Acme <contact@x.com>");
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(1, 5, 7));
+  expect(await screen.findByText("-- Acme")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("contact@x.com");
+  // The Reply-To the switch set shows, and the next save keeps it.
+  expect(await screen.findByRole("button", { name: "移除 team@x.com" })).toBeInTheDocument();
+  expect(api.save).not.toHaveBeenCalled();
+  await userEvent.type(await body(), "!");
+  await userEvent.click(sendButton());
+  expect(api.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ replyTo: "team@x.com", revision: 8 }),
+  );
+});
+
+test("picking an identity shown as a mailbox on a reply puts its group in Cc (ADR 0052)", async () => {
+  vi.mocked(api.setFrom).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- Acme</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: ["contact@x.com"],
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount("Acme <contact@x.com>");
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalledWith(1, 5, 7));
+  // The Cc the switch set shows, and the next save keeps it.
+  expect(await screen.findByRole("button", { name: "移除 contact@x.com" })).toBeInTheDocument();
+  expect(api.save).not.toHaveBeenCalled();
+  await userEvent.type(await body(), "!");
+  await userEvent.click(sendButton());
+  expect(api.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ cc: ["contact@x.com"], revision: 8 }),
+  );
+});
+
+test("switching to a SimpleLogin alias takes the identity's group out of Cc for good (#1081)", async () => {
+  // A reply sent as an identity shown as a mailbox: its group is in Cc (ADR 0052).
+  vi.mocked(api.load).mockResolvedValue({
+    ...state,
+    accounts: [
+      {
+        ...state.accounts[0],
+        aliases: [{ id: 30, name: "", email: "hi@sl.io", lastSent: 1 }],
+        simpleLogin: true,
+      },
+      state.accounts[1],
+    ],
+    identity: 5,
+    cc: ["contact@x.com", "bob@x.com"],
+  });
+  const change = {
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- me</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: ["bob@x.com"], // the group went, the Cc the user added stays
+  };
+  vi.mocked(api.setAlias).mockResolvedValue({ ...change, revision: 8 });
+  render(<ComposePage />);
+  await body();
+  expect(screen.getByRole("button", { name: "移除 contact@x.com" })).toBeInTheDocument();
+  await pickAccount("hi@sl.io");
+  // Leaving the identity for the account's own address and the alias is one call (#1080).
+  await waitFor(() => expect(api.setAlias).toHaveBeenCalledWith(1, 30, 7));
+  expect(api.setFrom).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "移除 contact@x.com" })).not.toBeInTheDocument(),
+  );
+  expect(screen.getByRole("button", { name: "移除 bob@x.com" })).toBeInTheDocument();
+  // Only the subject changes, then Send: neither the save nor what is sent brings the group back.
+  const subject = screen.getByRole("textbox", { name: "主题" });
+  fireEvent.change(subject, { target: { value: "你好!" } });
+  await userEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  const save = vi.mocked(api.save).mock;
+  const switched = vi.mocked(api.setAlias).mock.invocationCallOrder[0];
+  const after = save.calls
+    .filter((_, i) => save.invocationCallOrder[i] > switched)
+    .map((c) => c[0]);
+  expect(after.at(-1)).toEqual(expect.objectContaining({ subject: "你好!", cc: ["bob@x.com"] }));
+  for (const e of after) expect(e.cc).not.toContain("contact@x.com");
+  // Send goes ahead on the revision that save wrote.
+  expect(order(vi.mocked(api.send))).toBeGreaterThan(save.invocationCallOrder.at(-1) ?? 0);
+});
+
 test("an account switch that conflicts reverts the pill", async () => {
-  vi.mocked(api.setAccount).mockResolvedValue({
+  vi.mocked(api.setFrom).mockResolvedValue({
     revision: 0,
     attachments: [],
     conflict: true,
     signatureHtml: "",
     updatedAt: 0,
+    replyTo: "",
+    cc: [],
   });
   render(<ComposePage />);
   await body();
   await pickAccount("work@x.com");
-  await waitFor(() => expect(api.setAccount).toHaveBeenCalled());
+  await waitFor(() => expect(api.setFrom).toHaveBeenCalled());
   // behind the conflict's dialog, which hides the page from the a11y tree
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "发件账户", hidden: true })).toHaveTextContent(
@@ -750,6 +1266,57 @@ test("an account switch that conflicts reverts the pill", async () => {
   );
   expect(screen.getByText("-- me")).toBeInTheDocument();
   expect(screen.getByRole("alertdialog")).toHaveTextContent("草稿在别处被修改");
+});
+
+// A SimpleLogin alias that only another account can send from (#1080).
+const withAlias = {
+  ...state,
+  accounts: [
+    state.accounts[0],
+    { ...state.accounts[1], aliases: [{ id: 9, name: "", email: "shop@sl.x", lastSent: 1 }] },
+  ],
+};
+
+test("an alias of another account moves the draft and binds the alias in one call", async () => {
+  vi.mocked(api.load).mockResolvedValue(withAlias);
+  vi.mocked(api.setAlias).mockResolvedValue({
+    revision: 8,
+    attachments: [],
+    conflict: false,
+    signatureHtml: "<p>-- work</p>",
+    updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
+    replyTo: "",
+    cc: [],
+  });
+  render(<ComposePage />);
+  await body();
+  await pickAccount("shop@sl.x");
+  await waitFor(() => expect(api.setAlias).toHaveBeenCalledExactlyOnceWith(2, 9, 7));
+  expect(api.setFrom).not.toHaveBeenCalled();
+  expect(await screen.findByText("-- work")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("shop@sl.x");
+});
+
+test("an alias that fails to bind leaves the From shown as the one the draft sends", async () => {
+  vi.mocked(api.load).mockResolvedValue(withAlias);
+  vi.mocked(api.setAlias).mockRejectedValue(new Error("SimpleLogin is off"));
+  render(<ComposePage />);
+  await body();
+  await pickAccount("shop@sl.x");
+  await waitFor(() => expect(api.setAlias).toHaveBeenCalledWith(2, 9, 7));
+  expect(api.setFrom).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("me@x.com"),
+  );
+  expect(screen.getByText("-- me")).toBeInTheDocument();
+  // Nothing was written: once the user keeps me@x.com, the send is of the revision the window shows.
+  expect(sendButton()).toBeDisabled();
+  await userEvent.click(keepAddress());
+  expect(api.confirmFrom).toHaveBeenCalledExactlyOnceWith(7, "me@x.com");
+  await userEvent.click(sendButton());
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  expect(vi.mocked(api.send).mock.calls[0][0]).toBe(7);
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("me@x.com");
 });
 
 test("attachments: add reports oversize, × removes", async () => {
@@ -780,6 +1347,9 @@ test("attachments: add reports oversize, × removes", async () => {
   expect(screen.getByText("big.zip")).toBeInTheDocument();
   expect(screen.getByText("未能添加：bad.bin")).toBeInTheDocument();
   await waitFor(() => expect(api.titleBar).toHaveBeenLastCalledWith("你好", "草稿已保存 · 11:43"));
+  vi.mocked(api.openAttachment).mockResolvedValue(undefined);
+  await userEvent.click(screen.getByText("a.pdf"));
+  expect(api.openAttachment).toHaveBeenCalledWith(3);
   await userEvent.click(screen.getByRole("button", { name: "移除 a.pdf" }));
   expect(api.removeAttachment).toHaveBeenCalledWith(3, 9);
   expect(screen.queryByText("a.pdf")).not.toBeInTheDocument();
@@ -822,6 +1392,24 @@ const conflictBySend = async () => {
   expect(screen.getByText("草稿在别处被修改")).toBeInTheDocument();
   return el;
 };
+
+test("a draft changed elsewhere (Wit's edit_draft) reloads a window with nothing unsaved", async () => {
+  render(<ComposePage />);
+  expect(await body()).toHaveValue("正文");
+  vi.mocked(api.latest).mockResolvedValue({
+    ...state,
+    subject: "新主题",
+    body: "Wit 改过",
+    revision: 8,
+  });
+  await act(async () => h.draftChanged?.());
+  await waitFor(async () => expect(await body()).toHaveValue("Wit 改过"));
+  expect(screen.getByRole("textbox", { name: "主题" })).toHaveValue("新主题");
+  // an older or the same revision changes nothing
+  vi.mocked(api.latest).mockResolvedValue({ ...state, body: "旧的", revision: 8 });
+  await act(async () => h.draftChanged?.());
+  expect(await body()).toHaveValue("Wit 改过");
+});
 
 test("keep mine after conflict", async () => {
   vi.mocked(api.latest).mockResolvedValue({

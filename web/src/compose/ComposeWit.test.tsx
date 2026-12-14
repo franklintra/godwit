@@ -4,10 +4,13 @@ import type { ReactNode } from "react";
 import type { Approval, BodyChange, ComposeState, Review, RunStart, WitEvent } from "@/mygo";
 import { type Legacy, legacy } from "@/wit/fixtures";
 import { ComposePage } from "./ComposePage";
+// ComposePage imports the panel on demand: load it with the file, not inside setup's first wait
+import "@/wit/Panel";
 import type * as Saver from "./saver";
 
 // Runs at the moment the saver takes a stored revision: a send from then on passes it.
 const atLatest = vi.hoisted(() => ({ f: undefined as (() => void) | undefined }));
+const changed = vi.hoisted(() => ({ f: undefined as (() => void) | undefined }));
 vi.mock("./saver", async (importOriginal) => {
   const m = await importOriginal<typeof Saver>();
   return {
@@ -50,11 +53,18 @@ vi.mock("@/mygo", () => ({
     checkCited: vi.fn(),
     titleBar: vi.fn(),
     toast: vi.fn(),
-    toastBar: vi.fn(),
+    editing: vi.fn(),
   },
   events: {
     closing: { on: () => () => {} },
+    format: { on: () => () => {} },
     theme: { on: () => () => {} },
+    draftChanged: {
+      on: (f: () => void) => {
+        changed.f = f;
+        return () => {};
+      },
+    },
     wit: {
       on: (f: (e: WitEvent) => void) => {
         h.wit.add(f);
@@ -125,9 +135,10 @@ const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const state: ComposeState = {
   draftId: 1,
-  accounts: [{ id: 1, email: "me@x.com" }],
+  accounts: [{ id: 1, email: "me@x.com", identities: [] }],
   signatures: [],
   from: 1,
+  identity: 0,
   to: ["a@x.com"],
   cc: [],
   bcc: [],
@@ -240,6 +251,7 @@ const change = (body: string, revision: number): BodyChange => ({
   accounts: state.accounts,
   signatures: state.signatures,
   from: state.from,
+  identity: 0,
   quote: state.quote,
   to: state.to,
   cc: [],
@@ -289,7 +301,7 @@ beforeEach(() => {
   vi.mocked(api.review).mockResolvedValue(inline);
   vi.mocked(api.stop).mockResolvedValue();
   vi.mocked(api.setModel).mockResolvedValue();
-  for (const f of [api.titleBar, api.toast, api.toastBar]) vi.mocked(f).mockResolvedValue();
+  for (const f of [api.titleBar, api.toast]) vi.mocked(f).mockResolvedValue();
 });
 
 const body = () => screen.findByRole("textbox", { name: "正文" });
@@ -485,6 +497,17 @@ test("opening ⌘K clears the applied note", async () => {
   b.setSelectionRange(0, 3);
   fireEvent.keyDown(b, { key: "k", metaKey: true });
   expect(screen.getByText(/^(⌘K|Ctrl\+K) · 只修改选中的这一段$/)).toBeInTheDocument();
+  expect(screen.queryByText("已应用到正文")).toBeNull();
+});
+
+test("the draft changed elsewhere (Wit's edit_draft) is taken, and the applied note with its undo goes", async () => {
+  vi.mocked(api.latest).mockResolvedValue(latest("Wit 写的", 9));
+  await setup();
+  emit({ kind: "done" });
+  expect(await screen.findByText("已应用到正文")).toBeInTheDocument();
+  vi.mocked(api.latest).mockResolvedValue(latest("别处改的", 10));
+  await act(async () => changed.f?.());
+  await waitFor(async () => expect(await body()).toHaveValue("别处改的"));
   expect(screen.queryByText("已应用到正文")).toBeNull();
 });
 
@@ -731,6 +754,34 @@ test("after a ⌘K run, free input in the panel runs Ask", async () => {
   );
   await waitFor(() => expect(api.ask).toHaveBeenCalledWith("更正式", [], "", "", zone));
   expect(api.rewrite).toHaveBeenCalledTimes(1);
+});
+
+test("what is queued and typed during a ⌘K run outlives the panel's remount: the queue is asked", async () => {
+  vi.mocked(api.rewrite).mockResolvedValue({
+    run: 9,
+    revision: 8,
+    conflict: false,
+    conversation: 0,
+    turn: "9",
+  });
+  vi.mocked(api.ask).mockResolvedValue(rs(10));
+  await setup();
+  const b = (await body()) as HTMLTextAreaElement;
+  await userEvent.clear(b);
+  await userEvent.type(b, "Hello world");
+  b.setSelectionRange(6, 11);
+  fireEvent.keyDown(b, { key: "k", metaKey: true });
+  await userEvent.type(screen.getByRole("textbox", { name: "修改选中的内容" }), "更正式{Enter}");
+  await waitFor(() => expect(b).toHaveAttribute("readonly"));
+  const panelInput = () => screen.getByRole("textbox", { name: "告诉 Wit 你想怎么回" });
+  await userEvent.type(panelInput(), "然后加署名{Enter}");
+  await userEvent.type(panelInput(), "还没写完");
+  expect(api.ask).not.toHaveBeenCalled();
+  vi.mocked(api.latest).mockResolvedValue(latest("Hello world", 8));
+  emit({ run: 9, conversation: 3, kind: "done" });
+  await waitFor(() => expect(api.follow).toHaveBeenCalledTimes(2)); // the panel remounts
+  await waitFor(() => expect(api.ask).toHaveBeenCalledWith("然后加署名", [], "", "", zone));
+  expect(panelInput()).toHaveValue("还没写完");
 });
 
 test("⌘K goes to Wit only with a model and unlocked; else the link popover", async () => {
@@ -1077,7 +1128,7 @@ test("a reload shows the recipients and attachments changed behind the window", 
 test("the saver takes a reload's revision only once its recipients and account show", async () => {
   vi.mocked(api.latest).mockResolvedValue({
     ...latest("Wit 写的", 9),
-    accounts: [...state.accounts, { id: 2, email: "new@x.com" }], // added since the window opened
+    accounts: [...state.accounts, { id: 2, email: "new@x.com", identities: [] }], // added since the window opened
     from: 2,
     bcc: ["eve@x.com"],
   });

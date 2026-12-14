@@ -64,6 +64,14 @@ type Turn struct {
 	// Cached is how many of the Usage input tokens openai chat reports as read
 	// from the prompt cache (prompt_tokens_details.cached_tokens).
 	Cached int
+	// Pace, if set, is called with each Text chunk's index before it is sent.
+	Pace func(i int)
+}
+
+func (t Turn) pace(i int) {
+	if t.Pace != nil {
+		t.Pace(i)
+	}
 }
 
 // Call is a tool call; an empty ID gets "call_<n>".
@@ -343,7 +351,8 @@ func openAIStream(send func(...string), t Turn, hang func() bool) {
 	for _, r := range t.Think {
 		send(chunk(map[string]any{"role": "assistant", "reasoning_content": r}, nil))
 	}
-	for _, txt := range t.Text {
+	for i, txt := range t.Text {
+		t.pace(i)
 		send(chunk(map[string]any{"role": "assistant", "content": txt}, nil))
 	}
 	if t.Hang && !hang() {
@@ -386,7 +395,8 @@ func anthropicStream(send func(...string), t Turn, hang func() bool) {
 			ev("content_block_stop", map[string]any{"index": idx}))
 		idx++
 	}
-	for _, txt := range t.Text {
+	for i, txt := range t.Text {
+		t.pace(i)
 		send(ev("content_block_start", map[string]any{"index": idx, "content_block": map[string]any{"type": "text", "text": ""}}),
 			ev("content_block_delta", map[string]any{"index": idx, "delta": map[string]any{"type": "text_delta", "text": txt}}),
 			ev("content_block_stop", map[string]any{"index": idx}))

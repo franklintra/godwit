@@ -223,6 +223,10 @@ type FolderState struct {
 	Cursor Cursor
 	Synced bool      // a first sync at this cursor completed
 	Filled time.Time // a range backfill completed down to this date; zero for none
+	// SnapshotNeeded asks a backend that otherwise skips unchanged folders or
+	// uses incremental flag sync (IMAP CONDSTORE) to emit one full
+	// FolderSnapshot for this folder and clear the bit.
+	SnapshotNeeded bool
 }
 
 // Window is how much mail the account keeps per folder: the newest Newest
@@ -245,8 +249,20 @@ type Local interface {
 	// Lost is the ServerIDs of stored messages left at no server location,
 	// which local storage is about to delete as gone. A backend that still
 	// finds one reports it as a MessageAppeared without content; local
-	// storage takes its flags from the folder's next snapshot, not from it.
+	// storage marks SnapshotNeeded on that folder and takes its flags from
+	// the folder's next snapshot, not from the MessageAppeared.
 	Lost(ctx context.Context) ([]string, error)
+}
+
+// Adopter is a Local whose stored messages may lack a ServerID they have on
+// the server: an account moved from a backend without a stable identity (an
+// Outlook account from IMAP to Microsoft Graph) keeps its mail, shown where it
+// was. A backend that lists Message-IDs calls Adopt before KnownIDs, which then
+// knows the adopted ones.
+type Adopter interface {
+	// Adopt gives such a message shown in folder the ServerID of ids
+	// (ServerID → Message-ID, without angle brackets) whose Message-ID it has.
+	Adopt(ctx context.Context, folder FolderRef, ids map[string]string) error
 }
 
 // SyncRequest is one sync round's input.
@@ -395,6 +411,10 @@ type Result struct {
 	Outcome Outcome
 	Ref     MessageRef
 	Reason  string // for Failed and Unsupported: a Unsupported reason is the feature's
+	// Reconcile asks local storage to schedule a full FolderSnapshot on the
+	// message's folder(s) after a Done write whose server persistence is not
+	// guaranteed (e.g. an IMAP STORE of a flag outside PERMANENTFLAGS).
+	Reconcile bool
 }
 
 // Feature is something a backend may or may not do on an account (GLOSSARY:
@@ -482,6 +502,14 @@ type CheckResult struct {
 	Host    string // the host the backend actually talks to, such as JMAP's session host
 	Folders int
 	Description
+}
+
+// PartStreamer is a Receiver whose Fetch hands a part over as it arrives
+// from the server, not after reading it whole into memory: only from one may
+// a caller take a part bigger than it would hold in memory.
+type PartStreamer interface {
+	Receiver
+	StreamsParts()
 }
 
 // Receiver is an account's receiving backend.

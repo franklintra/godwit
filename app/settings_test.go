@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo/plugins/sqlite"
-	"github.com/egoist/mygo/ui"
 	"image"
 	"image/color"
 	"image/png"
@@ -21,11 +19,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/mcpclients"
 	"github.com/godwit-email/godwit/internal/theme"
 	"github.com/godwit-email/godwit/rpc"
@@ -45,7 +46,7 @@ func TestRemoteImagesAvatarSetting(t *testing.T) {
 			i18n.SetLanguage(tc.lang)
 			p := h.app.pages[PageSettings].(*settingsPage)
 			p.st = h.app.settings
-			tt := ui.NewTester(func(c *ui.Context) { theme.Apply(c, theme.Light()); p.remoteImagesView(c) }, 1100, 800)
+			tt := newTester(t, func() { theme.Apply(theme.Light()); p.remoteImagesView() }, 1100, 800)
 			text := strings.Join(tt.Texts(), " ")
 			for _, word := range tc.words {
 				if !strings.Contains(text, word) {
@@ -59,7 +60,7 @@ func TestRemoteImagesAvatarSetting(t *testing.T) {
 // openSettings shows the settings section sec ("general", "account:<id>"…).
 func (h *harness) openSettings(sec string) *settingsPage {
 	h.t.Helper()
-	h.app.navigate(Route{Page: PageSettings, Settings: sec})
+	h.navigate(Route{Page: PageSettings, Settings: sec})
 	h.drain()
 	h.tt.Frame()
 	return h.app.pages[PageSettings].(*settingsPage)
@@ -95,6 +96,7 @@ func (h *harness) openSignature(accountID int64, name string) core.Signature {
 		}
 	}
 	h.app.load()
+	live.Bump()
 	h.until("the signature loads", func() bool {
 		return slices.ContainsFunc(h.app.signatures, func(s core.Signature) bool { return s.ID == sig.ID })
 	})
@@ -166,6 +168,10 @@ func TestSettingsAccountEdit(t *testing.T) {
 		t.Fatalf("a search by the sidebar name misses the account: %+v", got)
 	}
 
+	h.click("自动（推送）")
+	h.click("每 15 分钟")
+	h.until("polling interval saved", func() bool { return h.account(acc.ID).IMAPPollMinutes == 15 })
+
 	// Sync range and Sync now.
 	h.click("每个文件夹最近 2000 封")
 	h.click("最近 3 个月")
@@ -191,6 +197,26 @@ func TestSettingsAccountOneServerRow(t *testing.T) {
 	h.click("编辑")
 	h.see("IMAP 服务器")
 	h.see(i18n.T("settings.account.servers.security"))
+}
+
+// The servers dialog sets SMTP's own username.
+func TestSettingsServersSMTPUsername(t *testing.T) {
+	h, acc := withAccount(t)
+	p := h.openSettings(accountRoute(acc.ID))
+	h.click("编辑")
+	h.see(i18n.T("onboarding.smtp.password"))
+	// The row's label shares the field's name: click the field itself.
+	field, ok := h.tt.AccessByRole(ui.RoleTextField, i18n.T("onboarding.smtp.username"))
+	if !ok {
+		t.Fatal("no SMTP username field")
+	}
+	h.tt.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
+	h.typeText("alice")
+	h.click("保存")
+	h.until("the dialog closes", func() bool { return p.dialog == "" })
+	if got := h.account(acc.ID).SendUsername; got != "alice" {
+		t.Fatalf("send username %q", got)
+	}
 }
 
 // Instructions longer than core takes are not saved: they stay for the user
@@ -224,11 +250,13 @@ func TestSettingsAccountIcon(t *testing.T) {
 	h, acc := withAccount(t)
 	p := h.openSettings(accountRoute(acc.ID))
 	p.openDialog("icon", acc)
+	live.Bump()
 	if !p.open || p.dialog != "icon" {
 		t.Fatalf("dialog not open: %v, %v", p.open, p.dialog)
 	}
 
 	p.iconSelected = "label:shield-keyhole"
+	live.Bump()
 	h.click("保存")
 	// The save is written before its result closes the dialog, a frame on: wait for both.
 	h.until("icon saved, the dialog closed", func() bool {
@@ -237,6 +265,7 @@ func TestSettingsAccountIcon(t *testing.T) {
 
 	p.openDialog("icon", h.account(acc.ID))
 	p.iconSelected = ""
+	live.Bump()
 	h.click("保存")
 	h.until("icon reset", func() bool {
 		return h.account(acc.ID).Icon == ""
@@ -247,6 +276,7 @@ func TestSettingsAccountCustomIconUpload(t *testing.T) {
 	h, acc := withAccount(t)
 	p := h.openSettings(accountRoute(acc.ID))
 	p.openDialog("icon", acc)
+	live.Bump()
 
 	svgData := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="red"/></svg>`
 	tmpFile := filepath.Join(t.TempDir(), "icon.svg")
@@ -308,11 +338,11 @@ func TestSettingsReorderAccounts(t *testing.T) {
 	second, _ := h.tt.Find("bob@example.com")
 	row := second.Y - first.Y
 	x, y := first.X, first.Y+first.H/2
-	h.tt.Move(x, y)
-	h.tt.Press(x, y)
-	h.tt.Move(x, y+row/2)
-	h.tt.Move(x, y+row*2.4) // below carol: the end
-	h.tt.Release(x, y+row*2.4)
+	h.tt.MoveTo(ui.Point{X: x, Y: y})
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y + row/2})
+	h.tt.MoveTo(ui.Point{X: x, Y: y + row*2.4}) // below carol: the end
+	h.tt.Release(ui.Point{X: x, Y: y + row*2.4})
 	h.drain()
 	ids := func(accs []core.Account) []int64 {
 		var out []int64
@@ -379,6 +409,7 @@ func TestSettingsPasswordWhitespace(t *testing.T) {
 	p.openDialog("password", acc)
 	const pasted = "\r\n abcd-efgh\tijkl\u00a0mnop \n"
 	p.secret = pasted
+	live.Bump()
 	h.tt.Frame()
 	h.see("检测到空格、换行或零宽字符，可能是复制时带入的。是否清除？")
 	if p.secret != pasted {
@@ -397,6 +428,7 @@ func TestSettingsPasswordVisibility(t *testing.T) {
 	h, acc := withAccount(t)
 	p := h.openSettings(accountRoute(acc.ID))
 	p.openDialog("password", acc)
+	live.Bump()
 	h.tt.Frame()
 	h.fill("密码", "typed-secret")
 	h.click("显示密码")
@@ -412,6 +444,7 @@ func TestSettingsPasswordVisibility(t *testing.T) {
 	h.click("显示密码")
 	h.click("取消")
 	p.openDialog("password", acc)
+	live.Bump()
 	h.tt.Frame()
 	if p.secret != "" {
 		t.Fatal("reopening the password dialog kept the password")
@@ -659,7 +692,8 @@ func TestSettingsPrivacyAndAbout(t *testing.T) {
 	h.plat.gh = true
 	h.plat.mu.Unlock()
 	h.openSettings("masking")
-	h.openSettings("about")
+	sp := h.openSettings("about")
+	h.until("gh found", func() bool { return sp.gh }) // asked off the UI thread as the page opens
 	h.click("加星标")
 	h.called("StarRepo")
 	h.see("GitHub") // starred: a link like the others
@@ -752,18 +786,22 @@ func TestSettingsSavedFieldSurvivesStaleLoad(t *testing.T) {
 	h, acc := withAccount(t)
 	p := h.openSettings(accountRoute(acc.ID))
 	stale := slices.Clone(h.app.accounts)
-	release := make(chan struct{})
+	release, releaseAgain := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	fetch := h.app.fetch
 	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
 		st, accs, err := fetch(ctx)
-		if calls.Add(1) == 1 { // read before the save: hand back the old accounts
+		switch calls.Add(1) {
+		case 1: // read before the save: hand back the old accounts
 			<-release
 			return st, stale, err
+		case 2: // the reload the save asked for: held so the stale load is seen alone
+			<-releaseAgain
 		}
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	staleGen := h.app.loads.Gen()
 	h.until("the stale load runs", func() bool { return calls.Load() == 1 })
 	h.fillRow("发件人名称", "Alice Liddell")
@@ -772,13 +810,23 @@ func TestSettingsSavedFieldSurvivesStaleLoad(t *testing.T) {
 	if h.app.accounts[0].Name != "Alice Liddell" {
 		t.Fatalf("the saved account was not merged: %+v", h.app.accounts[0])
 	}
-	h.until("the reload after the save", func() bool { return h.app.accountsGen > staleGen })
-	h.app.loads.seq = staleGen // let the stale load apply, as if it were the newest
+	// Loads are single-flight: the save's reload waits for the stale load,
+	// which lands after the save with the old accounts: the merged copy stays.
 	close(release)
-	h.until("the stale load applies", func() bool { return h.app.accountsGen == staleGen && h.app.accounts[0].Name == "alice" })
+	h.until("the stale load applies", func() bool { return h.app.accountsGen == staleGen })
+	if h.app.accounts[0].Name != "Alice Liddell" {
+		t.Fatalf("a stale load took the save back: %+v", h.app.accounts[0])
+	}
 	h.tt.Frame()
 	if f := p.forms[acc.ID]; f.name != "Alice Liddell" {
 		t.Fatalf("a stale load reverted the field to %q", f.name)
+	}
+	h.until("the reload after the save runs", func() bool { return calls.Load() == 2 })
+	close(releaseAgain)
+	h.until("the reload after the save applies", func() bool { return h.app.accountsGen > staleGen })
+	h.tt.Frame()
+	if f := p.forms[acc.ID]; f.name != "Alice Liddell" || h.app.accounts[0].Name != "Alice Liddell" {
+		t.Fatalf("after the reload: field %q, account %+v", f.name, h.app.accounts[0])
 	}
 }
 
@@ -795,6 +843,7 @@ func TestSettingsStaleLoadKeepsSavedSettings(t *testing.T) {
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	h.until("the load read", func() bool { return calls.Load() == 1 })
 	h.openSettings("general")
 	h.click("开机时自动启动")
@@ -863,6 +912,7 @@ func gateSettings(h *harness) *gatedSettings {
 func (g *gatedSettings) staleLoad(h *harness) uint64 {
 	g.armed.Store(true)
 	h.app.load()
+	live.Bump()
 	gen := h.app.loads.Gen()
 	h.until("the load read", func() bool { return g.read.Load() })
 	return gen
@@ -928,6 +978,7 @@ func TestCloseSavesSettings(t *testing.T) {
 	st := h.app.settings
 	st.Theme = "dark"
 	h.app.changeSettings(st)
+	live.Bump()
 	closed = false
 	h.app.BeforeClose(func() { closed = true })
 	h.drain()
@@ -1027,6 +1078,7 @@ func TestLocalAPICopyWarnsFullAccess(t *testing.T) {
 	h.see("完整的本机 API 能读取邮件、发送邮件、修改账户和设置")
 	h.see("只能读取邮件和写草稿，能读哪些邮件看「AI 工具能访问的邮件」，能否发信看「通过 MCP 发送」")
 	i18n.SetLanguage("en")
+	live.Bump()
 	h.tt.Frame()
 	h.see("Lets AI tools (godwit mcp) and scripts (godwit call) on this computer connect to Godwit")
 	h.see("The full Local API can read mail, send mail, and change accounts and settings")
@@ -1061,11 +1113,11 @@ func (h *harness) fillRow(label, value string) {
 		h.t.Fatalf("no row %q", label)
 	}
 	if r.Y < 0 || r.Y+r.H > 820-8 { // below the window where fonts set the page taller (Linux): scroll it in, as click does
-		h.tt.Scroll(900, 400, 0, r.Y-400)
+		h.tt.Scroll(ui.Point{X: 900, Y: 400}, 0, r.Y-400)
 		h.tt.Frame()
 		r, _ = h.tt.Find(label)
 	}
-	h.tt.ClickAt(r.X+r.W+theme.SettingsControlWidth/2, r.Y+r.H/2)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W + theme.SettingsControlWidth/2, Y: r.Y + r.H/2})
 	h.tt.Command("selectAll")
 	h.typeText(value)
 }
@@ -1084,6 +1136,7 @@ func quietAccount(t *testing.T) (*harness, core.Account) {
 // syncedHoursAgo delivers a SyncFinished through the app's event path and moves the clock on.
 func (h *harness) syncedHoursAgo(id int64, hours int) {
 	h.app.onEvent(events.Event{Type: events.SyncFinished, AccountID: id})
+	live.Bump()
 	h.advance(time.Duration(hours) * time.Hour)
 	h.tt.Frame()
 }
@@ -1093,6 +1146,7 @@ func TestAccountHeaderMeta(t *testing.T) {
 	st := h.app.settings
 	st.Theme = "dark"
 	h.app.changeSettings(st)
+	live.Bump()
 	h.openSettings(accountRoute(acc.ID))
 	if _, ok := h.tt.Find("已同步"); !ok {
 		t.Fatalf("no bare chip before a sync: %q", h.tt.Texts())
@@ -1151,6 +1205,7 @@ func TestSyncRangeLabels(t *testing.T) {
 		}
 	}
 	i18n.SetLanguage("zh-CN")
+	live.Bump()
 }
 
 // The ranges are 2000, 3 months and all, nothing else; the header counts the
@@ -1257,7 +1312,7 @@ func TestSignatureHTMLMode(t *testing.T) {
 	h.see("保存时会去掉脚本、事件属性和外链图片。图片在代码里写作 cid:…，要加新图片请切回富文本用「插入图片」上传。")
 
 	p.sigCode.st.Buffer.Set(`<p onclick="x()">Bob</p><script>alert(1)</script>`)
-	h.tt.Frame()
+	h.tt.Advance(codeLook) // the mode looks for an edit
 	h.advance(accountSaveDelay)
 	h.until("saved clean", func() bool { return h.signatureHTML(sig.ID) == core.SignatureHTMLPrefix+"<p>Bob</p>" })
 
@@ -1266,7 +1321,7 @@ func TestSignatureHTMLMode(t *testing.T) {
 		five += `<img src="data:image/png;base64,` + tinyPNG(t, uint8(i)) + `">`
 	}
 	p.sigCode.st.Buffer.Set(five)
-	h.tt.Frame()
+	h.tt.Advance(codeLook) // the mode looks for an edit
 	h.advance(accountSaveDelay)
 	h.see("最多 4 张图片，这次修改没有保存")
 	if got := h.signatureHTML(sig.ID); got != core.SignatureHTMLPrefix+"<p>Bob</p>" {
@@ -1281,7 +1336,7 @@ func TestSignatureHTMLMode(t *testing.T) {
 		t.Fatal("left the HTML mode with its save refused: the edit would be lost")
 	}
 	p.sigCode.st.Buffer.Set("<p>Bobby</p>")
-	h.tt.Frame()
+	h.tt.Advance(codeLook) // the mode looks for an edit
 	h.click("HTML 代码")
 	h.until("back to the page, which reads it again", func() bool {
 		return p.sigCode == nil && len(slices.DeleteFunc(h.plat.Calls(), func(c string) bool { return !strings.HasPrefix(c, "ShowSignature") })) > shows
@@ -1329,7 +1384,7 @@ func TestSignatureHTMLFailedSaveRetriedOnClose(t *testing.T) {
 	}
 	exec("ALTER TABLE signatures RENAME TO signatures_away")
 	p.sigCode.st.Buffer.Set("<p>Kept</p>")
-	h.tt.Frame()
+	h.tt.Advance(codeLook) // the mode looks for an edit
 	h.advance(accountSaveDelay)
 	h.until("the save failed", func() bool { return p.sigCode.stop == nil && len(h.app.writes.chains) == 0 })
 	exec("ALTER TABLE signatures_away RENAME TO signatures")
@@ -1377,6 +1432,7 @@ func TestSignaturesList(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.load()
+	live.Bump()
 	h.openSettings("signatures")
 	h.see("1 个账户在用")
 	h.see("CEO")
@@ -1440,6 +1496,7 @@ func TestAccountDefaultSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.load()
+	live.Bump()
 	h.openSettings(accountRoute(acc.ID))
 	h.click("不使用签名")
 	h.click("Work")
@@ -1527,7 +1584,7 @@ func TestSignatureLinkDialog(t *testing.T) {
 	h.click("添加链接")
 	h.see("请输入以 http://、https:// 或 mailto: 开头的地址")
 	r, _ := h.tt.Find("链接地址") // the field under its label: the error moved the focus off it
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H+16)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 16})
 	h.tt.Command("selectAll")
 	h.typeText("https://example.com/a")
 	h.click("添加链接")
@@ -1688,6 +1745,7 @@ func TestSettingsSecurityRescan(t *testing.T) {
 	st := h.app.settings
 	st.SecurityAI = true
 	h.app.changeSettings(st)
+	live.Bump()
 	p := h.openSettings("security")
 	h.until("background security queue shown", func() bool { return p.secLoaded && p.secBusy })
 	h.see(i18n.T("settings.security.rescan.busy"))
@@ -1721,6 +1779,7 @@ func TestSettingsReauthPublicClient(t *testing.T) {
 	h, acc := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	gmail, _ := auth.ByID("gmail")
 	pub := gmail.OAuth.Public
 	fetch := h.app.fetch
@@ -1732,6 +1791,7 @@ func TestSettingsReauthPublicClient(t *testing.T) {
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	h.until("the account signs in with OAuth", func() bool { a, _ := h.app.accountByID(acc.ID); return a.AuthType == "oauth" })
 	p := h.openSettings(accountRoute(acc.ID))
 
@@ -1752,6 +1812,7 @@ func TestSettingsReauthPublicClient(t *testing.T) {
 	}
 	h.fill("客户端 ID", "9-own.apps.googleusercontent.com")
 	p.client.secret = "GOCSPX-9"
+	live.Bump()
 	h.click("在浏览器中登录")
 	h.until("the sign-in with the own client", func() bool { return len(fo.began()) == 2 })
 	if got, want := fo.began()[1], (core.OAuthClient{ID: "9-own.apps.googleusercontent.com", Secret: "GOCSPX-9"}); got != want {
@@ -1765,6 +1826,7 @@ func TestSettingsReauthOwnClient(t *testing.T) {
 	h, acc := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	fetch := h.app.fetch
 	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
 		st, accs, err := fetch(ctx)
@@ -1774,6 +1836,7 @@ func TestSettingsReauthOwnClient(t *testing.T) {
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	h.until("the account signs in with OAuth", func() bool { a, _ := h.app.accountByID(acc.ID); return a.AuthType == "oauth" })
 	p := h.openSettings(accountRoute(acc.ID))
 
@@ -1850,7 +1913,7 @@ func TestImageRetentionRow(t *testing.T) {
 	for days, want := range map[int]string{0: i18n.T("settings.remote_images.keep.forever"), 14: i18n.Tf("settings.remote_images.keep.days", 14)} {
 		p.st = h.app.settings
 		p.st.ImageRetentionDays = days
-		tt := ui.NewTester(func(c *ui.Context) { theme.Apply(c, theme.Light()); p.remoteImagesView(c) }, 1100, 800)
+		tt := newTester(t, func() { theme.Apply(theme.Light()); p.remoteImagesView() }, 1100, 800)
 		text := strings.Join(tt.Texts(), "|")
 		for _, w := range []string{i18n.T("settings.remote_images.keep"), want} {
 			if !strings.Contains(text, w) {
@@ -2098,8 +2161,10 @@ func TestSettingsAccountImport(t *testing.T) {
 		}
 	}
 	p.openDialog("password", bob)
+	live.Bump()
 	h.tt.Frame()
 	p.secret = pass2
+	live.Bump()
 	h.click(i18n.T("common.save"))
 	h.until("bob reauthorized", func() bool {
 		a, ok := h.app.accountByID(bob.ID)
@@ -2136,6 +2201,7 @@ func TestSettingsImportedOAuthOwnClientRequiresSecret(t *testing.T) {
 	h, acc := withAccount(t)
 	fo := &fakeOAuth{flows: map[string]chan flowResult{}}
 	h.app.oauth = fo
+	live.Bump()
 	fetch := h.app.fetch
 	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
 		st, accs, err := fetch(ctx)
@@ -2150,6 +2216,7 @@ func TestSettingsImportedOAuthOwnClientRequiresSecret(t *testing.T) {
 		return st, accs, err
 	}
 	h.app.load()
+	live.Bump()
 	h.until("imported oauth state loaded", func() bool {
 		a, _ := h.app.accountByID(acc.ID)
 		return a.StatusDetail == "credentials_missing"
@@ -2234,5 +2301,40 @@ func TestCopyDiagnostics(t *testing.T) {
 	})
 	if got := h.tt.Clipboard(); !strings.Contains(got, "Godwit "+Version) || strings.Contains(got, "acme") {
 		t.Fatalf("copied %q", got)
+	}
+}
+
+// A load that read the accounts before a field's save lands after it: the
+// saved copy stays, as a search by the new sidebar name finds it.
+func TestSettingsAccountEditOutlivesOlderLoad(t *testing.T) {
+	h, acc := withAccount(t)
+	p := h.openSettings(accountRoute(acc.ID))
+	h.until("no load in flight", func() bool { return !h.app.loads.loading })
+	read, release, later := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(later) })
+	fetch := h.app.fetch
+	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) {
+		st, accs, err := fetch(ctx) // before the save below
+		close(read)
+		<-release
+		return st, accs, err
+	}
+	h.app.load()
+	live.Bump()
+	<-read
+	h.app.fetch = func(ctx context.Context) (core.Settings, []core.Account, error) { // the load the save asks for: held
+		select {
+		case <-later:
+		case <-ctx.Done():
+		}
+		return core.Settings{}, nil, context.Canceled
+	}
+	saved := false
+	p.write(acc.ID, fieldPatch(fieldAlias, "个人"), func(core.Account, error) { saved = true })
+	h.until("saved", func() bool { return saved && h.app.loadAgain })
+	close(release)
+	h.until("the older load landed", func() bool { return !h.app.loadAgain })
+	if got := p.accountByEmail("个人"); got == nil || got.ID != acc.ID {
+		t.Fatalf("the older load took the save back: %+v", h.app.accounts)
 	}
 }

@@ -921,6 +921,252 @@ var Migrations = [][]string{{
 		WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM folders WHERE id = NEW.folder_id AND account_id = NEW.account_id)
 		BEGIN SELECT RAISE(ABORT, 'folder of another account'); END`,
 }, {
+	// Indexes for the counts, lists and scans that read every message row.
+	// A partial index serves a query only when its WHERE holds the index's
+	// term as written, so the queries spell these terms the same way.
+	//
+	// Unread mail only: the folder counts read their rows through it, so
+	// they scale with unread mail, not all mail.
+	`CREATE INDEX messages_unseen ON messages(account_id, thread_id) WHERE instr(flags, '\Seen') = 0`,
+	// Starred mail only: the starred thread lists read the threads of their
+	// mail from it, and StarredCounts counts its unread part from it. It
+	// holds what notPurgedCond reads (id is the rowid) and flags, so neither
+	// reads a message row. account_id leads, so one account's starred list
+	// reads that account's entries only.
+	`CREATE INDEX messages_flagged ON messages(account_id, thread_id, message_id, flags) WHERE instr(flags, '\Flagged') > 0`,
+	// Newest threads first across accounts: a unified list walks it and
+	// stops at its page instead of sorting every thread.
+	`CREATE INDEX threads_last_date ON threads(last_date DESC, id DESC)`,
+	// Every message by sender: the contacts gathering, a sender's From
+	// headers (a LIKE on from_addr, which no index range serves: it scans
+	// this instead of the table) and a contact's newest mail read it alone,
+	// not the message rows that inline bodies spread over the file. id after
+	// date keeps a sender's mail of one date in id order, as a scan of the
+	// table gave it, so a bare column beside max(m.date) keeps the same row.
+	`CREATE INDEX messages_from ON messages(from_addr, date, id, account_id, flags)`,
+	// The same for mail with a List-Unsubscribe header: a contact's newest
+	// list mail. octet_length is answered from the row's header without
+	// reading the value, which sits after the bodies, so building this
+	// reads no more than messages_from. The last column lets a query answer
+	// the term from the index.
+	`CREATE INDEX messages_from_list ON messages(from_addr, date, id, account_id, octet_length(list_unsubscribe)) WHERE octet_length(list_unsubscribe) > 0`,
+	// Content-ID first: a lookup by Content-ID and GROUP BY cid read the
+	// index, not every image.
+	`CREATE INDEX signature_images_cid ON signature_images(cid, content_type)`,
+}, {
+	// Mail bodies in their own table (ADR 0055): scans of messages no
+	// longer walk the bodies' pages. messages.body_text and body_html stay
+	// and are NULL once a body moved; readers take store.BodyTextSQL and
+	// BodyHTMLSQL. No foreign key: the sync writers store the body before
+	// its message (store.InsertBodyFirst); messages_bodies_ad deletes it.
+	`CREATE TABLE message_bodies (
+		message_id INTEGER PRIMARY KEY,
+		body_text TEXT,
+		body_html TEXT)`,
+	// The full-text body comes from the body row that store.InsertBodyFirst
+	// stored before the message, else the inline text.
+	`DROP TRIGGER messages_ai`,
+	`CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+		INSERT INTO messages_fts(rowid, subject, from_addr, body)
+		VALUES (new.id, new.subject, new.from_addr, COALESCE((SELECT body_text FROM message_bodies WHERE message_id = new.id), new.body_text));
+	END`,
+	// It no longer fires on body_text: the move NULLs the inline body and
+	// must not empty the index. A body change re-indexes through
+	// message_bodies_au.
+	`DROP TRIGGER messages_au`,
+	`CREATE TRIGGER messages_au AFTER UPDATE OF subject, from_addr ON messages BEGIN
+		UPDATE messages_fts SET subject = new.subject, from_addr = new.from_addr,
+			body = COALESCE((SELECT body_text FROM message_bodies WHERE message_id = new.id), new.body_text)
+		WHERE rowid = old.id;
+	END`,
+	`CREATE TRIGGER messages_bodies_ad AFTER DELETE ON messages BEGIN
+		DELETE FROM message_bodies WHERE message_id = old.id;
+	END`,
+	// A body stored for a message that exists without an inline text, so
+	// messages_ai indexed none. Skipped: a body stored before its message
+	// (messages_ai indexes it), and the rows the move and the triggers below
+	// insert while the inline body is still set, which the index has.
+	`CREATE TRIGGER message_bodies_ai AFTER INSERT ON message_bodies
+		WHEN new.body_text <> '' AND (SELECT body_text IS NULL FROM messages WHERE id = new.message_id) BEGIN
+		UPDATE messages_fts SET body = new.body_text WHERE rowid = new.message_id;
+	END`,
+	`CREATE TRIGGER message_bodies_au AFTER UPDATE OF body_text ON message_bodies
+		WHEN old.body_text IS NOT new.body_text BEGIN
+		UPDATE messages_fts SET body = new.body_text WHERE rowid = new.message_id;
+	END`,
+	// A body written inline (an older code path, a test) ends in
+	// message_bodies at once; a column left NULL keeps the stored value. So
+	// no row the move has passed holds a body inline again. It costs a
+	// second write of the body, so the sync writers never take this path.
+	`CREATE TRIGGER messages_body_move AFTER INSERT ON messages
+		WHEN new.body_text IS NOT NULL OR new.body_html IS NOT NULL BEGIN
+		INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (new.id, new.body_text, new.body_html)
+			ON CONFLICT(message_id) DO UPDATE SET body_text = COALESCE(excluded.body_text, body_text), body_html = COALESCE(excluded.body_html, body_html);
+		UPDATE messages SET body_text = NULL, body_html = NULL WHERE id = new.id;
+	END`,
+	`CREATE TRIGGER messages_body_move_au AFTER UPDATE OF body_text, body_html ON messages
+		WHEN new.body_text IS NOT NULL OR new.body_html IS NOT NULL BEGIN
+		INSERT INTO message_bodies(message_id, body_text, body_html) VALUES (new.id, new.body_text, new.body_html)
+			ON CONFLICT(message_id) DO UPDATE SET body_text = COALESCE(excluded.body_text, body_text), body_html = COALESCE(excluded.body_html, body_html);
+		UPDATE messages SET body_text = NULL, body_html = NULL WHERE id = new.id;
+		UPDATE messages_fts SET body = (SELECT body_text FROM message_bodies WHERE message_id = new.id)
+			WHERE rowid = new.id AND old.body_text IS NOT new.body_text;
+	END`,
+	// The bodies already stored inline move in the background, in short
+	// batches (store.Backfills, core/backfill.go): rewriting them here
+	// would hold the first start for minutes on a large mailbox. A
+	// database with no mail has nothing to move.
+	`INSERT INTO meta(key, value) SELECT 'bodies_move', CASE WHEN EXISTS (SELECT 1 FROM messages) THEN 'pending' ELSE 'done' END`,
+}, {
+	// HTML bodies stored as zstd frames (ADR 0056). Every plain HTML body
+	// written to message_bodies, by any writer, is queued here; the
+	// bodies_zstd backfill and then Reclaim compress the queue. seq counts
+	// the writes, so a body written while a batch compresses it stays
+	// queued.
+	`CREATE TABLE message_bodies_plain (
+		message_id INTEGER PRIMARY KEY,
+		seq INTEGER NOT NULL DEFAULT 0)`,
+	// 128: store.zstdMin. The compression's own writes store BLOBs and do
+	// not fire them; an upsert's DO UPDATE fires the update trigger.
+	`CREATE TRIGGER message_bodies_zstd_ai AFTER INSERT ON message_bodies
+		WHEN typeof(new.body_html) = 'text' AND octet_length(new.body_html) >= 128 BEGIN
+		INSERT INTO message_bodies_plain(message_id) VALUES (new.message_id)
+			ON CONFLICT(message_id) DO UPDATE SET seq = seq + 1;
+	END`,
+	`CREATE TRIGGER message_bodies_zstd_au AFTER UPDATE OF body_html ON message_bodies
+		WHEN typeof(new.body_html) = 'text' AND octet_length(new.body_html) >= 128 BEGIN
+		INSERT INTO message_bodies_plain(message_id) VALUES (new.message_id)
+			ON CONFLICT(message_id) DO UPDATE SET seq = seq + 1;
+	END`,
+	// The plain bodies already in message_bodies are fed to the queue in
+	// the background, up to the last one the triggers did not see. A
+	// database with no mail has nothing to compress.
+	`INSERT INTO meta(key, value) SELECT 'bodies_zstd', CASE WHEN EXISTS (SELECT 1 FROM message_bodies) OR EXISTS (SELECT 1 FROM messages) THEN 'pending' ELSE 'done' END`,
+	`INSERT INTO meta(key, value) SELECT 'bodies_zstd_end', COALESCE(max(message_id), 0) FROM message_bodies`,
+}, {
+	// 发件身份 (ADR 0047): the other names and addresses an account sends as
+	// (a Gmail send-as address, a shared mailbox, a second name on the same
+	// address). signature_id NULL writes with the account's signature;
+	// is_default marks the one new mail starts from, none the account's own.
+	// A draft's identity_id NULL sends as the account itself.
+	`CREATE TABLE identities (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		name TEXT NOT NULL DEFAULT '',
+		email TEXT NOT NULL,
+		reply_to TEXT NOT NULL DEFAULT '',
+		signature_id INTEGER REFERENCES signatures(id) ON DELETE SET NULL,
+		is_default INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(account_id, email, name))`,
+	`ALTER TABLE drafts ADD COLUMN identity_id INTEGER REFERENCES identities(id) ON DELETE SET NULL`,
+}, {
+	// An identity shown as a mailbox (ADR 0052): 'off', 'also' (a row of its
+	// own besides the inbox) or 'only' (its mail leaves the inbox).
+	`ALTER TABLE identities ADD COLUMN mailbox TEXT NOT NULL DEFAULT 'off'`,
+	// The Cc address a draft's From choice added for an identity shown as a
+	// mailbox ('' none), so switching From takes out only that one.
+	`ALTER TABLE drafts ADD COLUMN group_cc TEXT NOT NULL DEFAULT ''`,
+}, {
+	// The SimpleLogin integration (ADR 0053). simplelogin_mailboxes and
+	// simplelogin_aliases cache the user's mailboxes and aliases by
+	// SimpleLogin's own ids, replaced at each refresh; an alias's mailboxes
+	// are a JSON array of {"ID","Email"}, and reverse_domain is the domain of
+	// the reverse alias in its latest activity ('' none): the domains mail
+	// from a reverse alias of the user's comes from. last_reply_at is when
+	// SimpleLogin last reported a reply through it (Unix seconds; 0 none).
+	`CREATE TABLE simplelogin_mailboxes (
+		id INTEGER PRIMARY KEY,
+		email TEXT NOT NULL,
+		is_default INTEGER NOT NULL DEFAULT 0,
+		verified INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE TABLE simplelogin_aliases (
+		id INTEGER PRIMARY KEY,
+		email TEXT NOT NULL,
+		name TEXT NOT NULL DEFAULT '',
+		note TEXT NOT NULL DEFAULT '',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		pinned INTEGER NOT NULL DEFAULT 0,
+		mailboxes TEXT NOT NULL DEFAULT '[]',
+		created_at INTEGER NOT NULL DEFAULT 0,
+		forwards INTEGER NOT NULL DEFAULT 0,
+		replies INTEGER NOT NULL DEFAULT 0,
+		blocks INTEGER NOT NULL DEFAULT 0,
+		reverse_domain TEXT NOT NULL DEFAULT '',
+		last_reply_at INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE INDEX simplelogin_aliases_email ON simplelogin_aliases(email)`,
+	// The contacts Godwit made or looked up for an alias, by the contact's
+	// address (lower case): mail from the alias to contact goes to
+	// reverse_alias_address.
+	`CREATE TABLE simplelogin_contacts (
+		alias_id INTEGER NOT NULL,
+		contact TEXT NOT NULL,
+		name TEXT NOT NULL DEFAULT '',
+		reverse_alias TEXT NOT NULL,
+		reverse_alias_address TEXT NOT NULL,
+		PRIMARY KEY(alias_id, contact))`,
+	// Mail SimpleLogin forwarded, by its headers (or, for mail synced before
+	// they were fetched, by its From and To), whether or not the integration
+	// is on: the alias it was sent to (lower case), the sender SimpleLogin
+	// claims ('' unknown) and the reverse alias it came from. auth_failed:
+	// the receiver's authentication failed for its From, so SimpleLogin did
+	// not send it; kept here, as the message's security verdict is the
+	// user's to change.
+	`CREATE TABLE simplelogin_mail (
+		message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+		alias TEXT NOT NULL,
+		sender_name TEXT NOT NULL DEFAULT '',
+		sender_email TEXT NOT NULL DEFAULT '',
+		reverse_alias TEXT NOT NULL DEFAULT '',
+		auth_failed INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE INDEX simplelogin_mail_alias ON simplelogin_mail(alias)`,
+	`CREATE INDEX simplelogin_mail_reverse ON simplelogin_mail(reverse_alias)`,
+	// A draft sent from an alias (its address, lower case): it leaves from
+	// the account's own address, a mailbox of the alias, to the recipients'
+	// reverse aliases.
+	`CREATE TABLE simplelogin_drafts (
+		draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+		alias TEXT NOT NULL)`,
+	// When an alias last sent through Godwit, kept across refreshes: the
+	// From menu lists the aliases used last.
+	`CREATE TABLE simplelogin_sent (alias TEXT PRIMARY KEY, at INTEGER NOT NULL)`,
+}, {
+	// The sending server's own username; '' signs in with username.
+	`ALTER TABLE accounts ADD COLUMN send_username TEXT NOT NULL DEFAULT ''`,
+}, {
+	// Mail Apple's private relay forwarded (ADR 0058), by its From: the
+	// relay address it came from (replies go there), the sender that
+	// address spells out, the sender's display name, the user's alias it
+	// was sent to ('' when no To or Cc names one) and whether the
+	// receiver's authentication results show Apple's signature (1) or
+	// not, or not yet (0). Only verified rows are believed.
+	`CREATE TABLE apple_relay_mail (
+		message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+		relay TEXT NOT NULL,
+		alias TEXT NOT NULL DEFAULT '',
+		sender_name TEXT NOT NULL DEFAULT '',
+		sender_email TEXT NOT NULL DEFAULT '',
+		verified INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE INDEX apple_relay_mail_relay ON apple_relay_mail(relay)`,
+	`CREATE INDEX apple_relay_mail_alias ON apple_relay_mail(alias)`,
+	// A reply sent through a relay alias (its address, lower case; ''
+	// when the mail it answers named none): it leaves from the account's
+	// own address, the one the alias forwards to, to relay addresses only.
+	`CREATE TABLE apple_relay_drafts (
+		draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+		alias TEXT NOT NULL DEFAULT '')`,
+}, {
+	`ALTER TABLE accounts ADD COLUMN imap_poll_minutes INTEGER NOT NULL DEFAULT 0 CHECK (imap_poll_minutes IN (0, 1, 5, 15))`,
+}, {
+	// 1: the next sync of this folder must run a full snapshot instead of
+	// skipping via CONDSTORE/STATUS or CHANGEDSINCE (after a flags op is given
+	// up or a lost Gmail message is re-located in All Mail). Bumping
+	// user_version also stops an older release from misreading extended IMAP
+	// CONDSTORE folder cursors.
+	`ALTER TABLE folders ADD COLUMN snapshot_needed INTEGER NOT NULL DEFAULT 0`,
+	// A cursor commit checks for flags hidden by pending writes. Keep this
+	// proportional to the queue still to push, independent of op history.
+	`CREATE INDEX ops_pending_flags ON ops(account_id, message_id) WHERE kind = 'flags' AND state = 'pending'`,
+}, {
 	// A draft's format: 'html' (multipart/alternative) or 'plain' (text/plain,
 	// format=flowed). An account's compose_format is what its new drafts
 	// start in: '' follows Settings.ComposeFormat.
