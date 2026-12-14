@@ -468,3 +468,30 @@ func TestServerDraftsSwitchAudited(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, audits(), "not a Local API call")
 }
+
+func TestServerDraftKeepsIdentityFrom(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	ident, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example"})
+	require.NoError(t, err)
+	d := e.newDraftTo(t, "plan", "text")
+	_, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, ident.ID, d.Revision)
+	require.NoError(t, err)
+	e.idle(t)
+	raws := e.rawOnServer(t, "Drafts")
+	require.Len(t, raws, 1)
+	assert.Contains(t, parsed(t, raws[0]).From, "contact@acme.example", "the copy is from the sender the draft sends as")
+}
+
+func TestServerDraftChangedElsewhereWhileQueued(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	d, token := e.seenCopy(t)
+	require.NoError(t, e.s.Send(bg, d.ID)) // in the undo window: read-only
+	e.expungeAll(t, "Drafts")
+	e.put(t, "Drafts", foreignDraftEml("their@x", "theirs", time.Now().Add(time.Hour).Format(time.RFC1123Z), DraftIDHeader+": "+token))
+	e.sync(t)
+	e.sync(t)
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM drafts"), "no copy of the queued draft per round")
+	got, err := e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "mine", got.Subject, "the queued draft goes as it was queued")
+}

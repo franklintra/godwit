@@ -336,16 +336,13 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 	if s.expandDraft(ctx, &x) == nil {
 		d = x
 	}
-	acc, err := s.account(ctx, d.AccountID)
-	if err != nil {
-		return nil, "", err
-	}
 	cids := mail.CIDs(d.HTML)
 	imgs, err := s.signatureImages(ctx, cids, true)
 	if err != nil {
 		return nil, "", err
 	}
-	o := mail.Outgoing{From: (&netmail.Address{Name: acc.Name, Address: acc.Email}).String(), ReplyTo: d.ReplyTo,
+	// From as enqueue sends it: the account's or its 发件身份's (GetDraft).
+	o := mail.Outgoing{From: d.From, ReplyTo: d.ReplyTo,
 		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Draft: true,
 		Header: map[string]string{DraftIDHeader: token}}
 	files, err := s.draftFiles(ctx, d.ID)
@@ -452,7 +449,9 @@ func (s *Service) checkServerCopies(ctx context.Context, recv backend.Receiver, 
 	if _, err := s.db.Execute(ctx, "UPDATE server_drafts AS sd SET seen = 1 WHERE sd.account_id = ? AND sd.state = 'stored' AND sd.seen = 0 AND "+serverCopyHere, acc.ID); err != nil {
 		return err
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+serverDraftCols+" FROM server_drafts sd WHERE sd.account_id = ? AND sd.state = 'stored' AND sd.seen = 1 AND sd.draft_id IS NOT NULL AND NOT "+serverCopyHere+" ORDER BY sd.id", acc.ID)
+	// A queued draft is read-only: settled once it is taken back, or let go once sent.
+	rows, err := s.db.Query(ctx, "SELECT "+serverDraftCols+" FROM server_drafts sd WHERE sd.account_id = ? AND sd.state = 'stored' AND sd.seen = 1 AND sd.draft_id IS NOT NULL AND NOT "+serverCopyHere+`
+		AND sd.draft_id NOT IN (SELECT draft_id FROM outbox WHERE draft_id IS NOT NULL) ORDER BY sd.id`, acc.ID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
 	}
