@@ -1032,6 +1032,17 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if err := s.expandDraft(ctx, &d); err != nil {
 		return err
 	}
+	// Sealed for the recipients the user addressed, as the composer checked
+	// their keys, before SimpleLogin swaps them for reverse aliases that have
+	// none (and auto would send it unencrypted). A rule's forward is never
+	// signed or encrypted: it goes unattended, with no one there to give
+	// gpg-agent a passphrase (ADR 0046).
+	var pgp *mail.OpenPGP
+	if rs == nil || rs.ruleID == 0 {
+		if pgp, err = s.outgoingOpenPGP(ctx, d); err != nil {
+			return err
+		}
+	}
 	slSent, err := s.simpleLoginOutgoing(ctx, &d) // from an alias: From and recipients as SimpleLogin needs them
 	if err != nil {
 		return err
@@ -1076,7 +1087,7 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	// From is the account's or its identity's (GetDraft); the envelope sender
 	// stays the account's own address (sendItem).
 	o := mail.Outgoing{From: d.From, ReplyTo: d.ReplyTo,
-		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML}
+		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, OpenPGP: pgp}
 	var stmts []sqlite.Statement
 	if rs != nil {
 		stmts = rs.stmts
@@ -1084,10 +1095,6 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	stmts = append(slices.Clone(stmts), slSent...) // the alias was used to send, with the item
 	if rs != nil && rs.ruleID != 0 {
 		o.Header = map[string]string{mail.RuleHeader: strconv.FormatInt(rs.ruleID, 10)}
-	} else if o.OpenPGP, err = s.outgoingOpenPGP(ctx, d); err != nil {
-		// A rule's forward is never signed or encrypted: it goes unattended,
-		// with no one there to give gpg-agent a passphrase (ADR 0046).
-		return err
 	}
 	if d.SourceMessageID != 0 && (d.Mode == "reply" || d.Mode == "reply_all" || d.Mode == "forward") {
 		rows, err := s.db.Query(ctx, "SELECT message_id, refs FROM messages WHERE id = ?", d.SourceMessageID)
