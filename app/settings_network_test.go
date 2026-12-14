@@ -35,13 +35,14 @@ func TestSettingsNetworkPrivacy(t *testing.T) {
 		h.click(i18n.T(sw.key))
 		h.until(sw.key+" off", func() bool { return !sw.on() })
 	}
-	saved, err := h.env.Svc.GetSettings(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.UpdateChecks || saved.PluginRegistry || saved.ModelCatalog || saved.Gravatar || saved.Favicons || saved.BIMI {
-		t.Fatalf("saved: %+v, want every connection off", saved)
-	}
+	// The switches show at once; the save behind them lands a moment later.
+	h.until("every connection saved off", func() bool {
+		saved, err := h.env.Svc.GetSettings(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !saved.UpdateChecks && !saved.PluginRegistry && !saved.ModelCatalog && !saved.Gravatar && !saved.Favicons && !saved.BIMI
+	})
 	h.click(i18n.T("settings.proxy.system"))
 	h.until("General opens", func() bool { sec, _ := h.app.pages[PageSettings].(*settingsPage).section(); return sec == "general" })
 }
