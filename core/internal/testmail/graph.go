@@ -24,7 +24,9 @@ import (
 // It speaks /me, /me/mailFolders (listing, childFolders, well-known names,
 // delta), /me/mailFolders/{id}/messages (listing, $filter, delta),
 // /me/messages/{id} (GET, PATCH, DELETE, /$value, /move, /copy), POST
-// /me/messages (MIME upload), and POST /me/sendMail.
+// /me/messages (MIME upload), a draft's /attachments (one request or an
+// upload session) and /send, and POST /me/sendMail. A request body over
+// Graph's 4 MB is refused with 413.
 type Graph struct {
 	t   testing.TB
 	srv *httptest.Server
@@ -39,8 +41,9 @@ type Graph struct {
 	folders       []*graphFolder
 	messages      map[string]*graphItem // keyed by immutableID
 	sent          []GraphSent
-	deltaPageSize int // max items per delta page; 0: the request's odata.maxpagesize, else Graph's 10
-	listPageSize  int // max folders/messages per list page; 0 means 250
+	uploads       map[string]*graphUpload // upload session id → its attachment so far
+	deltaPageSize int                     // max items per delta page; 0: the request's odata.maxpagesize, else Graph's 10
+	listPageSize  int                     // max folders/messages per list page; 0 means 250
 
 	throttleCount  int
 	throttleStatus int
@@ -59,10 +62,29 @@ type Graph struct {
 	inFlight, maxFly atomic.Int32
 }
 
-// GraphSent is a message submitted through /me/sendMail.
+// GraphSent is a message submitted through /me/sendMail, or a draft's /send
+// with the attachments added to it.
 type GraphSent struct {
-	Raw []byte
+	Raw         []byte
+	Attachments []GraphAttachment
 }
+
+// GraphAttachment is a file attachment added to a draft.
+type GraphAttachment struct {
+	Name string
+	Data []byte
+}
+
+// graphUpload is an upload session's attachment, filled by its PUTs.
+type graphUpload struct {
+	it   *graphItem
+	name string
+	size int
+	data []byte
+}
+
+// graphMaxRequest is Graph's request body limit.
+const graphMaxRequest = 4 << 20
 
 type graphFolder struct {
 	id            string
@@ -91,6 +113,7 @@ type graphItem struct {
 	categories  []string
 	modseq      int
 	readOnlyMod bool // last update only touched isRead
+	attachments []GraphAttachment
 }
 
 const graphBasePath = "/v1.0"
@@ -539,6 +562,15 @@ func (s *Graph) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.inFlight.Add(-1)
 	if d := time.Duration(s.latency.Load()); d > 0 {
 		time.Sleep(d)
+	}
+
+	if id, ok := strings.CutPrefix(r.URL.Path, "/upload/"); ok {
+		s.handleUploadPut(w, r, id)
+		return
+	}
+	if r.ContentLength > graphMaxRequest {
+		writeGraphError(w, http.StatusRequestEntityTooLarge, "RequestEntityTooLarge", "The maximum request length supported is 4MB.", "")
+		return
 	}
 
 	s.mu.Lock()
@@ -1020,6 +1052,50 @@ func (s *Graph) handleMessageSub(w http.ResponseWriter, r *http.Request, rest st
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && (tail == "move" || tail == "copy"):
 		s.handleMoveOrCopy(w, r, it, tail == "copy", immut)
+	case r.Method == http.MethodPost && tail == "attachments":
+		var a struct {
+			Name         string
+			ContentBytes []byte
+		}
+		if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+			writeGraphError(w, http.StatusBadRequest, "BadRequest", err.Error(), "")
+			return
+		}
+		it.attachments = append(it.attachments, GraphAttachment{a.Name, a.ContentBytes})
+		writeJSON(w, http.StatusCreated, map[string]any{"name": a.Name, "size": len(a.ContentBytes)})
+	case r.Method == http.MethodPost && tail == "attachments/createUploadSession":
+		var v struct {
+			AttachmentItem struct {
+				Name string
+				Size int
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			writeGraphError(w, http.StatusBadRequest, "BadRequest", err.Error(), "")
+			return
+		}
+		if v.AttachmentItem.Size < 3<<20 {
+			writeGraphError(w, http.StatusBadRequest, "ErrorAttachmentSizeShouldNotBeLessThanMinimumSize", "Attachment size must be at least 3 MB.", "")
+			return
+		}
+		if s.uploads == nil {
+			s.uploads = map[string]*graphUpload{}
+		}
+		s.nextID++
+		id := strconv.Itoa(s.nextID)
+		s.uploads[id] = &graphUpload{it: it, name: v.AttachmentItem.Name, size: v.AttachmentItem.Size}
+		writeJSON(w, http.StatusCreated, map[string]any{"uploadUrl": s.srv.URL + "/upload/" + id, "nextExpectedRanges": []string{"0-"}})
+	case r.Method == http.MethodPost && tail == "send":
+		if !it.draft {
+			writeGraphError(w, http.StatusBadRequest, "ErrorInvalidOperation", "Only a draft can be sent.", "")
+			return
+		}
+		s.sent = append(s.sent, GraphSent{Raw: bytes.Clone(it.raw), Attachments: slices.Clone(it.attachments)})
+		s.permanentlyDeleteLocked(it)
+		if sentFolder := s.findFolderLocked("sentitems"); sentFolder != nil {
+			s.storeLocked(sentFolder, stripBccHeader(it.raw), true, false)
+		}
+		w.WriteHeader(http.StatusAccepted)
 	default:
 		writeGraphError(w, http.StatusNotFound, "ResourceNotFound", "Unknown message action "+tail, "")
 	}
@@ -1110,6 +1186,36 @@ func (s *Graph) handleSendMail(w http.ResponseWriter, r *http.Request) {
 		s.storeLocked(sentFolder, stripBccHeader(raw), true, false)
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// handleUploadPut takes one chunk of upload session id, which must come in
+// order and carry no token.
+func (s *Graph) handleUploadPut(w http.ResponseWriter, r *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	up := s.uploads[id]
+	if up == nil || r.Method != http.MethodPut || r.Header.Get("Authorization") != "" {
+		writeGraphError(w, http.StatusBadRequest, "BadRequest", "bad upload", "")
+		return
+	}
+	var start, end, total int
+	if _, err := fmt.Sscanf(r.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &total); err != nil || start != len(up.data) || total != up.size {
+		writeGraphError(w, http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "unexpected range", "")
+		return
+	}
+	b, _ := io.ReadAll(r.Body)
+	if len(b) != end-start+1 {
+		writeGraphError(w, http.StatusBadRequest, "BadRequest", "range and body differ", "")
+		return
+	}
+	up.data = append(up.data, b...)
+	if len(up.data) < up.size {
+		writeJSON(w, http.StatusOK, map[string]any{"nextExpectedRanges": []string{strconv.Itoa(len(up.data)) + "-"}})
+		return
+	}
+	up.it.attachments = append(up.it.attachments, GraphAttachment{up.name, up.data})
+	delete(s.uploads, id)
+	w.WriteHeader(http.StatusCreated)
 }
 
 func stripBccHeader(raw []byte) []byte {

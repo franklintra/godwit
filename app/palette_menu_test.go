@@ -116,7 +116,7 @@ func TestPaletteMenuConversation(t *testing.T) {
 	}
 	for range ch {
 	}
-	h.app.navigate(Route{Page: PageSettings})
+	h.navigate(Route{Page: PageSettings})
 	h.tt.Frame()
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.until("the palette", func() bool { return paletteShown(h) })
@@ -194,7 +194,7 @@ func TestPaletteMenuKeys(t *testing.T) {
 	}
 	h.tt.Key(ui.Alt, ui.KeyEnter)
 	h.see("全部回复")
-	h.tt.TypeKey(0, ui.KeyE, "e")
+	h.tt.Key(0, ui.KeyE)
 	h.until("archived", func() bool { return h.countIn(h.folderOf(accs[0], "archive")) == 1 })
 	if q := h.app.palette.query; q != "Invoice 2" {
 		t.Fatalf("query %q", q)
@@ -209,7 +209,7 @@ func TestPaletteMenuKeyReleasedElsewhere(t *testing.T) {
 	h.see("邮件 · 1")
 	h.tt.Key(ui.Alt, ui.KeyEnter)
 	h.see("全部回复")
-	h.tt.KeyDown(ui.KeyR) // 回复: the palette closes for the compose window, R still down
+	h.tt.KeyPress(0, ui.KeyR) // 回复: the palette closes for the compose window, R still down
 	h.until("the palette closed", func() bool { return !h.app.palette.open })
 	h.tt.Frame()
 	h.tt.Key(ui.Cmd, ui.KeyK)

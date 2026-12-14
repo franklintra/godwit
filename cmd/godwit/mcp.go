@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 
 	"github.com/godwit-email/godwit/app"
+	"github.com/godwit-email/godwit/mcphttp"
 	"github.com/godwit-email/godwit/mcpserver"
 	"github.com/godwit-email/godwit/rpc"
 	"github.com/godwit-email/godwit/rpcbind"
@@ -15,10 +17,17 @@ import (
 
 // mcpCmd runs `godwit mcp [--data-dir DIR]`: an MCP server on stdin and
 // stdout, bridged to the running Godwit as the mcp role, until stdin closes
-// or ctx ends. Without a running Godwit it exits 2; losing it, 1.
+// or ctx ends. Without a running Godwit it exits 2; losing it, 1. With
+// --relay it forwards stdio to MCP over HTTP instead (mcpRelay); `godwit
+// mcp token` prints that endpoint's token (mcpTokenCmd).
 func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "token" {
+		return mcpTokenCmd(args[1:], stdout, stderr)
+	}
 	fs := newFlagSet("godwit mcp", stderr)
 	dataDir := fs.String("data-dir", "", "")
+	relay := fs.Bool("relay", false, "")
+	endpoint := fs.String("url", "", "")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -30,6 +39,17 @@ func mcpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if err != nil {
 		fmt.Fprintln(stderr, "godwit:", err)
 		return 1
+	}
+	if *relay {
+		if u, err := url.Parse(*endpoint); *endpoint != "" && (err != nil || !mcphttp.LoopbackHost(u.Hostname())) {
+			fmt.Fprintln(stderr, "godwit mcp: --url must name this machine (127.0.0.1, ::1 or localhost); the relay sends it the token")
+			return 2
+		}
+		return mcpRelay(ctx, dir, *endpoint, stdin, stdout)
+	}
+	if *endpoint != "" {
+		fmt.Fprintln(stderr, "godwit mcp: --url goes with --relay")
+		return 2
 	}
 	c, err := rpc.Dial(dir, rpc.RoleMCP, "godwit-mcp/"+app.Version, rpcbind.NewCodec())
 	if err != nil {

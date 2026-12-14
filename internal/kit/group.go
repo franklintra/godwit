@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -14,13 +15,14 @@ type GroupItem struct {
 
 // ButtonGroup is ghost icon buttons side by side, unframed; GroupDivider
 // parts groups. The icons are Foreground, not a lone icon button's Muted.
-func ButtonGroup(c *ui.Context, items ...GroupItem) ui.Element {
-	th := c.Theme()
-	return ui.Row(c).Gap(th.Space(0.5)).AlignItems(ui.Center).Children(func() {
+func ButtonGroup(items ...GroupItem) ui.Element {
+	c := ui.Current()
+	th := ui.Untrack(c.Theme)
+	return ui.Row().Style(s.Gap(th.Space(0.5)), s.Align(s.Center)).Children(func() {
 		for _, it := range items {
-			b := IconButton(c, it.Icon, it.Tip, ButtonOpts{Variant: Ghost, Disabled: it.Disabled})
+			b := IconButton(it.Icon, it.Tip, ButtonOpts{Variant: Ghost, Disabled: it.Disabled})
 			if !it.Disabled {
-				b.TextColor(theme.Of(c).Foreground)
+				b.Style(s.TextColor(theme.Of().Foreground))
 			}
 			if it.OnClick != nil {
 				b.OnClick(it.OnClick)
@@ -30,6 +32,7 @@ func ButtonGroup(c *ui.Context, items ...GroupItem) ui.Element {
 }
 
 // GroupDivider is the hairline between ButtonGroups in a toolbar.
-func GroupDivider(c *ui.Context) ui.Element {
-	return ui.Box(c).Size(theme.Stroke, c.Theme().Space(5)).Shrink(0).Background(theme.Of(c).Border)
+func GroupDivider() ui.Element {
+	c := ui.Current()
+	return ui.Box().Style(s.Width(theme.Stroke), s.Height(ui.Untrack(c.Theme).Space(5)), s.NoShrink(true), s.Background(theme.Of().Border))
 }

@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -115,36 +118,40 @@ func sidebarFolders(acc int64, fs []core.Folder) []sideFolder {
 // Sidebar: the page switch; Compose; the unified views; the label and account
 // groups, each foldable; every account's drafts, the outbox and Scheduled
 // while they hold mail.
-func (p *mailPage) Sidebar(c *ui.Context) {
+func (p *mailPage) Sidebar() { live.Page(p.sidebar) }
+
+func (p *mailPage) sidebar() {
+	c := ui.Current()
 	a := p.a
-	th := c.Theme()
-	p.spring.beginFrame()
-	a.sidebarHead(c)
-	sidebarScroll(c, func() {
-		compose := kit.SidebarItem(c, kit.SidebarItemOpts{OnClick: p.compose}).Gap(th.Space(2.5))
+	th := ui.Untrack(c.Theme)
+	a.sidebarHead()
+	p.sideBegin()
+	defer p.sideEnd()
+	a.sidebarScroll(func() {
+		compose := kit.SidebarItem(kit.SidebarItemOpts{OnClick: live.H(p.compose)}).Style(style.Gap(th.Space(2.5)))
 		compose.Children(func() {
-			kit.SidebarIcon(c, compose, "square-pen", false)
-			ui.Text(c, i18n.T("mail.compose"))
+			kit.SidebarIcon(compose, "square-pen", false)
+			ui.Text(i18n.T("mail.compose"))
 		})
-		ui.Box(c).Height(th.Space(2))
-		p.navItem(c, "inbox", i18n.T("mail.unified.inbox"), core.View{Unified: "inbox"}, p.inboxUnread())
+		ui.Box().Style(style.Height(th.Space(2)))
+		p.navItem("inbox", i18n.T("mail.unified.inbox"), core.View{Unified: "inbox"}, p.inboxUnread())
 		for _, acc := range topAccounts(a.accounts) {
-			p.inboxRow(c, acc, 4)
-			for _, child := range childAccounts(a.accounts, acc.ID) { // attached accounts, one step in (ADR 0051)
-				p.inboxRow(c, child, 8)
+			p.inboxRows(acc, 4)
+			for _, child := range childAccounts(a.accounts, acc.ID) { // attached accounts, one step in (ADR 0066)
+				p.inboxRows(child, 8)
 			}
 		}
-		p.navItem(c, "star", i18n.T("mail.unified.starred"), core.View{Unified: "starred"}, 0)
+		p.navItem("star", i18n.T("mail.unified.starred"), core.View{Unified: "starred"}, 0)
 		if n := p.draftCount; n > 0 {
-			p.navItem(c, folderIcons["drafts"], i18n.T("mail.folder.drafts"), allDrafts, n)
+			p.navItem(folderIcons["drafts"], i18n.T("mail.folder.drafts"), allDrafts, n)
 		}
 		if n := len(p.outbox); n > 0 {
-			p.navItem(c, "outbox", i18n.T("mail.outbox"), core.View{Unified: "outbox"}, n)
+			p.navItem("outbox", i18n.T("mail.outbox"), core.View{Unified: "outbox"}, n)
 		}
 		if n := len(p.scheduled); n > 0 {
-			p.navItem(c, "time", i18n.T("mail.scheduled"), core.View{Unified: "scheduled"}, n)
+			p.navItem("time", i18n.T("mail.scheduled"), core.View{Unified: "scheduled"}, n)
 		}
-		ui.Box(c).Height(th.Space(3.5))
+		ui.Box().Style(style.Height(th.Space(3.5)))
 		order := core.SidebarOrder(a.settings)
 		shown := 0
 		for _, section := range order {
@@ -152,23 +159,22 @@ func (p *mailPage) Sidebar(c *ui.Context) {
 				continue
 			}
 			if shown > 0 {
-				ui.Box(c).Height(th.Space(3.5))
+				ui.Box().Style(style.Height(th.Space(3.5)))
 			}
 			shown++
 			var head ui.Element
 			var items func(*ui.Menu)
 			switch section {
 			case "views":
-				head, items = p.viewNav(c), p.viewsMenu
+				head, items = p.viewNav(), p.viewsMenu
 			case "labels":
-				head, items = p.labelNav(c), p.labelsMenu
+				head, items = p.labelNav(), p.labelsMenu
 			case "accounts":
-				head, items = p.accountsNav(c), p.accountsMenu
+				head, items = p.accountsNav(), p.accountsMenu
 			}
-			p.sectionHead(c, head, order, section, items)
+			p.sectionHead(head, order, section, items)
 		}
 	})
-	p.spring.endFrame(p)
 }
 
 // sidebarSection is a section of core.SidebarSections, as its header drags it.
@@ -177,28 +183,43 @@ type sidebarSection string
 // sectionHead lets a section's header be dragged onto another's to take its
 // place, and its menu move it past the shown section above or below; either
 // saves Settings.SidebarOrder. The menu starts with the section's own items, if any.
-func (p *mailPage) sectionHead(c *ui.Context, head ui.Element, order []string, section string, items func(*ui.Menu)) {
+func (p *mailPage) sectionHead(head ui.Element, order []string, section string, items func(*ui.Menu)) {
 	i := slices.Index(order, section)
 	head.Drag(sidebarSection(section))
-	if head.Dragging() {
-		head.Opacity(0.4)
-	}
-	if v, ok := ui.DragOver[sidebarSection](head); ok && string(v) != section {
-		below := slices.Index(order, string(v)) < i // one from above lands under this header
-		accent := c.Theme().Accent
-		head.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			y := r.Y
-			if below {
-				y += r.H
-			}
-			// As ui.List draws where dragged rows go: a dot, then the line.
-			pt.Fill(ui.Rect{X: r.X + 4, Y: y - 1, W: r.W - 4, H: 2}, accent, 1)
-			pt.Fill(ui.Rect{X: r.X, Y: y - 4, W: 8, H: 8}, accent, 4)
-		})
-	}
-	if v, ok := ui.Drop[sidebarSection](head); ok {
+	dragging := ui.NewSignal(false)
+	head.OnDragging(dragging.Set).Style(s.When(dragging, s.Opacity(0.4)))
+	// where a header dragged over this one would go: under it from above, else over it
+	lineAt := ui.NewSignal(0) // 0 none, 1 above, 2 below
+	head.OnDragOver(func(v sidebarSection, over bool) {
+		switch {
+		case !over || string(v) == section:
+			lineAt.Set(0)
+		case slices.Index(order, string(v)) < i: // one from above lands under this header
+			lineAt.Set(2)
+		default:
+			lineAt.Set(1)
+		}
+	})
+	head.OnDrop(func(v sidebarSection, _ ui.Point) {
+		lineAt.Set(0)
+		defer live.Bump()
 		p.moveSection(order, slices.Index(order, string(v)), i)
-	}
+	})
+	accent := style.Palette.Accent
+	head.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		at := lineAt.Peek()
+		if at == 0 {
+			return
+		}
+		y := r.Y
+		if at == 2 {
+			y += r.H
+		}
+		// As ui.List draws where dragged rows go: a dot, then the line.
+		pt.Fill(ui.Rect{X: r.X + 4, Y: y - 1, W: r.W - 4, H: 2}, accent, 1)
+		pt.Fill(ui.Rect{X: r.X, Y: y - 4, W: 8, H: 8}, accent, 4)
+	})
+	ui.Effect(func() { lineAt.Get(); head.Repaint() }) // Draw follows nothing
 	up, down := -1, -1
 	for k, s := range order {
 		if s != section && p.sectionShown(s) {
@@ -214,12 +235,14 @@ func (p *mailPage) sectionHead(c *ui.Context, head ui.Element, order []string, s
 			items(m)
 			m.Separator()
 		}
-		if m.Item(i18n.T("mail.section.up")).Disabled(up < 0).Chosen() {
+		m.Item(i18n.T("mail.section.up")).Disabled(up < 0).OnClick(func() {
+			defer live.Bump()
 			p.moveSection(order, i, up)
-		}
-		if m.Item(i18n.T("mail.section.down")).Disabled(down < 0).Chosen() {
+		})
+		m.Item(i18n.T("mail.section.down")).Disabled(down < 0).OnClick(func() {
+			defer live.Bump()
 			p.moveSection(order, i, down)
-		}
+		})
 	})
 }
 
@@ -245,27 +268,33 @@ func (p *mailPage) sectionShown(s string) bool {
 
 // accountsNav is the sidebar's other-folders section; its header's menu adds an
 // account or local archive (accountsMenu). It returns the header.
-func (p *mailPage) accountsNav(c *ui.Context) ui.Element {
+func (p *mailPage) accountsNav() ui.Element {
+	c := ui.Current()
 	a := p.a
 	var head ui.Element
-	wrap := ui.Column(c).FillWidth().Gap(c.Theme().Space(0.5))
-	if d, ok := ui.DragOver[mailDrag](wrap); ok && p.canSpringOpenAccounts(d) {
-		p.spring.markActive(springAccountsSectionKey)
-		if !p.accountsOpen {
-			p.spring.hoverClosed(springAccountsSectionKey, &p.accountsOpen, 0)
-		}
-	}
+	wrap := ui.Column().Style(style.Width(style.Fill), style.Gap(ui.Untrack(c.Theme).Space(0.5)))
 	wrap.Children(func() {
-		head = kit.SidebarItem(c, kit.SidebarItemOpts{Muted: true, Open: &p.accountsOpen,
-			Title: func() { ui.Text(c, i18n.T("mail.other_folders")).SingleLine().Shrink(1) },
+		head = kit.SidebarItem(kit.SidebarItemOpts{Muted: true, Open: live.Sig(&p.accountsOpen),
+			Title: func() { ui.Text(i18n.T("mail.other_folders")).Style(style.SingleLine(true), style.Shrink(1)) },
 			Group: func() {
 				for _, acc := range topAccounts(a.accounts) {
-					p.account(c, acc, 0)
+					p.account(acc, 0)
 				}
 			}})
-		if p.spring.frameHoverKey == springAccountsSectionKey {
-			kit.SidebarSpringHighlight(c, head)
-		}
+		p.dragTarget(head, mailTarget{
+			keys: func(d mailDrag) []string {
+				if p.canSpringOpenAccounts(d) {
+					return []string{springAccountsSectionKey}
+				}
+				return nil
+			},
+			hover: func(d mailDrag) (string, springEntry) {
+				if !p.accountsOpen && p.canSpringOpenAccounts(d) {
+					return springAccountsSectionKey, springEntry{ptr: &p.accountsOpen}
+				}
+				return "", springEntry{}
+			},
+		})
 	})
 	return head
 }
@@ -280,7 +309,7 @@ func (p *mailPage) inboxFolder(accID int64) (core.Folder, bool) {
 	return core.Folder{}, false
 }
 
-// topAccounts are the accounts attached to none (ADR 0051), or to one no
+// topAccounts are the accounts attached to none (ADR 0066), or to one no
 // longer there, in the accounts' order.
 func topAccounts(accs []core.Account) []core.Account {
 	var out []core.Account
@@ -314,40 +343,153 @@ func attachedTo(accs []core.Account, id int64) []core.Account {
 	return out
 }
 
-// inboxRow is a mail account's inbox under All Inboxes, indent steps in,
-// once its folders are loaded.
-func (p *mailPage) inboxRow(c *ui.Context, acc core.Account, indent float32) {
+// inboxRows are a mail account's inbox under All Inboxes, indent steps in,
+// once its folders are loaded, and the mailboxes under that inbox one step
+// further in.
+func (p *mailPage) inboxRows(acc core.Account, indent float32) {
 	if isArchive(acc) {
 		return
 	}
-	if f, ok := p.inboxFolder(acc.ID); ok {
-		p.inboxAccountRow(c, acc, f, indent)
+	f, ok := p.inboxFolder(acc.ID)
+	if !ok {
+		return
 	}
+	p.inboxAccountRow(acc, f, indent)
+	for _, i := range p.a.mailboxIdentities(acc.ID) { // its identities' mailboxes (ADR 0052)
+		p.mailboxRow(acc, i, indent+4)
+	}
+	p.simpleLoginRows(acc, indent+4)
+	p.appleRelayRows(acc, indent+4) // Apple's private relay (ADR 0058)
+}
+
+// simpleLoginName is how the sidebar names a row of the SimpleLogin
+// mailbox: "SimpleLogin" for the whole, an alias by its name or its
+// address's local part.
+func simpleLoginName(b core.SimpleLoginBox) string {
+	if b.Alias == "" {
+		return "SimpleLogin"
+	}
+	if b.Name != "" {
+		return b.Name
+	}
+	local, _, _ := strings.Cut(b.Alias, "@")
+	return local + "@"
+}
+
+// simpleLoginRows are the account's SimpleLogin mailbox (ADR 0053) under
+// its inbox: one row for all of it, and while it or one of its aliases is
+// shown, a row per alias that has mail there, one step further in.
+func (p *mailPage) simpleLoginRows(acc core.Account, indent float32) {
+	whole, ok := p.simpleLoginBox(acc.ID, "")
+	if !ok {
+		return
+	}
+	p.simpleLoginRow(acc, whole, indent)
+	if a, _, ok := simpleLoginOf(p.view); !ok || a != acc.ID {
+		return
+	}
+	for _, b := range p.simpleLogin {
+		if b.AccountID == acc.ID && b.Alias != "" {
+			p.simpleLoginRow(acc, b, indent+4)
+		}
+	}
+}
+
+// simpleLoginRow is a row of the SimpleLogin mailbox, with its unread count.
+func (p *mailPage) simpleLoginRow(acc core.Account, b core.SimpleLoginBox, indent float32) {
+	t := theme.Of()
+	v := core.SimpleLoginView(acc.ID, b.Alias)
+	on := p.viewShown(v)
+	icon, label := "shield", i18n.Tf("mail.simplelogin.label", accountName(acc))
+	if b.Alias != "" {
+		icon, label = "at", i18n.Tf("mail.mailbox.label", b.Alias)
+	}
+	item := kit.SidebarItem(kit.SidebarItemOpts{
+		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
+		OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) },
+	}).Label(label)
+	p.sideStop(item, v)
+	item.Children(func() {
+		kit.SidebarIcon(item, icon, on)
+		ui.Text(simpleLoginName(b)).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Role(ui.RoleNone)
+		if b.Unread > 0 {
+			kit.Text(strconv.Itoa(b.Unread), t.Text.Xs).Style(style.TextColor(t.Muted))
+		}
+	})
+	item.ContextMenu(func(m *ui.Menu) {
+		m.Item(i18n.T("mail.mark_all_read")).Disabled(b.Unread == 0).OnClick(func() {
+			defer live.Bump()
+			p.markViewAsRead(v)
+		})
+		if b.Alias == "" {
+			m.Separator()
+			for _, mode := range []struct{ mode, key string }{{core.MailboxAlso, "settings.simplelogin.mailbox.also"}, {core.MailboxOnly, "settings.simplelogin.mailbox.only"}, {core.MailboxOff, "settings.simplelogin.mailbox.off"}} {
+				m.Item(i18n.T(mode.key)).Checked(p.a.sl.state.Mailbox == mode.mode).OnClick(func() {
+					defer live.Bump()
+					p.a.setSimpleLoginMailbox(mode.mode)
+				})
+			}
+		}
+		m.Separator()
+		p.accountItems(m, acc, 0)
+	})
+}
+
+// mailboxRow is an identity's mailbox (core.IdentityView) under its
+// account's inbox, with its unread count.
+func (p *mailPage) mailboxRow(acc core.Account, i core.Identity, indent float32) {
+	t := theme.Of()
+	v := core.IdentityView(i.ID)
+	on := p.viewShown(v)
+	name := mailboxName(i)
+	unread := p.mailboxUnread[i.ID]
+	item := kit.SidebarItem(kit.SidebarItemOpts{
+		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
+		OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) },
+	}).Label(i18n.Tf("mail.mailbox.label", i.Email))
+	p.sideStop(item, v)
+	item.Children(func() {
+		kit.SidebarIcon(item, "at", on)
+		ui.Text(name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Role(ui.RoleNone)
+		if unread > 0 {
+			kit.Text(strconv.Itoa(unread), t.Text.Xs).Style(style.TextColor(t.Muted))
+		}
+	})
+	item.ContextMenu(func(m *ui.Menu) {
+		m.Item(i18n.T("mail.mark_all_read")).Disabled(unread == 0).OnClick(func() {
+			defer live.Bump()
+			p.markViewAsRead(v)
+		})
+		m.Separator()
+		p.accountItems(m, acc, 0)
+	})
 }
 
 // inboxAccountRow is an account's inbox listed under All Inboxes, indent
 // steps in.
-func (p *mailPage) inboxAccountRow(c *ui.Context, acc core.Account, f core.Folder, indent float32) {
-	t := theme.Of(c)
+func (p *mailPage) inboxAccountRow(acc core.Account, f core.Folder, indent float32) {
+	t := theme.Of()
 	name := accountName(acc)
 	v := core.View{FolderID: f.ID}
 	on := p.viewShown(v)
-	item := kit.SidebarItem(c, kit.SidebarItemOpts{
+	item := kit.SidebarItem(kit.SidebarItemOpts{
 		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
-		OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) },
+		OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) },
 	}).Label(name + " · " + i18n.T("mail.folder.inbox"))
-	p.folderDrop(c, item, sideFolder{Folder: f}, nil)
+	p.folderDrop(item, sideFolder{Folder: f}, nil)
+	p.sideStop(item, v)
 	item.Children(func() {
-		p.a.accountMark(c, acc)
-		ui.Text(c, name).SingleLine().Grow(1).Shrink(1).Role(ui.RoleNone)
+		p.a.accountMark(acc)
+		ui.Text(name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Role(ui.RoleNone)
 		if f.Unread > 0 {
-			kit.Text(c, strconv.Itoa(f.Unread), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(strconv.Itoa(f.Unread), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 	item.ContextMenu(func(m *ui.Menu) {
-		if m.Item(i18n.T("mail.mark_all_read")).Disabled(f.Unread == 0).Chosen() {
+		m.Item(i18n.T("mail.mark_all_read")).Disabled(f.Unread == 0).OnClick(func() {
+			defer live.Bump()
 			p.markViewAsRead(v)
-		}
+		})
 		m.Separator()
 		p.accountItems(m, acc, f.ID)
 	})
@@ -355,39 +497,46 @@ func (p *mailPage) inboxAccountRow(c *ui.Context, acc core.Account, f core.Folde
 
 // accountsMenu is the accounts header's own menu items: add an account, or a local archive.
 func (p *mailPage) accountsMenu(m *ui.Menu) {
-	if m.Item(i18n.T("mail.add_account")).Icon(menuIcon("plus")).Chosen() {
+	m.Item(i18n.T("mail.add_account")).Icon(menuIcon("plus")).OnClick(func() {
+		defer live.Bump()
 		p.a.navigate(Route{Page: PageSettings})
 		p.a.openAddAccount()
-	}
-	if m.Item(i18n.T("mail.archive.new")).Icon(menuIcon("archive")).Chosen() {
+	})
+	m.Item(i18n.T("mail.archive.new")).Icon(menuIcon("archive")).OnClick(func() {
+		defer live.Bump()
 		p.newArchive()
-	}
+	})
 }
 
 // navItem is a view in the sidebar, with its icon and count.
-func (p *mailPage) navItem(c *ui.Context, icon, label string, v core.View, count int) {
-	t := theme.Of(c)
+func (p *mailPage) navItem(icon, label string, v core.View, count int) {
+	t := theme.Of()
 	on := p.viewShown(v)
-	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }})
-	dropOver := v.Unified == "inbox" && p.allInboxesDrop(c, item)
+	item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) }})
+	if v.Unified == "inbox" {
+		p.allInboxesDrop(item)
+	}
+	p.sideStop(item, v)
 	item.Children(func() {
-		kit.SidebarIcon(c, item, icon, on || dropOver)
-		ui.Text(c, label).SingleLine().Grow(1).Shrink(1)
+		kit.SidebarIcon(item, icon, on)
+		ui.Text(label).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		if count > 0 {
-			kit.Text(c, strconv.Itoa(count), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(strconv.Itoa(count), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 	if v.Unified == "inbox" || v.Unified == "starred" {
 		item.ContextMenu(func(m *ui.Menu) {
 			switch v.Unified {
 			case "inbox":
-				if m.Item(i18n.T("mail.mark_all_read")).Disabled(count == 0).Chosen() {
+				m.Item(i18n.T("mail.mark_all_read")).Disabled(count == 0).OnClick(func() {
+					defer live.Bump()
 					p.markViewAsRead(v)
-				}
+				})
 			case "starred":
-				if m.Item(i18n.T("mail.mark_all_read")).Disabled(p.starredUnreadTotal == 0).Chosen() {
+				m.Item(i18n.T("mail.mark_all_read")).Disabled(p.starredUnreadTotal == 0).OnClick(func() {
+					defer live.Bump()
 					p.markViewAsRead(v)
-				}
+				})
 			}
 		})
 	}
@@ -401,11 +550,12 @@ func (p *mailPage) viewShown(v core.View) bool {
 // account is an account's foldable row under Other folders, its provider's mark
 // (badged while its sync is in trouble) and name over its folders (excluding
 // inbox for mail accounts, whose inboxes sit directly under All Inboxes),
-// indent steps in. The accounts attached to it (ADR 0051) follow its
+// indent steps in. The accounts attached to it (ADR 0066) follow its
 // folders, each foldable the same way one step further in; folded, it
 // counts their unread.
-func (p *mailPage) account(c *ui.Context, acc core.Account, indent float32) {
-	t := theme.Of(c)
+func (p *mailPage) account(acc core.Account, indent float32) {
+	c := ui.Current()
+	t := theme.Of()
 	name := accountName(acc)
 	_, hasInbox := p.inboxFolder(acc.ID)
 	hideInbox := !isArchive(acc) && hasInbox
@@ -419,20 +569,12 @@ func (p *mailPage) account(c *ui.Context, acc core.Account, indent float32) {
 		count = strconv.Itoa(n)
 	}
 	accKey := springAccountKey(acc.ID)
-	wrap := ui.Column(c).FillWidth().Gap(c.Theme().Space(0.5))
-	if d, ok := ui.DragOver[mailDrag](wrap); ok {
-		if p.canSpringOpenAccounts(d) {
-			p.spring.markActive(springAccountsSectionKey)
-		}
-		if p.canDragIntoAccount(d, acc.ID) {
-			p.spring.markActive(accKey)
-		}
-	}
+	wrap := ui.Column().Style(style.Width(style.Fill), style.Gap(ui.Untrack(c.Theme).Space(0.5)))
 	wrap.Children(func() {
-		row := kit.SidebarItem(c, kit.SidebarItemOpts{Open: open, Indent: indent, Count: count,
+		row := kit.SidebarItem(kit.SidebarItemOpts{Open: live.Sig(open), Indent: indent, Count: count,
 			Title: func() {
-				p.a.accountMark(c, acc) // as in the settings sidebar
-				ui.Text(c, name).SingleLine().Shrink(1).TextColor(t.Foreground)
+				p.a.accountMark(acc) // as in the settings sidebar
+				ui.Text(name).Style(style.SingleLine(true), style.Shrink(1), style.TextColor(t.Foreground))
 			},
 			Group: func() {
 				hide := "" // the subtree of a folded folder
@@ -441,35 +583,41 @@ func (p *mailPage) account(c *ui.Context, acc core.Account, indent float32) {
 						continue
 					}
 					if f.Role == "drafts" {
-						p.accountLabelsNav(c, acc.ID)
+						p.accountLabelsNav(acc.ID)
 					}
 					if hide != "" && strings.HasPrefix(f.key, hide) {
 						continue
 					}
 					hide = ""
-					fOpen := boolAt(p.folderOpen, folderKey{acc.ID, f.key}, true)
+					fOpen := p.folderOpenState(acc.ID, f.key)
 					if f.kids && !*fOpen {
 						hide = f.key + "\x00"
 					}
 					f.depth += int(indent / 4)
-					p.folderRow(c, f, fOpen)
+					p.folderRow(f, fOpen)
 				}
 				for _, child := range children {
-					p.account(c, child, indent+4)
+					p.account(child, indent+4)
 				}
 			}}).Label(name + " · " + i18n.T("mail.other_folders"))
-		if d, ok := ui.DragOver[mailDrag](row); ok {
-			if p.canSpringOpenAccounts(d) {
-				p.spring.markActive(springAccountsSectionKey)
-			}
-			if p.canDragIntoAccount(d, acc.ID) {
-				p.spring.markActive(accKey)
-				if !*open {
-					kit.SidebarSpringHighlight(c, row)
-					p.spring.hoverClosed(accKey, open, acc.ID)
+		p.dragTarget(row, mailTarget{
+			keys: func(d mailDrag) []string {
+				var keys []string
+				if p.canSpringOpenAccounts(d) {
+					keys = append(keys, springAccountsSectionKey)
 				}
-			}
-		}
+				if p.canDragIntoAccount(d, acc.ID) {
+					keys = append(keys, accKey)
+				}
+				return keys
+			},
+			hover: func(d mailDrag) (string, springEntry) {
+				if !*open && p.canDragIntoAccount(d, acc.ID) {
+					return accKey, springEntry{ptr: open, accID: acc.ID}
+				}
+				return "", springEntry{}
+			},
+		})
 		row.ContextMenu(func(m *ui.Menu) { p.accountItems(m, acc, 0) })
 	})
 	p.saveAccountOpen(acc.ID)
@@ -495,12 +643,13 @@ func (p *mailPage) accountItems(m *ui.Menu, acc core.Account, folderID int64) {
 	a, id, name := p.a, acc.ID, accountName(acc)
 	if isArchive(acc) {
 		p.archiveItems(m, acc, folderID)
-	} else if m.Item(i18n.Tf("mail.account_sync", name)).Disabled(a.syncBusy(id)).Chosen() {
-		a.syncNow(id)
+	} else {
+		m.Item(i18n.Tf("mail.account_sync", name)).Disabled(a.syncBusy(id)).OnClick(func() { defer live.Bump(); a.syncNow(id) })
 	}
-	if m.Item(i18n.Tf("mail.account_edit", name)).Chosen() {
+	m.Item(i18n.Tf("mail.account_edit", name)).OnClick(func() {
+		defer live.Bump()
 		a.navigate(Route{Page: PageSettings, Settings: accountRoute(id)})
-	}
+	})
 }
 
 // folderKey names a user folder of an account by its path, folded or not.
@@ -512,8 +661,8 @@ type folderKey struct {
 // folderRow is a folder's row, indented a step per level; a parent's chevron
 // folds it, and folded it counts the unread under it too. Junk and Trash show
 // no count.
-func (p *mailPage) folderRow(c *ui.Context, f sideFolder, open *bool) {
-	t := theme.Of(c)
+func (p *mailPage) folderRow(f sideFolder, open *bool) {
+	t := theme.Of()
 	v := core.View{FolderID: f.ID}
 	if f.Role == "drafts" && f.ID == 0 {
 		v = localDrafts(f.AccountID)
@@ -523,30 +672,36 @@ func (p *mailPage) folderRow(c *ui.Context, f sideFolder, open *bool) {
 	}
 	real := f.ID != 0 || f.Role != ""
 	on := real && p.viewShown(v)
-	toggle := func() { *open = !*open }
+	toggle := func() {
+		*open = !*open
+		p.saveFolderOpen(f.AccountID, f.key, *open)
+	}
 	click := func() { p.a.navigate(Route{Page: PageMail, View: v}) }
 	if !real {
 		click = toggle
 	}
-	item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 4 * float32(f.depth), OnClick: click})
-	dropOver := p.folderDrop(c, item, f, open)
+	item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 4 * float32(f.depth), OnClick: live.H(click)})
+	p.folderDrop(item, f, open)
+	if real {
+		p.sideStop(item, v)
+	}
 	item.Children(func() {
-		kit.SidebarIcon(c, item, cmp.Or(folderIcons[f.Role], "folder"), on || dropOver)
-		ui.Text(c, f.name).SingleLine().Grow(1).Shrink(1)
+		kit.SidebarIcon(item, cmp.Or(folderIcons[f.Role], "folder"), on)
+		ui.Text(f.name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		n := f.Unread
 		if f.kids && !*open {
 			n = f.sum
 		}
 		if n > 0 && f.Role != "junk" && f.Role != "trash" {
-			kit.Text(c, strconv.Itoa(n), t.Text.Xs).TextColor(t.Muted)
+			kit.Text(strconv.Itoa(n), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 		if f.kids {
-			ch, label := kit.Chevron(c, *open, theme.IconXs), "mail.folder.expand"
+			ch, label := kit.Chevron(live.F(func() bool { return *open }), theme.IconXs), "mail.folder.expand"
 			if *open {
 				label = "mail.folder.collapse"
 			}
 			if real { // the row opens the folder; the chevron folds it
-				ch.OnClick(toggle).Label(i18n.Tf(label, f.name))
+				ch.OnClick(live.H(toggle)).Label(i18n.Tf(label, f.name))
 			}
 		}
 	})
@@ -559,31 +714,35 @@ func (p *mailPage) folderRow(c *ui.Context, f sideFolder, open *bool) {
 					total = f.totalSum
 				}
 				why := p.a.unsupported(f.AccountID, backend.FeaturePurge)
-				if m.Item(i18n.T("mail.empty_trash")).Disabled(total == 0 || why != "").Subtitle(why).Chosen() {
+				m.Item(i18n.T("mail.empty_trash")).Disabled(total == 0 || why != "").Subtitle(why).OnClick(func() {
+					defer live.Bump()
 					p.confirmEmptyFolder(f.ID, "trash", f.AccountID)
-				}
+				})
 			case "junk":
 				total := f.Total
 				if f.kids && !*open {
 					total = f.totalSum
 				}
 				why := p.a.unsupported(f.AccountID, backend.FeaturePurge)
-				if m.Item(i18n.T("mail.empty_spam")).Disabled(total == 0 || why != "").Subtitle(why).Chosen() {
+				m.Item(i18n.T("mail.empty_spam")).Disabled(total == 0 || why != "").Subtitle(why).OnClick(func() {
+					defer live.Bump()
 					p.confirmEmptyFolder(f.ID, "junk", f.AccountID)
-				}
+				})
 			case "flagged":
 				unread := p.starredUnread[f.AccountID]
-				if m.Item(i18n.T("mail.mark_all_read")).Disabled(unread == 0).Chosen() {
+				m.Item(i18n.T("mail.mark_all_read")).Disabled(unread == 0).OnClick(func() {
+					defer live.Bump()
 					p.markViewAsRead(core.View{Unified: fmt.Sprintf("starred:%d", f.AccountID)})
-				}
+				})
 			default:
 				unread := f.Unread
 				if f.kids && !*open {
 					unread = f.sum
 				}
-				if m.Item(i18n.T("mail.mark_all_read")).Disabled(unread == 0).Chosen() {
+				m.Item(i18n.T("mail.mark_all_read")).Disabled(unread == 0).OnClick(func() {
+					defer live.Bump()
 					p.markViewAsRead(core.View{FolderID: f.ID})
-				}
+				})
 			}
 			if f.ID != 0 && f.Role == "" && p.a.isArchiveID(f.AccountID) {
 				p.localFolderItems(m, f)
@@ -598,6 +757,47 @@ func (p *mailPage) folderRow(c *ui.Context, f sideFolder, open *bool) {
 			p.accountItems(m, acc, target)
 		}
 	})
+}
+
+// folderOpenState is whether a user folder's children show in the sidebar:
+// as the user left it (Settings.SidebarFoldersClosed), else open.
+func (p *mailPage) folderOpenState(accID int64, path string) *bool {
+	open := path == "" || !slices.Contains(p.a.settings.SidebarFoldersClosed[accID], path)
+	return boolAt(p.folderOpen, folderKey{accID, path}, open)
+}
+
+// saveFolderOpen saves a user folder's fold in Settings.SidebarFoldersClosed;
+// open is the default, so only folded paths are stored.
+func (p *mailPage) saveFolderOpen(accID int64, path string, open bool) {
+	if path == "" {
+		return
+	}
+	cur := p.a.settings.SidebarFoldersClosed[accID]
+	wasClosed := slices.Contains(cur, path)
+	if wasClosed == !open {
+		return
+	}
+	st := p.a.settings
+	st.SidebarFoldersClosed = maps.Clone(st.SidebarFoldersClosed)
+	if st.SidebarFoldersClosed == nil {
+		st.SidebarFoldersClosed = map[int64][]string{}
+	}
+	next := slices.Clone(cur)
+	if open {
+		next = slices.DeleteFunc(next, func(s string) bool { return s == path })
+	} else {
+		next = append(next, path)
+		slices.Sort(next)
+	}
+	if len(next) == 0 {
+		delete(st.SidebarFoldersClosed, accID)
+	} else {
+		st.SidebarFoldersClosed[accID] = next
+	}
+	if len(st.SidebarFoldersClosed) == 0 {
+		st.SidebarFoldersClosed = nil
+	}
+	p.a.changeSettings(st)
 }
 
 // accountOpen is whether an account's folders show in the sidebar: as the
@@ -635,14 +835,14 @@ func (p *mailPage) accountLabelsOpen(id int64) *bool {
 
 // accountLabelsNav is an account's foldable label group in the sidebar, placed
 // between flagged and drafts.
-func (p *mailPage) accountLabelsNav(c *ui.Context, accID int64) {
+func (p *mailPage) accountLabelsNav(accID int64) {
 	labels := p.a.AccountLabels(accID)
 	hasLabels := slices.ContainsFunc(labels, func(l core.Label) bool { return l.Count > 0 })
 	viewInAccount := p.a.route.Page == PageMail && p.a.route.View.AccountID == accID && p.a.route.View.LabelID != 0
 	if !hasLabels && !viewInAccount {
 		return
 	}
-	t := theme.Of(c)
+	t := theme.Of()
 	open := p.accountLabelsOpen(accID)
 	totalUnread := 0
 	for _, l := range labels {
@@ -652,10 +852,10 @@ func (p *mailPage) accountLabelsNav(c *ui.Context, accID int64) {
 	if !*open && totalUnread > 0 {
 		count = strconv.Itoa(totalUnread)
 	}
-	kit.SidebarItem(c, kit.SidebarItemOpts{Open: open, Indent: 4, Count: count,
+	kit.SidebarItem(kit.SidebarItemOpts{Open: live.Sig(open), Indent: 4, Count: count,
 		Title: func() {
-			ui.Icon(c, icons.Get("tag")).Size(theme.Icon, theme.Icon).Shrink(0).TextColor(t.Muted)
-			ui.Text(c, i18n.T("mail.labels")).TextColor(t.Muted).SingleLine().Shrink(1)
+			ui.Icon(icons.Get("tag")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
+			ui.Text(i18n.T("mail.labels")).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Shrink(1))
 		},
 		Group: func() {
 			for _, l := range labels {
@@ -664,12 +864,13 @@ func (p *mailPage) accountLabelsNav(c *ui.Context, accID int64) {
 				}
 				v := core.View{AccountID: accID, LabelID: l.ID}
 				on := p.viewShown(v)
-				item := kit.SidebarItem(c, kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 8, OnClick: func() { p.a.navigate(Route{Page: PageMail, View: v}) }})
+				item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 8, OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) }})
+				p.sideStop(item, v)
 				item.Children(func() {
-					ui.Icon(c, icons.Get("label-"+l.Icon)).Size(theme.Icon, theme.Icon).TextColor(t.Label(l.Color).Text)
-					ui.Text(c, l.Name).SingleLine().Grow(1).Shrink(1)
+					ui.Icon(icons.Get("label-"+l.Icon)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Label(l.Color).Text))
+					ui.Text(l.Name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 					if l.Unread > 0 {
-						kit.Text(c, strconv.Itoa(l.Unread), t.Text.Xs).TextColor(t.Muted)
+						kit.Text(strconv.Itoa(l.Unread), t.Text.Xs).Style(style.TextColor(t.Muted))
 					}
 				})
 			}
@@ -831,47 +1032,36 @@ func (p *mailPage) dropOnAllInboxes(d mailDrag) {
 // folderDrop makes a sidebar folder row accept dragged mail (when droppable),
 // keep its spring-opened ancestors open while hovering, and spring itself open
 // if it is a collapsed parent folder.
-func (p *mailPage) folderDrop(c *ui.Context, item ui.Element, f sideFolder, open *bool) bool {
+func (p *mailPage) folderDrop(item ui.Element, f sideFolder, open *bool) {
 	droppable := folderDroppable(f.Folder)
-	over := false
-	if d, ok := ui.DragOver[mailDrag](item); ok {
-		if open != nil {
+	p.dragTarget(item, mailTarget{
+		keys: func(d mailDrag) []string {
+			if open == nil {
+				return nil
+			}
+			var keys []string
 			if p.canSpringOpenAccounts(d) {
-				p.spring.markActive(springAccountsSectionKey)
+				keys = append(keys, springAccountsSectionKey)
 			}
 			if p.canDragIntoAccount(d, f.AccountID) {
-				p.markFolderSpringActive(f)
-				if f.kids && !*open {
-					p.spring.hoverClosed(springFolderKey(f.AccountID, f.key), open, 0)
-				}
+				keys = append(keys, folderSpringKeys(f)...)
 			}
-		}
-		if droppable && p.canDropOnFolder(d, f.Folder) {
-			kit.SidebarDropHighlight(c, item)
-			over = true
-		} else if open != nil && f.kids && !*open && p.canDragIntoAccount(d, f.AccountID) {
-			kit.SidebarSpringHighlight(c, item)
-		}
-	}
-	if droppable {
-		if d, ok := ui.Drop[mailDrag](item); ok && p.canDropOnFolder(d, f.Folder) {
-			p.dropOnFolder(d, f.Folder)
-		}
-	}
-	return over
+			return keys
+		},
+		hover: func(d mailDrag) (string, springEntry) {
+			if open != nil && f.kids && !*open && p.canDragIntoAccount(d, f.AccountID) {
+				return springFolderKey(f.AccountID, f.key), springEntry{ptr: open}
+			}
+			return "", springEntry{}
+		},
+		canDrop: func(d mailDrag) bool { return droppable && p.canDropOnFolder(d, f.Folder) },
+		drop:    func(d mailDrag) { p.dropOnFolder(d, f.Folder) },
+	})
 }
 
 // allInboxesDrop makes the unified All Inboxes row accept dragged mail.
-func (p *mailPage) allInboxesDrop(c *ui.Context, item ui.Element) bool {
-	over := false
-	if d, ok := ui.DragOver[mailDrag](item); ok && p.canDropOnAllInboxes(d) {
-		kit.SidebarDropHighlight(c, item)
-		over = true
-	}
-	if d, ok := ui.Drop[mailDrag](item); ok && p.canDropOnAllInboxes(d) {
-		p.dropOnAllInboxes(d)
-	}
-	return over
+func (p *mailPage) allInboxesDrop(item ui.Element) {
+	p.dragTarget(item, mailTarget{canDrop: p.canDropOnAllInboxes, drop: p.dropOnAllInboxes})
 }
 
 const (
@@ -903,46 +1093,25 @@ type sidebarSpring struct {
 	pendingKey string
 	openStop   func()
 
-	frameActive   map[string]bool
-	frameHoverKey string
-	frameHover    springEntry
+	active map[string]int // the keys the rows a drag is over keep open, by how many rows
 }
 
-func (s *sidebarSpring) beginFrame() {
-	clear(s.frameActive)
-	s.frameHoverKey = ""
-	s.frameHover = springEntry{}
-}
-
-func (s *sidebarSpring) markActive(keys ...string) {
-	if s.frameActive == nil {
-		s.frameActive = map[string]bool{}
+// enter is a drag coming over a row keeping keys open; hover, when not "",
+// is the closed group the row springs open, entry its fold.
+func (s *sidebarSpring) enter(p *mailPage, keys []string, hover string, entry springEntry) {
+	if s.active == nil {
+		s.active = map[string]int{}
 	}
 	for _, k := range keys {
-		s.frameActive[k] = true
+		s.active[k]++
 	}
-}
-
-func (s *sidebarSpring) hoverClosed(key string, ptr *bool, accID int64) {
-	s.frameHoverKey = key
-	s.frameHover = springEntry{ptr: ptr, accID: accID}
-}
-
-func (s *sidebarSpring) endFrame(p *mailPage) {
-	if s.frameHoverKey == "" {
-		if s.openStop != nil {
-			s.openStop()
-			s.openStop = nil
-		}
-		s.pendingKey = ""
-	} else if s.frameHoverKey != s.pendingKey {
+	if hover != "" && hover != s.pendingKey {
 		if s.openStop != nil {
 			s.openStop()
 		}
-		key, entry := s.frameHoverKey, s.frameHover
-		s.pendingKey = key
+		s.pendingKey = hover
 		s.openStop = p.a.after(springOpenDelay, func() {
-			if s.pendingKey != key {
+			if s.pendingKey != hover {
 				return
 			}
 			s.pendingKey, s.openStop = "", nil
@@ -956,11 +1125,35 @@ func (s *sidebarSpring) endFrame(p *mailPage) {
 			if s.opened == nil {
 				s.opened = map[string]springEntry{}
 			}
-			s.opened[key] = entry
+			s.opened[hover] = entry
+			live.Bump()
 		})
 	}
+	s.settle(p)
+}
+
+// leave is the drag leaving the row enter was told of.
+func (s *sidebarSpring) leave(p *mailPage, keys []string, hover string) {
+	for _, k := range keys {
+		if s.active[k]--; s.active[k] <= 0 {
+			delete(s.active, k)
+		}
+	}
+	if hover != "" && hover == s.pendingKey {
+		if s.openStop != nil {
+			s.openStop()
+			s.openStop = nil
+		}
+		s.pendingKey = ""
+	}
+	s.settle(p)
+}
+
+// settle closes, after springCloseDelay, what sprang open and no row the
+// drag is over keeps open.
+func (s *sidebarSpring) settle(p *mailPage) {
 	for key, entry := range s.opened {
-		if s.frameActive[key] {
+		if s.active[key] > 0 {
 			if stop := s.closeStops[key]; stop != nil {
 				stop()
 				delete(s.closeStops, key)
@@ -984,6 +1177,7 @@ func (s *sidebarSpring) endFrame(p *mailPage) {
 			if e.accID != 0 {
 				p.accOpenSeen[e.accID] = false
 			}
+			live.Bump()
 		})
 	}
 }
@@ -994,8 +1188,7 @@ func (s *sidebarSpring) closeAll(p *mailPage) {
 		s.openStop = nil
 	}
 	s.pendingKey = ""
-	// closeAll runs mid-frame on a drop: endFrame must not start a spring for it.
-	s.frameHoverKey, s.frameHover = "", springEntry{}
+	clear(s.active)
 	for k, stop := range s.closeStops {
 		stop()
 		delete(s.closeStops, k)
@@ -1009,7 +1202,69 @@ func (s *sidebarSpring) closeAll(p *mailPage) {
 	}
 }
 
-// canDragIntoAccount reports whether d's items can move within account accID.
+// mailTarget is what a sidebar row does with dragged mail: the spring keys
+// it keeps open, the closed group it springs open (hover, entry; "" none),
+// and whether it takes the mail and what dropping it does.
+type mailTarget struct {
+	keys    func(d mailDrag) []string
+	hover   func(d mailDrag) (string, springEntry)
+	canDrop func(d mailDrag) bool
+	drop    func(d mailDrag)
+}
+
+// dragTarget makes row take dragged mail as t says: while it is over the
+// row, the row shows the drop look where it takes it, else the spring look
+// where it springs a group open.
+func (p *mailPage) dragTarget(row ui.Element, t mailTarget) {
+	look := ui.NewSignal(0) // 0 none, 1 spring, 2 drop
+	var keys []string
+	hover := ""
+	row.OnDragOver(func(d mailDrag, over bool) {
+		if keys != nil || hover != "" {
+			p.spring.leave(p, keys, hover)
+			keys, hover = nil, ""
+		}
+		if !over {
+			look.Set(0)
+			return
+		}
+		var entry springEntry
+		if t.keys != nil {
+			keys = t.keys(d)
+		}
+		if t.hover != nil {
+			hover, entry = t.hover(d)
+		}
+		p.spring.enter(p, keys, hover, entry)
+		switch {
+		case t.canDrop != nil && t.canDrop(d):
+			look.Set(2)
+		case hover != "":
+			look.Set(1)
+		default:
+			look.Set(0)
+		}
+	})
+	// A row made anew under the drag (the sidebar is a Page) hears no leave:
+	// its going lets go of its keys. The group it springs open keeps its
+	// wait: the row in its place, under a pointer held still, hears no enter.
+	ui.OnCleanup(func() {
+		if keys != nil {
+			p.spring.leave(p, keys, "")
+			keys, hover = nil, ""
+		}
+	})
+	row.OnDrop(func(d mailDrag, _ ui.Point) {
+		look.Set(0)
+		if t.canDrop != nil && t.canDrop(d) {
+			defer live.Bump()
+			t.drop(d)
+		}
+	})
+	row.Style(s.When(func() bool { return look.Get() == 1 }, kit.SidebarSpringLook()), s.When(func() bool { return look.Get() == 2 }, kit.SidebarDropLook()))
+}
+
+// canDragIntoAccount reports// canDragIntoAccount reports whether d's items can move within account accID.
 func (p *mailPage) canDragIntoAccount(d mailDrag, accID int64) bool {
 	if len(d.rows) == 0 || p.a.unsupported(accID, backend.FeatureMove) != "" {
 		return false
@@ -1035,21 +1290,22 @@ func (p *mailPage) canSpringOpenAccounts(d mailDrag) bool {
 	return false
 }
 
-// markFolderSpringActive marks f's enclosing sidebar section, account, and
-// parent folders as active so none of them spring closed while dragging over f.
-func (p *mailPage) markFolderSpringActive(f sideFolder) {
-	p.spring.markActive(springAccountsSectionKey, springAccountKey(f.AccountID))
+// folderSpringKeys are f's enclosing sidebar section, account, and parent
+// folders, so none of them spring closed while dragging over f.
+func folderSpringKeys(f sideFolder) []string {
+	keys := []string{springAccountsSectionKey, springAccountKey(f.AccountID)}
 	if f.key == "" {
-		return
+		return keys
 	}
 	for i := 0; i < len(f.key); i++ {
 		if f.key[i] == 0 {
-			p.spring.markActive(springFolderKey(f.AccountID, f.key[:i]))
+			keys = append(keys, springFolderKey(f.AccountID, f.key[:i]))
 		}
 	}
 	if f.kids {
-		p.spring.markActive(springFolderKey(f.AccountID, f.key))
+		keys = append(keys, springFolderKey(f.AccountID, f.key))
 	}
+	return keys
 }
 
 // boolAt is m[k], first set to def: a pointer that outlives the frame, as kit.Collapsible needs.
@@ -1093,10 +1349,11 @@ func (p *mailPage) newDraft(then func(core.Draft)) {
 // sidebarHead is the top of either page's sidebar: the page switch. Search is
 // the title bar's field. On splitChrome platforms (Windows/Linux), the page
 // switch lives in the aligned Mica context bar above the sidebar.
-func (a *App) sidebarHead(c *ui.Context) {
+func (a *App) sidebarHead() {
+	c := ui.Current()
 	if splitChrome() {
 		return
 	}
-	th := c.Theme()
-	ui.Row(c).Padding(0, sidebarInset(c), th.Space(3), 0).Children(func() { a.pageSwitch(c) })
+	th := ui.Untrack(c.Theme)
+	ui.Row().Style(style.Padding(0, sidebarInset(), th.Space(3), 0)).Children(func() { a.pageSwitch() })
 }

@@ -10,9 +10,11 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // gateThread holds the reader's read of thread id until the returned
@@ -30,6 +32,17 @@ func gateThread(h *harness, id int64) (release func(), read *atomic.Bool) {
 			defer read.Store(true)
 		}
 		return real(ctx, tid)
+	}
+	open := r.openThread
+	r.openThread = func(ctx context.Context, tid, mid int64) (core.OpenedThread, error) {
+		if tid == id {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+			}
+			defer read.Store(true)
+		}
+		return open(ctx, tid, mid)
 	}
 	return func() { close(gate) }, read
 }
@@ -84,7 +97,9 @@ func TestReaderSwitchKeepsShownUntilPainted(t *testing.T) {
 		t.Fatal("receiving a height exposed a page that hadn't painted")
 	}
 	h.app.BodyHeight(vb, b.ID, 180) // an image changed the height of the already-staged page
+	live.Bump()
 	h.app.BodyPainted(vb, b.ID)
+	live.Bump()
 	if r.waiting() {
 		t.Fatal("a resize restarted the wait for an already-staged, painted body")
 	}
@@ -97,25 +112,24 @@ func TestReaderSwitchKeepsShownUntilPainted(t *testing.T) {
 	}
 }
 
-// Building a measured slot is not presenting it: one input event can rebuild
-// the tree again before MyGo commits placements. The first build must wait.
+// Building a measured slot is not presenting it: it is staged once it is
+// placed, and its height reported, whichever comes last.
 func TestReaderStagesACommittedPlacement(t *testing.T) {
 	b := &msgBody{view: &fakeBodyView{}, height: -1}
 	s := &session{msgs: []core.MessageSummary{{ID: 1}}, bodies: map[int64]*msgBody{1: b}}
 	r := &reader{readerPane: &readerPane{p: &mailPage{a: &App{}}}, session: s}
-	var staged []bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			r.unseenBody(c, s)
-			if b.height >= 0 {
-				staged = append(staged, b.staged)
-			}
-		})
+	tt := newTester(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { r.unseenBody(s) })
 	}, 600, 600)
-	b.height = 500
 	tt.Frame()
-	if len(staged) < 2 || staged[0] || !b.staged {
-		t.Fatalf("sized builds %v: want first uncommitted, then placed", staged)
+	if b.staged {
+		t.Fatal("staged before its height came")
+	}
+	b.height = 500
+	live.Bump()
+	tt.Frame()
+	if !b.staged {
+		t.Fatal("not staged once placed with its height")
 	}
 }
 
@@ -134,7 +148,9 @@ func TestReaderSwitchKeepsShownForSlowBody(t *testing.T) {
 		t.Fatal("the visible body was replaced before the new body had a frame")
 	}
 	h.app.BodyHeight(vb, b.ID, 0) // an empty body is a valid frame, too
+	live.Bump()
 	h.app.BodyPainted(vb, b.ID)
+	live.Bump()
 	h.see("Second thread")
 }
 
@@ -147,12 +163,15 @@ func TestReaderSwitchUnresponsiveBodyRetries(t *testing.T) {
 	h.openThread(a.ThreadID)
 	h.seeBody(a.ID)
 	h.app.SetForeground(true)
+	live.Bump()
 	paint := h.plat.paintBody
 	switchTo(h, b.ThreadID)
 	stuck := unseenBody(h, b.ID)
 	h.app.SetForeground(false)
+	live.Bump()
 	h.advance(bodyPaintTimeout - time.Millisecond)
 	h.app.SetForeground(true)
+	live.Bump()
 	h.tt.Frame()
 	h.advance(time.Millisecond)
 	if stuck.closed {
@@ -175,6 +194,7 @@ func TestReaderSwitchStalledBodyReadCanRetry(t *testing.T) {
 	h.openThread(a.ThreadID)
 	h.seeBody(a.ID)
 	h.app.SetForeground(true)
+	live.Bump()
 	reading, release := gateBody(h.app.mail.reader, b.ID)
 	defer release()
 	paint := h.plat.paintBody
@@ -200,7 +220,9 @@ func TestReaderSwitchDoesNotRevealSupersededBody(t *testing.T) {
 	release, _ := gateThread(h, c.ThreadID)
 	switchTo(h, c.ThreadID)
 	h.app.BodyHeight(vb, b.ID, 500)
+	live.Bump()
 	h.app.BodyPainted(vb, b.ID)
+	live.Bump()
 	h.tt.Frame()
 	h.tt.Frame()
 	release()
@@ -209,12 +231,15 @@ func TestReaderSwitchDoesNotRevealSupersededBody(t *testing.T) {
 	}
 	vc := unseenBody(h, c.ID)
 	h.app.BodyPainted(vb, b.ID) // a queued callback on the retired binding
+	live.Bump()
 	h.app.BodyHeight(vc, c.ID, 320)
+	live.Bump()
 	h.tt.Frame()
 	if !vb.closed || va.closed {
 		t.Fatal("a superseded page revealed the new selection")
 	}
 	h.app.BodyPainted(vc, c.ID)
+	live.Bump()
 	h.see("Third thread")
 }
 
@@ -225,19 +250,25 @@ func TestReaderSwitchFailedThreadCanRetry(t *testing.T) {
 	h.openThread(a.ThreadID)
 	va := h.seeBody(a.ID)
 	r := h.app.mail.reader
-	get := r.getThread
+	get, open := r.getThread, r.openThread
 	r.getThread = func(ctx context.Context, id int64) (core.Thread, error) {
 		if id == b.ThreadID {
 			return core.Thread{}, context.DeadlineExceeded
 		}
 		return get(ctx, id)
 	}
+	r.openThread = func(ctx context.Context, tid, mid int64) (core.OpenedThread, error) {
+		if tid == b.ThreadID {
+			return core.OpenedThread{}, context.DeadlineExceeded
+		}
+		return open(ctx, tid, mid)
+	}
 	h.openThread(b.ThreadID)
 	h.see("重试")
 	if !va.closed {
 		t.Fatal("the failed selection left the previous message visible")
 	}
-	r.getThread = get
+	r.getThread, r.openThread = get, open
 	h.click("重试")
 	h.seeBody(b.ID)
 }
@@ -264,6 +295,7 @@ func TestReaderSwitchToSameMessageKeepsItsPage(t *testing.T) {
 	v := h.seeBody(m.ID)
 	b := r.bodies[m.ID]
 	h.app.mail.open([]mailItem{messageItem(m)}, 0)
+	live.Bump()
 	h.until("message alone", func() bool { return r.key[1] == m.ID && len(r.msgs) == 1 })
 	close(avatar)
 	if h.seeBody(m.ID) != v || v.closed {
@@ -283,15 +315,18 @@ func TestReaderOffscreenBodyDoesNotTimeOut(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	msgs := h.thread2(accs[0])
 	h.app.SetForeground(true)
+	live.Bump()
 	h.plat.paintBody = nil
 	h.openThreadWith(msgs[0].ThreadID, msgs[0].ID)
 	h.until("both views bound", func() bool { return h.plat.openViews() == 2 })
 	upper := h.plat.view(msgs[0].ID)
 	lower := h.plat.view(msgs[1].ID)
 	h.app.BodyHeight(upper, msgs[0].ID, 3000)
+	live.Bump()
 	h.app.BodyPainted(upper, msgs[0].ID)
+	live.Bump()
 	h.until("lower body below viewport", func() bool {
-		return h.app.mail.reader.bodies[msgs[1].ID].stopPaint == nil && h.app.mail.reader.scroll.MaxY > 2000
+		return h.app.mail.reader.bodies[msgs[1].ID].stopPaint == nil && h.app.mail.reader.scroll.MaxY() > 2000
 	})
 	h.advance(bodyPaintTimeout)
 	if lower.closed {
@@ -318,9 +353,12 @@ func TestReaderPrintWaitsForAssignedDocument(t *testing.T) {
 	r.toggle(id)
 	r.toggle(id)
 	h.app.BodyPainted(stale, id)
+	live.Bump()
 	v := h.plat.view(id)
 	h.app.BodyHeight(v, id, 80)
+	live.Bump()
 	h.app.BodyPainted(v, id)
+	live.Bump()
 	if h.countPrefix("Print") != 0 {
 		t.Fatal("the deferred print survived folding its binding")
 	}
@@ -329,7 +367,9 @@ func TestReaderPrintWaitsForAssignedDocument(t *testing.T) {
 	v = h.plat.view(id)
 	r.printMail()
 	h.app.BodyHeight(v, id, 80)
+	live.Bump()
 	h.app.BodyPainted(v, id)
+	live.Bump()
 	if h.countCalls(fmt.Sprint("Print ", id)) != 1 {
 		t.Fatal("the queued print did not print the newly painted document exactly once")
 	}
@@ -396,6 +436,7 @@ func TestReaderSwitchBackDropsPendingRead(t *testing.T) {
 func switchTo(h *harness, id int64) {
 	h.plat.paintBody = nil // deliver height and painted independently
 	h.app.mail.open([]mailItem{{ID: id, Thread: true}}, 0)
+	live.Bump()
 	h.tt.Frame()
 }
 
@@ -423,7 +464,9 @@ func TestReaderSwitchDropsKeptThreadsReads(t *testing.T) {
 	h.post(func() { r.on(r.prev).expand(msgs[0].ID) }) // work the kept thread has under way as it goes
 	h.drain()
 	h.app.BodyHeight(vb, b.ID, 120)
+	live.Bump()
 	h.app.BodyPainted(vb, b.ID)
+	live.Bump()
 	h.until("the kept thread gone", func() bool { return r.prev == nil })
 	close(gate)
 	h.until("the held read back", read.Load)
@@ -451,7 +494,9 @@ func TestReaderSwitchKeptPagesCallBack(t *testing.T) {
 
 	h.post(func() {
 		h.app.BodyHeight(va, a.ID, 321)
+		live.Bump()
 		h.app.BodyLink(va, "https://example.com/kept")
+		live.Bump()
 	})
 	h.drain()
 	if kept.bodies[a.ID].height != 321 || !h.app.linkOpen || h.app.link != "https://example.com/kept" {
@@ -460,7 +505,9 @@ func TestReaderSwitchKeptPagesCallBack(t *testing.T) {
 	h.click("取消")
 
 	h.app.BodyHeight(vb, b.ID, 120)
+	live.Bump()
 	h.app.BodyPainted(vb, b.ID)
+	live.Bump()
 	h.until("the kept thread gone", func() bool { return r.prev == nil })
 	h.post(func() { h.app.BodyLink(va, "https://example.com/gone") })
 	h.drain()
@@ -483,7 +530,7 @@ func TestReaderSwitchKeptThreadTakesNoInput(t *testing.T) {
 	if !ok {
 		t.Fatal("the kept thread's actions are not shown")
 	}
-	h.tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
+	h.tt.ClickAt(ui.Point{X: at.X + at.W/2, Y: at.Y + at.H/2})
 	time.Sleep(50 * time.Millisecond) // a draft is made off the UI thread
 	for range 5 {
 		h.drain()

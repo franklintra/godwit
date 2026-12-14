@@ -95,6 +95,7 @@ type Env struct {
 	clock   *testclock.Clock
 	imap    []testmail.Option             // every account's IMAP server's
 	ad      *atomic.Pointer[Autodiscover] // the network Autodiscover reaches: StartEWSAutodiscover's
+	auto    bool                          // the Service syncs in the background (not WithoutAutoSync)
 }
 
 type mailServers struct {
@@ -212,7 +213,7 @@ func New(t testing.TB, opts ...Option) *Env {
 	if cfg.confirm {
 		core.WithUISession(t.Context(), svc)
 	}
-	e := &Env{Svc: svc, DataDir: dir, servers: map[int64]*mailServers{}, started: map[string]*mailServers{}, clock: clock, imap: cfg.imap, ad: ad}
+	e := &Env{Svc: svc, DataDir: dir, servers: map[int64]*mailServers{}, started: map[string]*mailServers{}, clock: clock, imap: cfg.imap, ad: ad, auto: cfg.autoSync}
 	svc.SetClockForTest(e.clock)
 
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -559,6 +560,10 @@ func (e *Env) Deliver(t testing.TB, accountID int64, folder string, raw []byte) 
 		t.Fatal(err)
 	}
 }
+
+// AutoSync reports whether the Service syncs in the background, as it does
+// unless WithoutAutoSync.
+func (e *Env) AutoSync() bool { return e.auto }
 
 // Sent is every message the account's sending server accepted, as sent.
 func (e *Env) Sent(accountID int64) [][]byte {

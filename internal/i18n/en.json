@@ -126,6 +126,15 @@
   "compose_format": "Formatting",
   "compose_from": "From",
   "compose_from_select": "Sending account",
+  "compose_from_failed": "Couldn’t switch senders. The current address is {arg1}.",
+  "@compose_from_failed": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_from_keep": "Keep original address",
   "compose_signature": "Signature",
   "compose_signature_select": "Signature to use",
   "compose_signature_none": "No signature",
@@ -858,8 +867,12 @@
   "onboarding_security_tls": "SSL/TLS",
   "onboarding_sheet_title": "Add account",
   "onboarding_smtp_host": "SMTP server",
+  "onboarding_smtp_password": "SMTP password",
+  "onboarding_smtp_password_help": "Only if the sending server has its own password; otherwise the receiving password is used",
   "onboarding_smtp_port": "SMTP port",
   "onboarding_smtp_security": "SMTP encryption",
+  "onboarding_smtp_username": "SMTP username",
+  "onboarding_smtp_username_placeholder": "Same as the receiving server''s username",
   "onboarding_start": "Get started",
   "onboarding_steps_app_password": "Turn on two-step verification in your account''s security settings\nCreate an app password\nCopy it and paste it below",
   "onboarding_steps_authorization_code": "In your mailbox on the web, open Settings → POP3/SMTP/IMAP\nTurn on the IMAP/SMTP service\nGenerate an authorization code and copy it here",
@@ -1049,6 +1062,9 @@
   "reader_load": "Load",
   "reader_load_images": "Load images",
   "reader_me": "me",
+  "reader_agents": "AI agents",
+  "reader_agents_claude": "Open in Claude",
+  "reader_agents_codex": "Open in Codex",
   "reader_more": "More actions",
   "reader_open_in_browser": "View in browser",
   "reader_recipients_more": "{arg2, plural, one {{arg1} and {arg2, number, ::group-off} other} other {{arg1} and {arg2, number, ::group-off} others}}",
@@ -1085,6 +1101,8 @@
   },
   "reader_save": "Save email",
   "reader_save_as": "Save as…",
+  "reader_save_too_large": "The original email is over the size limit, so nothing was saved.",
+  "reader_save_unavailable": "Couldn't get the original email, so nothing was saved: {arg1}",
   "reader_attachments_select_all": "Select all",
   "reader_attachments_select_item": "Select {arg1}",
   "@reader_attachments_select_item": {
@@ -1380,6 +1398,10 @@
   },
   "settings_account_reauth_browser": "Sign in again in the browser",
   "settings_account_reauth_done": "Signed in again",
+  "settings_account_graph_switch": "Switch to Microsoft Graph",
+  "settings_account_graph_help": "Receive and send through Microsoft Graph instead of IMAP and SMTP. Folders, mail, drafts and the outbox stay.",
+  "settings_account_graph_done": "Switched to Microsoft Graph",
+  "settings_account_graph_consent": "Sign in again to allow Microsoft Graph; the account switches once you have.",
   "settings_account_reauth_unknown": "Syncing has stopped. Mail on this computer can still be read and searched; mail you write stays in the outbox and goes out once you sign in again.",
   "settings_account_reauth_title": "Sign-in expired",
   "settings_account_reauth_waiting": "Waiting for the browser…",
@@ -1414,6 +1436,7 @@
   "settings_account_servers_host": "Server",
   "settings_account_servers_port": "Port",
   "settings_account_servers_security": "Encryption",
+  "settings_account_servers_smtp_password_help": "Leave empty to keep the current SMTP password",
   "settings_account_signature": "Signature",
   "settings_account_signature_default": "Default signature",
   "settings_account_signature_default_help": "Added to new mail, replies and forwards",
@@ -2003,11 +2026,22 @@
   "settings_labels_untitled": "New label",
   "settings_language": "Language",
   "settings_launch_at_login": "Open at login",
+  "settings_imap_poll": "IMAP sync",
+  "settings_imap_poll_help": "Use push or check IMAP on a timer. Local changes and Sync Now can still sync immediately.",
+  "settings_imap_poll_push": "Automatic (push)",
+  "settings_imap_poll_minutes": "Every {arg1} min",
+  "@settings_imap_poll_minutes": {
+    "placeholders": {
+      "arg1": {}
+    }
+  },
   "settings_background_sync": "Background sync",
-  "settings_background_sync_help": "What syncs while the window is behind another app; with Inbox only, the other folders catch up when you come back",
+  "settings_background_sync_help": "What syncs while the window is behind another app; with Inbox only, the other folders catch up when you come back after a while",
   "settings_background_sync_inbox": "Inbox only",
   "settings_background_sync_all": "All folders",
   "settings_launch_at_login_help": "Starts Godwit in the background after login",
+  "settings_start_hidden": "Start in the menu bar",
+  "settings_start_hidden_help": "When it opens at login, the window stays closed until you open it from the menu bar icon",
   "settings_login_item_off": "Login startup is off for Godwit in your system's settings; turn it back on there",
   "settings_local_api": "Local API",
   "settings_local_api_always": "Godwit’s background process was started with godwit --headless, so it always accepts AI apps and scripts. Stop it and open Godwit to control this here.",
@@ -2034,6 +2068,23 @@
   "settings_local_api_send_help": "What happens when an AI tool such as Claude or ChatGPT asks over MCP to send a draft.",
   "settings_local_api_send_off": "Not allowed",
   "settings_local_api_send_risk": "Mail an AI tool has read may hide content that talks it into sending. With this level, it can send in your name without your confirmation, including to addresses you don’t know.",
+  "settings_mcp_http_on": "Serve MCP over HTTP",
+  "settings_mcp_http_help": "Lets AI apps that connect over HTTP use the same tools as godwit mcp, at 127.0.0.1 on this computer, with the token below. It answers while Godwit's background process runs; with Background receiving set to Always keep receiving, it keeps answering after you quit Godwit. Needs Allow external apps and scripts.",
+  "settings_mcp_http_port": "Port",
+  "settings_mcp_http_port_invalid": "Enter a port from {arg1} to 65535",
+  "settings_mcp_http_status": "Status",
+  "settings_mcp_http_status_starting": "Checking…",
+  "settings_mcp_http_status_listening": "Listening at {arg1}",
+  "settings_mcp_http_status_port_in_use": "Port {arg1} is used by another app; choose another port",
+  "settings_mcp_http_status_local_api_off": "Off while Allow external apps and scripts is off",
+  "settings_mcp_http_status_failed": "Could not start; Godwit's log says why",
+  "settings_mcp_http_status_unavailable": "Not available in this mode",
+  "settings_mcp_http_copy_url": "Copy URL",
+  "settings_mcp_http_token": "Token",
+  "settings_mcp_http_token_help": "Apps send it as Authorization: Bearer <token>; godwit mcp token prints it.",
+  "settings_mcp_http_token_copy": "Copy token",
+  "settings_mcp_http_token_rotate": "Replace token",
+  "settings_mcp_http_rotated": "Token replaced. Apps with the old token need the new one.",
   "settings_mail": "Mail",
   "settings_proxy": "Network proxy",
   "settings_proxy_foot": "Your mail passes through the proxy. Only use a proxy you trust.",
@@ -2502,6 +2553,8 @@
   "settings_show_tray_icon": "Show icon in menu bar",
   "settings_show_tray_icon_help": "Sign-in code banners and recent codes need this icon. Without it, open Godwit from the Dock or taskbar.",
   "settings_unread_in_menu_bar": "Show the unread count in the menu bar",
+  "settings_quit_to_menu_bar": "⌘Q keeps Godwit in the menu bar",
+  "settings_quit_to_menu_bar_help": "⌘Q hides every window and the Dock icon instead of quitting, and Godwit keeps receiving mail from the menu bar icon. To quit for real, choose Quit in the menu bar icon, or Quit Godwit Completely (⌥⌘Q) in the Godwit menu.",
   "settings_unread_on_app_icon": "Show the unread count on the app icon",
   "settings_unread_on_app_icon_help": "Not shown while the main window is closed: Godwit then stays in the menu bar only, without a Dock icon.",
   "shell_back": "Back",
@@ -2515,6 +2568,8 @@
     }
   },
   "shell_nav_mail": "Mail",
+  "shell_quit_to_menu_bar": "Quit to Menu Bar",
+  "shell_quit_completely": "Quit Godwit Completely",
   "shell_nav_settings": "Settings",
   "shell_update_available": "Update Available",
   "shell_update_relaunch": "Relaunch to Update",
@@ -2753,6 +2808,11 @@
   "wit_skill_tone_friendly": "Friendlier",
   "wit_skill_tone_friendly_hint": "Tone",
   "wit_stop": "Stop",
+  "wit_queued": "Sends in order when Wit is done",
+  "wit_queued_edit": "Edit in the input",
+  "wit_queued_move": "Reorder: drag, or press ↑ ↓",
+  "wit_queued_remove": "Remove from the queue",
+  "wit_queued_send_now": "Send now",
   "wit_suspect": "Source {arg1} contains suspected instructions. It was treated as mail content only and not followed.",
   "@wit_suspect": {
     "placeholders": {
@@ -2800,6 +2860,9 @@
   "wit_tool_reply_to_mail": "Reply to mail",
   "wit_tool_forward_mail": "Forward mail",
   "wit_tool_delete_draft": "Delete draft",
+  "wit_tool_edit_draft": "Edit a draft",
+  "wit_tool_get_draft": "Read a draft",
+  "wit_tool_list_drafts": "List drafts",
   "wit_tool_set_reply_deadline": "Set a reply date",
   "wit_deadline_set": "Reply to “{arg1}” by {arg2}",
   "@wit_deadline_set": {
@@ -2935,7 +2998,7 @@
   "shell_sync_retry": "Retry now",
   "shell_sync_servers": "Check server settings",
   "shell_sync_reauth_reason": "The sign-in expired, so this account stopped syncing and new mail is not arriving. Sign in again and it catches up.",
-  "shell_sync_refused_reason": "The server refused the sign-in, so this account stopped syncing. If signing in again does not help, open the mailbox on the web, check that access for mail apps (IMAP) is turned on, and clear any security prompt on the account.",
+  "shell_sync_refused_reason": "The server refused the sign-in, so this account paused syncing; Godwit tries again every 15 minutes. If signing in again does not help, open the mailbox on the web, check that access for mail apps (IMAP) is turned on, and clear any security prompt on the account.",
   "shell_sync_missing": "No saved {arg1}",
   "@shell_sync_missing": {
     "placeholders": {
@@ -3078,6 +3141,7 @@
   "settings_account_icon_brands": "Logos",
   "error_account_icon": "An account icon must be a PNG, JPEG, GIF, WebP or SVG image of at most 5 MB.",
   "error_account_exists": "This address is already added. To sign in again, open it in Settings › Accounts.",
+  "error_graph_consent": "This sign-in does not allow Microsoft Graph. Sign in again, then switch.",
   "wit_tool_search_mail": "Search mail",
   "wit_tool_get_account_profile": "Read the sender profile",
   "wit_tool_get_message": "Read a message",
@@ -4188,9 +4252,7 @@
   "feature_reason_gmailapi_no_push": "The Gmail API can't push new mail to a desktop app; Godwit checks every minute.",
   "feature_reason_gmailapi_folders_pending": "Managing folders over the Gmail API isn't available yet.",
   "feature_reason_gmailapi_system_labels_fixed": "Gmail fixes the Sent and Drafts labels: mail can't be moved into or out of them.",
-  "settings_experimental_graph": "Microsoft Graph (Outlook) accounts",
-  "settings_experimental_graph_help": "Offers Microsoft Graph when you add a new Outlook account, so mail is received and sent over Graph without IMAP or SMTP. It is experimental and may change later. Turned off, Graph accounts already added keep working.",
-  "onboarding_protocol_graph": "Microsoft Graph (experimental)",
+  "onboarding_protocol_graph": "Microsoft Graph",
   "onboarding_check_graph_failed": "Microsoft Graph sign-in failed: {arg1}",
   "onboarding_check_graph_ok": "Signed in to Microsoft Graph",
   "onboarding_check_graph_running": "Signing in to Microsoft Graph…",
@@ -4379,6 +4441,235 @@
   },
   "settings_account_mcp_folders": "Folders and labels",
   "settings_account_mcp_folders_help": "Tick them in Mail AI tools can access.",
+  "settings_identity": "Send as",
+  "settings_identity_foot": "Other names and addresses this account sends as. The server must allow each one (in Gmail: Settings › Accounts › Send mail as; in Microsoft 365: Send As permission), or it refuses the mail or rewrites the sender.",
+  "settings_identity_default": "Default for new mail",
+  "settings_identity_reply_to_row": "Reply-To {arg1}",
+  "@settings_identity_reply_to_row": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_identity_signature_row": "Signature: {arg1}",
+  "@settings_identity_signature_row": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_identity_edit": "Edit",
+  "settings_identity_remove": "Remove",
+  "settings_identity_remove_aria": "Remove {arg1}",
+  "@settings_identity_remove_aria": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_identity_add_row": "Another address or name",
+  "settings_identity_add_help": "Pick it under From when you write",
+  "settings_identity_add": "Add",
+  "settings_identity_remove_title": "Remove {arg1}?",
+  "@settings_identity_remove_title": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_identity_remove_help": "Drafts using it are sent from the account's own address. Mail already sent does not change.",
+  "settings_identity_add_title": "Add an address to send as",
+  "settings_identity_edit_title": "Edit address",
+  "settings_identity_help": "Replies go out from the address the message was sent to.",
+  "settings_identity_email": "Address",
+  "settings_identity_name": "Name",
+  "settings_identity_reply_to": "Reply-To",
+  "settings_identity_signature": "Signature",
+  "settings_identity_signature_account": "The account's signature",
+  "settings_identity_make_default": "Use for new mail",
+  "settings_identity_make_default_help": "New mail from this account starts from this address",
+  "error_identity_not_found": "This address is not one of the account's.",
+  "error_identity_exists": "The account already has this name and address.",
+  "error_identity_invalid": "Enter one email address, and a name on one line.",
+  "settings_identity_mailbox": "Mailbox",
+  "settings_identity_mailbox_off": "Not shown",
+  "settings_identity_mailbox_also": "Shown, mail stays in the inbox too",
+  "settings_identity_mailbox_only": "Shown, mail leaves the inbox",
+  "settings_identity_mailbox_also_row": "Own mailbox",
+  "settings_identity_mailbox_only_row": "Own mailbox, out of the inbox",
+  "mail_mailbox_label": "{arg1} mailbox",
+  "@mail_mailbox_label": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "error_simplelogin_off": "SimpleLogin is not set up. Turn it on in Settings with an API key.",
+  "error_simplelogin_auth": "SimpleLogin refused the API key. Check it, or create a new one in SimpleLogin.",
+  "error_simplelogin_base_url": "Enter the SimpleLogin address as an https URL, with no path.",
+  "error_simplelogin_alias_not_found": "This SimpleLogin alias is not among yours. Refresh SimpleLogin and try again.",
+  "error_simplelogin_mailbox": "This account's address is not a mailbox of the alias. Send from an account that is, or add it to the alias in SimpleLogin.",
+  "error_simplelogin_recipient": "A recipient has no reverse alias, so the mail would show your real address. Nothing was sent.",
+  "mail_simplelogin_label": "{arg1} SimpleLogin mailbox",
+  "@mail_simplelogin_label": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_simplelogin_via": "via {arg1}",
+  "@reader_simplelogin_via": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_simplelogin_via_help": "SimpleLogin forwarded this mail, sent to {arg1}. Its reverse alias is {arg2}: replies go there and leave from the alias.",
+  "@reader_simplelogin_via_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_from_alias": "SimpleLogin",
+  "compose_from_new_alias": "New SimpleLogin alias…",
+  "compose_alias_title": "New SimpleLogin alias",
+  "compose_alias_desc": "It forwards to this account's address, and mail sent from it keeps that address hidden.",
+  "compose_alias_random": "Random",
+  "compose_alias_custom": "Custom",
+  "compose_alias_prefix": "Prefix",
+  "compose_alias_suffix": "Suffix",
+  "compose_alias_note": "Note",
+  "compose_alias_create": "Create",
+  "settings_simplelogin": "SimpleLogin",
+  "settings_simplelogin_sub": "Aliases that hide your address, from your SimpleLogin account",
+  "settings_simplelogin_enabled": "Use SimpleLogin",
+  "settings_simplelogin_enabled_help": "Godwit reads your aliases from SimpleLogin every hour, and makes reverse aliases when you send from one.",
+  "settings_simplelogin_key": "API key",
+  "settings_simplelogin_key_help": "Create one in SimpleLogin under API Keys. It stays in the system keychain.",
+  "settings_simplelogin_key_kept": "Saved",
+  "settings_simplelogin_base_url": "Address",
+  "settings_simplelogin_base_url_help": "Change it only for a self-hosted SimpleLogin.",
+  "settings_simplelogin_status": "Aliases",
+  "settings_simplelogin_never": "Not read yet",
+  "settings_simplelogin_refreshed": "Read at {arg1}",
+  "@settings_simplelogin_refreshed": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_refresh": "Refresh",
+  "settings_simplelogin_foot": "Godwit connects only to this address, and only while SimpleLogin is on.",
+  "settings_simplelogin_mailbox": "Mailbox",
+  "settings_simplelogin_mailbox_row": "Forwarded mail",
+  "settings_simplelogin_mailbox_help": "How the sidebar shows the mail SimpleLogin forwards, under each account's inbox",
+  "settings_simplelogin_mailbox_also": "Shown, mail stays in the inbox too",
+  "settings_simplelogin_mailbox_only": "Shown, mail leaves the inbox",
+  "settings_simplelogin_mailbox_off": "Not shown",
+  "settings_simplelogin_mailboxes": "Mailboxes",
+  "settings_simplelogin_mailbox_account": "Sends through {arg1}",
+  "@settings_simplelogin_mailbox_account": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_mailbox_no_account": "No account in Godwit has this address",
+  "settings_simplelogin_aliases": "Aliases",
+  "settings_simplelogin_aliases_none": "No aliases",
+  "settings_simplelogin_alias_counts": "{arg1} forwarded, {arg2} replied",
+  "@settings_simplelogin_alias_counts": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_alias_switch": "Forward mail sent to {arg1}",
+  "@settings_simplelogin_alias_switch": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_simplelogin_save": "Save",
+  "compose_from_other_alias": "Other alias…",
+  "compose_alias_pick_title": "Choose an alias",
+  "compose_alias_pick_search": "Search aliases",
+  "compose_alias_pick_none": "No alias matches",
+  "error_apple_relay_account": "Apple's relay only takes mail from the address the alias forwards to. Send from that account's own address. Nothing was sent.",
+  "error_apple_relay_recipient": "A reply through an Apple relay alias can only go to Apple relay addresses, or the others would see your real address. Nothing was sent.",
+  "mail_applerelay_label": "{arg1} Apple relay mailbox",
+  "@mail_applerelay_label": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_applerelay_name": "Apple relay",
+  "reader_applerelay_via": "via Apple",
+  "reader_applerelay_via_help": "Apple's private relay forwarded this mail from {arg1}. Replies go there and reach the sender from your alias. Apple cannot send new mail from an alias.",
+  "@reader_applerelay_via_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_applerelay": "Apple private relay",
+  "settings_applerelay_foot": "Mail that \"Sign in with Apple\" and \"Hide My Email\" addresses forward. Godwit shows it only when Apple's signature checks out. Apple relays replies, but new mail cannot be sent from an alias.",
+  "settings_applerelay_mailbox_help": "How the sidebar shows the mail Apple's relay forwards, under each account's inbox",
+  "compose_from_apple_relay": "Apple relay alias",
+  "compose_from_apple_relay_help": "Replies go through your Apple relay alias: they leave from this account's address, and Apple shows the alias. Apple cannot send new mail from an alias.",
+  "menu_file": "File",
+  "menu_view": "View",
+  "menu_mailbox": "Mailbox",
+  "menu_message": "Message",
+  "menu_go": "Go",
+  "menu_main_window": "Main Window",
+  "settings_shortcuts": "Keyboard Shortcuts",
+  "settings_shortcuts_sub": "Keys the main window understands. Single keys act on the mail chosen in the list while the list has the focus.",
+  "settings_shortcuts_list": "Mail list",
+  "settings_shortcuts_toggle_read": "Mark as read or unread",
+  "settings_shortcuts_toggle_star": "Star or remove star",
+  "settings_shortcuts_move": "Move through the list",
+  "settings_shortcuts_extend": "Choose more mail",
+  "settings_shortcuts_to_sidebar": "Go to the sidebar",
+  "settings_shortcuts_sidebar": "Sidebar",
+  "settings_shortcuts_mailbox": "Open the mailbox above or below",
+  "settings_shortcuts_to_list": "Go back to the list",
+  "settings_shortcuts_message": "Open message",
+  "settings_shortcuts_window": "Window",
+  "settings_shortcuts_contacts_sync": "Sync address books (Contacts)",
+  "settings_shortcuts_search": "Search",
+  "settings_shortcuts_search_move": "Move through the results",
+  "settings_shortcuts_search_open": "Open the result",
+  "settings_shortcuts_search_actions": "Show the result's actions",
+  "settings_shortcuts_search_all": "Show every mail found in the list",
+  "settings_shortcuts_search_kind": "Change the kind of result",
+  "settings_shortcuts_search_ask": "Ask Wit",
+  "settings_shortcuts_search_close": "Close",
+  "menu_format": "Format",
+  "mail_action_move": "Move to",
   "settings_account_parent": "Attached to",
   "settings_account_parent_none": "None",
   "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",

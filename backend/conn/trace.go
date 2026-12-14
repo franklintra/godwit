@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"weak"
 
 	"github.com/emersion/go-imap/v2"
@@ -32,7 +34,9 @@ const (
 // trace records an IMAP connection's traffic, both ways, once armed after
 // login, so the commands and responses before a parse error can be reported.
 // It is in memory only, and LogTrace masks it before it reaches the log.
+// It also notes when the last traffic passed, armed or not (LastTraffic).
 type trace struct {
+	last  atomic.Int64 // Unix nanoseconds of the last bytes either way
 	mu    sync.Mutex
 	armed bool
 	buf   []byte
@@ -40,6 +44,7 @@ type trace struct {
 
 // Write is go-imap's DebugWriter: it never fails the connection.
 func (t *trace) Write(p []byte) (int, error) {
+	t.last.Store(time.Now().UnixNano())
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.armed {
@@ -72,6 +77,22 @@ func addTrace(c *imapclient.Client, t *trace) {
 	k := weak.Make(c)
 	traces.Store(k, t)
 	runtime.AddCleanup(c, func(k weak.Pointer[imapclient.Client]) { traces.Delete(k) }, k)
+}
+
+// LastTraffic is when bytes last passed either way on c's connection; zero
+// for a client this package did not dial, or before any did.
+func LastTraffic(c *imapclient.Client) time.Time {
+	if c == nil {
+		return time.Time{}
+	}
+	v, ok := traces.Load(weak.Make(c))
+	if !ok {
+		return time.Time{}
+	}
+	if n := v.(*trace).last.Load(); n != 0 {
+		return time.Unix(0, n)
+	}
+	return time.Time{}
 }
 
 // LogTrace logs the end of c's traffic, masked, when err is a protocol error:

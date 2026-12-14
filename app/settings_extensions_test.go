@@ -19,6 +19,7 @@ import (
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -26,6 +27,7 @@ func TestMain(m *testing.M) {
 	coretest.ServeMCPIfChild()
 	coretest.ServeNativeIfChild()
 	kit.BackdropBlur = false // slow on the Tester's CPU renderer; kit's own test covers it
+	kit.ShowWebView = standIn
 	os.Exit(m.Run())
 }
 
@@ -63,6 +65,7 @@ func TestSkillsChangedRefreshesSettings(t *testing.T) {
 	h.until("initial skills", func() bool { return len(e.skills) > 0 })
 	writeSkill(t, h.env, "meeting-notes")
 	h.app.onEvent(events.Event{Type: events.SkillsChanged})
+	live.Bump()
 	h.advance(refreshEvery)
 	h.see("Meeting Notes")
 	h.see("Brief the email")
@@ -236,8 +239,9 @@ func TestSkillsChangedWithMailEventsRefreshesMail(t *testing.T) {
 	a, _, _ := skillRefreshApp(t)
 	a.route = Route{Page: PageMail, ThreadID: 1}
 	a.refresh([]events.Event{{Type: events.SkillsChanged}, {Type: events.MessagesChanged}})
-	if a.loads.Gen() != 1 || a.mail.list.Gen() != 1 || a.mail.reader.read.Gen() != 1 {
-		t.Fatalf("mixed events skipped mail refresh: shell=%d mail=%d reader=%d", a.loads.Gen(), a.mail.list.Gen(), a.mail.reader.read.Gen())
+	// The mail list waits for the load to land and reads with what it read.
+	if a.loads.Gen() != 1 || !a.mail.waitLoad || a.mail.reader.read.Gen() != 1 {
+		t.Fatalf("mixed events skipped mail refresh: shell=%d mail waits %v reader=%d", a.loads.Gen(), a.mail.waitLoad, a.mail.reader.read.Gen())
 	}
 }
 
@@ -795,5 +799,37 @@ func TestMCPTarget(t *testing.T) {
 		if got := mcpTarget(c.s); got != c.want {
 			t.Errorf("mcpTarget(%+v) = %q, want %q", c.s, got, c.want)
 		}
+	}
+}
+
+// A field whose condition names a text field comes and goes as that field is
+// typed in, and the field typed in keeps the focus.
+func TestPluginConfigWhenFollowsTyping(t *testing.T) {
+	var fields []plugins.ConfigField
+	if err := json.Unmarshal([]byte(`[
+		{"key": "region", "type": "text", "label": "区域"},
+		{"key": "bucket", "type": "text", "label": "存储桶", "when": {"key": "region", "equals": "eu"}}
+	]`), &fields); err != nil {
+		t.Fatal(err)
+	}
+	f := newPluginForm("demo", []core.ConfigValue{{Key: "region"}, {Key: "bucket"}})
+	tt := newTester(t, func() { (&extView{}).configView(f, fields, false) }, 640, 480)
+	tt.Frame()
+	if tt.HasText("存储桶") {
+		t.Fatal("bucket shown before its condition holds")
+	}
+	tt.Click("区域") // the input, by its label
+	tt.Type("eu")
+	tt.Frame()
+	if !tt.HasText("存储桶") {
+		t.Fatalf("bucket not shown after typing eu: %q", tt.Texts())
+	}
+	tt.Type("x")
+	tt.Frame()
+	if tt.HasText("存储桶") {
+		t.Fatal("bucket still shown after the condition stopped holding")
+	}
+	if f.vals["region"].s != "eux" {
+		t.Fatalf("region %q: the field lost the focus as the form changed", f.vals["region"].s)
 	}
 }

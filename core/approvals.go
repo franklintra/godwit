@@ -63,8 +63,9 @@ type Approval struct {
 	Destinations              []string
 	// SessionAllow: 本次对话都允许 can approve it (ResolveApprovalForConversation).
 	SessionAllow bool
-	// DraftID is the draft it made (an allowed create_draft), while that
-	// draft exists: 0 once it is sent or deleted.
+	// DraftID is the draft it made (an allowed create_draft) or changed (an
+	// allowed edit_draft), while that draft exists: 0 once it is sent or
+	// deleted.
 	DraftID int64
 	// DraftEdit: it edits the draft of its conversation (update_draft,
 	// update_selection), which the compose window shows in place.
@@ -258,6 +259,13 @@ func (a approvalRow) toolResult() ai.ToolResult {
 	}
 	if a.State == "done" {
 		r.Output = json.RawMessage(a.result)
+		if a.Tool == "create_draft" && a.DraftID > 0 { // made in the commit: its id is known only now
+			var m map[string]any
+			if json.Unmarshal(r.Output, &m) == nil {
+				m["draft_id"] = a.DraftID
+				r.Output, _ = json.Marshal(m)
+			}
+		}
 	} else {
 		r.Error = a.result
 	}
@@ -268,7 +276,8 @@ func (s *Service) approvalRows(ctx context.Context, where string, args ...any) (
 	rows, err := s.db.Query(ctx, `SELECT a.id, a.run_id, r.conversation_id, a.seq, a.tool, a.args, a.summary, a.state, a.result,
 		a.call_id, a.target_kind, a.target_id, a.target_version, a.destinations, a.binding, a.source, a.extension,
 		CASE a.source WHEN 'mcp' THEN (SELECT name FROM mcp_servers WHERE id = CAST(a.extension AS INTEGER)) END,
-		(SELECT MAX(id) FROM drafts WHERE ai_approval_id = a.id), a.input
+		COALESCE((SELECT MAX(id) FROM drafts WHERE ai_approval_id = a.id),
+			CASE WHEN a.tool = 'edit_draft' AND a.state = 'done' THEN (SELECT id FROM drafts WHERE id = a.target_id) END), a.input
 		FROM approvals a JOIN runs r ON r.id = a.run_id
 		WHERE `+where+" ORDER BY a.run_id, a.seq", args...)
 	if err != nil {
@@ -401,6 +410,25 @@ func (s *Service) decideAs(ctx context.Context, id int64, accept bool, args json
 			return err
 		}
 	}
+	// What these write is bound to the draft their approval names (its revision,
+	// not in the outbox): edited arguments could name another, unchecked. They take none at all.
+	if accept && args != nil && (a.Tool == "edit_draft" || a.Tool == "delete_draft") {
+		return fmt.Errorf("%s takes no edited arguments", a.Tool)
+	}
+	if accept && args != nil && a.targetKind == "draft" {
+		// execute's guard checks the bound draft and revision: edited arguments name them too.
+		var in struct {
+			DraftID  int64  `json:"draft_id"`
+			Revision *int64 `json:"revision"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return err
+		}
+		// An edit's revision is its undo's: it must be there (delete_draft has none).
+		if in.Revision == nil && isDraftEdit(a.Tool) || in.DraftID != a.targetID || in.Revision != nil && *in.Revision != a.targetVersion {
+			return fmt.Errorf("the edited arguments name another draft than approval %d", id)
+		}
+	}
 	if accept && args != nil && (a.Tool == "create_draft" || a.Tool == "reply_to_mail" || a.Tool == "forward_mail") {
 		if args, err = s.editedDraftArgs(ctx, a.Args, args); err != nil {
 			return err
@@ -525,6 +553,9 @@ func (s *Service) execute(ctx context.Context, a approvalRow, ex *executor, args
 	if a.Tool == "set_reply_deadline" {
 		s.publishView() // views reread, as after commitDeadline
 	}
+	if a.Tool == "edit_draft" {
+		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: a.targetID}) // a compose window showing it reloads
+	}
 	if a.Tool == "delete_draft" {
 		// After the commit: a crash before this leaves files the next start removes.
 		if err := os.RemoveAll(s.draftDir(a.targetID)); err != nil {
@@ -562,7 +593,7 @@ func (s *Service) resolveAll(ctx context.Context, runID int64, accept bool) erro
 	return errors.Join(errs...)
 }
 
-// CancelRun ends a run when its panel closes. A run in flight is cancelled;
+// CancelRun ends a run (Stop, or its panel closing). A run in flight is cancelled;
 // an approved call executing outside the lock (external mode) is waited for;
 // an interrupted one has its pending approvals rejected ("cancelled") and those
 // results added to the conversation state without asking the model, so the
@@ -589,14 +620,19 @@ func (s *Service) CancelRun(ctx context.Context, runID int64) error {
 		return nil
 	}
 	convID, err := s.ledger.close(ctx, runID, "cancelled", msgCancelled)
-	s.bus.Publish(events.Event{Type: events.ApprovalsChanged, ConversationID: convID})
+	s.approvalsChanged(convID)
 	return err
+}
+
+func (s *Service) approvalsChanged(convID int64) {
+	s.bus.Publish(events.Event{Type: events.ApprovalsChanged, ConversationID: convID})
 }
 
 // closedHistory closes runID's calls in conversation convID with results,
 // for the ledger's close: a question asked again that ends this way replaces
-// nothing, and a host proposal left no call in the conversation.
-func (s *Service) closedHistory(ctx context.Context, convID, runID int64, snap snapshot, results []ai.ToolResult) ([]sqlite.Statement, func(), error) {
+// nothing, unless keep (then it replaces what it was asked in place of, as
+// a run done would), and a host proposal left no call in the conversation.
+func (s *Service) closedHistory(ctx context.Context, convID, runID int64, snap snapshot, results []ai.ToolResult, keep bool) ([]sqlite.Statement, func(), error) {
 	var stmts []sqlite.Statement
 	if snap.ReadMail {
 		stmts = append(stmts, markConvReadMail(convID))
@@ -605,9 +641,9 @@ func (s *Service) closedHistory(ctx context.Context, convID, runID int64, snap s
 	switch {
 	case err != nil:
 		return nil, nil, err
-	case rw != nil:
+	case rw != nil && !keep:
 		return append(stmts, discardRewind(convID, runID, *rw)...), func() { s.putGrantsBack(runID) }, nil
-	case snap.Host:
+	case snap.Host: // a host run asks nothing again
 		return stmts, nil, nil
 	}
 	h, err := s.history(ctx, convID)
@@ -619,5 +655,9 @@ func (s *Service) closedHistory(ctx context.Context, convID, runID int64, snap s
 		return nil, nil, err
 	}
 	stmts = append(stmts, historyStmts(convID, ch)...)
-	return append(stmts, sqlite.Statement{SQL: "UPDATE runs SET hist_to = ? WHERE id = ? AND hist_from IS NOT NULL", Args: []any{closed.Next(), runID}}), nil, nil
+	stmts = append(stmts, sqlite.Statement{SQL: "UPDATE runs SET hist_to = ? WHERE id = ? AND hist_from IS NOT NULL", Args: []any{closed.Next(), runID}})
+	if rw == nil {
+		return stmts, nil, nil
+	}
+	return append(stmts, commitRewind(convID, runID, *rw, questionOf(closed, rw.to))...), func() { s.forgetGrants(runID) }, nil
 }

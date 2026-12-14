@@ -11,7 +11,7 @@ import (
 )
 
 // Accounts stored before attached accounts existed read as top-level ones;
-// removing a parent account makes its children top-level again (ADR 0051).
+// removing a parent account makes its children top-level again (ADR 0066).
 func TestMigrationAttachedAccounts(t *testing.T) {
 	all := store.Migrations
 	i := slices.IndexFunc(all, func(m []string) bool { return strings.Contains(strings.Join(m, "\n"), "parent_id") })

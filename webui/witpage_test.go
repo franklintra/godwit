@@ -473,6 +473,7 @@ type hookService struct {
 	mu           sync.Mutex
 	beforeGet    func()
 	onSubscribed func()
+	took         func(core.WitEvent) // called once the subscriber has taken each event
 }
 
 func (s *hookService) SubscribeConversation(id int64) (<-chan core.WitEvent, func()) {
@@ -484,7 +485,34 @@ func (s *hookService) SubscribeConversation(id int64) (<-chan core.WitEvent, fun
 	if fn != nil {
 		fn()
 	}
-	return ch, stop
+	s.mu.Lock()
+	took := s.took
+	s.mu.Unlock()
+	if took == nil {
+		return ch, stop
+	}
+	out, quit := make(chan core.WitEvent), make(chan struct{})
+	var once sync.Once
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				select {
+				case out <- ev: // unbuffered: the subscriber has it
+					took(ev)
+				case <-quit:
+					return
+				}
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return out, func() { once.Do(func() { close(quit); stop() }) }
 }
 
 func (s *hookService) GetConversation(ctx context.Context, id int64) (core.Conversation, error) {
@@ -615,7 +643,10 @@ func TestWitPageFollowRunWithinRead(t *testing.T) {
 // Text chunks emitted while GetConversation is slow (more than
 // core.WitBuffer) are buffered by Follow, not cut to the stream's buffer. The
 // Local API hop may lose older text when it falls behind a burst (the
-// stream's rule), never the newest, and nothing comes out of order.
+// stream's rule), never the newest, and nothing comes out of order. The
+// chunks come in two bursts each under core.WitBuffer, the second once Follow
+// took the first: one burst of 80 could outrun a hop on a loaded runner and
+// cut to the buffer before Follow's own buffering mattered.
 func TestWitPageFollowBuffersDuringSlowRead(t *testing.T) {
 	f := newWitPageFixture(t)
 	conv := f.newAsk(t)
@@ -623,9 +654,25 @@ func TestWitPageFollowBuffersDuringSlowRead(t *testing.T) {
 	for i := range chunks {
 		chunks[i] = fmt.Sprintf("[%d]", i)
 	}
-	f.llm.Script(coretest.Turn{Text: chunks, Hang: true})
+	const half = 40
+	taken := make(chan struct{})
+	var takenOnce sync.Once
+	f.llm.Script(coretest.Turn{Text: chunks, Hang: true, Pace: func(i int) {
+		if i != half {
+			return
+		}
+		select {
+		case <-taken:
+		case <-time.After(10 * time.Second):
+			t.Errorf("Follow did not take %s while GetConversation was slow", chunks[half-1])
+		}
+	}})
 	var run int64
-	f.w.SetService(&hookService{Service: uiService(t, f.e), beforeGet: func() {
+	f.w.SetService(&hookService{Service: uiService(t, f.e), took: func(ev core.WitEvent) {
+		if ev.Kind == "text" && strings.Contains(ev.Text, chunks[half-1]) {
+			takenOnce.Do(func() { close(taken) })
+		}
+	}, beforeGet: func() {
 		ch, err := f.e.Svc.Ask(t.Context(), conv, "many chunks")
 		require.NoError(t, err)
 		// Up to the last chunk, not a count: this reader falling behind may

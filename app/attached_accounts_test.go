@@ -21,7 +21,7 @@ func accountIDs(accs []core.Account) []int64 {
 
 // Attached accounts nest one level under their parent, in the accounts'
 // order; one whose parent is gone or is itself attached shows at the top
-// (ADR 0051).
+// (ADR 0066).
 func TestSidebarAccountTree(t *testing.T) {
 	accs := []core.Account{
 		{ID: 1, Email: "me@example.com"},
@@ -51,7 +51,7 @@ func TestSidebarAccountTree(t *testing.T) {
 }
 
 // A chain UpdateAccount refuses (A←B←C←D, written by hand) still shows
-// every account exactly once (ADR 0051).
+// every account exactly once (ADR 0066).
 func TestSidebarAccountChainShowsOnce(t *testing.T) {
 	accs := []core.Account{{ID: 1}, {ID: 2, ParentID: 1}, {ID: 3, ParentID: 2}, {ID: 4, ParentID: 3}}
 	seen := map[int64]int{}
@@ -65,7 +65,7 @@ func TestSidebarAccountChainShowsOnce(t *testing.T) {
 }
 
 // Under 全部收件箱 an attached account's inbox follows its parent's, one
-// step further in, before the next top-level account (ADR 0051).
+// step further in, before the next top-level account (ADR 0066).
 func TestSidebarNestsAttachedAccounts(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com", "shared@example.com", "bob@example.com")
 	parent := accs[0].ID

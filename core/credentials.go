@@ -155,7 +155,7 @@ func (s *Service) credentials(ctx context.Context, acc Account, rejected string)
 // slotCredentials are acc's credentials for its receiving slot or, with send,
 // its sending one, as the slot signs in (Server.Auth): an OAuth access token
 // (rejected as in credentials), an API token sent as Bearer, or a password.
-// A sending slot without a password of its own uses the receiving one's.
+// A sending slot without a username or password of its own uses the receiving one's.
 func (s *Service) slotCredentials(ctx context.Context, acc Account, send bool, rejected string) (backend.Credentials, uint64, error) {
 	cr := backend.Credentials{Username: acc.Username}
 	pw, tok, ver, err := s.credentials(ctx, acc, rejected)
@@ -170,7 +170,7 @@ func (s *Service) slotCredentials(ctx context.Context, acc Account, send bool, r
 		if err != nil {
 			return cr, ver, err
 		}
-		cr.Password = cmp.Or(own, pw)
+		cr.Username, cr.Password = cmp.Or(acc.SendUsername, acc.Username), cmp.Or(own, pw)
 		if own == "" && acc.Receiving.Auth == AuthAPIToken {
 			return cr, ver, fmt.Errorf("no sending password in the keychain, and an API token does not sign in to SMTP: %w", backend.ErrAuthFailed)
 		}
@@ -241,9 +241,9 @@ func (s *Service) credentialsUpdated(ctx context.Context, id int64, g *auth.Gran
 	s.credMu.Lock()
 	defer s.credMu.Unlock()
 	s.newCredentials(id, g)
-	_, err := s.db.Execute(context.WithoutCancel(ctx),
+	_, err := s.execAccount(context.WithoutCancel(ctx), id,
 		"UPDATE accounts SET status = 'ok', status_detail = '', smtp_reauth = 0 WHERE id = ?", id)
-	s.wakeWorker(id)
+	s.redialWorker(id)
 	return err
 }
 
@@ -259,7 +259,7 @@ func (s *Service) secret(ctx context.Context, acc Account, ver uint64) (string, 
 	case err != nil:
 		return "", errors.Join(err, s.setStatus(ctx, acc.ID, "error", "keychain_unavailable"))
 	}
-	if _, err := s.db.Execute(ctx, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'error'", acc.ID); err != nil {
+	if _, err := s.execAccount(ctx, acc.ID, "UPDATE accounts SET status = 'ok', status_detail = '' WHERE id = ? AND status = 'error'", acc.ID); err != nil {
 		return "", err
 	}
 	return v, nil
@@ -402,7 +402,7 @@ func (s *Service) saveRotated(ctx context.Context, id int64, g auth.Grant) error
 }
 
 // graphToken returns a Microsoft Graph access token that sends as the account
-// (its provider's GraphSend), refreshed on every call: a send round asks once.
+// (its provider's GraphSend, and GraphRead for a Graph receiving account), refreshed on every call: a send round asks once.
 // Without that consent it is backend.ErrAuthFailed and pauses the outbox
 // (smtp_reauth) like a refused SMTP login; the account's status is left alone,
 // IMAP still works.
@@ -423,11 +423,15 @@ func (s *Service) graphToken(ctx context.Context, acc Account) (string, uint64, 
 		return "", 0, err
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
-	g, err := graphGrant(rctx, cfg, rt)
+	grant := graphGrant
+	if acc.Receiving.Protocol == auth.Graph { // consented at sign-in; graph.NewReadWrite makes drafts with it
+		grant = graphAccountGrant
+	}
+	g, err := grant(rctx, cfg, rt)
 	cancel()
 	if errors.Is(err, backend.ErrAuthFailed) {
 		return "", 0, errors.Join(err, s.ifCurrent(acc.ID, ver, func() error {
-			_, err := s.db.Execute(ctx, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ?", acc.ID)
+			_, err := s.execAccount(ctx, acc.ID, "UPDATE accounts SET smtp_reauth = 1 WHERE id = ? AND smtp_reauth = 0", acc.ID)
 			return err
 		}))
 	}

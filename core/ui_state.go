@@ -3,8 +3,10 @@ package core
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/core/store"
 )
 
 type uiSessionKey struct{}
@@ -67,19 +69,25 @@ func (s *Service) removeUISession(sess *uiSession) {
 	if err != nil {
 		return
 	}
-	s.applyUIBackgroundSync(st)
+	s.uiMu.Lock()
+	s.applyUIBackgroundSyncLocked(st, focusCatchUp)
+	s.uiMu.Unlock()
 }
 
+// applyUIBackgroundSync is applyUIBackgroundSyncLocked for a change of 后台同步:
+// its catch-up leaves no account out.
 func (s *Service) applyUIBackgroundSync(st Settings) {
 	s.uiMu.Lock()
-	s.applyUIBackgroundSyncLocked(st)
+	s.applyUIBackgroundSyncLocked(st, 0)
 	s.uiMu.Unlock()
 }
 
 // applyUIBackgroundSyncLocked narrows background rounds to the inbox while
 // no interface is in front, unless 后台同步 syncs every folder; uiMu is held.
-func (s *Service) applyUIBackgroundSyncLocked(st Settings) {
-	s.SetInboxOnly(!s.uiForegroundLocked() && st.BackgroundSync != BackgroundSyncAll)
+// Widening them catches up the accounts whose folders last synced at least
+// fresh ago (setInboxOnly).
+func (s *Service) applyUIBackgroundSyncLocked(st Settings, fresh time.Duration) {
+	s.setInboxOnly(!s.uiForegroundLocked() && st.BackgroundSync != BackgroundSyncAll, fresh)
 }
 
 // ErrNoUI: a Wit run or a plugin action that waits on the user's approval,
@@ -220,8 +228,11 @@ func (s *Service) SetUIForeground(ctx context.Context, on bool) error {
 	if _, ok := s.uiSessions[sess]; sess == nil || !ok {
 		return nil
 	}
+	if on {
+		s.wakeExternal() // checked less often with no window in front; its check waits for uiMu
+	}
 	sess.foreground = on // not a cancel of the tray's quit: its prompt shows the window (CancelTrayQuit)
-	s.applyUIBackgroundSyncLocked(st)
+	s.applyUIBackgroundSyncLocked(st, focusCatchUp)
 	return nil
 }
 
@@ -260,7 +271,7 @@ func (s *Service) SetComposeOpen(ctx context.Context, draftIDs []int64) error {
 // it with their ctx.
 func runCaller(ctx context.Context) context.Context {
 	if uiSessionFromContext(ctx) != nil {
-		return context.WithoutCancel(ctx)
+		return store.WithLane(context.WithoutCancel(ctx), store.Background, "") // the backend's work (ADR 0054)
 	}
 	return ctx
 }

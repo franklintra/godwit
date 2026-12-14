@@ -9,7 +9,7 @@ import (
 )
 
 // An account is attached to a top-level mail account, one level deep, and
-// becomes top-level again when its parent goes (ADR 0051).
+// becomes top-level again when its parent goes (ADR 0066).
 func TestAccountParent(t *testing.T) {
 	e := newSendEnv(t, false)
 	add := func(email string) Account { // another account, on servers of its own

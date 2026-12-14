@@ -347,3 +347,80 @@ func TestRemoveAccountStopsUnsubscribe(t *testing.T) {
 		t.Fatal("RemoveAccount returned while the unsubscribe was still under way")
 	}
 }
+
+func TestListSummaryUnsubscribeMetadata(t *testing.T) {
+	ts := newUnsubServer(t)
+	e := newUnsubEnv(t, ts)
+	require.NoError(t, e.im.User.Create("Junk", nil))
+	link := ts.URL + "/u"
+
+	listID := e.newsletter(t, "INBOX", "list1@shop.example",
+		"List-Unsubscribe: <"+link+">",
+		"List-Unsubscribe-Post: List-Unsubscribe=One-Click")
+	// A reply in the same thread without List-Unsubscribe: thread summary still surfaces the list message.
+	e.put(t, "INBOX", eml("reply1@shop.example", "alice@example.com", "news@shop.example", "Re: Deals",
+		"Mon, 05 Oct 2026 11:00:00 +0000", "Stop please.", "In-Reply-To: <list1@shop.example>"))
+	e.put(t, "INBOX", eml("plain@friend.example", "Bob <bob@friend.example>", "alice@example.com", "Lunch", unsubDate, "Noon?"))
+	e.put(t, "INBOX", eml("bad@broken.example", "Bad <bad@broken.example>", "alice@example.com", "Broken", unsubDate, "Hi.",
+		"List-Unsubscribe: not-a-valid-uri"))
+	e.put(t, "Junk", eml("spam@bad.example", "Spam <spam@bad.example>", "alice@example.com", "SpamDeals", unsubDate, "Buy!",
+		"List-Unsubscribe: <"+link+">"))
+	e.sync(t)
+	plainID := e.idOf(t, "plain@friend.example")
+	badID := e.idOf(t, "bad@broken.example")
+	junkID := e.idOf(t, "spam@bad.example")
+
+	// Flat message summaries expose HasUnsubscribe only for valid stored headers.
+	mp, err := e.s.ListMessages(bg, View{Unified: "inbox"}, "", 50)
+	require.NoError(t, err)
+	hasByID := map[int64]bool{}
+	for _, m := range mp.Items {
+		hasByID[m.ID] = m.HasUnsubscribe
+	}
+	assert.True(t, hasByID[listID], "valid List-Unsubscribe should set HasUnsubscribe")
+	assert.False(t, hasByID[plainID], "plain mail should not set HasUnsubscribe")
+	assert.False(t, hasByID[badID], "malformed List-Unsubscribe should not set HasUnsubscribe")
+
+	// Thread summaries pick the list message even after a reply, and stay 0 for plain/bad/junk.
+	tp, err := e.s.ListThreads(bg, View{Unified: "inbox"}, "", 50)
+	require.NoError(t, err)
+	unsubThreads := 0
+	for _, th := range tp.Items {
+		if th.UnsubscribeMessageID != 0 {
+			unsubThreads++
+			assert.Equal(t, listID, th.UnsubscribeMessageID)
+			assert.Equal(t, 2, th.Count, "thread with reply should still expose newsletter message ID")
+		}
+	}
+	assert.Equal(t, 1, unsubThreads, "only the valid newsletter thread should have UnsubscribeMessageID")
+
+	junkThreads, err := e.s.ListThreads(bg, View{FolderID: e.folderID(t, "Junk")}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, junkThreads.Items, 1)
+	assert.Zero(t, junkThreads.Items[0].UnsubscribeMessageID, "junk thread must not expose UnsubscribeMessageID (msg %d)", junkID)
+
+	// F2: ListMessages clears HasUnsubscribe for Junk (both detected and overridden).
+	junkMsgs, err := e.s.ListMessages(bg, View{FolderID: e.folderID(t, "Junk")}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, junkMsgs.Items, 1)
+	assert.False(t, junkMsgs.Items[0].HasUnsubscribe, "junk message must not expose HasUnsubscribe")
+
+	require.NoError(t, e.im.User.Create("Suspect", nil))
+	e.put(t, "Suspect", eml("suspect@bad.example", "Suspect <s@bad.example>", "alice@example.com", "SuspectDeals", unsubDate, "Buy!",
+		"List-Unsubscribe: <"+link+">"))
+	e.sync(t)
+	suspectFID := e.folderID(t, "Suspect")
+	require.NoError(t, e.s.SetRoleFolder(bg, e.acc.ID, "junk", suspectFID))
+	for _, fid := range []int64{e.folderID(t, "Junk"), suspectFID} {
+		msgs, err := e.s.ListMessages(bg, View{FolderID: fid}, "", 50)
+		require.NoError(t, err)
+		require.Len(t, msgs.Items, 1)
+		assert.False(t, msgs.Items[0].HasUnsubscribe, "folder %d should clear HasUnsubscribe under junk role/override", fid)
+	}
+	mt, err := e.s.GetMessageText(bg, junkID)
+	require.NoError(t, err)
+	assert.False(t, mt.HasUnsubscribe, "GetMessageText must clear HasUnsubscribe for junk")
+	mfm, err := e.s.mailForModel(bg, junkID)
+	require.NoError(t, err)
+	assert.False(t, mfm.HasUnsubscribe, "mailForModel must clear HasUnsubscribe for junk")
+}

@@ -526,6 +526,22 @@ const shown = (img: string) => !/display:\s*none|(?:^|[\s;"'])width:\s*1px|\bwid
 export const isTextHTML = (html: string) =>
   !LAYOUT.test(html) && ![...html.matchAll(/<img\b[^>]*>/gi)].some((m) => shown(m[0]));
 
+// Shows nothing before the body's first layout or picture: a stylesheet, a comment, a hidden
+// element (a preheader), tags, spaces.
+const UNSEEN =
+  /<style\b[\s\S]*?<\/style>|<!--[\s\S]*?-->|<(\w+)\b[^>]*display:\s*none[^>]*>[\s\S]*?<\/\1>|<[^>]*>|&nbsp;|&#160;|\s/gi;
+
+/**
+ * Whether a laid-out body opens with text, before any layout or picture of its own (text above an
+ * image signature or a signature table): its first line then sits at the web view's top corner as a
+ * text body's does.
+ */
+export const opensWithText = (html: string) => {
+  const pictures = [...html.matchAll(/<img\b[^>]*>/gi)].filter((m) => shown(m[0]));
+  const at = Math.min(html.search(LAYOUT) >>> 0, pictures[0]?.index ?? Infinity);
+  return html.slice(0, at).replace(UNSEEN, "") !== "";
+};
+
 // Go marks a stylesheet with author-provided dark rules (core/mail).
 const hasDarkStyles = (b: ReaderBody) => b.html.startsWith('<style data-dark="">');
 
@@ -571,7 +587,14 @@ export function buildSrcdoc(b: ReaderBody, t: Theme, systemDark = false): string
         ? hasDarkStyles(b)
           ? "godwit-dark"
           : "godwit-light godwit-auto"
-        : "godwit-light") + (html && isTextHTML(b.html) ? " godwit-text" : "");
+        : "godwit-light") +
+    (!html
+      ? ""
+      : isTextHTML(b.html)
+        ? " godwit-text"
+        : opensWithText(b.html)
+          ? " godwit-lead"
+          : "");
   return (
     "<!doctype html><html><head>" +
     `<meta http-equiv="Content-Security-Policy" content="${frameCSP()}">` +

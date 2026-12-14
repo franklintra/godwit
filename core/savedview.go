@@ -265,31 +265,44 @@ func (s *Service) validViewConditions(ctx context.Context, match string, conds [
 	return nil
 }
 
+// bareAddr is the address in header column col: in angle brackets, else
+// the whole value trimmed.
+func bareAddr(col string) string {
+	return "CASE WHEN instr(" + col + ", '<') > 0 AND instr(" + col + ", '>') > instr(" + col + ", '<') THEN substr(" + col + ", instr(" + col + ", '<') + 1, instr(" +
+		col + ", '>') - instr(" + col + ", '<') - 1) ELSE trim(" + col + ") END"
+}
+
+// rewrittenLiteral is rewrittenSQL on messages alias m with the addresses
+// (AddrKeys) written into the SQL, for conditions that take no arguments:
+// mail From one of them with a List-ID and a Reply-To someone else's. Never NULL.
+func rewrittenLiteral(keys []string) string {
+	b, _ := json.Marshal(keys)
+	list := "(SELECT value FROM json_each('" + strings.ReplaceAll(string(b), "'", "''") + "'))"
+	return "COALESCE(lower(" + bareAddr("m.from_addr") + ") IN " + list + " AND COALESCE(trim(m.reply_to), '') != '' AND " + listRewroteSQL("m") + " AND lower(" +
+		bareAddr("m.reply_to") + ") NOT IN " + list + ", 0)"
+}
+
 // viewEval is what compiling and placing share: the state read once per call.
 type viewEval struct {
 	now        int64
 	statuses   map[int64]replyStatus
 	notIn      string // the condition on messages m that they count in a conversation
 	unread     string // the condition on messages m that they are unread: your own sent mail never is
-	wrote      string // the condition on messages m that they are the user's, or from who they wrote to
+	wrote      string // the condition on messages m that they are the user's, or from who they wrote to (a list's mail through their address: its Reply-To)
 	wroteTo    string // its argument
 	today      time.Time
 	replyDates string // the 期限's version (meta reply_dates_version), bumped by every write
 	// deadlines is the 期限 in effect by conversation, removal markers included.
 	deadlines map[int64]Deadline
+	roles     map[int64]string // rolesOf folders
+	people    mailPeople       // read once for the statuses, wrote and fillRecipients
 }
 
 func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	now := s.clk().Now().Unix()
-	roles, err := s.folderRoles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return nil, err
-	}
-	statuses, err := s.replyStatusesWith(ctx, now, roles, people)
+	// The statuses come with the folder roles and mailPeople they were
+	// computed with, handed on: the reply cache keeps them between calls.
+	statuses, roles, people, err := s.replyStatusesCached(ctx, now, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +317,15 @@ func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	}
 	slices.Sort(out)
 	inSent := strings.Join(sent, ",")
-	unread := `instr(COALESCE(m.flags, ''), '\Seen') = 0 AND NOT ` + shownIn("("+inSent+")")
+	ownSet, err := s.ownAddrSet(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A list's mail through the user's address (ADR 0052): Gmail files it in
+	// Sent, but it is neither the user's nor read.
+	rewritten := rewrittenLiteral(slices.Sorted(maps.Keys(ownSet)))
+	ownSent := "(" + shownIn("("+inSent+")") + " AND NOT " + rewritten + ")"
+	unread := `instr(COALESCE(m.flags, ''), '\Seen') = 0 AND NOT ` + ownSent
 	notIn := notPurgedCond + " AND " + s.accessScope(ctx).messages("m") // a view's members, groups and counts come of the mail in the scope
 	if len(out) > 0 {
 		notIn += " AND NOT " + shownIn("("+strings.Join(out, ",")+")")
@@ -320,9 +341,9 @@ func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	if err != nil {
 		return nil, err
 	}
-	const bare = `CASE WHEN instr(m.from_addr, '<') > 0 AND instr(m.from_addr, '>') > instr(m.from_addr, '<')
-		THEN substr(m.from_addr, instr(m.from_addr, '<') + 1, instr(m.from_addr, '>') - instr(m.from_addr, '<') - 1) ELSE trim(m.from_addr) END`
-	wrote := "(lower(" + bare + ") IN (SELECT value FROM json_each(?)) OR " + shownIn("("+inSent+")") + ")"
+	// The sender: From's address, or Reply-To's on a list's mail through the user's address.
+	sender := "CASE WHEN " + rewritten + " THEN " + bareAddr("m.reply_to") + " ELSE " + bareAddr("m.from_addr") + " END"
+	wrote := "(lower(" + sender + ") IN (SELECT value FROM json_each(?)) OR " + ownSent + ")"
 	version, err := s.db.Query(ctx, "SELECT value FROM meta WHERE key = 'reply_dates_version'")
 	if err != nil {
 		return nil, err
@@ -331,7 +352,8 @@ func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	if len(version.Values) > 0 {
 		replyDates = store.Str(version.Values[0][0])
 	}
-	e := &viewEval{now: now, statuses: statuses, notIn: notIn, unread: unread, wrote: wrote, wroteTo: string(list), today: s.userNow(ctx), replyDates: replyDates}
+	e := &viewEval{now: now, statuses: statuses, notIn: notIn, unread: unread, wrote: wrote, wroteTo: string(list), today: s.userNow(ctx), replyDates: replyDates,
+		roles: roles, people: people}
 	rows, err := s.db.Query(ctx, "SELECT thread_id FROM thread_deadlines")
 	if err != nil {
 		return nil, err
@@ -699,19 +721,12 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 	if len(items) == 0 {
 		return nil
 	}
-	roles, err := s.folderRoles(ctx)
-	if err != nil {
-		return err
-	}
-	people, err := s.mailPeople(ctx, roles)
-	if err != nil {
-		return err
-	}
+	roles, people := e.roles, e.people
 	args := make([]any, len(items))
 	for i, t := range items {
 		args[i] = t.ID
 	}
-	rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.id, COALESCE(m.message_id, ''), m.from_addr, m.to_addrs, "+shownFolders+" FROM messages m WHERE m.thread_id IN ("+
+	rows, err := s.db.Query(ctx, "SELECT m.thread_id, m.id, COALESCE(m.message_id, ''), m.from_addr, m.to_addrs, "+shownFolders+", m.reply_to, "+listIDIfReplyTo+" FROM messages m WHERE m.thread_id IN ("+
 		placeholders(len(args))+") AND "+e.notIn+" ORDER BY m.date, m.id", args...)
 	if err != nil {
 		return err
@@ -724,7 +739,19 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 			mine[tid] = map[string]bool{}
 			first[tid] = jsonList(store.Str(r[4]))
 		}
-		mine[tid][key] = mine[tid][key] || people.own[ownKey(store.Str(r[3]))] || slices.ContainsFunc(scanFolderIDs(r[5]), func(id int64) bool { return roles[id] == "sent" })
+		lm := &logicalMail{from: store.Str(r[3]), replyTo: store.Str(r[6]), listID: store.Str(r[7])}
+		for _, id := range scanFolderIDs(r[5]) {
+			lm.roles = append(lm.roles, roles[id])
+		}
+		mine[tid][key] = mine[tid][key] || people.mine(lm)
+	}
+	var tos []string
+	for _, l := range first {
+		tos = append(tos, l...)
+	}
+	sl, err := s.simpleLoginPeople(ctx, tos) // mail sent from an alias went to reverse aliases (ADR 0053)
+	if err != nil {
+		return err
 	}
 	for i, t := range items {
 		if slices.Contains(slices.Collect(maps.Values(mine[t.ID])), false) || len(first[t.ID]) == 0 {
@@ -732,7 +759,7 @@ func (s *Service) fillRecipients(ctx context.Context, e *viewEval, items []Threa
 		}
 		items[i].Participants = nil
 		for _, to := range first[t.ID] {
-			items[i].Participants = append(items[i].Participants, displayName(to))
+			items[i].Participants = append(items[i].Participants, cmp.Or(simpleLoginName(sl, to), displayName(to)))
 		}
 	}
 	return nil
@@ -1163,7 +1190,7 @@ func (s *Service) archiveMarkWrites(ctx context.Context, marks map[int64]archive
 	if len(marks) == 0 {
 		return nil, nil, nil
 	}
-	had, err := s.archiveMarks(ctx)
+	had, err := s.archiveMarks(ctx, slices.Collect(maps.Keys(marks)))
 	if err != nil {
 		return nil, nil, err
 	}

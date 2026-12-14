@@ -60,6 +60,8 @@ var RemixIcons = map[string]string{
 	"info":                           "node_modules/remixicon/icons/System/information-line.svg",
 	"info-fill":                      "node_modules/remixicon/icons/System/information-fill.svg",
 	"italic":                         "node_modules/remixicon/icons/Editor/italic.svg",
+	"keyboard":                       "node_modules/remixicon/icons/Device/keyboard-line.svg",
+	"keyboard-fill":                  "node_modules/remixicon/icons/Device/keyboard-fill.svg",
 	"label-bar-chart-box":            "node_modules/remixicon/icons/Business/bar-chart-box-line.svg",
 	"label-bar-chart-box-fill":       "node_modules/remixicon/icons/Business/bar-chart-box-fill.svg",
 	"label-bill":                     "node_modules/remixicon/icons/Document/bill-line.svg",
@@ -298,6 +300,8 @@ var BrandIcons = map[string]string{
 //go:embed node_modules/remixicon/icons/Device/computer-line.svg
 //go:embed node_modules/remixicon/icons/Device/cpu-fill.svg
 //go:embed node_modules/remixicon/icons/Device/cpu-line.svg
+//go:embed node_modules/remixicon/icons/Device/keyboard-line.svg
+//go:embed node_modules/remixicon/icons/Device/keyboard-fill.svg
 //go:embed node_modules/remixicon/icons/Device/router-line.svg
 //go:embed node_modules/remixicon/icons/Device/save-line.svg
 //go:embed node_modules/remixicon/icons/Document/bill-line.svg

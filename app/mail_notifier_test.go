@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -216,6 +217,77 @@ func TestMailNotifierPreviewOn(t *testing.T) {
 	}
 }
 
+func TestMailNotifierBannerClaim(t *testing.T) {
+	r := newNotifierRig(t, nil)
+	claims := new(NotificationClaims)
+	r.notifier.claimAlert = claims.Claim
+	r.notifier.releaseAlert = claims.Release
+	r.deliver("INBOX", coretest.Msg("first@example.com", r.acc.Email, "First", ""), coretest.Msg("login@example.com", r.acc.Email, "Verification code: 123456", ""))
+	r.notifier.mu.Lock()
+	got := r.notifier.newMail[r.acc.ID]
+	if got == nil || len(got.msgs) != 2 {
+		r.notifier.mu.Unlock()
+		t.Fatal("arrivals were not queued")
+	}
+	bannerID := got.msgs[1]
+	claims.Claim(bannerID)
+	r.notifier.timers[r.acc.ID]()
+	delete(r.notifier.newMail, r.acc.ID)
+	delete(r.notifier.timers, r.acc.ID)
+	r.notifier.mu.Unlock()
+	r.notifier.notifyBatch(context.Background(), r.acc.ID, got, false, false, time.Now())
+	notes := r.sink.Notes()
+	if len(notes) != 1 || notes[0].MessageID == bannerID {
+		t.Fatalf("ordinary notes = %+v, want only the message without a banner", notes)
+	}
+	if claims.Claim(notes[0].MessageID) {
+		t.Fatal("successful ordinary notification did not retain its claim")
+	}
+}
+
+func TestMailNotifierAccountDisabled(t *testing.T) {
+	r := newNotifierRig(t, nil)
+	st, err := r.env.Svc.GetSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"NotifyNewMailDisabledAccounts":{"%d":true}}`, r.acc.ID)), &st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.env.Svc.SetSettings(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	r.deliver("INBOX", coretest.Msg("bob@example.com", r.acc.Email, "Quiet", "body"))
+	// Run the gathered batch synchronously so the negative assertion observes
+	// completed notification work, not an arbitrarily short sleep.
+	r.notifier.mu.Lock()
+	got := r.notifier.newMail[r.acc.ID]
+	if got == nil {
+		r.notifier.mu.Unlock()
+		t.Fatal("arrival was not queued")
+	}
+	r.notifier.timers[r.acc.ID]()
+	delete(r.notifier.newMail, r.acc.ID)
+	delete(r.notifier.timers, r.acc.ID)
+	r.notifier.mu.Unlock()
+	r.notifier.notifyBatch(context.Background(), r.acc.ID, got, false, false, time.Now())
+	if notes := r.sink.Notes(); len(notes) != 0 {
+		t.Fatalf("disabled account notified: %+v", notes)
+	}
+	st, err = r.env.Svc.GetSettings(context.Background())
+	if err != nil || !st.NotifyNewMailDisabledAccounts[r.acc.ID] {
+		t.Fatalf("disabled account not persisted: settings=%+v err=%v", st, err)
+	}
+	delete(st.NotifyNewMailDisabledAccounts, r.acc.ID)
+	if _, err := r.env.Svc.SetSettings(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	r.deliver("INBOX", coretest.Msg("bob@example.com", r.acc.Email, "Enabled", "body"))
+	if notes := r.waitNotes(1); len(notes) != 1 || notes[0].Subtitle != "Enabled" {
+		t.Fatalf("enabled account notes: %+v", notes)
+	}
+}
+
 func TestMailNotifierSuppression(t *testing.T) {
 	t.Run("window in foreground", func(t *testing.T) {
 		r := newNotifierRig(t, nil)
@@ -351,8 +423,10 @@ func TestMailNotifierBlockedSenders(t *testing.T) {
 }
 
 func TestMailNotifierSignInCodes(t *testing.T) {
-	t.Run("suppresses newest sign-in code when banner supported and preview on", func(t *testing.T) {
+	t.Run("hands newest sign-in code to the banner when preview on", func(t *testing.T) {
 		r := newNotifierRig(t, func(st *core.Settings) { st.NotifyPreview = true })
+		handed := make(chan int64, 2)
+		r.notifier.handOff = func(id int64) { handed <- id }
 		r.deliver("INBOX",
 			coretest.Msg("first@example.com", r.acc.Email, "Verification code: 111111", ""),
 			coretest.Msg("second@example.com", r.acc.Email, "Verification code: 222222", ""),
@@ -360,6 +434,40 @@ func TestMailNotifierSignInCodes(t *testing.T) {
 		notes := r.waitNotes(1)
 		if len(notes) != 1 || notes[0].Subtitle != "Verification code: 111111" {
 			t.Fatalf("notes = %+v, want only older code notified while newest uses banner", notes)
+		}
+		select {
+		case id := <-handed:
+			if id == notes[0].MessageID {
+				t.Fatalf("handed off the notified code %d", id)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("newest code was not handed to the banner")
+		}
+	})
+
+	t.Run("notifies codes when there is no banner path", func(t *testing.T) {
+		r := newNotifierRig(t, func(st *core.Settings) { st.NotifyPreview = true })
+		r.deliver("INBOX",
+			coretest.Msg("first@example.com", r.acc.Email, "Verification code: 111111", ""),
+			coretest.Msg("second@example.com", r.acc.Email, "Verification code: 222222", ""),
+		)
+		notes := r.waitNotes(2)
+		if len(notes) != 2 {
+			t.Fatalf("notes = %+v, want both codes notified without a banner path", notes)
+		}
+	})
+
+	t.Run("failed notification releases its claim", func(t *testing.T) {
+		r := newNotifierRig(t, nil)
+		claims := new(NotificationClaims)
+		r.notifier.claimAlert = claims.Claim
+		r.notifier.releaseAlert = claims.Release
+		r.sink.notifyErr = errors.New("notification denied")
+		r.deliver("INBOX", coretest.Msg("login@example.com", r.acc.Email, "Verification code: 555555", ""))
+		notes := r.waitNotes(1)
+		r.waitUntil("failure logged", func() bool { return len(r.logged()) > 0 })
+		if !claims.Claim(notes[0].MessageID) {
+			t.Fatal("failed ordinary delivery prevented banner fallback")
 		}
 	})
 
@@ -412,18 +520,32 @@ func TestMailNotifierErrorLoggingAndClose(t *testing.T) {
 }
 
 type stubNotifierSvc struct {
-	folders  []core.Folder
-	threads  map[int64]core.Thread
-	blocked  []string
-	moved    []int64
-	settings core.Settings
+	folders     []core.Folder
+	threads     map[int64]core.Thread
+	msgs        map[int64]core.MessageText
+	textLookups []int64
+	blocked     []string
+	moved       []int64
+	settings    core.Settings
 }
 
 func (s *stubNotifierSvc) ListFolders(context.Context, int64) ([]core.Folder, error) {
 	return s.folders, nil
 }
 func (s *stubNotifierSvc) GetThread(_ context.Context, id int64) (core.Thread, error) {
-	return s.threads[id], nil
+	th, ok := s.threads[id]
+	if !ok {
+		return core.Thread{}, fmt.Errorf("thread %d not found", id)
+	}
+	return th, nil
+}
+func (s *stubNotifierSvc) GetMessageText(_ context.Context, id int64) (core.MessageText, error) {
+	s.textLookups = append(s.textLookups, id)
+	m, ok := s.msgs[id]
+	if !ok {
+		return core.MessageText{}, fmt.Errorf("message %d not found", id)
+	}
+	return m, nil
 }
 func (s *stubNotifierSvc) BlockedSenders(context.Context) ([]string, error) {
 	return s.blocked, nil
@@ -469,6 +591,49 @@ func TestMailNotifierNarrowServiceInterface(t *testing.T) {
 	notes := sink.Notes()
 	if len(notes) != 1 || notes[0].ID != "message:42" || notes[0].Body != "新邮件" {
 		t.Fatalf("notes = %+v, want single zh-Hans notification", notes)
+	}
+}
+
+// When a thread from an early MessageReceived event is merged away before
+// NotifyWait fires, MailNotifier falls back to GetMessageText so the inbox
+// arrival still notifies with its live merged ThreadID, without re-reading
+// non-inbox messages already resolved via GetThread.
+func TestMailNotifierMergedThreadFallback(t *testing.T) {
+	merged := core.MessageSummary{ID: 42, ThreadID: 5, FolderID: 1, From: "Ada <ada@example.com>", Subject: "Merged"}
+	archived := core.MessageSummary{ID: 43, ThreadID: 11, FolderID: 2, From: "Bob <bob@example.com>", Subject: "Archived"}
+	svc := &stubNotifierSvc{
+		folders: []core.Folder{{ID: 1, Role: "inbox"}, {ID: 2, Role: "archive"}},
+		threads: map[int64]core.Thread{
+			// stale thread 10 was merged into thread 5 and deleted; thread 11 is in Archive
+			11: {ID: 11, Messages: []core.MessageSummary{archived}},
+		},
+		msgs:     map[int64]core.MessageText{42: {MessageSummary: merged}}, // intentionally omits 43 to verify no fallback lookup
+		settings: core.Settings{NotifyNewMail: true, NotifyPreview: true},
+	}
+	sink := &fakeNotifySink{supported: true}
+	clock := newFakeClock()
+	n := NewMailNotifier(MailNotifierDeps{
+		Svc:   svc,
+		Sink:  sink,
+		Clock: clock,
+	})
+	defer n.Close()
+
+	n.HandleEvent(events.Event{Type: events.MessageReceived, AccountID: 7, MessageIDs: []int64{42, 43}, ThreadIDs: []int64{10, 11}})
+	clock.advance(NotifyWait)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(sink.Notes()) < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for notification")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	notes := sink.Notes()
+	if len(notes) != 1 || notes[0].ID != "message:42" || notes[0].ThreadID != 5 {
+		t.Fatalf("notes = %+v, want notification for message:42 with merged ThreadID 5", notes)
+	}
+	if !slices.Equal(svc.textLookups, []int64{42}) {
+		t.Fatalf("GetMessageText lookups = %v, want [42]", svc.textLookups)
 	}
 }
 
@@ -551,5 +716,64 @@ func TestMailNotifierOverUISocket(t *testing.T) {
 	r.deliver("INBOX", coretest.Msg("bob@example.com", r.acc.Email, "After all UI gone", "body"))
 	if notes := r.waitNotes(3); len(notes) != 3 || notes[2].Subtitle != "After all UI gone" {
 		t.Fatalf("notes after all UI gone = %+v", notes)
+	}
+}
+
+// With Gather (the Windows backend), a batch of several new messages of one
+// account is one notification that opens the account's inbox, not one per
+// message, each of which Windows hangs on a tray icon of its own (#1058). A
+// batch of one keeps its message's notification.
+func TestMailNotifierGathersBatchOnOneNotification(t *testing.T) {
+	a := core.MessageSummary{ID: 42, ThreadID: 10, FolderID: 1, From: "Ada <ada@example.com>", Subject: "A"}
+	b := core.MessageSummary{ID: 43, ThreadID: 11, FolderID: 1, From: "Bob <bob@example.com>", Subject: "B"}
+	c := core.MessageSummary{ID: 44, ThreadID: 12, FolderID: 1, From: "Cy <cy@example.com>", Subject: "C"}
+	svc := &stubNotifierSvc{
+		folders: []core.Folder{{ID: 1, Role: "inbox"}},
+		threads: map[int64]core.Thread{
+			10: {ID: 10, Messages: []core.MessageSummary{a}},
+			11: {ID: 11, Messages: []core.MessageSummary{b}},
+			12: {ID: 12, Messages: []core.MessageSummary{c}},
+		},
+		settings: core.Settings{NotifyNewMail: true, NotifyPreview: true, UILanguage: "en"},
+	}
+	sink := &fakeNotifySink{supported: true}
+	clock := newFakeClock()
+	var claimed []int64
+	n := NewMailNotifier(MailNotifierDeps{
+		Svc:        svc,
+		Sink:       sink,
+		Clock:      clock,
+		Gather:     true,
+		ClaimAlert: func(id int64) bool { claimed = append(claimed, id); return true },
+	})
+	defer n.Close()
+
+	wait := func(count int) []Notification {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for len(sink.Notes()) < count {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %d notifications, have %+v", count, sink.Notes())
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return sink.Notes()
+	}
+
+	n.HandleEvent(events.Event{Type: events.MessageReceived, AccountID: 7, MessageIDs: []int64{42, 43}, ThreadIDs: []int64{10, 11}})
+	clock.advance(NotifyWait)
+	notes := wait(1)
+	if len(notes) != 1 || notes[0].ID != "account:7" || notes[0].MessageID != 0 || notes[0].Body != "2 new messages" {
+		t.Fatalf("notes = %+v, want one account:7 notification for 2 new messages", notes)
+	}
+	if !slices.Equal(claimed, []int64{42, 43}) {
+		t.Fatalf("claimed = %v, want both messages claimed", claimed)
+	}
+
+	n.HandleEvent(events.Event{Type: events.MessageReceived, AccountID: 7, MessageIDs: []int64{44}, ThreadIDs: []int64{12}})
+	clock.advance(NotifyWait)
+	notes = wait(2)
+	if len(notes) != 2 || notes[1].ID != "message:44" || notes[1].Subtitle != "C" {
+		t.Fatalf("notes = %+v, want message:44 alone for a batch of one", notes)
 	}
 }

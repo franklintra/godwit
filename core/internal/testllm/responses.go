@@ -176,7 +176,8 @@ func responsesStream(send func(...string), t Turn, n int, model string, hang fun
 			return map[string]any{"type": "message", "id": id, "role": "assistant", "status": status, "content": content}
 		}
 		send(ev("response.output_item.added", map[string]any{"output_index": idx, "item": msg("in_progress", []any{})}))
-		for _, txt := range t.Text {
+		for i, txt := range t.Text {
+			t.pace(i)
 			send(ev("response.output_text.delta", map[string]any{"item_id": id, "output_index": idx, "content_index": 0, "delta": txt, "logprobs": []any{}}))
 		}
 		if t.Hang && !hang() {
