@@ -1,12 +1,14 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/godwit-email/godwit/core/simplelogin/simplelogintest"
+	"github.com/godwit-email/godwit/internal/gpg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,6 +17,9 @@ import (
 const (
 	fakeAliceFpr = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	fakeBobFpr   = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	// Mallory's key: the user certified her own user ID, and she added
+	// one with her boss's address that no one vouches for.
+	fakeMalloryFpr = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
 )
 
 // fakeGPG puts on PATH a gpg that answers as a keyring with Alice's secret
@@ -37,6 +42,13 @@ case "$*" in
 	echo "fpr:::::::::` + fakeAliceFpr + `:"
 	echo "uid:u::::1700000000::A::Alice <alice@example.com>::::::::::0:" ;;
 *--list-keys*)
+	case "$*" in *` + fakeMalloryFpr + `*)
+		echo "pub:f:255:22:CCCCCCCCCCCCCCCC:1700000000:::-:::scESC::::::ed25519:::0:"
+		echo "fpr:::::::::` + fakeMalloryFpr + `:"
+		echo "uid:-::::1700000000::C::Boss <boss@example.org>::::::::::0:"
+		echo "uid:f::::1700000000::D::Mallory <mallory@example.org>::::::::::0:"
+		exit 0 ;;
+	esac
 	case "$*" in *bob@example.org*)
 		echo "pub:f:255:22:BBBBBBBBBBBBBBBB:1700000000:::f:::scESC::::::ed25519:::0:"
 		echo "fpr:::::::::` + fakeBobFpr + `:"
@@ -93,4 +105,20 @@ func TestOpenPGPEncryptsFromSimpleLoginAlias(t *testing.T) {
 	args, err := os.ReadFile(log)
 	require.NoError(t, err)
 	assert.Contains(t, string(args), "--recipient "+fakeBobFpr)
+}
+
+// A good signature by a key the user's trust model vouches for through one
+// user ID does not verify mail from the address of another, unvouched one:
+// anyone can add a user ID with any address to their own key.
+func TestOpenPGPVerifiedNeedsTheSendersUserID(t *testing.T) {
+	log := fakeGPG(t)
+	g := &gpg.GPG{Path: filepath.Join(filepath.Dir(log), "gpg")}
+	r := gpg.Result{Signatures: []gpg.Signature{{Status: gpg.SigGood, KeyID: "CCCCCCCCCCCCCCCC", UserID: "Boss <boss@example.org>",
+		Fingerprint: fakeMalloryFpr, PrimaryFingerprint: fakeMalloryFpr, Trust: gpg.TrustFully, TrustModel: "pgp"}}}
+	s := &Service{}
+	v := s.signatureView(context.Background(), g, r, nil, "boss@example.org")
+	assert.Equal(t, OpenPGPUnverified, v.Status)
+	assert.True(t, v.MatchesSender, "the key has the address, unvouched")
+	v = s.signatureView(context.Background(), g, r, nil, "mallory@example.org")
+	assert.Equal(t, OpenPGPVerified, v.Status, "the user ID the user certified")
 }

@@ -14,7 +14,7 @@ import (
 
 // What OpenPGP says of a received message's signature (OpenPGPSignature.Status).
 const (
-	OpenPGPVerified    = "verified"    // good, by a key the trust model vouches for, whose user ID has the sender's address
+	OpenPGPVerified    = "verified"    // good, by a key whose user ID with the sender's address the trust model vouches for
 	OpenPGPUnverified  = "unverified"  // good, but the key is not vouched for, does not match the sender, or has expired or been revoked
 	OpenPGPUnknownKey  = "unknown_key" // the signer's key is not in the keyring
 	OpenPGPBad         = "bad"         // the message or the signature was changed
@@ -283,11 +283,13 @@ func (s *Service) signatureView(ctx context.Context, g *gpg.GPG, r gpg.Result, e
 	sig := r.Signatures[0]
 	v := &OpenPGPSignature{Detail: string(sig.Status), Fingerprint: sig.PrimaryFingerprint, KeyID: sig.KeyID,
 		UserID: sig.UserID, Created: sig.Created, Trust: string(sig.Trust), TrustModel: sig.TrustModel}
+	vouched := false // the trust model vouches for the sender's own user ID, not only another of the key's
 	if v.Fingerprint != "" && from != "" {
 		if keys, err := g.PublicKeys(ctx, v.Fingerprint); err == nil {
 			for _, k := range keys {
-				if k.Fingerprint == v.Fingerprint && k.HasEmail(from) {
-					v.MatchesSender = true
+				if k.Fingerprint == v.Fingerprint {
+					v.MatchesSender = v.MatchesSender || k.HasEmail(from)
+					vouched = vouched || k.VouchesFor(from)
 				}
 			}
 		}
@@ -301,7 +303,7 @@ func (s *Service) signatureView(ctx context.Context, g *gpg.GPG, r gpg.Result, e
 		v.Status = OpenPGPCheckFailed
 	case gpg.SigGood:
 		v.Status = OpenPGPUnverified
-		if sig.Trust.Valid() && v.MatchesSender {
+		if sig.Trust.Valid() && vouched {
 			v.Status = OpenPGPVerified
 		}
 	default: // expired signature, expired or revoked key
