@@ -126,11 +126,16 @@ func openpgpSummary(st openpgpState) (text, tip, icon string) {
 			tips = append(tips, s.Trust+" ("+s.TrustModel+")")
 		}
 	}
-	if v.Partial {
-		tips = append(tips, i18n.T("reader.openpgp.partial"))
-	}
 	if len(parts) == 0 {
 		return "", "", ""
+	}
+	if v.Partial {
+		// What shows around the signed part is anyone's: a signed mail
+		// wrapped in another's text must not read as verified.
+		parts = append(parts, i18n.T("reader.openpgp.partial"))
+		if icon == "shield-check" {
+			icon = "shield"
+		}
 	}
 	return strings.Join(parts, " · "), strings.Join(tips, "\n"), icon
 }
