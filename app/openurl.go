@@ -13,7 +13,7 @@ import (
 	"github.com/godwit-email/godwit/internal/kit"
 )
 
-// Links from outside Godwit (ADR 0047): the system hands Godwit the mailto:
+// Links from outside Godwit (ADR 0070): the system hands Godwit the mailto:
 // links it is the mail app for and godwit: links, and `godwit open` and
 // `godwit --open` take them too. All of them only show something or start a
 // draft the user reviews: none sends, deletes or changes mail.
@@ -34,7 +34,7 @@ import (
 // mailto: or godwit: one.
 func IsOpenURL(link string) bool {
 	scheme, _, ok := strings.Cut(link, ":")
-	return ok && (strings.EqualFold(scheme, "mailto") || strings.EqualFold(scheme, "godwit"))
+	return IsMailto(link) || ok && strings.EqualFold(scheme, "godwit")
 }
 
 // ValidOpenTarget reports whether what is something `godwit --open` (Open)
@@ -159,7 +159,7 @@ func (a *App) openTarget(what string) {
 		a.openDraft(id)
 		return
 	}
-	if u, err := url.Parse(what); err == nil && strings.EqualFold(u.Scheme, "mailto") {
+	if IsMailto(what) {
 		a.mailto(what, 0)
 		return
 	}

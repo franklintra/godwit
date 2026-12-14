@@ -24,10 +24,11 @@ const copyTokenPrefix = "$godwit-copy-"
 // substrings and ignores case, so each hit is checked.
 func (r *Receiver) Find(ctx context.Context, folder backend.FolderRef, messageID string, size int64) (_ []backend.MessageRef, err error) {
 	defer r.trace(&err)
-	c, err := r.client(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer wd.stop(&err)
 	return find(c, folder, messageID, size)
 }
 
@@ -93,10 +94,11 @@ func opFeature(op backend.Op) backend.Feature {
 // it adds it.
 func (r *Receiver) Apply(ctx context.Context, op backend.Op) (_ backend.Result, err error) {
 	defer r.trace(&err)
-	c, err := r.client(ctx)
+	c, wd, err := r.guarded(ctx)
 	if err != nil {
 		return backend.Result{}, err
 	}
+	defer wd.stop(&err)
 	if s := describe(c.Caps()).Features[opFeature(op)]; s.Level == backend.LevelUnsupported {
 		return backend.Result{Outcome: backend.Unsupported, Reason: s.Reason}, nil
 	}
@@ -111,7 +113,7 @@ func (r *Receiver) Apply(ctx context.Context, op backend.Op) (_ backend.Result, 
 			res, err = move(c, op)
 		}
 		if v, _ := Decode(string(res.Ref)); err == nil && res.Ref != "" && op.Cursor != "" {
-			if want, _ := Decode(string(op.Cursor)); v != want {
+			if want := decodeFolderCursor(string(op.Cursor)).validity; v != want {
 				res = backend.Result{Outcome: backend.Unlocated}
 			}
 		}
@@ -124,7 +126,7 @@ func (r *Receiver) Apply(ctx context.Context, op backend.Op) (_ backend.Result, 
 	case backend.Purge:
 		res, err = purge(c, op)
 	case backend.Append:
-		res, err = appendTo(c, op)
+		res, err = appendTo(c, wd, op)
 	default:
 		return backend.Result{}, fmt.Errorf("imapbackend: %T not supported yet", op)
 	}
@@ -140,7 +142,7 @@ var done = backend.Result{Outcome: backend.Done}
 
 // appendTo APPENDs op.Raw unless op.To already holds it (its Message-ID and
 // size). Without UIDPLUS's APPENDUID the new location is not known.
-func appendTo(c *imapclient.Client, op backend.Append) (backend.Result, error) {
+func appendTo(c *imapclient.Client, wd *watchdog, op backend.Append) (backend.Result, error) {
 	if op.MessageID != "" {
 		found, err := find(c, op.To, op.MessageID, int64(len(op.Raw)))
 		if err != nil {
@@ -150,6 +152,11 @@ func appendTo(c *imapclient.Client, op backend.Append) (backend.Result, error) {
 			return backend.Result{Outcome: backend.Done, Ref: found[0]}, nil
 		}
 	}
+	// The upload is one Write that notes traffic only once it ends, and the OS
+	// may take it whole and still be sending it while we wait for the reply
+	// (Windows does), so the watchdog sits out the APPEND; go-imap's
+	// literalWriteTimeout bounds the upload instead.
+	defer wd.hold()()
 	opts := &imap.AppendOptions{Flags: imapFlags(op.Flags), Time: op.Date}
 	cmd := c.Append(string(op.To), int64(len(op.Raw)), opts)
 	if _, err := cmd.Write(op.Raw); err != nil {
@@ -211,15 +218,51 @@ func storeFlags(c *imapclient.Client, uid imap.UID, op imap.StoreFlagsOp, flags 
 	return c.Store(imap.UIDSetNum(uid), &imap.StoreFlags{Op: op, Silent: true, Flags: flags}, nil).Close()
 }
 
+// flagsPermanent reports whether sel.PermanentFlags guarantees that every flag
+// in flags can be stored permanently (RFC 3501 §7.1, RFC 9051 §7.1). System
+// flags must appear explicitly; \* permits creating new keywords (not already
+// advertised in sel.Flags), whereas an existing keyword listed in sel.Flags
+// without appearing in sel.PermanentFlags is non-permanent. A server that sends
+// no PERMANENTFLAGS lets the client assume every flag is permanent; go-imap
+// parses an explicit empty "PERMANENTFLAGS ()" to the same nil slice, so that
+// rare reply is read as the RFC default too. A read-only mailbox keeps nothing.
+func flagsPermanent(sel *imap.SelectData, flags []imap.Flag) bool {
+	if len(flags) == 0 {
+		return true
+	}
+	if sel.ReadOnly {
+		return false
+	}
+	if len(sel.PermanentFlags) == 0 {
+		return true
+	}
+	hasWildcard := slices.Contains(sel.PermanentFlags, imap.FlagWildcard)
+	for _, want := range flags {
+		if slices.ContainsFunc(sel.PermanentFlags, func(p imap.Flag) bool {
+			return strings.EqualFold(string(p), string(want))
+		}) {
+			continue
+		}
+		if hasWildcard && !strings.HasPrefix(string(want), `\`) && !slices.ContainsFunc(sel.Flags, func(f imap.Flag) bool {
+			return strings.EqualFold(string(f), string(want))
+		}) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func setFlags(c *imapclient.Client, op backend.SetFlags) (backend.Result, error) {
-	uid, err := selectAt(c, op.At)
+	uid, sel, err := selectAtData(c, op.At)
 	if err != nil {
 		return backend.Result{}, err
 	}
-	if err := storeFlags(c, uid, imap.StoreFlagsAdd, imapFlags(op.Add)); err != nil {
+	add, remove := imapFlags(op.Add), imapFlags(op.Remove)
+	if err := storeFlags(c, uid, imap.StoreFlagsAdd, add); err != nil {
 		return backend.Result{}, err
 	}
-	if err := storeFlags(c, uid, imap.StoreFlagsDel, imapFlags(op.Remove)); err != nil {
+	if err := storeFlags(c, uid, imap.StoreFlagsDel, remove); err != nil {
 		return backend.Result{}, err
 	}
 	if c.Caps().Has(GmailFeature) { // a silent STORE to a label another client removed matches nothing
@@ -231,7 +274,11 @@ func setFlags(c *imapclient.Client, op backend.SetFlags) (backend.Result, error)
 			return backend.Result{}, fmt.Errorf("%w: the message left folder %q", backend.ErrNotFound, op.At.Folder)
 		}
 	}
-	return done, nil
+	res := done
+	if !flagsPermanent(sel, add) || !flagsPermanent(sel, remove) {
+		res.Reconcile = true
+	}
+	return res, nil
 }
 
 // move moves the message with MOVE, else COPY, STORE \Deleted and UID

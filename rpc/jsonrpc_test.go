@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -237,10 +238,13 @@ func TestSlowConsumerDisconnected(t *testing.T) {
 	d := newDispatcher(t, tg)
 	t.Run("queue full", func(t *testing.T) {
 		slow, done := serve(t, d, rpc.ConnOptions{QueueMessages: 8})
-		fmt.Fprintf(slow, `{"jsonrpc":"2.0","id":1,"method":"Flood","params":[1000]}`+"\n")
-		// Nobody reads slow: its queue fills and the server drops it.
+		go func() {
+			for i := 1; i <= 20; i++ {
+				fmt.Fprintf(slow, `{"jsonrpc":"2.0","id":%d,"method":"Echo","params":["a",1]}`+"\n", i)
+			}
+		}()
+		// Nobody reads slow: its replies fill the queue and the server drops it.
 		waitDone(t, done)
-		wait(t, tg.floodDone, "the flood pump to be drained")
 
 		c, _ := client(t, d)
 		var s string
@@ -253,6 +257,98 @@ func TestSlowConsumerDisconnected(t *testing.T) {
 		fmt.Fprintf(slow, `{"jsonrpc":"2.0","id":1,"method":"Echo","params":["a",1]}`+"\n")
 		waitDone(t, done)
 	})
+}
+
+// A stream's events wait for room in a slow reader's send queue rather than
+// overflow it: the connection lives, and the stream's source (the event bus,
+// which drops its oldest) takes the backlog.
+func TestStreamWaitsForSendQueue(t *testing.T) {
+	for _, n := range []int{1, 8} {
+		t.Run(fmt.Sprintf("queue %d", n), func(t *testing.T) {
+			tg := newTarget()
+			conn, done := serve(t, newDispatcher(t, tg), rpc.ConnOptions{QueueMessages: n})
+			r := newRaw(t, conn)
+			r.send(`{"jsonrpc":"2.0","id":1,"method":"Flood","params":[1000]}`)
+			select {
+			case <-done:
+				t.Fatal("the server dropped a reader that fell behind on a stream")
+			case <-tg.floodDone:
+				t.Fatal("the flood finished while nobody read")
+			case <-time.After(100 * time.Millisecond):
+			}
+			r.until("1")
+			for i := range 1000 {
+				if m := r.recv(); m.Method != "$/stream" || string(m.Params[1]) != strconv.Itoa(i) {
+					t.Fatalf("event %d = %+v", i, m)
+				}
+			}
+			if m := r.recv(); m.Method != "$/stream.end" {
+				t.Fatalf("after the flood = %+v", m)
+			}
+			wait(t, tg.floodDone, "the flood pump to finish")
+		})
+	}
+}
+
+// A stream cancelled while it waits for room drops the event it held: queued
+// anyway, it would overflow the send queue and lose the whole connection.
+func TestStreamCancelledWaitingForRoom(t *testing.T) {
+	tg := newTarget()
+	conn, done := serve(t, newDispatcher(t, tg), rpc.ConnOptions{QueueMessages: 3})
+	r := newRaw(t, conn)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"Flood","params":[1000]}`)
+	var res struct{ Stream uint64 }
+	if err := json.Unmarshal(r.until("1").Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	// Unread, the writer holds event 0, events 1 and 2 fill the queue to its
+	// half, and the pump waits with event 3.
+	time.Sleep(100 * time.Millisecond)
+	r.send(`{"jsonrpc":"2.0","method":"$/stream.cancel","params":[%d]}`, res.Stream)
+	wait(t, tg.floodDone, "the cancelled flood to be drained")
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"Echo","params":["a",1]}`)
+	time.Sleep(100 * time.Millisecond) // its reply joins the queue before reading drains it
+	if m := r.until("2"); string(m.Result) != `"a1"` {
+		t.Fatalf("Echo after the cancel = %+v", m)
+	}
+	select {
+	case <-done:
+		t.Fatal("the connection ended")
+	default:
+	}
+}
+
+// A stream whose end waits for room stays registered meanwhile, so a cancel
+// still reaches it: the end notice is never sent.
+func TestStreamEndCancelledWaitingForRoom(t *testing.T) {
+	tg := newTarget()
+	conn, _ := serve(t, newDispatcher(t, tg), rpc.ConnOptions{QueueMessages: 3})
+	r := newRaw(t, conn)
+	r.send(`{"jsonrpc":"2.0","id":1,"method":"Flood","params":[3]}`)
+	var res struct{ Stream uint64 }
+	if err := json.Unmarshal(r.until("1").Result, &res); err != nil {
+		t.Fatal(err)
+	}
+	// Unread, the writer holds event 0, events 1 and 2 fill the queue to its
+	// half, and the end waits.
+	wait(t, tg.floodDone, "the flood to finish")
+	time.Sleep(100 * time.Millisecond)
+	r.send(`{"jsonrpc":"2.0","method":"$/stream.cancel","params":[%d]}`, res.Stream)
+	time.Sleep(100 * time.Millisecond)
+	r.send(`{"jsonrpc":"2.0","id":2,"method":"Echo","params":["a",1]}`)
+	for {
+		m := r.recv()
+		if m.Method == "$/stream.end" {
+			t.Fatal("a cancelled stream's end was sent")
+		}
+		if string(m.ID) == "2" {
+			break
+		}
+	}
+	r.conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if line, err := r.r.ReadBytes('\n'); err == nil {
+		t.Fatalf("after the cancel: %s", line)
+	}
 }
 
 func TestClientStreamBackpressure(t *testing.T) {

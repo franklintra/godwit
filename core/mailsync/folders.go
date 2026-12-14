@@ -14,16 +14,17 @@ import (
 
 // folder is a stored folder and its backend's sync state.
 type folder struct {
-	id         int64
-	ref        backend.FolderRef // server_ref
-	name, role string
-	cursor     string
-	synced     bool   // a first sync at cursor completed
-	filled     *int64 // the cutoff a range backfill completed down to
+	id             int64
+	ref            backend.FolderRef // server_ref
+	name, role     string
+	cursor         string
+	synced         bool   // a first sync at cursor completed
+	filled         *int64 // the cutoff a range backfill completed down to
+	snapshotNeeded bool   // next sync must emit a full FolderSnapshot
 }
 
 func (f *folder) state() backend.FolderState {
-	st := backend.FolderState{Cursor: backend.Cursor(f.cursor), Synced: f.synced}
+	st := backend.FolderState{Cursor: backend.Cursor(f.cursor), Synced: f.synced, SnapshotNeeded: f.snapshotNeeded}
 	if f.filled != nil {
 		st.Filled = time.Unix(*f.filled, 0)
 	}
@@ -31,18 +32,18 @@ func (f *folder) state() backend.FolderState {
 }
 
 func (f *folder) setState(st backend.FolderState) {
-	f.cursor, f.synced, f.filled = string(st.Cursor), st.Synced, nil
+	f.cursor, f.synced, f.filled, f.snapshotNeeded = string(st.Cursor), st.Synced, nil, st.SnapshotNeeded
 	if !st.Filled.IsZero() {
 		v := st.Filled.Unix()
 		f.filled = &v
 	}
 }
 
-const folderCols = "id, server_ref, name, role, cursor, synced, filled_since"
+const folderCols = "id, server_ref, name, role, cursor, synced, filled_since, snapshot_needed"
 
 func scanFolder(r []any) *folder {
 	f := &folder{id: store.Int(r[0]), ref: backend.FolderRef(store.Str(r[1])), name: store.Str(r[2]), role: store.Str(r[3]),
-		cursor: store.Str(r[4]), synced: store.Int(r[5]) != 0}
+		cursor: store.Str(r[4]), synced: store.Int(r[5]) != 0, snapshotNeeded: store.Int(r[7]) != 0}
 	if r[6] != nil {
 		v := store.Int(r[6])
 		f.filled = &v
@@ -98,6 +99,15 @@ func (s *syncRun) applyFolders(ctx context.Context, updated []backend.Folder, go
 			sqlite.Statement{SQL: "DELETE FROM messages WHERE " + in + "shown) AND " + unlocated + keepPending + " AND NOT " + fmt.Sprintf(shownElsewhere, "messages.id"), Args: twice},
 			// With the folders go their locations; a message the server then holds nowhere is orphaned.
 			sqlite.Statement{SQL: "DELETE FROM folders WHERE " + stale, Args: staleArgs})
+	}
+	// A stored folder renamed in this batch first lets go of its old name, so
+	// that names swapped between folders (#1087) do not collide midway; the
+	// stand-in, unique by id, holds only inside the transaction.
+	for _, f := range updated {
+		stmts = append(stmts, sqlite.Statement{
+			SQL:  "UPDATE folders SET name = char(0) || 'renaming ' || id WHERE account_id = ? AND server_ref = ? AND name <> ?",
+			Args: []any{accountID, string(f.Ref), f.Name},
+		})
 	}
 	// After the deletes: a folder recreated under a gone one's name takes a new row (#860).
 	for _, f := range updated {

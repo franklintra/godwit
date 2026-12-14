@@ -10,7 +10,7 @@ status: proposed
 
 - **一个目标字符串，一个入口。** 要显示什么是一个字符串，`godwit --open` 本来就接受它（`window`、`compose`、通知 ID），现在还接受 `draft:<id>`、`mailto:` 链接和 `godwit:` 链接。只有 `app.App.Open` 处理它。启动、第二次启动（`OnSecondInstance`）、系统交给界面或后端的链接（`mygo.App.OnOpenURL`）、`godwit open TARGET` 和本机 API 最后都到这里。
 - **后端通过事件请界面打开。** `core.OpenDraft(draftID)` 和 `core.OpenMessage(messageID)` 先确认草稿或邮件存在（对 `mcp` 角色，还要在访问范围内，见 [0045](0045-mcp-access-scope.md)），再调用 `Options.ShowUI`。后端在有桌面会话时设置它。`ShowUI` 就是托盘的 `showUI`（[0038](0038-backend-process-owns-the-engine.md)）：已连上的界面收到一个 `open.requested` 事件，新字段 `Open` 带着目标；没有界面时，后端用 `--open=<target>` 启动一个。没有桌面会话的后端（通过 SSH 运行的 `godwit --headless`、Linux 服务器）没有 `ShowUI`，两个方法都返回 `ErrNoWindow`（`no_window`）。
-- **链接。** `godwit://draft/<id>`、`godwit://message/<id>`、`godwit://message?message-id=<Message-ID>`、`godwit://compose?mailto=…`（或 `to`、`cc`、`bcc`、`subject`、`body`）和 `godwit://reply?message-id=…&body=…&all=1`，都可以带 `account`（地址或 ID）。macOS 的应用包声明 `godwit` 和 `mailto`（`CFBundleURLTypes`），用户可以把 Godwit 设为默认邮件应用；Windows 和 Linux 只注册 `godwit`，因为 mygo 的 Windows 安装程序会占用 `HKCU\Software\Classes\mailto`，卸载时还会删掉这个键。`godwit://link/…` 仍是 core 给模型看的链接引用，界面拒绝打开它。
+- **链接。** `godwit://draft/<id>`、`godwit://message/<id>`、`godwit://message?message-id=<Message-ID>`、`godwit://compose?mailto=…`（或 `to`、`cc`、`bcc`、`subject`、`body`）和 `godwit://reply?message-id=…&body=…&all=1`，都可以带 `account`（地址或 ID）。`mygo.config.ts` 的 `urlSchemes` 在 `mailto`（Godwit 作为系统邮件应用，#1012）之外加上 `godwit`，macOS 的 Info.plist、Linux 的 desktop 条目和 Windows 安装程序都会注册它；MSIX 目前只声明 `mailto`。`godwit://link/…` 仍是 core 给模型看的链接引用，界面拒绝打开它。
 - **两个进程都处理链接。** 界面和后端是同一个应用包，macOS 可能把链接交给其中任何一个，和通知点击一样。两边都处理，后端通过 `showUI`。界面在 5 秒内收到同一个目标会丢掉重复的那次（通知点击已经用这个时间窗口），因为 mygo 也会在第二次启动的参数里找到链接。
 
 ## 打开窗口不是 egress
@@ -36,4 +36,4 @@ status: proposed
 
 - `godwit open TARGET` 为 TARGET 启动一个界面进程，它把目标交给正在运行的界面（`OnSecondInstance`），或者自己成为界面。只有默认数据目录保证只有一个界面；用 `--data-dir` 时，每次调用都会在同一个后端上再启动一个界面。
 - 后端用一个参数 `--open=<target>` 启动界面：mygo 会把单独的、属于 Godwit scheme 的链接参数当作又一个要打开的链接。
-- 在 macOS 上，默认邮件应用在系统里设置（「邮件」›「设置」›「通用」›「默认电子邮件阅读程序」）。设置里调用 `mygo.App.RegisterURLScheme("mailto")`（`LSSetDefaultHandlerForURLScheme`）的一行可以以后再加，同时补上 Windows「默认应用」的注册（`RegisteredApplications`、`Capabilities\URLAssociations`）和 MSIX 的协议声明。
+- MSIX 的 `godwit` 协议声明（`msix.yml` 里的 `uap:Protocol`）没有加，商店版暂时打不开 `godwit:` 链接。

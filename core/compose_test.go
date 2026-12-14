@@ -973,3 +973,32 @@ func TestOutboxItemTo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"lei@example.com", "bob@example.com", "dave@example.com"}, out[0].To)
 }
+
+func TestDraftAttachmentFiles(t *testing.T) {
+	e := newSendEnv(t, false)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	other, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	src := filepath.Join(t.TempDir(), "Facture mars.pdf")
+	require.NoError(t, os.WriteFile(src, []byte("%PDF-1.7"), 0o600))
+	a, err := e.s.AddAttachment(bg, d.ID, src, false)
+	require.NoError(t, err)
+	b, err := e.s.AddAttachment(bg, other.ID, src, false)
+	require.NoError(t, err)
+
+	files, err := e.s.DraftAttachmentFiles(bg, d.ID, []int64{a.ID, b.ID})
+	require.NoError(t, err)
+	require.Len(t, files, 1, "another draft's attachment is left out")
+	assert.Equal(t, a.ID, files[0].ID)
+	assert.Equal(t, "Facture mars.pdf", files[0].Filename)
+	assert.Equal(t, "application/pdf", files[0].ContentType)
+	got, err := os.ReadFile(files[0].Path)
+	require.NoError(t, err)
+	assert.Equal(t, "%PDF-1.7", string(got))
+
+	require.NoError(t, e.s.RemoveAttachment(bg, d.ID, a.ID))
+	files, err = e.s.DraftAttachmentFiles(bg, d.ID, []int64{a.ID})
+	require.NoError(t, err)
+	assert.Empty(t, files)
+}

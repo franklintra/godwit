@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -19,15 +20,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func setGraph(t *testing.T, e *coretest.Env, on bool) {
-	t.Helper()
-	st, err := e.Svc.GetSettings(t.Context())
-	require.NoError(t, err)
-	st.ExperimentalGraph = on
-	_, err = e.Svc.SetSettings(t.Context(), st)
-	require.NoError(t, err)
-}
 
 const outlookTestScopes = "openid email offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
 
@@ -94,8 +86,7 @@ func graphFolderID(t *testing.T, e *coretest.Env, accountID int64, role string) 
 	return fs[i].ID
 }
 
-// End-to-end Microsoft Graph account lifecycle: gated by ExperimentalGraph,
-// initial sync + folder role mapping, mark read writeback, move across folders
+// End-to-end Microsoft Graph account lifecycle: initial sync + folder role mapping, mark read writeback, move across folders
 // with stable ImmutableId, incremental new mail arrival, and sending via Graph
 // without IMAP or SMTP.
 func TestGraphEndToEnd(t *testing.T) {
@@ -110,11 +101,6 @@ func TestGraphEndToEnd(t *testing.T) {
 	flow1 := completeOAuth(t, e.Svc, oa, "alice@outlook.com")
 	in := graphInput(t, srv, "alice@outlook.com", flow1)
 
-	// Refused while ExperimentalGraph is off.
-	_, err := e.Svc.AddAccount(t.Context(), in)
-	require.ErrorIs(t, err, core.ErrGraphOff)
-
-	setGraph(t, e, true)
 	r, err := e.Svc.CheckAccount(t.Context(), in)
 	require.NoError(t, err)
 	require.True(t, r.OK(), "%+v", r.Steps)
@@ -134,8 +120,6 @@ func TestGraphEndToEnd(t *testing.T) {
 	_, err = e.Svc.UpdateAccount(t.Context(), acc.ID, core.AccountPatch{Servers: &swap})
 	require.ErrorContains(t, err, "receiving protocol cannot change")
 
-	// Turning ExperimentalGraph off leaves already-added Graph accounts working.
-	setGraph(t, e, false)
 	require.NoError(t, e.Svc.SyncNow(t.Context(), acc.ID))
 
 	fs, err := e.Svc.ListFolders(t.Context(), acc.ID)
@@ -243,7 +227,6 @@ func TestGraphMissingConsentEntersReauthAndExistingIMAPKeepsWorking(t *testing.T
 
 	// 2. Graph account whose grant loses Mail.ReadWrite consent transitions to reauth_required,
 	// and recovers after Reauthorize grants Mail.ReadWrite again.
-	setGraph(t, e, true)
 	srv := testmail.StartGraph(t)
 	srv.SetTokenValidator(oa.ValidAccess)
 	oa.GrantScope("Mail.ReadWrite Mail.Send offline_access")
@@ -285,7 +268,6 @@ func TestGraphMissingConsentEntersReauthAndExistingIMAPKeepsWorking(t *testing.T
 // runs, preserving its local row ID and local-only labels.
 func TestGraphMidSyncMovePreservesMessageAndLocalLabels(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
-	setGraph(t, e, true)
 	oa := setupOutlookOAuth(t)
 	oa.GrantScope("Mail.ReadWrite Mail.Send offline_access")
 
@@ -345,7 +327,6 @@ func TestGraphMidSyncMovePreservesMessageAndLocalLabels(t *testing.T) {
 // older messages excluded by the initial count limit without manual LoadOlder.
 func TestGraphUpdateAccountWindowWidensBackfills(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
-	setGraph(t, e, true)
 	oa := setupOutlookOAuth(t)
 	oa.GrantScope("Mail.ReadWrite Mail.Send offline_access")
 
@@ -383,7 +364,6 @@ func TestGraphUpdateAccountWindowWidensBackfills(t *testing.T) {
 // old one's name, or the account's sync stalls (#860).
 func TestGraphRecreatedSameNameFolderSyncs(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
-	setGraph(t, e, true)
 	oa := setupOutlookOAuth(t)
 	oa.GrantScope("Mail.ReadWrite Mail.Send offline_access")
 
@@ -405,4 +385,44 @@ func TestGraphRecreatedSameNameFolderSyncs(t *testing.T) {
 	ms, err := e.Svc.Search(t.Context(), acc.ID, "In New Projects", 10)
 	require.NoError(t, err)
 	assert.Len(t, ms, 1, "the recreated folder syncs")
+}
+
+// A message over sendMail's 4 MB leaves a Graph account through a draft its
+// attachment is uploaded to in chunks (#981 made Graph Outlook's default).
+func TestGraphSendsLargeAttachment(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	oa := setupOutlookOAuth(t)
+	oa.GrantScope("Mail.ReadWrite Mail.Send offline_access")
+	srv := testmail.StartGraph(t)
+	srv.SetTokenValidator(oa.ValidAccess)
+	acc, err := e.Svc.AddAccount(t.Context(), graphInput(t, srv, "alice@outlook.com", completeOAuth(t, e.Svc, oa, "alice@outlook.com")))
+	require.NoError(t, err)
+	require.NoError(t, e.Svc.SyncNow(t.Context(), acc.ID))
+
+	data := bytes.Repeat([]byte("0123456789abcdef"), 6<<20/16) // 6 MiB: over sendMail's 4 MB alone
+	src := t.TempDir() + "/big.bin"
+	require.NoError(t, os.WriteFile(src, data, 0o600))
+	d, err := e.Svc.NewDraft(t.Context(), acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To, d.Bcc, d.Subject, d.HTML = []string{"dave@example.com"}, []string{"secret@example.com"}, "Big via Graph", "<p>see attached</p>"
+	_, err = e.Svc.SaveDraft(t.Context(), d)
+	require.NoError(t, err)
+	_, err = e.Svc.AddAttachment(t.Context(), d.ID, src, false)
+	require.NoError(t, err)
+	require.NoError(t, e.Svc.Send(t.Context(), d.ID))
+	e.AdvanceClock(core.UndoSendWindow)
+	require.NoError(t, e.Svc.SyncNow(t.Context(), acc.ID))
+
+	sent := srv.Sent()
+	require.Len(t, sent, 1)
+	require.Len(t, sent[0].Attachments, 1)
+	assert.Equal(t, "big.bin", sent[0].Attachments[0].Name)
+	assert.True(t, bytes.Equal(data, sent[0].Attachments[0].Data), "the attachment arrives whole")
+	assert.Contains(t, string(sent[0].Raw), "Big via Graph")
+	assert.Less(t, len(sent[0].Raw), 1<<20, "the draft's MIME carries no attachment")
+	require.Eventually(t, func() bool {
+		require.NoError(t, e.Svc.SyncNow(t.Context(), acc.ID))
+		ms, err := e.Svc.Search(t.Context(), acc.ID, "Big via Graph", 10)
+		return err == nil && len(ms) == 1
+	}, 5*time.Second, 20*time.Millisecond, "the sent copy, not a leftover draft")
 }

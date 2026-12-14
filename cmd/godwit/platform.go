@@ -21,6 +21,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/app"
 	"github.com/godwit-email/godwit/assets"
@@ -61,6 +62,8 @@ type platform struct {
 	trayQuitStop   bool        // 退出并停止收信 shows; UI thread
 	trayUp         atomic.Bool // tray is set: read off the UI thread (TrayShown)
 	appUnread      int         // the app icon's badge (SetAppUnread); UI thread
+
+	onSettings func(core.Settings) // told every settings change, after the pages; UI thread: the app menu follows QuitToMenuBar
 
 	dataDir      string
 	svc          backendService
@@ -319,6 +322,7 @@ func (p *platform) SetLanguage(uiLang, sysLang string) {
 }
 func (p *platform) OpenCompose(draftID int64) { p.windows.Open(draftID) }
 func (p *platform) DraftDeleted(id int64)     { p.windows.CloseDraft(id) }
+func (p *platform) DraftChanged(id int64)     { p.windows.DraftChanged(id) }
 func (p *platform) ComposeOpen(id int64) bool { return p.windows.IsOpen(id) }
 
 // readerShell is the physical WebView. Only its first assignment loads the document.
@@ -444,6 +448,13 @@ func (p *platform) closeBodyViews() {
 	for id := range p.bodies {
 		p.releaseBody(id, false)
 	}
+	p.dropIdleBody()
+}
+
+// dropIdleBody destroys the reader's spare web view, the one kept to show the
+// next message at once: while the window is hidden nothing needs it, and the
+// next message made a cold one. UI thread.
+func (p *platform) dropIdleBody() {
 	if v := p.idleBody; v != nil {
 		p.idleBody = nil
 		p.reader.Unbind(v.id, false)
@@ -506,8 +517,31 @@ func (p *platform) NewSignatureView() (ui.NativeWebView, func(int64), func(func(
 // view shows the window's material, not the panel. In light-dark, it follows
 // the app's theme as it changes.
 func panelBackground() string {
-	hex := func(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
-	return "light-dark(" + hex(theme.Light().Background) + ", " + hex(theme.Dark().Background) + ")"
+	return lightDark(theme.Light().Background, theme.Dark().Background)
+}
+
+// windowBackground is the window's own fill (theme Window) without a
+// material, in either appearance, as a web view's BackgroundColor.
+func windowBackground() string {
+	return lightDark(theme.Light().Window, theme.Dark().Window)
+}
+
+// lightDark is light and dark as a CSS light-dark() color.
+func lightDark(light, dark style.Color) string {
+	hex := func(c style.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+	return "light-dark(" + hex(light) + ", " + hex(dark) + ")"
+}
+
+// pageViewOptions is the web view of a page drawn on the window's own fill,
+// the compose and Wit pages, on goos. They are transparent so that the
+// material (macOS, Windows' Mica) shows through. Linux has none, and there
+// a transparent web view blinks blank as the pointer moves over it (#1005):
+// it is opaque in the window's color instead, which looks the same.
+func pageViewOptions(goos string) mygo.WebViewOptions {
+	if goos == "linux" {
+		return mygo.WebViewOptions{BackgroundColor: windowBackground()}
+	}
+	return mygo.WebViewOptions{Transparent: true}
 }
 
 // NewBirdView makes the About page's bird in the main window, kept on its
@@ -604,6 +638,9 @@ func (p *platform) SettingsChanged(st core.Settings) {
 	if p.wit != nil {
 		p.wit.SettingsChanged(st)
 	}
+	if p.onSettings != nil {
+		p.onSettings(st)
+	}
 }
 
 func (*platform) TypeIcon(ext string, size int) ([]byte, error) {
@@ -639,8 +676,18 @@ func hidesDock(goos string, hasTray bool, compose int) bool {
 // hiddenExitAfter is how long the main window stays hidden after its close
 // before the interface exits, the backend and its tray staying: reopening
 // sooner is instant, later a cold start, but the interface's memory is freed
-// (ADR 0038, #738).
+// (ADR 0038, #738). Not on macOS: exitsHidden.
 const hiddenExitAfter = 5 * time.Minute
+
+// exitsHidden reports whether the interface exits once its main window stayed
+// hidden for hiddenExitAfter. Not on macOS: macOS 27 marks the Dock tile of an
+// app whose process quit while a process it started (the backend) runs on,
+// "Running in Background", whatever that process shows in the menu bar; an
+// app that stays, off the Dock as an accessory, is not marked (Apple's
+// "Managing ongoing background processes in your Mac"). The interface stays
+// there with its reader body dropped (dropIdleBody). The timer still runs
+// there; its firing hides the hidden window again.
+func exitsHidden(goos string) bool { return goos != "darwin" }
 
 // closeAction is what closing the main window does (mainCloseAction).
 type closeAction int
@@ -655,12 +702,13 @@ const (
 // mainCloseAction is what closing the main window does: with keep
 // (App.KeepInBackground) off, the quit; on, the window hides or minimizes
 // (closeMinimizes) until it stayed so for hiddenExitAfter (expired), then the
-// interface exits once none of its compose windows is open.
+// interface exits once none of its compose windows is open, where it exits
+// at all (exitsHidden).
 func mainCloseAction(keep, expired bool, compose int, goos string, hasTray bool) closeAction {
 	switch {
 	case !keep:
 		return closeQuit
-	case expired && compose == 0:
+	case expired && compose == 0 && exitsHidden(goos):
 		return closeExit
 	case expired:
 		return closeHide // already hidden; decided again once the last compose window closes
@@ -682,8 +730,10 @@ type mainClose struct {
 	after   func(d time.Duration, f func()) (stop func() bool) // app.Clock.AfterFunc
 	offDock func() bool                                        // a hide takes Godwit off the Dock (hidesDock now); nil: never
 	dock    func(show bool)                                    // shows or removes the Dock tile
+	onAway  func(away bool)                                    // the window went out of sight (a hide or minimize), or is back; nil: none
 	closed  bool                                               // the window closed and has not shown since
 	expired bool
+	away    bool // onAway(true) was called, and not onAway(false) since
 	undock  bool // the Dock tile is gone (offDock)
 	stop    func() bool
 	gen     int // voids a timer that fired after shown stopped it
@@ -714,6 +764,12 @@ func (m *mainClose) close() {
 		})
 	}
 	m.do(act)
+	if (act == closeHide || act == closeMinimize) && !m.away {
+		m.away = true
+		if m.onAway != nil {
+			m.onAway(true)
+		}
+	}
 	if act == closeHide && !m.undock && m.offDock != nil && m.offDock() {
 		m.undock = true
 		m.dock(false)
@@ -729,6 +785,12 @@ func (m *mainClose) shown() {
 	m.closed, m.expired = false, false
 	m.gen++
 	m.redock()
+	if m.away {
+		m.away = false
+		if m.onAway != nil {
+			m.onAway(false)
+		}
+	}
 }
 
 // redock brings the Dock tile back if a hide took it: the window shows, or a
@@ -759,10 +821,10 @@ func trayIcon(box trayBox) ([]byte, error) {
 		return nil, err
 	}
 	k := box.inkW / (logoInk.x1 - logoInk.x0) // px per viewBox unit
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Icon(c, svg).Size(512*k, 512*k).TextColor(ui.Color{A: 255}).Absolute().
-			Left(box.w/2 - (logoInk.x0+logoInk.x1)/2*k).Top(box.h/2 - (logoInk.y0+logoInk.y1)/2*k)
+	img := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(style.Background(style.Transparent))
+		ui.Icon(svg).Style(style.Width(512*k), style.Height(512*k)).Style(style.TextColor(style.RGB(0, 0, 0)), style.Position(style.Absolute), style.Left(box.w/2-(logoInk.x0+logoInk.x1)/2*k), style.Top(box.h/2-(logoInk.y0+logoInk.y1)/2*k))
 	}, int(box.w), int(box.h), 1)
 	var b bytes.Buffer
 	err = png.Encode(&b, img)
@@ -774,7 +836,7 @@ func trayIcon(box trayBox) ([]byte, error) {
 // matches the main window's custom title bar chrome on every platform so
 // Windows and Linux do not stack a native title bar and menu strip above
 // ComposeView's own header bar; Title still names it in the Window menu.
-func composeWindowOptions(goos string) mygo.WindowOptions {
+func composeWindowOptions(goos string, build uint32) mygo.WindowOptions {
 	o := mygo.WindowOptions{URL: "/compose.html", Width: 860, Height: 720, MinWidth: 640, MinHeight: 480,
 		StateKey: "compose", Title: i18n.T("compose.new"), TitleBarStyle: mygo.TitleBarHiddenInset}
 	switch goos {
@@ -785,7 +847,10 @@ func composeWindowOptions(goos string) mygo.WindowOptions {
 		o.TitleBarStyle = mygo.TitleBarHidden
 		o.TrafficLightPosition = &mygo.Point{X: trafficLightInset, Y: (theme.TopBarHeight - trafficLightSize) / 2}
 	case "windows":
-		o.URL, o.Vibrancy, o.TitleBarHeight = "/compose.html?material", mygo.VibrancyMica, 40
+		o.TitleBarHeight = 40
+		if build >= micaBuild { // as the main window's (windowOptions)
+			o.URL, o.Vibrancy = "/compose.html?material", mygo.VibrancyMica
+		}
 	}
 	return o
 }
@@ -872,6 +937,11 @@ func (c composeWindow) EmitClosing(gen int) {
 		log.Printf("closing compose window %d: %v", c.w.ID(), err)
 	}
 }
+func (c composeWindow) EmitDraftChanged() {
+	if err := webui.DraftChanged.Emit(c.w, 0); err != nil {
+		log.Printf("draft changed in compose window %d: %v", c.w.ID(), err)
+	}
+}
 
 // composeFrames are the open compose windows' native layers, by window ID.
 type composeFrames struct {
@@ -902,36 +972,42 @@ func (fs *composeFrames) set(win int, f *app.ComposeFrame) {
 // closing is always prevented and asked of ws, and the page never leaves
 // its entry nor opens windows. Native draws the window: its title bar, the
 // page's web view under it and the toasts over it (app.ComposeFrame, by view);
-// frames keeps the frame while the window is open. Files dropped on it are
-// told to pages, the only paths its page may attach.
-func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, view func(*app.ComposeFrame) func(*ui.Context)) webui.Window {
-	opts := composeWindowOptions(runtime.GOOS)
+// frames keeps the frame while the window is open, and keys whether it is
+// the key window (the Format menu). Files dropped on it are told to pages,
+// the only paths its page may attach.
+func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, frames *composeFrames, keys *composeKeys, view func(*app.ComposeFrame) func()) webui.Window {
+	opts := composeWindowOptions(runtime.GOOS, windowsBuild())
 	entry := opts.URL
 	// Set after NewWindow, which called off the main thread returns while the
-	// main thread draws the window already: an atomic, not a plain variable.
-	var draw atomic.Pointer[func(*ui.Context)]
-	opts.URL, opts.Content = "", ui.View(func(c *ui.Context) {
-		if d := draw.Load(); d != nil {
-			(*d)(c)
-		}
+	// main thread draws the window already: a signal set on the main thread
+	// (w.Update), which the view follows.
+	draw := ui.NewSignalFunc[func()](nil, nil)
+	opts.URL, opts.Content = "", ui.View(func() {
+		ui.Show(func() bool { return draw.Get() != nil }, func() { draw.Peek()() })
 	})
 	w := mygo.NewWindow(opts)
 	cas.place(w)
-	if v, err := w.NewWebView(mygo.WebViewOptions{Transparent: true}); err != nil {
+	if v, err := w.NewWebView(pageViewOptions(runtime.GOOS)); err != nil {
 		log.Printf("the compose page: %v", err) // the window stays blank
 	} else {
-		f := app.NewComposeFrame(v, w.Invalidate)
+		f := app.NewComposeFrame(v, w.Update)
 		frames.set(w.ID(), f)
 		d := view(f)
-		draw.Store(&d)
+		w.Update(func() { draw.Set(d) })
 		lockPage(v.Page())
 		if err := v.Page().LoadURL(entry); err != nil {
 			log.Printf("the compose page: %v", err)
 		}
 		v.Focus()
-		w.Invalidate()
 	}
 	w.OnFileDrop(func(e *mygo.FileDropEvent) { pages.Dropped(w.ID(), e.Paths) })
+	w.OnFocus(func() { keys.focus(w.ID(), true) })
+	w.OnBlur(func() { keys.focus(w.ID(), false) })
+	mygo.RunOnMain(func() { // it may have the keys already, before OnFocus
+		if w.IsFocused() {
+			keys.focus(w.ID(), true)
+		}
+	})
 	w.OnClose(func(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		ws.RequestClose(w.ID())
@@ -941,6 +1017,7 @@ func newComposeWindow(ws *webui.Windows, pages *webui.Compose, cas *cascade, fra
 			f.Close() // a send later still open answers the page 0
 		}
 		frames.set(w.ID(), nil)
+		keys.closed(w.ID())
 		cas.closed(w)
 		ws.Closed(w.ID())
 	})

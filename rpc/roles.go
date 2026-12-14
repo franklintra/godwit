@@ -13,7 +13,9 @@ const (
 // (including SearchContacts over local mail and cached address-book contacts,
 // with no binary avatars or network requests, and the views: their stored
 // definitions, conversations and why each is there, marking nothing read),
-// drafts, and RequestMCPSend, whose outcome core decides by the user's 通过 MCP 发送 setting. Nothing else
+// drafts (SetDraftFrom picks the account and 发件身份 a draft is sent as,
+// as NewDraft picks the account; ListIdentities reads the stored ones),
+// and RequestMCPSend, whose outcome core decides by the user's 通过 MCP 发送 setting. Nothing else
 // sends, and nothing here deletes, changes accounts, address books, settings,
 // extensions or model services, decides approvals or downloads attachments.
 // AddAttachmentAt only with inline: it reads the file at a path the program
@@ -30,16 +32,25 @@ const (
 // Each returns only data inside the access scope the user gave the mcp role
 // (ADR 0045, core/scope.go), what is outside it answering as missing; they
 // behave as described otherwise.
+// ListSimpleLoginAliases reads the cached SimpleLogin aliases, asking
+// SimpleLogin nothing; SetDraftSimpleLoginAlias picks the alias a draft is
+// sent from, a draft write like SetDraftFrom: it sends nothing and asks
+// SimpleLogin nothing (the send that follows makes the reverse aliases,
+// under RequestMCPSend's rules).
 var mcpMethods = map[string]bool{
 	"ListAccounts": true, "ListFolders": true, "ListThreads": true, "GetThread": true,
 	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true, "FindMessagesByMessageID": true,
-	"ListDrafts": true, "GetDraft": true, "NewDraft": true, "SaveDraft": true, "OpenDraft": true, "OpenMessage": true,
+	"ListDrafts": true, "ListDraftsPage": true, "GetDraft": true, "NewDraft": true, "SaveDraft": true, "OpenDraft": true, "OpenMessage": true,
+	"ListIdentities": true, "SetDraftFrom": true,
 	"SavedViews": true, "ViewContents": true, "ViewGroupPage": true,
 	"RequestMCPSend": true, "SetThreadDeadline": true, "AddAttachmentAt": true,
+	"ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not
-// one, since it copies (and may download) the source's attachments.
+// one, since it copies (and may download) the source's attachments. A reply
+// copies the quoted mail's inline images only when they are already on this
+// device: for the mcp role core never downloads them.
 var mcpDraftModes = map[string]bool{"new": true, "reply": true, "reply_all": true}
 
 // MCPAllowed reports whether the mcp role may call method with params.

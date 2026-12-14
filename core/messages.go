@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/mail"
 	"os"
 	"slices"
 	"strconv"
@@ -41,6 +40,16 @@ type MessageSummary struct {
 	HasAttachments          bool
 	AuthResults             string
 	Security                gomail.SecurityReport
+	// ListMail is a list's mail sent through one of the user's addresses
+	// with someone else's Reply-To (ADR 0052): Gmail files it in Sent, but
+	// Sent does not show it while it is in the inbox too. GetThread sets it.
+	ListMail bool
+	// Via is set on mail SimpleLogin forwarded, as Godwit believes it (ADR
+	// 0053): the alias and the real sender; From stays the reverse alias.
+	Via *SimpleLoginVia `json:",omitempty"`
+	// HasUnsubscribe is true when the message is not in junk or a local archive
+	// and its stored List-Unsubscribe header holds a valid https, http, or mailto URI.
+	HasUnsubscribe bool `json:",omitempty"`
 }
 
 // MessagePage is one page of a flat message list.
@@ -93,12 +102,12 @@ func (a AttachmentInfo) Name() string {
 	return FileName(a.Filename, "attachment")
 }
 
-const msgCols = `m.id, m.thread_id, ` + shownFolder + `, m.subject, m.from_addr, m.snippet, m.to_addrs, m.cc_addrs, m.date, m.flags, m.has_attachments, m.auth_results, m.security_status, m.security_reason, m.security_scanned_at, ` + shownFolders
+const msgCols = `m.id, m.thread_id, ` + shownFolder + `, m.subject, m.from_addr, m.snippet, m.to_addrs, m.cc_addrs, m.date, m.flags, m.has_attachments, m.auth_results, m.security_status, m.security_reason, m.security_scanned_at, ` + shownFolders + `, ` + listUnsubscribeCol
 
 var msgColCount = strings.Count(msgCols, ",") + 1
 
 func explicitHeaderName(from string) string {
-	a, err := mail.ParseAddress(from)
+	a, err := gomail.ParseAddress(from)
 	if err != nil {
 		return ""
 	}
@@ -121,11 +130,15 @@ func scanSummary(r []any) MessageSummary {
 	} else if secScanned > 0 {
 		sec = gomail.EvaluateSecurity(from, authRes)
 	}
+	hasUnsub := false
+	if raw := store.Str(r[16]); raw != "" {
+		hasUnsub = unsubscribeOf(raw, "", "").Method != ""
+	}
 	return MessageSummary{ID: store.Int(r[0]), ThreadID: store.Int(r[1]), FolderID: store.Int(r[2]),
 		Subject: store.Str(r[3]), From: from, FromName: explicitHeaderName(from), Snippet: gomail.Snippet(store.Str(r[5])), // clean of what an older sync kept
 		To: jsonList(store.Str(r[6])), Cc: jsonList(store.Str(r[7])), Date: time.Unix(store.Int(r[8]), 0),
 		Flags: strings.Fields(store.Str(r[9])), HasAttachments: store.Int(r[10]) != 0,
-		AuthResults: authRes, Security: sec, FolderIDs: scanFolderIDs(r[15])}
+		AuthResults: authRes, Security: sec, FolderIDs: scanFolderIDs(r[15]), HasUnsubscribe: hasUnsub}
 }
 
 func (s *Service) addressBookNames(ctx context.Context, keys []string) (map[string]string, error) {
@@ -159,6 +172,15 @@ func (s *Service) addressBookNames(ctx context.Context, keys []string) (map[stri
 }
 
 func (s *Service) fillFromNames(ctx context.Context, items []MessageSummary) error {
+	if err := s.clearBlockedUnsubscribe(ctx, items); err != nil {
+		return err
+	}
+	if err := s.decorateSimpleLogin(ctx, items); err != nil { // SimpleLogin's reverse aliases as the people (ADR 0053)
+		return err
+	}
+	if err := s.decorateAppleRelay(ctx, items); err != nil { // and Apple's relay addresses (ADR 0058)
+		return err
+	}
 	var keys []string
 	for i := range items {
 		if items[i].FromName != "" {
@@ -325,14 +347,26 @@ func viewOnlyCond(v View) (string, []any, error) {
 
 // ListMessages lists the view's messages as flat rows, newest first.
 func (s *Service) ListMessages(ctx context.Context, v View, cursor string, limit int) (MessagePage, error) {
-	cond, args, err := viewCond(v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return MessagePage{}, err
 	}
+	cond, args := q.cond, q.args
 	from, date, id := "messages m", "m.date", "m.id"
 	if v.FolderID != 0 { // a folder pages by its locations' date, through their index
 		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
 		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+notPurgedCond, []any{v.FolderID}
+		extra, eargs, err := s.folderCond(ctx, v.FolderID)
+		if err != nil {
+			return MessagePage{}, err
+		}
+		if extra != "" {
+			cond, args = cond+" AND "+extra, append(args, eargs...)
+		}
+	}
+	if q.inbox != 0 { // an identity's mailbox pages by its inbox's locations, as the inbox does
+		from, date, id = "message_locations l JOIN messages m ON m.id = l.message_id", "l.date", "l.message_id"
+		cond, args = "l.folder_id = ? AND l.shown = 1 AND "+cond, append([]any{q.inbox}, args...)
 	}
 	sc := s.accessScope(ctx)
 	cond += " AND " + sc.messages("m") + " AND " + sc.folder(v.FolderID)
@@ -426,6 +460,11 @@ func (s *Service) SearchWith(ctx context.Context, q SearchQuery, limit int) ([]M
 	return s.searchMessages(ctx, cond+" AND "+fcond, append(args, fargs...), limit)
 }
 
+// fromHeadersSQL lists the stored From headers matching the condition
+// that follows it, on from_addr only. A LIKE '%…%' has no index range, so it
+// scans messages_from rather than the message rows.
+const fromHeadersSQL = "SELECT DISTINCT from_addr FROM messages WHERE "
+
 // withSenders resolves q.FromAddr to the From headers stored for it, as
 // AddrKey reads them: SQLite folds only ASCII case, and a header may quote
 // its local part ("a b"@x) or wrap it in a display name.
@@ -438,7 +477,7 @@ func (s *Service) withSenders(ctx context.Context, q SearchQuery) (SearchQuery, 
 	if at := strings.LastIndexByte(key, '@'); at >= 0 && strings.IndexFunc(key[at:], func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
 		cond, args = `from_addr LIKE ? ESCAPE '\'`, []any{likeArg(key[at:])} // narrowed by an ASCII domain, which LIKE folds
 	}
-	rows, err := s.db.Query(ctx, "SELECT DISTINCT from_addr FROM messages WHERE "+cond, args...)
+	rows, err := s.db.Query(ctx, fromHeadersSQL+cond, args...)
 	if err != nil {
 		return q, err
 	}
@@ -478,7 +517,7 @@ func searchText(text string) (string, []any) {
 	case utf8.RuneCountInString(query) < 3:
 		// ponytail: full scan; use a bigram index when mailboxes get large.
 		like := likeArg(query)
-		cond = `(m.subject LIKE ? ESCAPE '\' OR m.from_addr LIKE ? ESCAPE '\' OR m.body_text LIKE ? ESCAPE '\' OR m.id IN (SELECT ml.message_id FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.active = 1 AND (l.name LIKE ? ESCAPE '\' OR l.slug LIKE ? ESCAPE '\')))`
+		cond = `(m.subject LIKE ? ESCAPE '\' OR m.from_addr LIKE ? ESCAPE '\' OR ` + bodyText("m") + ` LIKE ? ESCAPE '\' OR m.id IN (SELECT ml.message_id FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.active = 1 AND (l.name LIKE ? ESCAPE '\' OR l.slug LIKE ? ESCAPE '\')))`
 		args = []any{like, like, like, like, like}
 	default:
 		like := likeArg(query)
@@ -547,7 +586,7 @@ func searchFilter(q SearchQuery) (string, []any) {
 func (s *Service) RebuildSearchIndex(ctx context.Context) error {
 	_, err := s.db.Transaction(ctx, []sqlite.Statement{
 		{SQL: "DELETE FROM messages_fts"},
-		{SQL: "INSERT INTO messages_fts(rowid, subject, from_addr, body) SELECT id, subject, from_addr, body_text FROM messages"},
+		{SQL: "INSERT INTO messages_fts(rowid, subject, from_addr, body) SELECT id, subject, from_addr, " + bodyText("messages") + " FROM messages"},
 	})
 	return err
 }
@@ -572,14 +611,14 @@ func (s *Service) StoredHTML(ctx context.Context, id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rows, err := s.db.Query(ctx, "SELECT body_html FROM messages WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+bodyHTML("messages")+" FROM messages WHERE id = ?", id)
 	if err != nil {
 		return "", err
 	}
 	if len(rows.Values) == 0 {
 		return "", fmt.Errorf("message %d not found", id)
 	}
-	return store.Str(rows.Values[0][0]), nil
+	return store.BodyString(rows.Values[0][0]), nil
 }
 
 // GetMessage returns the message with sanitized HTML. Inline images are
@@ -617,14 +656,14 @@ func (s *Service) inlineImageRefs(ctx context.Context, id int64) ([]inlineImageR
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT body_html FROM messages WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+bodyHTML("messages")+" FROM messages WHERE id = ?", id)
 	if err != nil {
 		return nil, err
 	}
 	if len(rows.Values) == 0 {
 		return nil, fmt.Errorf("message %d not found", id)
 	}
-	raw := store.Str(rows.Values[0][0])
+	raw := store.BodyString(rows.Values[0][0])
 	ar, err := s.db.Query(ctx, "SELECT id, content_type, content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return nil, err
@@ -658,7 +697,7 @@ func (s *Service) InlineImages(ctx context.Context, id int64, each func(cid stri
 		if it.Err != nil {
 			return it.Err
 		}
-		if data, err := readFile(it.Path); err == nil {
+		if data, err := os.ReadFile(it.Path); err == nil {
 			each(it.CID, gomail.Attachment{Data: data, ContentType: it.ContentType})
 		}
 	}
@@ -730,7 +769,7 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 	if err != nil {
 		return Message{}, err
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+msgCols+", m.reply_to, m.body_text, m.body_html, m.body_truncated, "+msgInJunk+" FROM messages m WHERE m.id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT "+msgCols+", m.reply_to, "+bodyText("m")+", "+bodyHTML("m")+", m.body_truncated, "+msgInJunk+" FROM messages m WHERE m.id = ?", id)
 	if err != nil {
 		return Message{}, err
 	}
@@ -743,8 +782,8 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 		return Message{}, err
 	}
 	summary := summaries[0]
-	msg := Message{MessageSummary: summary, ReplyTo: store.Str(r[msgColCount]), Text: store.Str(r[msgColCount+1]), Truncated: store.Int(r[msgColCount+3]) != 0, InJunk: store.Int(r[msgColCount+4]) != 0, AuthResults: summary.AuthResults, Security: summary.Security}
-	raw := store.Str(r[msgColCount+2])
+	msg := Message{MessageSummary: summary, ReplyTo: store.Str(r[msgColCount]), Text: store.BodyString(r[msgColCount+1]), Truncated: store.Int(r[msgColCount+3]) != 0, InJunk: store.Int(r[msgColCount+4]) != 0, AuthResults: summary.AuthResults, Security: summary.Security}
+	raw := store.BodyString(r[msgColCount+2])
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, inline, content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return Message{}, err
@@ -777,7 +816,7 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 
 // displayName is the From's name, or its address when it has none.
 func displayName(from string) string {
-	a, err := mail.ParseAddress(from)
+	a, err := gomail.ParseAddress(from)
 	switch {
 	case err != nil:
 		return from
@@ -1236,10 +1275,11 @@ func (s *Service) wakeForOps(ctx context.Context, accountID int64, t time.Time) 
 
 // MarkAllAsRead marks every unread message in view v as read. Returns the number of messages marked.
 func (s *Service) MarkAllAsRead(ctx context.Context, v View) (int, error) {
-	cond, args, err := viewCond(v)
+	q, err := s.listCond(ctx, v)
 	if err != nil {
 		return 0, err
 	}
+	cond, args := q.cond, q.args
 	rows, err := s.db.Query(ctx, "SELECT m.id, m.account_id FROM messages m WHERE "+cond+" AND instr(m.flags, '\\Seen') = 0", args...)
 	if err != nil {
 		return 0, err
@@ -1337,7 +1377,7 @@ func (s *Service) gmailAccount(ctx context.Context, acc int64) (bool, error) {
 		return allMail(d), nil
 	}
 	if store.Int(r.Values[0][1]) != 0 { // the next sign-in records the rest
-		_, err := s.db.Execute(ctx, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(backend.Description{Identity: backend.IdentityStable}), acc)
+		_, err := s.execAccount(ctx, acc, "UPDATE accounts SET features = ? WHERE id = ?", encodeFeatures(backend.Description{Identity: backend.IdentityStable}), acc)
 		return true, err
 	}
 	// Gmail always lists its [Gmail] or [Google Mail] system folders; a synced

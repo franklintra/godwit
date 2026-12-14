@@ -17,6 +17,9 @@ var (
 	Closing = mygo.NewEvent[int]("closing")
 	// ThemeChanged carries the theme to every page when the settings change.
 	ThemeChanged = mygo.NewEvent[Theme]("theme")
+	// DraftChanged tells a compose page its draft changed elsewhere (Wit's
+	// edit_draft): it reloads it, unless it holds unsaved input.
+	DraftChanged = mygo.NewEvent[int]("draftChanged")
 )
 
 // closeWait is how long a closing window waits for its page before asking.
@@ -30,6 +33,8 @@ type Window interface {
 	Destroy()
 	// EmitClosing tells the page to flush and call Closed with gen.
 	EmitClosing(gen int)
+	// EmitDraftChanged tells the page its draft changed elsewhere.
+	EmitDraftChanged()
 }
 
 // winState is where a window is in closing.
@@ -245,6 +250,17 @@ func (ws *Windows) Done(winID int) {
 	x.state = destroying
 	ws.mu.Unlock()
 	x.w.Destroy()
+}
+
+// DraftChanged tells the window open on draftID, if any, that the draft
+// changed elsewhere.
+func (ws *Windows) DraftChanged(draftID int64) {
+	ws.mu.Lock()
+	x := ws.byDraft[draftID]
+	ws.mu.Unlock()
+	if x != nil {
+		x.w.EmitDraftChanged()
+	}
 }
 
 // CloseDraft destroys draftID's window, if one is open, as Done: the draft

@@ -17,12 +17,14 @@ type fakeWin struct {
 	ws                         *Windows
 	async                      bool
 	focused, emitted, destroys atomic.Int32
+	changed                    atomic.Int32 // DraftChanged emits
 	gen                        atomic.Int32 // the last Closing's
 }
 
 func (w *fakeWin) ID() int             { return w.id }
 func (w *fakeWin) Focus()              { w.focused.Add(1) }
 func (w *fakeWin) EmitClosing(gen int) { w.emitted.Add(1); w.gen.Store(int32(gen)) }
+func (w *fakeWin) EmitDraftChanged()   { w.changed.Add(1) }
 func (w *fakeWin) Destroy() {
 	w.destroys.Add(1)
 	if !w.async {
@@ -344,6 +346,20 @@ func TestWindowsDraftDeletedCloses(t *testing.T) {
 	f.ws.CloseDraft(d7.ID + 100) // no window
 	assert.False(t, w2.destroyed())
 	assert.Equal(t, 1, f.ws.Count())
+}
+
+// A draft changed elsewhere tells only the window open on it.
+func TestWindowsDraftChangedTellsItsWindow(t *testing.T) {
+	f := newWinFixture(t)
+	d7 := f.draft(t, "new", 0)
+	f.ws.Open(d7.ID)
+	f.ws.Open(f.draft(t, "new", 0).ID)
+	w1, w2 := f.made[0], f.made[1]
+	f.ws.DraftChanged(d7.ID)
+	f.ws.DraftChanged(d7.ID + 100) // no window
+	assert.Equal(t, int32(1), w1.changed.Load())
+	assert.Zero(t, w2.changed.Load())
+	assert.False(t, w1.destroyed())
 }
 
 func TestWindowsCloseAllForQuit(t *testing.T) {

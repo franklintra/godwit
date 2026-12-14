@@ -93,7 +93,7 @@ func TestSetConversationModel(t *testing.T) {
 	assert.Equal(t, [2]string{ms.Slug + "/m2", "high"}, [2]string{c.Model, c.Effort})
 }
 
-// Only a question can be asked again, and not while a run is active.
+// Only a question can be asked again, and not while a run is in flight.
 func TestAskAgainRefuses(t *testing.T) {
 	e := newApprovalEnv(t)
 	conv := e.newConv(t, "ask", 0)
@@ -107,9 +107,14 @@ func TestAskAgainRefuses(t *testing.T) {
 	_, err = e.s.AskAgain(t.Context(), conv.ID, "99", "x", nil)
 	require.Error(t, err)
 
-	e.interrupt(t, conv, testllm.Call{Name: "fake_draft", Args: `{"subject":"Hi"}`})
+	e.srv.Script(testllm.Turn{Text: []string{"..."}, Hang: true})
+	ch, err := e.s.startRun(t.Context(), conv, "second", nil)
+	require.NoError(t, err)
+	<-ch // the run is in flight
 	_, err = e.s.AskAgain(t.Context(), conv.ID, c.Turns[0].ID, "x", nil)
 	assert.ErrorIs(t, err, ErrRunActive)
+	e.srv.Release()
+	drainWit(t, ch)
 }
 
 // A run cut off still counts the tokens its model call took.
@@ -255,6 +260,41 @@ func TestAskAgainInterrupted(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"first", "One.", "second, edited", "Edited."}, texts())
+}
+
+// A message sent while a question asked again waits for approval follows
+// that question: it stays asked, in place of what it replaced, its call
+// closed as cancelled.
+func TestNewMessageAfterAskAgainInterrupted(t *testing.T) {
+	e := newSkillEnv(t)
+	conv := e.askConv(t)
+	e.srv.Script(testllm.Turn{Text: []string{"One."}}, testllm.Turn{Text: []string{"Two."}})
+	e.ask(t, conv.ID, "first")
+	e.ask(t, conv.ID, "second")
+	c, err := e.s.GetConversation(t.Context(), conv.ID)
+	require.NoError(t, err)
+	e.srv.Script(testllm.Turn{Calls: []testllm.Call{{Name: "create_draft", Args: `{"to":["a@b.c"],"subject":"Re","html":"<p>x</p>"}`}}})
+	ch, err := e.s.AskAgain(t.Context(), conv.ID, c.Turns[1].ID, "second, edited", nil)
+	require.NoError(t, err)
+	evs := drainWit(t, ch)
+	in := evs[len(evs)-1]
+	require.Equal(t, "interrupted", in.Kind)
+
+	e.srv.Script(testllm.Turn{Text: []string{"Noted."}})
+	e.ask(t, conv.ID, "third")
+	var texts []string
+	for _, m := range savedMessages(t, e.s, conv.ID) {
+		if m.Text != "" {
+			texts = append(texts, m.Text)
+		}
+	}
+	assert.Equal(t, []string{"first", "One.", "second, edited", "third", "Noted."}, texts)
+	assert.Equal(t, "cancelled", queryStr(t, e.s, "SELECT state FROM runs WHERE id = ?", in.RunID))
+	assert.Equal(t, "rejected", queryStr(t, e.s, "SELECT state FROM approvals WHERE id = ?", in.Approvals[0].ID))
+	reqs := e.srv.Requests()
+	calls, results := toolPairs(t, reqs[len(reqs)-1])
+	assert.Len(t, calls, 1)
+	assert.Equal(t, calls, results, "the model sees the call closed")
 }
 
 // A conversation saved as one array moves into message rows: spans and the

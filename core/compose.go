@@ -45,6 +45,31 @@ type Draft struct {
 	// ScheduledFor is the original send time of a scheduled message taken back
 	// from the outbox, or zero if none. SaveDraft ignores this field.
 	ScheduledFor time.Time
+	// IdentityID is the account's 发件身份 the draft is sent as, 0 for the
+	// account's own address (ADR 0047). SaveDraft takes it only when it
+	// inserts a draft, as one of AccountID's identities; SetDraftFrom
+	// changes it afterwards.
+	IdentityID int64
+	// From is the From header the draft is sent with, from its account and
+	// identity. SaveDraft ignores this field.
+	From string
+	// SimpleLoginAlias is the SimpleLogin alias the draft is sent from (lower
+	// case; "" for none), as SetDraftSimpleLoginAlias or a reply to mail
+	// forwarded through it set it; From then shows the alias. It leaves from
+	// the account's own address to the recipients' reverse aliases (ADR
+	// 0053). SaveDraft ignores this field.
+	SimpleLoginAlias string
+	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
+	// 0058), made by replying to mail Apple's relay forwarded; AppleRelayAlias
+	// is the alias (lower case, "" when that mail named none), and From then
+	// shows it. It leaves from the account's own address, the one the alias
+	// forwards to, to relay addresses only. A From picked by hand ends it.
+	// SaveDraft ignores these fields.
+	AppleRelay      bool   `json:",omitempty"`
+	AppleRelayAlias string `json:",omitempty"`
+	// groupCc is the Cc address buildDraft added for an identity shown as a
+	// mailbox (ADR 0052), stored as drafts.group_cc by NewDraft.
+	groupCc string
 }
 
 // DraftAttachment is a file copied into the draft's directory.
@@ -128,11 +153,25 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 	s.sigMu.Lock()
 	d, err := s.buildDraft(ctx, accountID, mode, sourceMessageID)
 	if err == nil {
-		d, err = s.saveDraft(ctx, d)
+		auto := d.groupCc
+		if d, err = s.saveDraft(ctx, d); err == nil && auto != "" { // what a From switch may take out again (ADR 0052)
+			_, err = s.db.Execute(ctx, "UPDATE drafts SET group_cc = ? WHERE id = ?", auto, d.ID)
+		}
 	}
 	s.sigMu.Unlock()
 	if err != nil {
 		return Draft{}, err
+	}
+	if mode == "reply" || mode == "reply_all" || mode == "forward" {
+		if _, err := s.copyQuoteImages(ctx, d, accountID); err != nil {
+			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+		}
+		if err := s.adoptSimpleLoginReply(ctx, d.ID, sourceMessageID); err != nil {
+			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+		}
+		if err := s.adoptAppleRelayReply(ctx, d.ID, sourceMessageID); err != nil { // ADR 0058
+			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+		}
 	}
 	if mode == "forward" {
 		if err := s.copyAttachments(ctx, d.ID, sourceMessageID); err != nil {
@@ -161,7 +200,7 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 			return Draft{}, ErrLocalArchive
 		}
 	}
-	self := acc.Email    // whose mail is answered: its own sent mail and address are the user's
+	self := acc.ID       // whose mail is answered: its own sent mail and addresses are the user's
 	if acc.ReceiveOnly { // so is a receive-only account's, and its new mail
 		if acc, err = s.draftAccount(ctx, 0); err != nil {
 			return Draft{}, ErrReceiveOnly
@@ -172,16 +211,32 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 	if err != nil {
 		return Draft{}, err
 	}
+	ids, err := s.ListIdentities(ctx, acc.ID)
+	if err != nil {
+		return Draft{}, err
+	}
+	var from *Identity // new mail starts from the default identity (none: the account's address)
+	for i := range ids {
+		if ids[i].IsDefault {
+			from = &ids[i]
+		}
+	}
 	if mode != "new" {
 		orig, err := s.sourceMessage(ctx, accountID, sourceMessageID)
 		if err != nil {
 			return Draft{}, err
 		}
+		from = replyIdentity(acc, ids, orig) // answered from the address it was sent to
 		d.SourceMessageID = sourceMessageID
 		if mode == "forward" {
 			d.Subject = mail.ForwardSubject(orig.Subject)
 		} else {
-			d.To, d.Cc = mail.ReplyRecipients(orig, self, mode == "reply_all")
+			selves, err := s.accountAddresses(ctx, self, acc.ID)
+			if err != nil {
+				return Draft{}, err
+			}
+			d.To, d.Cc = mail.ReplyRecipients(orig, selves[0], mode == "reply_all", selves[1:]...)
+			d.Cc, d.groupCc = groupCc(d.To, d.Cc, from) // an identity shown as a mailbox keeps its group in the loop
 			d.Subject = mail.ReplySubject(orig.Subject)
 		}
 		d.Subject = defuseRefs(d.Subject) // a reference planted in the mail would block sending the reply
@@ -190,19 +245,27 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 		lang := cmp.Or(st.ReadingLanguage, st.UILanguage, s.opts.SystemLanguage)
 		d.HTML = `<p></p><blockquote data-godwit="quote" style="margin:0;padding:0;border:0">` + defuseRefs(mail.QuoteHTMLIn(orig, lang)) + "</blockquote>"
 	}
+	if from != nil {
+		d.IdentityID, d.ReplyTo = from.ID, from.ReplyTo
+	}
 	cids, err := s.signatureCIDs(ctx)
 	if err != nil {
 		return Draft{}, err
 	}
-	d.HTML = withSignature(d.HTML, acc, cids, st.SignatureDelimiter)
+	sig, err := s.signatureOf(ctx, acc, from)
+	if err != nil {
+		return Draft{}, err
+	}
+	d.HTML = withSignature(d.HTML, sig, cids, st.SignatureDelimiter)
 	return d, nil
 }
 
-// withSignature is body with acc's signature in place of its own, above the
-// quote (mail.JoinDraft); NewDraft, SetDraftAccount and SetDraftSignature sign through it.
-func withSignature(body string, acc Account, cids map[string]bool, delim bool) string {
+// withSignature is body with the stored signature sig in place of its own,
+// above the quote (mail.JoinDraft); NewDraft, SetDraftFrom and
+// SetDraftSignature sign through it.
+func withSignature(body, sig string, cids map[string]bool, delim bool) string {
 	ed, quote, _ := mail.SplitDraft(body)
-	return mail.JoinDraft(ed, quote, signatureHTML(acc.Signature, cids, delim))
+	return mail.JoinDraft(ed, quote, signatureHTML(sig, cids, delim))
 }
 
 // SignatureHTMLPrefix marks a stored signature as the settings editor's HTML;
@@ -249,7 +312,7 @@ func signatureHTML(sig string, cids map[string]bool, delim bool) string {
 
 // sourceMessage rebuilds what replying and forwarding need from the stored message.
 func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail.Parsed, error) {
-	rows, err := s.db.Query(ctx, `SELECT message_id, subject, from_addr, reply_to, to_addrs, cc_addrs, date, body_text, body_html
+	rows, err := s.db.Query(ctx, `SELECT m.message_id, m.subject, m.from_addr, m.reply_to, m.to_addrs, m.cc_addrs, m.date, `+bodyText("m")+`, `+bodyHTML("m")+`, COALESCE(m.list_id, '')
 		FROM messages m WHERE id = ? AND (account_id = ? OR account_id IN (SELECT id FROM accounts WHERE kind = ?)) AND `+s.accessScope(ctx).messages("m"), id, accountID, KindLocalArchive) // a local archive's mail is answered from another account (ADR 0036)
 	if err != nil {
 		return nil, err
@@ -260,7 +323,7 @@ func (s *Service) sourceMessage(ctx context.Context, accountID, id int64) (*mail
 	r := rows.Values[0]
 	return &mail.Parsed{MessageID: store.Str(r[0]), Subject: store.Str(r[1]), From: store.Str(r[2]), ReplyTo: store.Str(r[3]),
 		To: jsonList(store.Str(r[4])), Cc: jsonList(store.Str(r[5])), Date: time.Unix(store.Int(r[6]), 0),
-		Text: store.Str(r[7]), HTML: store.Str(r[8])}, nil
+		Text: store.BodyString(r[7]), HTML: store.BodyString(r[8]), ListID: store.Str(r[9])}, nil // ListID: the group it came through, for replyIdentity (ADR 0052)
 }
 
 func (s *Service) copyAttachments(ctx context.Context, draftID, messageID int64) error {
@@ -381,10 +444,15 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 				return Draft{}, fmt.Errorf("message %d not found", d.SourceMessageID)
 			}
 		}
+		if d.IdentityID != 0 {
+			if _, err := s.identity(ctx, d.IdentityID, d.AccountID); err != nil {
+				return Draft{}, err
+			}
+		}
 		r, err := s.db.Execute(ctx, `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
-			reply_to, subject, body_html, updated_at, from_program) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			reply_to, subject, body_html, updated_at, from_program, identity_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
-			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx))
+			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID))
 		if err != nil {
 			return Draft{}, err
 		}
@@ -421,7 +489,8 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 }
 
 // ListDrafts returns the account's drafts, most recently saved first. Drafts
-// in the outbox are not listed.
+// in the outbox are not listed. Over the Local API, ListDraftsPage: this one
+// result fails as too large once the drafts are big enough between them.
 func (s *Service) ListDrafts(ctx context.Context, accountID int64) ([]Draft, error) {
 	rows, err := s.db.Query(ctx, `SELECT id FROM drafts WHERE account_id = ? AND `+s.accessScope(ctx).drafts("drafts")+`
 		AND id NOT IN (SELECT draft_id FROM outbox WHERE draft_id IS NOT NULL) ORDER BY updated_at DESC, id DESC`, accountID)
@@ -437,6 +506,66 @@ func (s *Service) ListDrafts(ctx context.Context, accountID int64) ([]Draft, err
 		out = append(out, s.approvalView(ctx, d))
 	}
 	return out, nil
+}
+
+// DraftPage is a page of ListDraftsPage. NextCursor is "" on the last page.
+type DraftPage struct {
+	Drafts     []Draft
+	NextCursor string
+}
+
+// draftPageBytes caps a ListDraftsPage page's drafts, as JSON, well under a
+// Local API result's limit (half the 32 MiB send queue): ListDrafts answers
+// every draft in one result, which fails as too large once they hold more
+// than that between them (#1088). A var for tests.
+var draftPageBytes = 4 << 20
+
+// ListDraftsPage is ListDrafts a page at a time, for the Local API: the
+// drafts after cursor ("" for the first), in ListDrafts' order, at most limit
+// of them (50 for 0, 200 at most) and no more than draftPageBytes of JSON
+// past the first, so a page always holds one. Pages follow (updated_at, id),
+// so none repeats or skips a draft unless one is saved meanwhile, which moves
+// it to the front.
+func (s *Service) ListDraftsPage(ctx context.Context, accountID int64, cursor string, limit int) (DraftPage, error) {
+	limit = clampLimit(limit)
+	q, args := `SELECT id, updated_at FROM drafts WHERE account_id = ? AND `+s.accessScope(ctx).drafts("drafts")+`
+		AND id NOT IN (SELECT draft_id FROM outbox WHERE draft_id IS NOT NULL)`, []any{accountID}
+	if cursor != "" {
+		at, id, err := decodeCursor(cursor)
+		if err != nil {
+			return DraftPage{}, err
+		}
+		q, args = q+" AND (updated_at < ? OR (updated_at = ? AND id < ?))", append(args, at, at, id)
+	}
+	rows, err := s.db.Query(ctx, q+" ORDER BY updated_at DESC, id DESC LIMIT ?", append(args, limit+1)...)
+	if err != nil {
+		return DraftPage{}, err
+	}
+	var page DraftPage
+	size := 0
+	for i, r := range rows.Values {
+		if i == limit {
+			break
+		}
+		d, err := s.GetDraft(ctx, store.Int(r[0]))
+		if err != nil {
+			return DraftPage{}, err
+		}
+		d = s.approvalView(ctx, d)
+		b, err := json.Marshal(d)
+		if err != nil {
+			return DraftPage{}, err
+		}
+		if size += len(b) + 1; size > draftPageBytes && len(page.Drafts) > 0 {
+			break
+		}
+		page.Drafts = append(page.Drafts, d)
+	}
+	if n := len(page.Drafts); n < len(rows.Values) {
+		r := rows.Values[n-1]
+		page.NextCursor = encodeCursor(store.Int(r[1]), store.Int(r[0]))
+	}
+	return page, nil
 }
 
 // DraftCounts returns how many drafts ListDrafts lists, by account ID.
@@ -461,9 +590,12 @@ var ErrDraftGone = errors.New("the draft is gone")
 var errDraftNotFound = errors.New("not found")
 
 // DraftForApproval is the draft approval approvalID made (a create_draft the
-// user allowed), to open from where it was asked for.
+// user allowed) or changed (an edit_draft done), to open from where it was
+// asked for.
 func (s *Service) DraftForApproval(ctx context.Context, approvalID int64) (int64, error) {
-	rows, err := s.db.Query(ctx, "SELECT id FROM drafts WHERE ai_approval_id = ? ORDER BY id DESC LIMIT 1", approvalID)
+	rows, err := s.db.Query(ctx, `SELECT id FROM drafts WHERE ai_approval_id = ? UNION ALL
+		SELECT d.id FROM approvals a JOIN drafts d ON d.id = a.target_id WHERE a.id = ? AND a.tool = 'edit_draft' AND a.state = 'done'
+		ORDER BY id DESC LIMIT 1`, approvalID, approvalID)
 	if err != nil {
 		return 0, err
 	}
@@ -475,8 +607,12 @@ func (s *Service) DraftForApproval(ctx context.Context, approvalID int64) (int64
 
 // read, covering rows stored before SaveDraft sanitized.
 func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
-	rows, err := s.db.Query(ctx, `SELECT account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs, reply_to,
-		subject, body_html, updated_at, revision, from_program, scheduled_for FROM drafts WHERE id = ? AND `+s.accessScope(ctx).drafts("drafts"), id)
+	// An identity of another account (none should be) sends as the account itself.
+	rows, err := s.db.Query(ctx, `SELECT d.account_id, d.mode, d.source_message_id, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to,
+		d.subject, d.body_html, d.updated_at, d.revision, d.from_program, d.scheduled_for, COALESCE(i.id, 0),
+		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, '')
+		FROM drafts d LEFT JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
+		WHERE d.id = ? AND `+s.accessScope(ctx).drafts("d"), id)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -487,8 +623,15 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	d := Draft{ID: id, AccountID: store.Int(r[0]), Mode: store.Str(r[1]), SourceMessageID: store.Int(r[2]),
 		To: jsonList(store.Str(r[3])), Cc: jsonList(store.Str(r[4])), Bcc: jsonList(store.Str(r[5])),
 		ReplyTo: store.Str(r[6]), Subject: store.Str(r[7]), UpdatedAt: time.Unix(store.Int(r[9]), 0), Revision: store.Int(r[10]),
-		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12])}
+		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
+		From: fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17]))}
 	if d.HTML, err = s.sanitizeDraft(ctx, id, store.Str(r[8])); err != nil {
+		return Draft{}, err
+	}
+	if err := s.simpleLoginDraft(ctx, &d); err != nil {
+		return Draft{}, err
+	}
+	if err := s.appleRelayDraft(ctx, &d); err != nil {
 		return Draft{}, err
 	}
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, cid FROM draft_attachments WHERE draft_id = ? ORDER BY id", id)
@@ -641,6 +784,34 @@ func (s *Service) checkRevision(ctx context.Context, draftID, rev int64) error {
 func bumpRevision(ctx context.Context, draftID int64) sqlite.Statement {
 	return sqlite.Statement{SQL: "UPDATE drafts SET revision = revision + 1, updated_at = ?, from_program = MAX(from_program, ?) WHERE id = ?",
 		Args: []any{time.Now().Unix(), fromProgram(ctx), draftID}}
+}
+
+// DraftFile is a draft attachment's stored file and the name and type it is sent under.
+type DraftFile struct {
+	ID          int64
+	Filename    string
+	ContentType string
+	Path        string
+}
+
+// DraftAttachmentFiles returns the stored files of the requested attachments
+// of this draft, in ID order; an ID not in the draft is left out. The native
+// interface reads them locally to open them (ADR 0038).
+func (s *Service) DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]DraftFile, error) {
+	ids, err := json.Marshal(attachmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `SELECT id, filename, content_type, path FROM draft_attachments
+		WHERE draft_id = ? AND path IS NOT NULL AND id IN (SELECT value FROM json_each(?)) ORDER BY id`, draftID, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DraftFile, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		out = append(out, DraftFile{ID: store.Int(r[0]), Filename: store.Str(r[1]), ContentType: store.Str(r[2]), Path: store.Str(r[3])})
+	}
+	return out, nil
 }
 
 // RemoveAttachment deletes the attachment from the draft and its file.
@@ -826,6 +997,9 @@ func (s *Service) send(ctx context.Context, draftID, want int64, rs *ruleSend) e
 // queued already is ErrStaleDraft. A rule's send (rs) carries its marker
 // header and writes rs.stmts with the item, in one transaction.
 func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []string, rs *ruleSend) error {
+	if err := s.prepareSimpleLoginSend(ctx, draftID, rev); err != nil { // its network before the locks
+		return err
+	}
 	release, err := s.stopDraftRuns(ctx, draftID) // Wit proposes nothing for the queued draft
 	if err != nil {
 		return err
@@ -848,7 +1022,15 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if afterDraftLoad != nil {
 		afterDraftLoad()
 	}
+	from := d.From // before an alias rewrites it: the address the user picked
 	if err := s.expandDraft(ctx, &d); err != nil {
+		return err
+	}
+	slSent, err := s.simpleLoginOutgoing(ctx, &d) // from an alias: From and recipients as SimpleLogin needs them
+	if err != nil {
+		return err
+	}
+	if err := s.appleRelayOutgoing(ctx, &d); err != nil { // to Apple's relay: as it accepts it (ADR 0058)
 		return err
 	}
 	rcpts, err := recipients(d) // the envelope has the restored addresses
@@ -882,12 +1064,18 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 	if acc.ReceiveOnly {
 		return ErrReceiveOnly
 	}
-	o := mail.Outgoing{From: (&netmail.Address{Name: acc.Name, Address: acc.Email}).String(), ReplyTo: d.ReplyTo,
+	if rs != nil && rs.from != "" && !strings.EqualFold(sendAddress(acc, from), rs.from) {
+		return ErrStaleDraft // confirmed as another sender (#1082)
+	}
+	// From is the account's or its identity's (GetDraft); the envelope sender
+	// stays the account's own address (sendItem).
+	o := mail.Outgoing{From: d.From, ReplyTo: d.ReplyTo,
 		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML}
 	var stmts []sqlite.Statement
 	if rs != nil {
 		stmts = rs.stmts
 	}
+	stmts = append(slices.Clone(stmts), slSent...) // the alias was used to send, with the item
 	if rs != nil && rs.ruleID != 0 {
 		o.Header = map[string]string{mail.RuleHeader: strconv.FormatInt(rs.ruleID, 10)}
 	}

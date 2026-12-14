@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // fakeWitView stands for the Wit page's *mygo.WebView.
@@ -27,7 +28,8 @@ func askHarness(t *testing.T, llm bool) (*harness, *fakeWitView, *witOpens) {
 	h, _, _ := aiHarness(t, llm, noAuto)
 	view, opens := &fakeWitView{}, &witOpens{}
 	h.app.SetWitPage(view, opens.open, opens.open)
-	h.app.navigate(Route{Page: PageWit})
+	h.navigate(Route{Page: PageWit})
+	live.Bump()
 	h.tt.Frame()
 	return h, view, opens
 }
@@ -38,16 +40,18 @@ func (h *harness) ask() *askPage { return h.app.pages[PageWit].(*askPage) }
 // route's conversation on every navigation.
 func TestAskPageHostsWebView(t *testing.T) {
 	h, view, opens := askHarness(t, true)
-	if got := h.tt.WebViewAt(1000, 400); got != view {
+	if got := webViewAt(h.tt, ui.Point{X: 1000, Y: 400}); got != view {
 		t.Fatalf("the content shows %v, want the Wit page", got)
 	}
-	h.app.navigate(Route{Page: PageWit, ConversationID: 7})
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	h.navigate(Route{Page: PageWit, ConversationID: 7})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}})
+	live.Bump()
 	h.tt.Frame()
-	if got := h.tt.WebViewAt(1000, 400); got != nil {
+	if got := webViewAt(h.tt, ui.Point{X: 1000, Y: 400}); got != nil {
 		t.Fatal("the Wit page shows on the mail page")
 	}
 	h.app.Navigate(-1)
+	live.Bump()
 	if !slices.Equal(opens.convs, []int64{0, 7, 7}) {
 		t.Fatalf("the page was told %v, want [0 7 7]", opens.convs)
 	}
@@ -59,7 +63,7 @@ func TestAskPageHostsWebView(t *testing.T) {
 func TestAskNoModel(t *testing.T) {
 	h, _, _ := askHarness(t, false)
 	h.see("添加模型服务")
-	if h.tt.WebViewAt(1000, 400) != nil {
+	if webViewAt(h.tt, ui.Point{X: 1000, Y: 400}) != nil {
 		t.Fatal("the Wit page shows without a model")
 	}
 	h.click("添加模型服务")
@@ -79,6 +83,7 @@ func TestAskConversationCreated(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.ConversationCreated(c.ID, h.ask().version)
+	live.Bump()
 	h.drain()
 	h.tt.Frame()
 	if r := h.app.route; r.Page != PageWit || r.ConversationID != c.ID {
@@ -89,13 +94,14 @@ func TestAskConversationCreated(t *testing.T) {
 		t.Fatalf("the page was told %v, version %d", opens.convs, h.ask().version)
 	}
 	h.see("未命名对话") // listed
-	h.app.navigate(Route{Page: PageSettings})
+	h.navigate(Route{Page: PageSettings})
 	h.app.Navigate(-1)
+	live.Bump()
 	if r := h.app.route; r.ConversationID != c.ID {
 		t.Fatalf("back to %+v", r)
 	}
 
-	h.app.navigate(Route{Page: PageWit})
+	h.navigate(Route{Page: PageWit})
 	stale := h.ask().version - 1
 	c2, err := h.env.Svc.NewConversation(ctx, "ask", 0)
 	if err != nil {
@@ -103,6 +109,7 @@ func TestAskConversationCreated(t *testing.T) {
 	}
 	told := len(opens.convs)
 	h.app.ConversationCreated(c2.ID, stale)
+	live.Bump()
 	if r := h.app.route; r.ConversationID != 0 || len(opens.convs) != told {
 		t.Fatalf("a stale creation took the route: %+v, told %v", r, opens.convs)
 	}
@@ -127,6 +134,7 @@ func TestAskConversationsList(t *testing.T) {
 		ids = append(ids, c.ID)
 	}
 	h.app.refresh(nil)
+	live.Bump()
 	h.see("最近")
 	h.see("上周谁在等我回复")
 	h.click("找一下去年的发票")
@@ -160,12 +168,14 @@ func TestAskConversationsList(t *testing.T) {
 func TestAskConversationAwaiting(t *testing.T) {
 	h, _, _ := askHarness(t, true)
 	h.app.refresh(nil)
+	live.Bump()
 	p := h.ask()
 	p.convs = []core.Conversation{{ID: 1, Kind: "ask", Title: "回复 Lena", Awaiting: true}, {ID: 2, Kind: "ask", Title: "这个月的订阅", Answering: true}}
 	p.list.Stop() // the refresh's read, still under way, is dropped
 	h.see("回复 Lena")
 	h.see("待确认")
 	h.ask().convs[0].Awaiting = false
+	live.Bump()
 	h.until("the badge gone once decided", func() bool { return !h.tt.HasText("待确认") })
 }
 
@@ -173,8 +183,10 @@ func TestAskConversationAwaiting(t *testing.T) {
 func TestAskRunsChangedReloadsTheList(t *testing.T) {
 	h, _, _ := askHarness(t, true)
 	h.app.refresh(nil)
+	live.Bump()
 	before, gen := h.app.refreshes, h.ask().list.Gen()
 	h.app.onEvent(events.Event{Type: events.RunsChanged, ConversationID: 1})
+	live.Bump()
 	if h.ask().list.Gen() == gen {
 		t.Fatal("the list was not read again")
 	}
@@ -190,7 +202,7 @@ func TestAskDeleteShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.navigate(Route{Page: PageWit, ConversationID: c.ID})
+	h.navigate(Route{Page: PageWit, ConversationID: c.ID})
 	h.until("listed", func() bool { h.tt.Frame(); return h.tt.HasText("未命名对话") })
 	h.app.deleteConversation(c.ID)
 	h.until("a new conversation", func() bool { return h.app.route == Route{Page: PageWit} })

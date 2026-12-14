@@ -6,11 +6,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
-func near(got color.RGBA, want ui.Color) bool {
+func near(got color.RGBA, want s.Color) bool {
 	w := want.SRGB()
 	return max(diff(got.R, w.R), diff(got.G, w.G), diff(got.B, w.B)) <= 3
 }
@@ -19,12 +20,12 @@ func near(got color.RGBA, want ui.Color) bool {
 // both appearances; both 20 high and the same size.
 func TestKitLabelChipLooks(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTester(themed(func(c *ui.Context) {
-			t := theme.Of(c)
-			ui.Column(c).Fill().Padding(20).Gap(20).AlignItems(ui.Start).Background(t.Background).Children(func() {
-				ui.Box(c).Label("manual").Children(func() { LabelChip(c, LabelChipOpts{Text: "验证码", Icon: "shield-keyhole", Color: t.Label("red")}) })
-				ui.Box(c).Label("auto").Children(func() {
-					LabelChip(c, LabelChipOpts{Text: "验证码", Icon: "shield-keyhole", Color: t.Label("red"), Auto: true})
+		tt := ui.NewTester(themed(func() {
+			t := theme.Of()
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(20), s.Align(s.Start), s.Background(t.Background)).Children(func() {
+				ui.Box().Label("manual").Children(func() { LabelChip(LabelChipOpts{Text: "验证码", Icon: "shield-keyhole", Color: t.Label("red")}) })
+				ui.Box().Label("auto").Children(func() {
+					LabelChip(LabelChipOpts{Text: "验证码", Icon: "shield-keyhole", Color: t.Label("red"), Auto: true})
 				})
 			})
 		}), 300, 200)
@@ -62,12 +63,12 @@ func TestKitLabelChipLooks(t *testing.T) {
 
 func TestKitLabelChipRemove(t *testing.T) {
 	removed := 0
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		LabelChip(c, LabelChipOpts{Text: "验证码", Icon: "shield-keyhole", Color: theme.Of(c).Label("red"), Auto: true, Tip: "由模型标记",
+	tt := ui.NewTester(themed(func() {
+		LabelChip(LabelChipOpts{Text: "验证码", Icon: "shield-keyhole", Color: theme.Of().Label("red"), Auto: true, Tip: "由模型标记",
 			Menu: func(m *ui.Menu) { m.Item("菜单项") }, OnRemove: func() { removed++ }, RemoveLabel: "去掉标签「验证码」"})
 	}), 300, 200)
 	r, _ := tt.Find("验证码")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(900 * time.Millisecond)
 	if !tt.HasText("由模型标记") {
 		t.Errorf("no tip on hover: %q", tt.Texts())
@@ -81,8 +82,8 @@ func TestKitLabelChipRemove(t *testing.T) {
 }
 
 func TestKitLabelChipMenu(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		LabelChip(c, LabelChipOpts{Text: "账单", Icon: "bill", Color: theme.Of(c).Label("amber"), Menu: func(m *ui.Menu) { m.Item("菜单项") }})
+	tt := ui.NewTester(themed(func() {
+		LabelChip(LabelChipOpts{Text: "账单", Icon: "bill", Color: theme.Of().Label("amber"), Menu: func(m *ui.Menu) { m.Item("菜单项") }})
 	}), 300, 200)
 	if err := tt.Click("账单"); err != nil {
 		t.Fatal(err)
@@ -90,8 +91,8 @@ func TestKitLabelChipMenu(t *testing.T) {
 	if got := tt.Menu(); len(got) != 1 || got[0] != "菜单项" {
 		t.Errorf("menu %q", got)
 	}
-	plain := ui.NewTester(themed(func(c *ui.Context) {
-		LabelChip(c, LabelChipOpts{Text: "账单", Icon: "bill", Color: theme.Of(c).Label("amber")})
+	plain := ui.NewTester(themed(func() {
+		LabelChip(LabelChipOpts{Text: "账单", Icon: "bill", Color: theme.Of().Label("amber")})
 	}), 300, 200)
 	plain.Key(0, ui.KeyTab)
 	plain.Frame()
@@ -101,16 +102,16 @@ func TestKitLabelChipMenu(t *testing.T) {
 }
 
 func TestKitLabelChipDisplay(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			ui.Box(c).Label("both").Children(func() {
-				LabelChip(c, LabelChipOpts{Text: "账单", Icon: "bill", Display: "both", Color: theme.Of(c).Label("amber")})
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			ui.Box().Label("both").Children(func() {
+				LabelChip(LabelChipOpts{Text: "账单", Icon: "bill", Display: "both", Color: theme.Of().Label("amber")})
 			})
-			ui.Box(c).Label("icon").Children(func() {
-				LabelChip(c, LabelChipOpts{Text: "账单", Icon: "bill", Display: "icon", Color: theme.Of(c).Label("amber"), Tip: "由模型标记"})
+			ui.Box().Label("icon").Children(func() {
+				LabelChip(LabelChipOpts{Text: "账单", Icon: "bill", Display: "icon", Color: theme.Of().Label("amber"), Tip: "由模型标记"})
 			})
-			ui.Box(c).Label("text").Children(func() {
-				LabelChip(c, LabelChipOpts{Text: "账单", Icon: "bill", Display: "text", Color: theme.Of(c).Label("amber")})
+			ui.Box().Label("text").Children(func() {
+				LabelChip(LabelChipOpts{Text: "账单", Icon: "bill", Display: "text", Color: theme.Of().Label("amber")})
 			})
 		})
 	}), 300, 200)
@@ -125,7 +126,7 @@ func TestKitLabelChipDisplay(t *testing.T) {
 		t.Errorf("text width %v >= both width %v", text.W, both.W)
 	}
 	// Hovering over icon-only chip shows the name plus tip
-	tt.Move(icon.X+icon.W/2, icon.Y+icon.H/2)
+	tt.MoveTo(ui.Point{X: icon.X + icon.W/2, Y: icon.Y + icon.H/2})
 	tt.Advance(900 * time.Millisecond)
 	if !tt.HasText("账单 · 由模型标记") {
 		t.Errorf("expected combined tooltip on icon-only chip, got %q", tt.Texts())
@@ -135,10 +136,10 @@ func TestKitLabelChipDisplay(t *testing.T) {
 // TestKitLabelChipIconOnly: an icon-only chip is named for screen readers and
 // tips its name on hover; one with no icon falls back to its name.
 func TestKitLabelChipIconOnly(t *testing.T) {
-	tt := ui.NewTester(themed(func(c *ui.Context) {
-		ui.Column(c).AlignItems(ui.Start).Gap(20).Children(func() {
-			LabelChip(c, LabelChipOpts{Text: "账单", Icon: "bill", Display: "icon", Color: theme.Of(c).Label("amber")})
-			LabelChip(c, LabelChipOpts{Text: "旅行", Display: "icon", Color: theme.Of(c).Label("amber")})
+	tt := ui.NewTester(themed(func() {
+		ui.Column().Style(s.Align(s.Start), s.Gap(20)).Children(func() {
+			LabelChip(LabelChipOpts{Text: "账单", Icon: "bill", Display: "icon", Color: theme.Of().Label("amber")})
+			LabelChip(LabelChipOpts{Text: "旅行", Display: "icon", Color: theme.Of().Label("amber")})
 		})
 	}), 300, 200)
 	tt.Frame()
@@ -149,7 +150,7 @@ func TestKitLabelChipIconOnly(t *testing.T) {
 	if !ok {
 		t.Fatalf("an icon-only chip has no accessible name: %q", tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(900 * time.Millisecond)
 	// the chip's label and the tip
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "账单"); n != 2 {

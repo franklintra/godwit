@@ -11,13 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
+	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 	"github.com/godwit-email/godwit/ownerlock"
 	"github.com/godwit-email/godwit/rpcbind"
@@ -90,8 +93,10 @@ func TestShellNavigation(t *testing.T) {
 	h.tt.Frame()
 	want("Cmd+]", PageWit)
 	h.app.Navigate(-1) // forwarded by the Wit page, which has the keyboard
+	live.Bump()
 	want("the page's Cmd+[", PageMail)
 	h.app.Navigate(1)
+	live.Bump()
 	want("the page's Cmd+]", PageWit)
 	h.click("后退")
 	h.click("设置") // a new route clears the forward stack
@@ -125,6 +130,7 @@ func TestSyncRetryTurnsRed(t *testing.T) {
 	h.until("initial load", func() bool { return h.app.loaded })
 	h.post(func() {
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: acc.ID, Error: "dial tcp: connection refused", Kind: "connect"})
+		live.Bump()
 	})
 	h.see("alice@example.com · 自动重试中")
 	h.click("alice@example.com · 自动重试中")
@@ -132,6 +138,7 @@ func TestSyncRetryTurnsRed(t *testing.T) {
 	h.see("会自动重试，一般不用处理")
 	h.post(func() { // a later failure keeps when the failures began
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: acc.ID, Error: "dial tcp: connection refused", Kind: "connect"})
+		live.Bump()
 	})
 	h.advance(syncGiveUp)
 	h.see("alice@example.com · 同步失败")
@@ -148,13 +155,36 @@ func TestSyncWorstFirst(t *testing.T) {
 	h.until("initial load", func() bool { return h.app.loaded })
 	h.post(func() {
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: a.ID, Kind: "timeout"})
+		live.Bump()
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: b.ID, Kind: "tls"})
+		live.Bump()
 		h.app.onEvent(events.Event{Type: events.SyncStarted, AccountID: a.ID}) // syncing does not hide a failure
+		live.Bump()
 	})
 	h.see("bob@example.com · 证书有问题")
 	if hs := h.app.syncHealths(); hs[0].acc.ID != b.ID || hs[0].level != syncAction || hs[1].level != syncRetrying {
 		t.Fatalf("healths %+v", hs)
 	}
+}
+
+// A sync's end lost with other events (events.Dropped) does not leave its
+// account syncing until its next round: the status goes back to its last sync.
+func TestSyncingClearsOnDroppedEvents(t *testing.T) {
+	var a core.Account
+	h := newHarnessWith(t, []coretest.Option{coretest.WithoutAutoSync()}, func(e *coretest.Env) {
+		a = e.AddAccount(t, "alice@example.com")
+	})
+	h.until("initial load", func() bool { return h.app.loaded })
+	h.post(func() {
+		h.app.onEvent(events.Event{Type: events.SyncStarted, AccountID: a.ID})
+		live.Bump()
+	})
+	h.see("同步中")
+	h.post(func() {
+		h.app.onEvent(events.Event{Type: events.Dropped})
+		live.Bump()
+	})
+	h.until("syncing cleared", func() bool { return !h.app.syncBusy(a.ID) && !h.tt.HasText("同步中") })
 }
 
 // TestSyncAllMultiAccountBatch: the status shows syncing until the last account
@@ -169,6 +199,7 @@ func TestSyncAllMultiAccountBatch(t *testing.T) {
 	defer releaseB()
 
 	h.app.SyncAll()
+	live.Bump()
 	h.until("syncing shown", func() bool { return h.tt.HasText(i18n.T("shell.sync.syncing")) })
 	select {
 	case <-entered:
@@ -195,6 +226,7 @@ func TestSyncAllPartialFailure(t *testing.T) {
 	h.env.IMAP(b.ID).SetPassword("wrong")
 
 	h.app.SyncAll()
+	live.Bump()
 	h.until("bob's failure shown", func() bool { return h.app.syncBatch == nil && h.tt.HasText(b.Email) })
 	// Alice's SyncFinished comes over the event bus, which may reach the UI after the batch's end.
 	h.until("alice's sync time recorded", func() bool { return !h.app.syncedAtBy[a.ID].IsZero() })
@@ -213,6 +245,7 @@ func TestSyncAllFailureWhileOthersPending(t *testing.T) {
 	defer releaseB()
 
 	h.app.SyncAll()
+	live.Bump()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -246,8 +279,10 @@ func TestSyncAllWhileInFlight(t *testing.T) {
 	defer release()
 
 	h.app.SyncAll()
+	live.Bump()
 	b := h.app.syncBatch
 	h.app.SyncAll()
+	live.Bump()
 	if h.app.syncBatch != b {
 		t.Fatal("a second Sync All replaced the batch in flight")
 	}
@@ -274,6 +309,7 @@ func TestSyncNowWhileRetrying(t *testing.T) {
 	h.openSettings(accountRoute(acc.ID))
 	h.post(func() {
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: acc.ID, Error: "imap connect imap.example.com:993: context deadline exceeded", Kind: "timeout"})
+		live.Bump()
 	})
 	h.see("自动重试中")
 	if h.app.syncBusy(acc.ID) {
@@ -321,6 +357,7 @@ func TestSyncAllAccountRemoved(t *testing.T) {
 	defer releaseB()
 
 	h.app.SyncAll()
+	live.Bump()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -331,6 +368,7 @@ func TestSyncAllAccountRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.load()
+	live.Bump()
 	h.until("batch finished", func() bool { return h.app.syncBatch == nil && len(h.app.accounts) == 1 })
 	if h.app.syncedAt.IsZero() {
 		t.Fatal("the removed account failed the batch")
@@ -345,8 +383,11 @@ func TestSyncAllWithBackgroundSync(t *testing.T) {
 	h.until("initial load", func() bool { return h.app.loaded })
 
 	h.app.SyncAll()
+	live.Bump()
 	h.app.onEvent(events.Event{Type: events.SyncStarted, AccountID: a.ID})
+	live.Bump()
 	h.app.SyncAll()
+	live.Bump()
 	h.env.Deliver(t, a.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Subject", "Body"))
 	h.waitMail("mail shown and synced", func() bool {
 		return h.app.syncBatch == nil && h.tt.HasText(i18n.T("shell.sync.just_now")) && h.tt.HasText("Subject")
@@ -382,6 +423,11 @@ func TestOAuthRefusedStatus(t *testing.T) {
 	if got := h.app.syncHealth(acc).status; got != "需要重新登录" {
 		t.Fatalf("sending refused: %q", got)
 	}
+	acc.SendRefused, acc.Receiving.Protocol = false, auth.Graph // Graph refuses a grant without Mail.ReadWrite: signing in again asks for it
+	if got := h.app.syncHealth(acc).status; got != "需要重新登录" {
+		t.Fatalf("graph refused: %q", got)
+	}
+	acc.Receiving.Protocol = auth.IMAP
 	acc.SendRefused, acc.StatusDetail = false, "token_revoked"
 	if got := h.app.syncHealth(acc).status; got != "需要重新登录" {
 		t.Fatalf("revoked: %q", got)
@@ -460,8 +506,11 @@ func TestHumanizeErrors(t *testing.T) {
 func TestToasts(t *testing.T) {
 	h, _ := withAccount(t)
 	h.app.toast("已保存")
+	live.Bump()
 	h.app.toastErr(core.ErrTooLarge)
+	live.Bump()
 	h.app.toastErr(context.Canceled)
+	live.Bump()
 	h.tt.Frame()
 	h.hoverOn(humanize(core.ErrTooLarge)) // the newest is in front; the older shows once the stack opens
 	h.see("已保存")
@@ -475,6 +524,7 @@ func TestReportUnknownError(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	fmt.Fprintln(RecentLog, "sync bob@acme.io: EOF")
 	h.app.toastErr(errors.New("dial tcp: lookup imap.acme.io: no such host for me@acme.io at " + home + "/x"))
+	live.Bump()
 	h.click("报告问题")
 	u, err := url.Parse(h.callArg("OpenURL"))
 	if err != nil || u.Host != "github.com" || u.Path != "/godwit-email/godwit/issues/new" {
@@ -538,9 +588,11 @@ func TestReportUnknownErrorOverSocket(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cl.Close() })
 	h.app.svc = cl
+	live.Bump()
 
 	fmt.Fprintf(RecentLog, "sync bob@example.com auth %s: EOF\n", secretKey)
 	h.app.toastErr(errors.New("unexpected backend fault"))
+	live.Bump()
 	h.click("报告问题")
 	u, err := url.Parse(h.callArg("OpenURL"))
 	if err != nil {
@@ -584,12 +636,14 @@ func TestRefreshErrorToastsOnce(t *testing.T) {
 		return core.Settings{}, nil, errors.New("disk on fire")
 	}
 	h.app.refresh(nil)
+	live.Bump()
 	h.see("disk on fire")
 	fail := func(msg string) {
 		h.app.fetch = func(context.Context) (core.Settings, []core.Account, error) {
 			return core.Settings{}, nil, errors.New(msg)
 		}
 		h.app.refresh(nil)
+		live.Bump()
 	}
 	fail("disk on fire, again")
 	h.until("the second failure", func() bool { return h.app.loadErr.Error() == "disk on fire, again" })
@@ -597,7 +651,9 @@ func TestRefreshErrorToastsOnce(t *testing.T) {
 		t.Fatal("a second toast in one failure streak")
 	}
 	h.app.fetch = ok
+	live.Bump()
 	h.app.refresh(nil)
+	live.Bump()
 	h.until("recovered", func() bool { return h.app.loadErr == nil })
 	fail("disk melted")
 	h.see("disk melted") // a new streak toasts again
@@ -650,10 +706,10 @@ func (h *harness) dragDivider(dx float32) {
 		h.t.Fatalf("no divider; texts %q", h.tt.Texts())
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	h.tt.Press(x, y)
-	h.tt.Move(x+dx/2, y)
-	h.tt.Move(x+dx, y)
-	h.tt.Release(x+dx, y)
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x + dx/2, Y: y})
+	h.tt.MoveTo(ui.Point{X: x + dx, Y: y})
+	h.tt.Release(ui.Point{X: x + dx, Y: y})
 	h.drain()
 	h.tt.Frame()
 }
@@ -699,10 +755,10 @@ func TestSidebarWidthSharedAndSaved(t *testing.T) {
 			t.Fatal("no edge grip while the sidebar is folded")
 		}
 		x, y := r.X+r.W/2, r.Y+r.H/2
-		h.tt.Press(x, y)
-		h.tt.Move(x+dx/2, y)
-		h.tt.Move(x+dx, y)
-		h.tt.Release(x+dx, y)
+		h.tt.Press(ui.Point{X: x, Y: y}, 0)
+		h.tt.MoveTo(ui.Point{X: x + dx/2, Y: y})
+		h.tt.MoveTo(ui.Point{X: x + dx, Y: y})
+		h.tt.Release(ui.Point{X: x + dx, Y: y})
 		h.drain()
 		h.tt.Frame()
 	}
@@ -715,6 +771,7 @@ func TestSidebarWidthSharedAndSaved(t *testing.T) {
 		t.Error("a long pull left the sidebar folded")
 	}
 	h.app.sidebarHidden = true
+	live.Bump()
 	h.tt.Frame()
 	h.tt.Advance(2 * theme.MotionBase)
 	pull(0) // a click
@@ -727,17 +784,20 @@ type sidebarMotionPage struct{}
 
 func (sidebarMotionPage) Title() (string, string) { return "", "" }
 func (sidebarMotionPage) refresh([]events.Event)  {}
-func (sidebarMotionPage) Sidebar(c *ui.Context)   { ui.Text(c, "sidebar") }
-func (sidebarMotionPage) Content(c *ui.Context)   { ui.Box(c).Fill().Label("content") }
+func (sidebarMotionPage) Sidebar()                { ui.Text("sidebar") }
+func (sidebarMotionPage) Content() {
+	ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Label("content")
+}
 
 func TestSidebarToggleAnimates(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reduce=%v", reduce), func(t *testing.T) {
 			a := &App{route: Route{Page: PageSettings}, pages: map[Page]pageView{PageSettings: sidebarMotionPage{}}}
-			tt := ui.NewTester(func(c *ui.Context) {
-				theme.Apply(c, theme.Light())
-				a.titleBar(c, theme.TopBarHeight)
-				a.body(c)
+			tt := newTester(t, func() {
+				theme.Apply(theme.Light())
+				a.slide = slideWidth(a) // as view does
+				a.titleBar(theme.TopBarHeight)
+				a.body()
 			}, 700, 200)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
 			left := func() float32 { r, _ := tt.Find("content"); return r.X }
@@ -784,10 +844,11 @@ func TestSidebarToggleAnimates(t *testing.T) {
 
 func TestSidebarDragDuringCollapse(t *testing.T) {
 	a := &App{route: Route{Page: PageSettings}, pages: map[Page]pageView{PageSettings: sidebarMotionPage{}}, clock: newFakeClock()}
-	tt := ui.NewTester(func(c *ui.Context) {
-		theme.Apply(c, theme.Light())
-		a.titleBar(c, theme.TopBarHeight)
-		a.body(c)
+	tt := newTester(t, func() {
+		theme.Apply(theme.Light())
+		a.slide = slideWidth(a) // as view does
+		a.titleBar(theme.TopBarHeight)
+		a.body()
 	}, 700, 200)
 	left := func() float32 { r, _ := tt.Find("content"); return r.X }
 	shown, width := left(), a.sidebarWidth()
@@ -803,16 +864,16 @@ func TestSidebarDragDuringCollapse(t *testing.T) {
 		t.Fatal("no grip during collapse")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	if left() >= shown || a.sidebarWidth() != width {
 		t.Fatal("pressing the grip jumped or changed the saved width")
 	}
 	x += theme.SidebarCollapsePull * 2
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	if a.sidebarHidden {
 		t.Fatal("dragging during collapse did not reopen the sidebar")
 	}
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	tt.Advance(2 * theme.MotionBase)
 	if left() != shown || a.sidebarWidth() != width || a.sidebarSave != nil {
 		t.Fatalf("reopening changed the width: content %v (want %v), width %v (want %v), save scheduled %v", left(), shown, a.sidebarWidth(), width, a.sidebarSave != nil)
@@ -835,8 +896,8 @@ func TestSidebarScrollbarFlushWithContentBorder(t *testing.T) {
 	if !ok {
 		t.Fatal("compose row not found")
 	}
-	h.tt.Move(compose.X+compose.W/2, compose.Y+compose.H/2)
-	h.tt.Wheel(compose.X+compose.W/2, compose.Y+compose.H/2, 0, -40)
+	h.tt.MoveTo(ui.Point{X: compose.X + compose.W/2, Y: compose.Y + compose.H/2})
+	h.tt.Wheel(ui.Point{X: compose.X + compose.W/2, Y: compose.Y + compose.H/2}, 0, -40, false, 0)
 	h.tt.Advance(60 * time.Millisecond)
 	h.tt.Frame()
 
@@ -876,6 +937,7 @@ func TestSidebarScrollbarFlushWithContentBorder(t *testing.T) {
 func TestVibrancyShowsThroughTopBar(t *testing.T) {
 	h, _ := withAccount(t)
 	h.app.vibrancy = true
+	live.Bump()
 	h.see("全部收件箱")
 	if _, ok := h.tt.Find(i18n.T("shell.resize")); !ok {
 		t.Fatal("no sidebar divider: the mail page should split")
@@ -1013,7 +1075,7 @@ func TestSplitChromeLayout(t *testing.T) {
 			})
 
 			// Narrow 960x600 window keeps mail actions clear and unclipped in the context bar.
-			h.post(func() { h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+			h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
 			h.until("back in mail", func() bool { return h.app.route.Page == PageMail })
 			h.resize(960, 600)
 			h.openThread(m.ThreadID)
@@ -1036,6 +1098,7 @@ func TestSplitChromeLayout(t *testing.T) {
 func TestDialogCoversMaterial(t *testing.T) {
 	h, _ := withAccount(t)
 	h.app.vibrancy = true
+	live.Bump()
 	h.tt.SetVibrancy(true)
 	h.tt.Frame()
 	edge := func() uint8 { return h.tt.Image().RGBAAt(2, 400).A } // the window's left inset
@@ -1043,6 +1106,7 @@ func TestDialogCoversMaterial(t *testing.T) {
 		t.Fatalf("material covered with no dialog: alpha %d", a)
 	}
 	h.app.link, h.app.linkOpen = "https://example.com/", true
+	live.Bump()
 	h.tt.Frame()
 	if a := edge(); a != 255 {
 		t.Errorf("material shows under the dialog: alpha %d", a)
@@ -1108,7 +1172,9 @@ func TestSyncTroubleWithSidebarFolded(t *testing.T) {
 	h.until("initial load", func() bool { return h.app.loaded })
 	h.post(func() {
 		h.app.sidebarHidden = true
+		live.Bump()
 		h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: acc.ID, Error: "dial tcp: connection refused", Kind: "connect"})
+		live.Bump()
 	})
 	title := i18n.T("shell.sync.title")
 	h.until("the sync chip in the title bar", func() bool {
@@ -1117,4 +1183,24 @@ func TestSyncTroubleWithSidebarFolded(t *testing.T) {
 	})
 	h.click(title)
 	h.see("会自动重试，一般不用处理")
+}
+
+// TestSplitChromeFollowsLanguage: the title bar is made once and kept, so a
+// language picked in Settings must remake it, not leave its search caption
+// and buttons in the old language beside translated pages.
+func TestSplitChromeFollowsLanguage(t *testing.T) {
+	old := goos
+	goos = "windows"
+	t.Cleanup(func() { goos = old; i18n.SetLanguage("zh-CN") })
+	h, _ := withAccount(t)
+	h.openSettings("general")
+	zh := i18n.T("mail.search")
+	h.see(zh)
+	h.click(i18n.Tf("settings.ui_language.system", langName(h.app.sysLang)))
+	h.click("English")
+	h.see("General")
+	h.until("title bar in English", func() bool {
+		h.tt.Frame()
+		return h.tt.HasText("Search") && !h.tt.HasText(zh)
+	})
 }

@@ -72,6 +72,11 @@ func TestUISessionForegroundAndRoleIsolation(t *testing.T) {
 }
 
 func TestUIForegroundNarrowsBackgroundSync(t *testing.T) {
+	// Every focus below catches up, however recent the last full sync; core's
+	// TestFocusCatchUpOncePerWindow tests the window between them. Set before
+	// the service so it is restored after the service closes: a UI session's
+	// teardown reads it.
+	core.SetFocusCatchUpForTest(t, 0)
 	e := coretest.New(t)
 	ctx := t.Context()
 	acc := e.AddAccount(t, "alice@example.com")

@@ -523,6 +523,7 @@ export class WitTransport implements ChatTransport<WitUIMessage> {
     const m = messages.findLast((x) => x.role === "user");
     const text = m?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("") ?? "";
     const g = ++this.gen;
+    const was = this.conv;
     this.reset();
     this.resuming = undefined;
     this.run = 0;
@@ -558,6 +559,7 @@ export class WitTransport implements ChatTransport<WitUIMessage> {
         (e: unknown) => {
           if (g !== this.gen) return;
           this.early = []; // nothing started: what waited is another run's
+          this.conv ??= was; // still the one followed: history() reads it
           fail(e instanceof Error ? e.message : String(e));
         },
       )

@@ -70,13 +70,16 @@ godwit --headless [--data-dir DIR]                     serve the Local API witho
 godwit call [--data-dir DIR] METHOD [JSON_ARGS_ARRAY]  call the running Godwit once
 godwit open [--data-dir DIR] TARGET                    show TARGET in Godwit's window
 godwit mcp [--data-dir DIR]                            an MCP server on stdio for agents
+godwit mcp --relay [--data-dir DIR] [--url URL]        the same tools on stdio, through MCP over HTTP
+godwit mcp token [--data-dir DIR] [--header-json] [--rotate]
+                                                       print (or first replace) the MCP over HTTP token
 godwit dev-sync-db                                    replace the dev database from production (development builds only)
 godwit --version
 ```
 
 ### Show a draft or a message from a script
 
-A program can prepare a draft and put it on screen for you to review; nothing is sent until you click Send ([ADR 0047](docs/adr/0047-open-from-outside.md)). With the Local API on:
+A program can prepare a draft and put it on screen for you to review; nothing is sent until you click Send ([ADR 0070](docs/adr/0070-open-from-outside.md)). With the Local API on:
 
 ```sh
 godwit call FindMessagesByMessageID '["<CAF=abc@mail.example.com>"]'  # account, thread and folder of each copy
@@ -85,7 +88,17 @@ godwit call OpenDraft '[45]'                                           # draft 4
 godwit call OpenMessage '[123]'                                        # message 123 in the main window
 ```
 
-`godwit open TARGET` does the same without the Local API: `draft:45`, `message:123`, `compose`, a `mailto:` link, or a `godwit:` link such as `godwit://reply?message-id=<id@host>&body=Thanks` or `godwit://compose?to=a@example.com&subject=Hi`. On macOS you can choose Godwit as your mail app in Mail › Settings › General › Default email reader.
+`godwit open TARGET` does the same without the Local API: `draft:45`, `message:123`, `compose`, a `mailto:` link, or a `godwit:` link such as `godwit://reply?message-id=<id@host>&body=Thanks` or `godwit://compose?to=a@example.com&subject=Hi`.
+### MCP over HTTP
+
+For MCP apps that connect to a URL rather than start a command, turn on **Serve MCP over HTTP** under **Settings › Intelligence › AI apps** (with the Local API on). Godwit's background process then serves the same tools as `godwit mcp` at `http://127.0.0.1:47620/mcp` (the port is a setting), to clients that send `Authorization: Bearer <token>` ([ADR 0057](docs/adr/0057-backend-serves-mcp-over-http.md)). `godwit mcp token` prints the token; for Claude Code:
+
+```json
+{"mcpServers": {"godwit": {"type": "http", "url": "http://127.0.0.1:47620/mcp",
+  "headersHelper": "godwit mcp token --header-json"}}}
+```
+
+It answers while the background process runs; set **Background receiving** to **Always keep receiving** to keep it after you quit Godwit. `godwit mcp --relay` gives stdio-only clients the same endpoint, and starts Godwit in the background if it is not running.
 
 ### Receive mail from login on Linux
 

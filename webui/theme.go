@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -133,7 +133,7 @@ func shadow(e theme.Elevation, t theme.Tokens) string {
 func px(n float32) string { return fmt.Sprintf("%gpx", n) }
 
 // css writes c as CSS Color 4 `rgb(r g b / a)`.
-func css(c ui.Color) string {
+func css(c s.Color) string {
 	a := "1"
 	if c.A != 255 {
 		a = fmt.Sprintf("%.3f", float32(c.A)/255)

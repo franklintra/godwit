@@ -209,11 +209,21 @@ func TestSnapshotDropsGoneAndTakesFlags(t *testing.T) {
 	e.fake.Deliver(t, "INBOX", raw("a@x"))
 	e.fake.Deliver(t, "INBOX", raw("b@x"))
 	e.sync()
+	tb := e.rows("SELECT thread_id FROM messages WHERE id = ?", e.id("b@x"))[0][0]
+	e.events()
 	e.fake.Remove("INBOX", "1/1")
 	e.fake.SetFlags("INBOX", "1/2", backend.Flags{Seen: true, Keywords: []string{"$Work"}})
 	e.sync()
 	assert.Equal(t, []string{"b@x INBOX 1/2 shown"}, e.where())
 	assert.Equal(t, `$Work \Seen`, e.flags("b@x"))
+	// The flags change names its thread beside the gone message's (ADR 0051).
+	var tids []int64
+	for _, ev := range e.events() {
+		if ev.Type == events.MessagesChanged {
+			tids = append(tids, ev.ThreadIDs...)
+		}
+	}
+	assert.Contains(t, tids, store.Int(tb))
 }
 
 // A flags change still queued wins over the server's flags until it is
@@ -627,3 +637,142 @@ func TestRecreatedSameNameFolder(t *testing.T) {
 	assert.Equal(t, [][]any{{old}}, e.rows("SELECT dst_folder_id FROM ops WHERE id = ?", op), "the op keeps the old folder")
 	assert.Equal(t, []string{"a@x INBOX x shown"}, e.where())
 }
+
+// Two folders that keep their ids swap names between syncs (#1087): in
+// either order the page applies, and again on a retry, with each folder
+// keeping its row and an op queued into it.
+func TestSwappedFolderNames(t *testing.T) {
+	for _, order := range [][2]string{{"one", "two"}, {"two", "one"}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			e := newEnv(t)
+			r := raw("a@x")
+			first := backend.Page{Changes: []backend.Change{
+				backend.FolderUpdated{Folder: backend.Folder{Ref: "f0", Name: "INBOX"}},
+				backend.FolderUpdated{Folder: backend.Folder{Ref: "one", Name: "Work"}},
+				backend.FolderUpdated{Folder: backend.Folder{Ref: "two", Name: "Archive"}},
+				backend.MessageAppeared{Location: backend.Location{Folder: "one", Ref: "x"}, Backfill: true,
+					Content: &backend.Content{Size: int64(len(r)), Date: time.Now(), Raw: r}},
+			}}
+			to := map[string]string{"one": "Archive", "two": "Work"}
+			swap := backend.Page{Changes: []backend.Change{
+				backend.FolderUpdated{Folder: backend.Folder{Ref: backend.FolderRef(order[0]), Name: to[order[0]]}},
+				backend.FolderUpdated{Folder: backend.Folder{Ref: backend.FolderRef(order[1]), Name: to[order[1]]}},
+			}}
+			pages := []backend.Page{first, swap, swap}
+			e.fake.OnSync = func(_ backend.SyncRequest, commit func(backend.Page) error) (bool, error) {
+				p := pages[0]
+				pages = pages[1:]
+				return false, commit(p)
+			}
+			e.sync()
+			one, two := e.folder("Work"), e.folder("Archive")
+			op := e.queueMove("a@x", "Work", "Archive")
+
+			e.sync()
+			e.sync()
+			assert.Equal(t, one, e.folder("Archive"))
+			assert.Equal(t, two, e.folder("Work"))
+			assert.Equal(t, []string{"a@x Archive x hidden", "a@x Work - shown"}, e.where(), "the local move follows folder two")
+			assert.Equal(t, [][]any{{two}}, e.rows("SELECT dst_folder_id FROM ops WHERE id = ?", op))
+		})
+	}
+}
+
+// New mail in INBOX is logged and published as soon as INBOX commits, before
+// later folders finish, and is not duplicated if a later folder succeeds or fails.
+func TestInboxArrivalPublishesBeforeOtherFoldersFinish(t *testing.T) {
+	e := newEnv(t)
+	e.fake.Deliver(t, "INBOX", raw("seed-in@x"))
+	e.fake.Deliver(t, "Archive", raw("seed-ar@x"))
+	e.sync()
+	e.events()
+
+	inRaw, arRaw := raw("new-in@x"), raw("new-ar@x")
+	var midSync []int64
+	var midWakes int
+	core := &wakeCore{}
+	e.fake.OnSync = func(_ backend.SyncRequest, commit func(backend.Page) error) (bool, error) {
+		if err := commit(backend.Page{
+			Changes: []backend.Change{
+				backend.MessageAppeared{
+					Location: backend.Location{Folder: "INBOX", Ref: "1/2"},
+					Content:  &backend.Content{Size: int64(len(inRaw)), Date: time.Now(), Raw: inRaw},
+				},
+			},
+			Folders: map[backend.FolderRef]backend.FolderState{
+				"INBOX": {Cursor: "1/2", Synced: true},
+			},
+		}); err != nil {
+			return false, err
+		}
+		// Before Archive commits, INBOX's arrival is already announced and logged,
+		// and its receive rules woken.
+		midSync = received(e.events())
+		midWakes = core.wakes
+		if err := commit(backend.Page{
+			Changes: []backend.Change{
+				backend.MessageAppeared{
+					Location: backend.Location{Folder: "Archive", Ref: "1/2"},
+					Content:  &backend.Content{Size: int64(len(arRaw)), Date: time.Now(), Raw: arRaw},
+				},
+			},
+			Folders: map[backend.FolderRef]backend.FolderState{
+				"Archive": {Cursor: "1/2", Synced: true},
+			},
+		}); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	_, err := mailsync.Fetch(e.ctx, e.db, e.recv, acct, e.bus, nil, core)
+	require.NoError(t, err)
+
+	inID := e.id("new-in@x")
+	arID := e.id("new-ar@x")
+	assert.Equal(t, []int64{inID}, midSync, "INBOX arrival published before Archive synced")
+	assert.Equal(t, 1, midWakes, "receive rules woken before Archive synced")
+	assert.Equal(t, []int64{arID}, received(e.events()), "only Archive arrival published at round end")
+	assert.Equal(t, [][]any{{int64(1)}}, e.rows("SELECT count(*) FROM events_log WHERE type = 'message.received' AND message_id = ?", inID))
+	assert.Equal(t, [][]any{{int64(1)}}, e.rows("SELECT count(*) FROM events_log WHERE type = 'message.received' AND message_id = ?", arID))
+	assert.Equal(t, [][]any{{int64(0)}}, e.rows("SELECT count(*) FROM message_imports"))
+
+	// If a later folder fails mid-round, INBOX's already-published arrival is not duplicated on retry.
+	inRaw2 := raw("new-in2@x")
+	dropped := errors.New("connection reset")
+	e.fake.OnSync = func(_ backend.SyncRequest, commit func(backend.Page) error) (bool, error) {
+		if err := commit(backend.Page{
+			Changes: []backend.Change{
+				backend.MessageAppeared{
+					Location: backend.Location{Folder: "INBOX", Ref: "1/3"},
+					Content:  &backend.Content{Size: int64(len(inRaw2)), Date: time.Now(), Raw: inRaw2},
+				},
+			},
+			Folders: map[backend.FolderRef]backend.FolderState{
+				"INBOX": {Cursor: "1/3", Synced: true},
+			},
+		}); err != nil {
+			return false, err
+		}
+		return false, dropped
+	}
+	_, err = mailsync.Sync(e.ctx, e.db, e.recv, acct, e.bus)
+	require.ErrorIs(t, err, dropped)
+	inID2 := e.id("new-in2@x")
+	assert.Equal(t, []int64{inID2}, received(e.events()))
+	assert.Equal(t, [][]any{{int64(1)}}, e.rows("SELECT count(*) FROM events_log WHERE type = 'message.received' AND message_id = ?", inID2))
+
+	e.fake.OnSync = nil
+	e.sync()
+	assert.Empty(t, received(e.events()), "retry does not re-publish INBOX arrival")
+	assert.Equal(t, [][]any{{int64(1)}}, e.rows("SELECT count(*) FROM events_log WHERE type = 'message.received' AND message_id = ?", inID2))
+}
+
+// wakeCore is core's part in a sync that counts ArrivalsLogged.
+type wakeCore struct{ wakes int }
+
+func (c *wakeCore) Keep(string, []byte) error { return nil }
+func (c *wakeCore) Drop([]string)             {}
+func (c *wakeCore) MergedReplyDate(context.Context, []int64) (int64, error) {
+	return 0, nil
+}
+func (c *wakeCore) ArrivalsLogged() { c.wakes++ }

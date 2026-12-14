@@ -11,9 +11,13 @@ if (Boolean(provisioningProfile) !== Boolean(entitlements)) {
 export default {
   name: "Godwit",
   identifier: "email.godwit.app",
-  version: "1.42.1", // x-release-please-version
+  version: "1.46.0", // x-release-please-version
   copyright: "© 2026 The Godwit Authors",
   icon: "assets/icon.png",
+  // Godwit as the mail app: macOS's Info.plist and Linux's desktop entry offer it
+  // for mailto (the MSIX declares it in msix.yml); godwit: links are Godwit's own
+  // (ADR 0070). Both reach OnOpenURL (cmd/godwit/gui.go).
+  urlSchemes: ["mailto", "godwit"],
   main: "./cmd/godwit",
   devUrl: "http://localhost:5173",
   devCommand: "cd web && bun run dev",
@@ -21,8 +25,6 @@ export default {
   frontendDist: "web/dist",
   bindings: "web/src/mygo.ts",
   i18n: { dir: "internal/i18n", source: "en" },
-  // godwit: links reach App.OnOpenURL (ADR 0047); mailto: ones too on macOS, below.
-  urlSchemes: ["godwit"],
   macos: {
     icon: "assets/AppIcon.icon", // compiled with actool, which needs Xcode 26+; without it the app keeps icon's .icns
     // Set both only for a signed build with an authorized profile (.github/actions/macos-sign/README.md).
@@ -30,10 +32,6 @@ export default {
     infoPlist: {
       NSUserActivityTypes: ["INSendMessageIntent"],
       NSSupportsAutomaticTermination: false,
-      // urlSchemes' entry plus mailto:, so Godwit can be chosen as the mail app
-      // (ADR 0047). Not in urlSchemes: the Windows installer would take
-      // HKCU\Software\Classes\mailto, and its uninstaller delete that key.
-      CFBundleURLTypes: [{ CFBundleURLName: "email.godwit.app", CFBundleURLSchemes: ["godwit", "mailto"] }],
     },
     signingIdentity: env.MACOS_SIGNING_IDENTITY || "-",
     // Native plugins are libraries other developers sign: the hardened runtime

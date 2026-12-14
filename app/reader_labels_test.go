@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/store"
@@ -76,7 +77,7 @@ func TestReaderLabelRemove(t *testing.T) {
 
 func TestReaderLabelFromSearch(t *testing.T) {
 	h, thread, msgs := labeledThread(t)
-	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}, ThreadID: thread, MessageID: msgs[0].ID})
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}, ThreadID: thread, MessageID: msgs[0].ID})
 	h.until("the thread's chip on its other message", func() bool { h.tt.Frame(); return h.tt.HasText("去掉标签「验证码」") })
 	h.click("去掉标签「验证码」")
 	h.wantOff(msgs, "otp")
@@ -87,7 +88,7 @@ func TestReaderChipOpensMenu(t *testing.T) {
 	h.openThread(thread)
 	h.until("the chip", func() bool { h.tt.Frame(); return h.tt.HasText("去掉标签「验证码」") })
 	r, _ := h.tt.Find("去掉标签「验证码」")
-	h.tt.ClickAt(r.X-20, r.Y+r.H/2) // on the chip's name, left of its ×
+	h.tt.ClickAt(ui.Point{X: r.X - 20, Y: r.Y + r.H/2}) // on the chip's name, left of its ×
 	h.drain()
 	h.tt.Frame()
 	if !slices.Contains(h.tt.Menu(), "管理标签…") {

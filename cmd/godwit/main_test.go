@@ -17,24 +17,40 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 )
 
-func TestBackendOnlyAtLogin(t *testing.T) {
+func TestAtLoginStart(t *testing.T) {
 	always := core.Settings{BackgroundReceive: core.BackgroundReceiveAlways}
 	both := core.Settings{LaunchAtLogin: true, BackgroundReceive: core.BackgroundReceiveAlways}
+	login := core.Settings{LaunchAtLogin: true, BackgroundReceive: core.BackgroundReceiveUntilQuit, ShowTrayIcon: true}
+	hidden := login
+	hidden.StartHidden = true
+	noTray := hidden
+	noTray.ShowTrayIcon = false
+	stops := hidden
+	stops.BackgroundReceive = core.BackgroundReceiveStopOnClose
 	for _, tc := range []struct {
 		name    string
+		goos    string
 		atLogin bool
 		st      core.Settings
 		err     error
-		want    bool
+		want    loginStart
 	}{
-		{"一直继续 at login: the backend alone", true, always, nil, true},
-		{"both at login: the window, one backend", true, both, nil, false},
-		{"开机时自动启动 at login", true, core.Settings{LaunchAtLogin: true}, nil, false},
-		{"a login item nothing wants", true, core.Settings{}, nil, true},
-		{"unreadable settings keep the window", true, always, errors.New("x"), false},
-		{"opened by the user", false, always, nil, false},
+		{"一直继续 at login: the backend alone", "windows", true, always, nil, loginQuit},
+		{"一直继续 at login on macOS: closed, not quit (Running in Background)", "darwin", true, always, nil, loginHidden},
+		{"both at login: the window, one backend", "darwin", true, both, nil, loginShow},
+		{"开机时自动启动 at login", "darwin", true, login, nil, loginShow},
+		{"开机时自动启动 at login", "windows", true, core.Settings{LaunchAtLogin: true}, nil, loginShow},
+		{"启动时收起到菜单栏 at login", "darwin", true, hidden, nil, loginHidden},
+		{"启动时收起到菜单栏 without the tray icon: the window", "darwin", true, noTray, nil, loginShow},
+		{"启动时收起到菜单栏 under 关窗后停止: the window", "darwin", true, stops, nil, loginShow},
+		{"启动时收起到菜单栏 on Windows: the window", "windows", true, hidden, nil, loginShow},
+		{"启动时收起到菜单栏, opened by the user", "darwin", false, hidden, nil, loginShow},
+		{"a login item nothing wants", "windows", true, core.Settings{}, nil, loginQuit},
+		{"a login item nothing wants, on macOS", "darwin", true, core.Settings{}, nil, loginQuit},
+		{"unreadable settings keep the window", "darwin", true, always, errors.New("x"), loginShow},
+		{"opened by the user", "darwin", false, always, nil, loginShow},
 	} {
-		if got := backendOnlyAtLogin(tc.atLogin, tc.st, tc.err); got != tc.want {
+		if got := atLoginStart(tc.goos, tc.atLogin, tc.st, tc.err); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -43,20 +59,25 @@ func TestBackendOnlyAtLogin(t *testing.T) {
 func TestWindowOptionsPerOS(t *testing.T) {
 	for _, tc := range []struct {
 		goos     string
+		build    uint32
 		vibrancy mygo.Vibrancy
 		style    mygo.TitleBarStyle
 		barH     int
 	}{
-		{"darwin", mygo.VibrancySidebar, mygo.TitleBarHidden, 0},
-		{"windows", mygo.VibrancyMica, mygo.TitleBarHiddenInset, 40},
-		{"linux", mygo.VibrancyNone, mygo.TitleBarHiddenInset, 0},
+		{"darwin", 0, mygo.VibrancySidebar, mygo.TitleBarHidden, 0},
+		{"windows", 22621, mygo.VibrancyMica, mygo.TitleBarHiddenInset, 40},
+		{"windows", 26100, mygo.VibrancyMica, mygo.TitleBarHiddenInset, 40},
+		// Windows 10 and 11 21H2 draw no Mica: a transparent dark fill showed white (#979).
+		{"windows", 19045, mygo.VibrancyNone, mygo.TitleBarHiddenInset, 40},
+		{"windows", 22000, mygo.VibrancyNone, mygo.TitleBarHiddenInset, 40},
+		{"linux", 0, mygo.VibrancyNone, mygo.TitleBarHiddenInset, 0},
 	} {
-		o := windowOptions(tc.goos)
+		o := windowOptions(tc.goos, tc.build)
 		if o.Width != 1280 || o.Height != 820 || o.MinWidth != 960 || o.MinHeight != 600 || o.StateKey != "main" || o.Title != "Godwit" {
 			t.Errorf("%s: size %+v", tc.goos, o)
 		}
 		if o.TitleBarStyle != tc.style || o.Vibrancy != tc.vibrancy || o.TitleBarHeight != tc.barH {
-			t.Errorf("%s: title bar %v %v %d", tc.goos, o.TitleBarStyle, o.Vibrancy, o.TitleBarHeight)
+			t.Errorf("%s %d: title bar %v %q %d", tc.goos, tc.build, o.TitleBarStyle, o.Vibrancy, o.TitleBarHeight)
 		}
 		if p := o.TrafficLightPosition; (tc.goos == "darwin") != (p != nil) || p != nil && 2*p.Y+trafficLightSize != theme.TopBarHeight {
 			t.Errorf("%s: traffic lights %+v", tc.goos, p)
@@ -118,7 +139,9 @@ func TestMainCloseAction(t *testing.T) {
 		{false, false, 2, "windows", true, closeQuit}, // the quit closes the compose windows, each saving
 		{true, false, 0, "darwin", true, closeHide},
 		{true, false, 0, "windows", false, closeMinimize}, // its taskbar entry is the way back meanwhile
-		{true, true, 0, "darwin", true, closeExit},
+		{true, true, 0, "darwin", true, closeHide},        // stays, off the Dock (exitsHidden)
+		{true, true, 0, "darwin", false, closeHide},
+		{true, true, 0, "windows", true, closeExit},
 		{true, true, 0, "windows", false, closeExit}, // relaunching it is the way back, as with the tray
 		{true, true, 1, "darwin", true, closeHide},   // decided again once the last one closes
 	} {
@@ -151,6 +174,7 @@ func (ft *fakeTimer) fire() {
 // mainCloseHarness is the GUI around a mainClose: the main window, its
 // compose windows and the actions closing it took.
 type mainCloseHarness struct {
+	goos    string // "darwin" unless a test says otherwise
 	keep    bool
 	compose int
 	visible bool
@@ -162,10 +186,10 @@ type mainCloseHarness struct {
 }
 
 func newMainCloseHarness(keep bool) *mainCloseHarness {
-	h := &mainCloseHarness{keep: keep, visible: true}
+	h := &mainCloseHarness{goos: "darwin", keep: keep, visible: true}
 	h.m = &mainClose{
 		action: func(expired bool) closeAction {
-			return mainCloseAction(h.keep, expired, h.compose, "darwin", !h.noTray)
+			return mainCloseAction(h.keep, expired, h.compose, h.goos, !h.noTray)
 		},
 		do: func(act closeAction) {
 			h.did = append(h.did, act)
@@ -175,7 +199,7 @@ func newMainCloseHarness(keep bool) *mainCloseHarness {
 		},
 		hidden:  func() bool { return !h.visible },
 		after:   h.timer.after,
-		offDock: func() bool { return hidesDock("darwin", !h.noTray, h.compose) },
+		offDock: func() bool { return hidesDock(h.goos, !h.noTray, h.compose) },
 		dock:    func(show bool) { h.docked = append(h.docked, show) },
 	}
 	return h
@@ -187,6 +211,7 @@ func (h *mainCloseHarness) last() closeAction { return h.did[len(h.did)-1] }
 // hiddenExitAfter; then it exits, the backend staying to notify (#738).
 func TestMainCloseHidesThenExits(t *testing.T) {
 	h := newMainCloseHarness(true)
+	h.goos = "windows" // exits; macOS stays (TestMainCloseStaysOnMacOS)
 	h.m.close()
 	if h.last() != closeHide || h.timer.f == nil || h.timer.d != hiddenExitAfter {
 		t.Fatalf("close: did %v, timer %v; want a hide and a %v timer", h.did, h.timer.d, hiddenExitAfter)
@@ -204,6 +229,7 @@ func TestMainCloseHidesThenExits(t *testing.T) {
 // time the timer fires, then it exits once that work is done.
 func TestMainCloseWaitsForBusy(t *testing.T) {
 	h := newMainCloseHarness(true)
+	h.goos = "windows" // exits; macOS stays (TestMainCloseStaysOnMacOS)
 	busy := true
 	h.m.busy = func() bool { return busy }
 	h.m.close()
@@ -222,6 +248,7 @@ func TestMainCloseWaitsForBusy(t *testing.T) {
 // interface stays, and a later close starts a fresh wait.
 func TestMainCloseReopenCancels(t *testing.T) {
 	h := newMainCloseHarness(true)
+	h.goos = "windows" // exits; macOS stays (TestMainCloseStaysOnMacOS)
 	h.m.close()
 	h.visible = true
 	h.m.shown()
@@ -259,6 +286,7 @@ func TestMainCloseVisibleWindowStays(t *testing.T) {
 // the last one closes (gui calls close again then).
 func TestMainCloseComposeDelaysExit(t *testing.T) {
 	h := newMainCloseHarness(true)
+	h.goos = "windows" // exits; macOS stays (TestMainCloseStaysOnMacOS)
 	h.m.close()
 	h.compose = 1
 	h.timer.fire()
@@ -375,10 +403,9 @@ func TestOpenArg(t *testing.T) {
 		{[]string{"-open", "account:2"}, "account:2"},
 		{[]string{"--open"}, app.OpenWindow},
 		{[]string{"--data-dir", "/d", "--open=godwit://draft/4"}, "godwit://draft/4"},
-		{[]string{"mailto:bob@example.com"}, "mailto:bob@example.com"}, // Windows and Linux start the link's handler so
-		{[]string{"--data-dir", "/d", "godwit://message/3"}, "godwit://message/3"},
+		{[]string{"mailto:lena@example.com?subject=Hi"}, app.OpenWindow},     // OnOpenURL drafts it
+		{[]string{"--data-dir", "/d", "godwit://message/3"}, app.OpenWindow}, // and opens this
 		{[]string{"godwit://message/3", "--open", "compose"}, app.OpenCompose},
-		{[]string{"https://example.com"}, app.OpenWindow},
 	} {
 		if got := openArg(tc.args); got != tc.want {
 			t.Errorf("openArg(%q) = %q, want %q", tc.args, got, tc.want)
@@ -475,5 +502,30 @@ func TestOpenCmd(t *testing.T) {
 	}
 	if n := len(l.all()); n != 2 {
 		t.Fatalf("%d interfaces started for bad targets", n-2)
+	}
+}
+
+// On macOS the interface never exits while hidden: macOS 27 marks the Dock
+// tile of an app whose process quit while a process it started (the
+// backend) runs on, "Running in Background", even with that process's menu
+// bar icon. Staying as an accessory app (off the Dock) is what Apple's
+// "Managing ongoing background processes" leaves unmarked.
+func TestMainCloseStaysOnMacOS(t *testing.T) {
+	h := newMainCloseHarness(true)
+	h.m.close()
+	h.timer.fire()
+	if slices.Contains(h.did, closeExit) {
+		t.Fatalf("did %v: the interface exited on macOS", h.did)
+	}
+	if !slices.Equal(h.docked, []bool{false}) {
+		t.Fatalf("Dock changes %v, want it gone once and kept gone", h.docked)
+	}
+	h.noTray = true // without the tray the Dock tile stays the way back; still no exit
+	h.m.shown()
+	h.visible = true
+	h.m.close()
+	h.timer.fire()
+	if slices.Contains(h.did, closeExit) {
+		t.Fatalf("did %v: the interface exited on macOS without the tray", h.did)
 	}
 }

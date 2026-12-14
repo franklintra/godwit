@@ -1,5 +1,125 @@
 # Changelog
 
+## [1.46.0](https://github.com/godwit-email/godwit/compare/v1.45.1...v1.46.0) (2026-12-12)
+
+
+### Features
+
+* **accounts:** sign in to the sending server with its own username ([#1018](https://github.com/godwit-email/godwit/issues/1018)) ([f0d8662](https://github.com/godwit-email/godwit/commit/f0d8662e40d3950fa33ae25e2d06780e0aed5ec2))
+* **applerelay:** show and answer Apple relay mail ([#1035](https://github.com/godwit-email/godwit/issues/1035)) ([c1ce5eb](https://github.com/godwit-email/godwit/commit/c1ce5eb5a4f07c0a423f18703b03d1ac0a88d94f))
+* **macos:** Format menu and Message › Move to ([#1034](https://github.com/godwit-email/godwit/issues/1034)) ([3bc32f4](https://github.com/godwit-email/godwit/commit/3bc32f48693a204858d226b79381c5d30995a058))
+* **macos:** full menu bar with Mail-style shortcuts ([#1023](https://github.com/godwit-email/godwit/issues/1023)) ([83086f3](https://github.com/godwit-email/godwit/commit/83086f324313568e5d9e2db36e11af1dcb5fa8e1))
+* **mcp:** serve MCP over HTTP from the backend ([#1033](https://github.com/godwit-email/godwit/issues/1033)) ([4963dc9](https://github.com/godwit-email/godwit/commit/4963dc995148be581fbc7fcd04bb7e606c4a44e2))
+* **reader:** reply to, reply all or forward a chosen message ([#1057](https://github.com/godwit-email/godwit/issues/1057)) ([71516ef](https://github.com/godwit-email/godwit/commit/71516ef5fb4a2aea6e6502faecea8aab7037f48b)), closes [#985](https://github.com/godwit-email/godwit/issues/985)
+
+
+### Bug Fixes
+
+* **app:** keep a page's scroll as it is made anew ([#1069](https://github.com/godwit-email/godwit/issues/1069)) ([ada7f17](https://github.com/godwit-email/godwit/commit/ada7f179e74d1feee8f7fee8216b0f037a5ce1fe))
+* **cmd:** quit Godwit when its backend is asked to quit ([#1071](https://github.com/godwit-email/godwit/issues/1071)) ([6f952ce](https://github.com/godwit-email/godwit/commit/6f952ce9f2857769fe96650a6434dcdde29397ba))
+* **imap:** import mail found below the UID cursor ([#1063](https://github.com/godwit-email/godwit/issues/1063)) ([ca93b58](https://github.com/godwit-email/godwit/commit/ca93b587b18eefed0ea8795ca7ef32e0f46efd00))
+* **imap:** sync NetEase 163 mailboxes holding a multipart without parts ([#1061](https://github.com/godwit-email/godwit/issues/1061)) ([1d0c7b7](https://github.com/godwit-email/godwit/commit/1d0c7b70f4a240ff22dcaa4dc01efa9121a50f40))
+* **kit:** keep every decoded bitmap within the GPU's texture size ([#1070](https://github.com/godwit-email/godwit/issues/1070)) ([3c59227](https://github.com/godwit-email/godwit/commit/3c592279778098aa20db4fb30dd27d8b6ed83297))
+* **mail:** find more confirmation links ([#1044](https://github.com/godwit-email/godwit/issues/1044)) ([60d50d2](https://github.com/godwit-email/godwit/commit/60d50d2d286b2ef544a705632a8de0b7cab14783))
+* **mail:** keep a malformed Message-ID as written ([#1064](https://github.com/godwit-email/godwit/issues/1064)) ([28613ac](https://github.com/godwit-email/godwit/commit/28613ac27071e041f7401532133941194beb8da3))
+* **mail:** read a code under a strong hint line ([#1041](https://github.com/godwit-email/godwit/issues/1041)) ([9096b45](https://github.com/godwit-email/godwit/commit/9096b452d4d2a1ba4cfd8c27e4219d346a308b94))
+* **rpc:** hold a stream's pump while the send queue is half full ([#1065](https://github.com/godwit-email/godwit/issues/1065)) ([6ad2564](https://github.com/godwit-email/godwit/commit/6ad256492b1df10dc1f0a0a0de2afbbd7a247365))
+* **sync:** quieter Syncing…, IMAP stall watchdog, focus catch-up throttle ([#1072](https://github.com/godwit-email/godwit/issues/1072)) ([d877f01](https://github.com/godwit-email/godwit/commit/d877f0182367518ee831ec334d55ec2e9371a257))
+
+
+### Performance Improvements
+
+* **sync:** keep Watch alive across wakes and skip LIST on targeted IMAP syncs ([#1037](https://github.com/godwit-email/godwit/issues/1037)) ([9f34266](https://github.com/godwit-email/godwit/commit/9f34266af00c2a3d4f624d948e41e5ae05031618))
+
+## [1.45.1](https://github.com/godwit-email/godwit/compare/v1.45.0...v1.45.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ai:** send model service requests through the user's proxy ([#1022](https://github.com/godwit-email/godwit/issues/1022)) ([74a18fd](https://github.com/godwit-email/godwit/commit/74a18fd948687c597305a13047449696ec2bbcf0))
+* **linux:** draw the compose and wit pages in an opaque web view ([#1025](https://github.com/godwit-email/godwit/issues/1025)) ([70d05cd](https://github.com/godwit-email/godwit/commit/70d05cd03056f2ab0dc1c0a0cafdcdd364c96dcb))
+* **reader:** keep a laid-out body's opening text off the top corner ([#1028](https://github.com/godwit-email/godwit/issues/1028)) ([ecd1aec](https://github.com/godwit-email/godwit/commit/ecd1aeca948d1efc27082b1855c4b7e6386696f7)), closes [#1026](https://github.com/godwit-email/godwit/issues/1026)
+
+
+### Performance Improvements
+
+* **sync:** sync inbox first and publish inbox arrivals progressively ([#1024](https://github.com/godwit-email/godwit/issues/1024)) ([3e9582b](https://github.com/godwit-email/godwit/commit/3e9582ba231a44d46b24bbbb3b3726c63c03fe54))
+
+## [1.45.0](https://github.com/godwit-email/godwit/compare/v1.44.0...v1.45.0) (2026-12-07)
+
+
+### Features
+
+* **app:** open mailto: links as Godwit's system mail app ([#1012](https://github.com/godwit-email/godwit/issues/1012)) ([58f8167](https://github.com/godwit-email/godwit/commit/58f81679f94a85ee2be393a3fceab24db736731f)), closes [#935](https://github.com/godwit-email/godwit/issues/935)
+* **app:** show times in the system's 12- or 24-hour clock ([#1014](https://github.com/godwit-email/godwit/issues/1014)) ([139bec2](https://github.com/godwit-email/godwit/commit/139bec2d0a6c531fc75175b8696b395d1faa5d7c))
+* **mail:** add unsubscribe to mail list context menu ([#1006](https://github.com/godwit-email/godwit/issues/1006)) ([b48c241](https://github.com/godwit-email/godwit/commit/b48c241429c490984fed0df3ee4511fa402f6e0e))
+* **notifications:** allow muting new mail per account ([#1000](https://github.com/godwit-email/godwit/issues/1000)) ([876328f](https://github.com/godwit-email/godwit/commit/876328fff5f7c564344c39e705129c26ea5d365a))
+
+
+### Bug Fixes
+
+* **compose:** preserve quoted formatting and embedded images ([#1020](https://github.com/godwit-email/godwit/issues/1020)) ([b392f0f](https://github.com/godwit-email/godwit/commit/b392f0f29766efd23553ea2b434cc6cf1d84c02a))
+* **reader:** keep a text body's first and last lines off the rounded corners ([#1011](https://github.com/godwit-email/godwit/issues/1011)) ([a280d71](https://github.com/godwit-email/godwit/commit/a280d71d71158b4ab5f5fee32c07d3aee99d4840)), closes [#993](https://github.com/godwit-email/godwit/issues/993)
+
+## [1.44.0](https://github.com/godwit-email/godwit/compare/v1.43.0...v1.44.0) (2026-12-03)
+
+
+### Features
+
+* **accounts:** switch an Outlook IMAP account to Microsoft Graph in place ([#998](https://github.com/godwit-email/godwit/issues/998)) ([2762d00](https://github.com/godwit-email/godwit/commit/2762d0070c11cd62728313a1b4525192f4525632))
+* **app:** move between sidebar and list by arrow ([#957](https://github.com/godwit-email/godwit/issues/957)) ([7995af0](https://github.com/godwit-email/godwit/commit/7995af01dce972bc1085477cbf66369512a12680))
+* **compose:** open a draft's attachments on click ([#956](https://github.com/godwit-email/godwit/issues/956)) ([349041a](https://github.com/godwit-email/godwit/commit/349041ae81c90003f1a21131835dc4319a0dc176))
+* **compose:** send as other addresses of an account ([#958](https://github.com/godwit-email/godwit/issues/958)) ([f521661](https://github.com/godwit-email/godwit/commit/f521661cd4182611433a75093189fe91917dbc43))
+* **graph:** make Microsoft Graph Outlook's default, and retry refused IMAP logins ([#997](https://github.com/godwit-email/godwit/issues/997)) ([8eb830a](https://github.com/godwit-email/godwit/commit/8eb830a4b8a34f6d6720a9f8fc7dc47f2460a5fd))
+* **identities:** show an identity as a mailbox ([#967](https://github.com/godwit-email/godwit/issues/967)) ([676c6cf](https://github.com/godwit-email/godwit/commit/676c6cf3816c4608be8bf40b9e9b76d68a1a9303))
+* **mail:** persist collapsed nested sidebar folders ([#990](https://github.com/godwit-email/godwit/issues/990)) ([663d631](https://github.com/godwit-email/godwit/commit/663d6312c984ee68ad0bd6998bcbd47b89e325dd))
+* **reader:** open the mail in Claude or Codex ([#950](https://github.com/godwit-email/godwit/issues/950)) ([aae9bc1](https://github.com/godwit-email/godwit/commit/aae9bc14ef8d58e0051e535035dc32f3e2c51a4d))
+* **simplelogin:** send and read through aliases ([#970](https://github.com/godwit-email/godwit/issues/970)) ([d8f4432](https://github.com/godwit-email/godwit/commit/d8f4432cc2a57443cf076b71cba38358bd839ff2))
+* **wit:** edit an existing draft ([#995](https://github.com/godwit-email/godwit/issues/995)) ([1b11bc9](https://github.com/godwit-email/godwit/commit/1b11bc956afe3977d80c9d09795e8b4d1d2ddf3b))
+* **wit:** send while Wit answers or waits for approval; toasts in the corner ([#994](https://github.com/godwit-email/godwit/issues/994)) ([868d6ef](https://github.com/godwit-email/godwit/commit/868d6ef8db1dce6eb9e0ee5d8e10d8ea8b48f320))
+
+
+### Bug Fixes
+
+* **approvals:** bind edited draft args to the approval's draft ([#996](https://github.com/godwit-email/godwit/issues/996)) ([598023d](https://github.com/godwit-email/godwit/commit/598023dbfc633622f183831d3f3dda485c0287d4))
+
+## [1.43.0](https://github.com/godwit-email/godwit/compare/v1.42.2...v1.43.0) (2026-12-02)
+
+
+### Features
+
+* **core:** keep a change journal the interface can ask ([#966](https://github.com/godwit-email/godwit/issues/966)) ([7c06dd0](https://github.com/godwit-email/godwit/commit/7c06dd09af3a1149f4a57f12296e5ed368459491))
+* **perfbench:** add a reproducible benchmark harness ([#962](https://github.com/godwit-email/godwit/issues/962)) ([27faf9d](https://github.com/godwit-email/godwit/commit/27faf9d634a4eaa2bb29c65be7a4cae91bc70c12))
+
+
+### Bug Fixes
+
+* **app:** keep a saved account over an older load, and sync before mail tests start ([#986](https://github.com/godwit-email/godwit/issues/986)) ([e6faa48](https://github.com/godwit-email/godwit/commit/e6faa48f8994524525bd7d9a7b1d419cc398a841))
+* **app:** read the folders when switching to one the list has not read ([#987](https://github.com/godwit-email/godwit/issues/987)) ([50f1499](https://github.com/godwit-email/godwit/commit/50f149917f3a1775f1d75ebc73f48a246bc95838))
+* **onboarding:** let a failed oauth check go back to the provider list ([#983](https://github.com/godwit-email/godwit/issues/983)) ([8a3fa81](https://github.com/godwit-email/godwit/commit/8a3fa810b266f9c068d528830de76f58e5bff612))
+
+
+### Performance Improvements
+
+* **app:** show the mail list before the view counts, read counts less during sync ([#965](https://github.com/godwit-email/godwit/issues/965)) ([460160b](https://github.com/godwit-email/godwit/commit/460160b4a1463c45724c978043b2e8c3ea1fbdde))
+* **core:** cache reply facts across view reads ([#976](https://github.com/godwit-email/godwit/issues/976)) ([4eff443](https://github.com/godwit-email/godwit/commit/4eff443007d5f473c71afd28a361df8bb591c0bb))
+* **reader:** open a mail with one call, prefetch the next ([#973](https://github.com/godwit-email/godwit/issues/973)) ([8acb9e6](https://github.com/godwit-email/godwit/commit/8acb9e66aeb479fd67a1d631bf60585e4ad524a9))
+* **store:** index the counts, starred lists and sender scans ([#968](https://github.com/godwit-email/godwit/issues/968)) ([db9b427](https://github.com/godwit-email/godwit/commit/db9b427b3c3ccc96cf6f36a3888b368216513156))
+* **store:** keep mail bodies in their own table ([#977](https://github.com/godwit-email/godwit/issues/977)) ([265fbae](https://github.com/godwit-email/godwit/commit/265fbae02be8aeb1654a583dc45898b8c206fbb6))
+* **store:** read beside the writer, by caller lane ([#972](https://github.com/godwit-email/godwit/issues/972)) ([396ad86](https://github.com/godwit-email/godwit/commit/396ad8694ca2821a69ba0423e2701ca98c9da2e7))
+* **store:** store HTML bodies compressed with zstd ([#978](https://github.com/godwit-email/godwit/issues/978)) ([0ee625c](https://github.com/godwit-email/godwit/commit/0ee625c87d0814db1fd253840b405e613e8a720d))
+* **sync:** run long background reads and writes in short chunks ([#961](https://github.com/godwit-email/godwit/issues/961)) ([13a91d3](https://github.com/godwit-email/godwit/commit/13a91d3aac04b27931e32536c83a6ccc4bab678a))
+* **views:** read one thread's reply status and skip whole-table reads ([#974](https://github.com/godwit-email/godwit/issues/974)) ([82b0ef0](https://github.com/godwit-email/godwit/commit/82b0ef07c1bd285363271706acfdbdfe02a07c37))
+* **web:** load one language and the Wit panel on demand ([#963](https://github.com/godwit-email/godwit/issues/963)) ([94b492c](https://github.com/godwit-email/godwit/commit/94b492c6179b7ca66969352af9c4f4a7d435fedc))
+
+## [1.42.2](https://github.com/godwit-email/godwit/compare/v1.42.1...v1.42.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **report:** give bug reports the cause, a report button and a log on disk ([#952](https://github.com/godwit-email/godwit/issues/952)) ([b6efee5](https://github.com/godwit-email/godwit/commit/b6efee51c2105eeb18840192e6c32d55cb797ba3))
+* **windows:** draw the window's own color where Windows has no Mica ([#980](https://github.com/godwit-email/godwit/issues/980)) ([ed069d8](https://github.com/godwit-email/godwit/commit/ed069d8ad225b15976a8413e13e26bcec42d5e86)), closes [#979](https://github.com/godwit-email/godwit/issues/979)
+
 ## [1.42.1](https://github.com/godwit-email/godwit/compare/v1.42.0...v1.42.1) (2026-12-01)
 
 

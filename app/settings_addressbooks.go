@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
 
@@ -93,9 +95,10 @@ func abTrouble(ab core.AddressBook) (action, retrying bool) {
 
 // entryRow is a row of Settings' accounts list: the mark with its status
 // badge, the name, and what it syncs under it.
-func (p *settingsPage) entryRow(c *ui.Context, e accountEntry, selected bool, route string) {
+func (p *settingsPage) entryRow(e accountEntry, selected bool, route string) {
+	c := ui.Current()
 	a := p.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name, kind := "", ""
 	var mark func()
 	var action, retrying bool
@@ -111,18 +114,18 @@ func (p *settingsPage) entryRow(c *ui.Context, e accountEntry, selected bool, ro
 			abAction, abRetrying := abTrouble(ab)
 			action, retrying = action || abAction, retrying || abRetrying
 		}
-		mark = func() { a.accountIcon(c, *acc, theme.MarkSm) }
+		mark = func() { a.accountIcon(*acc, theme.MarkSm) }
 	} else {
 		name, kind = e.ab.Name, abKind(*e.ab)
 		action, retrying = abTrouble(*e.ab)
-		mark = func() { presetMark(c, e.ab.Preset, theme.MarkSm) }
+		mark = func() { presetMark(e.ab.Preset, theme.MarkSm) }
 	}
-	kit.SidebarItem(c, kit.SidebarItemOpts{Selected: selected, OnClick: func() { a.navigate(Route{Page: PageSettings, Settings: route}) }}).
-		Height(th.Space(11)).Children(func() {
-		badgedMark(c, mark, action, retrying)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, name).SingleLine()
-			kit.Text(c, kind, t.Text.Xs).TextColor(t.Muted).SingleLine()
+	kit.SidebarItem(kit.SidebarItemOpts{Selected: selected, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings, Settings: route}) }}).
+		Style(style.Height(th.Space(11))).Children(func() {
+		badgedMark(mark, action, retrying)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			ui.Text(name).Style(style.SingleLine(true))
+			kit.Text(kind, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 		})
 	})
 }
@@ -158,7 +161,7 @@ func (v *addressBooksView) openRemove(ab core.AddressBook) {
 
 // accountSection is a mail account page's 通讯录: a switch that links the
 // address book its credentials reach, then its collections and sync.
-func (v *addressBooksView) accountSection(c *ui.Context, acc core.Account) {
+func (v *addressBooksView) accountSection(acc core.Account) {
 	preset := core.LinkedAddressBookPreset(acc)
 	if preset == "" || isArchive(acc) {
 		return
@@ -172,28 +175,30 @@ func (v *addressBooksView) accountSection(c *ui.Context, acc core.Account) {
 	}
 	rows := []func(){func() {
 		on := linked || v.linking[acc.ID]
-		if kit.FieldWith(c, kit.FieldOpts{Horizontal: true, Switch: &on, Disabled: v.linking[acc.ID]}, i18n.Tf("settings.addressbooks.link", brand), desc, "", nil).Changed() {
+		kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on), Disabled: v.linking[acc.ID]}, i18n.Tf("settings.addressbooks.link", brand), desc, "", nil).OnChange(func() {
+			live.Sync()
+			defer live.Bump()
 			if on {
 				v.link(acc)
 			} else {
 				v.unlink(ab)
 			}
-		}
+		})
 	}}
 	if linked {
-		rows = append(rows, v.bookRows(c, ab)...)
+		rows = append(rows, v.bookRows(ab)...)
 	}
-	settingsSection(c, i18n.T("settings.addressbooks"), i18n.T("settings.addressbooks.foot"), rows...)
+	settingsSection(i18n.T("settings.addressbooks"), i18n.T("settings.addressbooks.foot"), rows...)
 }
 
 // bookRows are an address book's rows: its reauth, its collections when the
 // server has more than one, and its sync. With one collection there is no
 // list: its count goes on the switch row (a linked one's) or the sync row.
-func (v *addressBooksView) bookRows(c *ui.Context, ab core.AddressBook) []func() {
+func (v *addressBooksView) bookRows(ab core.AddressBook) []func() {
 	var rows []func()
 	if ab.Status == "reauth_required" {
 		rows = append(rows, func() {
-			settingRow(c, i18n.T("settings.addressbooks.status.reauth"), abDetailText(ab), func() ui.Element { v.authAction(c, ab); return ui.Element{} })
+			settingRow(i18n.T("settings.addressbooks.status.reauth"), abDetailText(ab), func() ui.Element { v.authAction(ab); return ui.Element{} })
 		})
 	}
 	syncDesc := v.syncText(ab)
@@ -206,17 +211,19 @@ func (v *addressBooksView) bookRows(c *ui.Context, ab core.AddressBook) []func()
 		for _, col := range ab.Collections {
 			rows = append(rows, func() {
 				on := col.Enabled
-				if kit.FieldWith(c.Key(col.ID), kit.FieldOpts{Horizontal: true, Switch: &on}, col.Name, i18n.Plural("settings.addressbooks.cards", col.CardCount), "", nil).
-					Label(i18n.Tf("settings.addressbooks.collection.toggle", col.Name)).Changed() {
+				kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(&on)}, col.Name, i18n.Plural("settings.addressbooks.cards", col.CardCount), "", nil).
+					Label(i18n.Tf("settings.addressbooks.collection.toggle", col.Name)).OnChange(func() {
+					live.Sync()
+					defer live.Bump()
 					v.toggleCollection(ab.ID, col.ID, on)
-				}
+				})
 			})
 		}
 	}
 	return append(rows, func() {
-		settingRow(c, i18n.T("settings.addressbooks.sync"), syncDesc, func() ui.Element {
-			rowButton(c, i18n.T("settings.account.sync_now"), kit.Outline, v.syncing[ab.ID]).
-				Label(i18n.Tf("settings.addressbooks.sync.aria", ab.Name)).OnClick(func() { v.syncNow(ab.ID) })
+		settingRow(i18n.T("settings.addressbooks.sync"), syncDesc, func() ui.Element {
+			rowButton(i18n.T("settings.account.sync_now"), kit.Outline, v.syncing[ab.ID]).
+				Label(i18n.Tf("settings.addressbooks.sync.aria", ab.Name)).OnClick(func() { defer live.Bump(); v.syncNow(ab.ID) })
 			return ui.Element{}
 		})
 	})
@@ -237,20 +244,22 @@ func (v *addressBooksView) syncText(ab core.AddressBook) string {
 
 // page is an address book with no mail account: its name, collections,
 // sign-in and removal, as an account's page.
-func (v *addressBooksView) page(c *ui.Context, ab core.AddressBook) {
+func (v *addressBooksView) page(ab core.AddressBook) {
 	a := v.a
-	t := theme.Of(c)
+	t := theme.Of()
 	if v.renameID != ab.ID {
 		v.renameID, v.rename = ab.ID, ab.Name
 	}
-	ui.Column(c).Gap(theme.HeadingGap).Children(func() {
-		pageHeading(c, ab.Name, "")
-		ui.Text(c, abKind(ab)).TextColor(t.Muted)
+	ui.Column().Style(style.Gap(theme.HeadingGap)).Children(func() {
+		pageHeading(ab.Name, "")
+		ui.Text(abKind(ab)).Style(style.TextColor(t.Muted))
 	})
-	settingsSection(c, i18n.T("settings.account.basic"), "", func() {
-		settingRow(c, i18n.T("settings.account.alias"), "", func() ui.Element {
-			field := kit.Input(c, &v.rename, kit.InputOpts{}).Width(theme.SettingsControlWidth).Label(i18n.T("settings.account.alias"))
-			if field.Changed() {
+	settingsSection(i18n.T("settings.account.basic"), "", func() {
+		settingRow(i18n.T("settings.account.alias"), "", func() ui.Element {
+			field := kit.Input(live.Sig(&v.rename), kit.InputOpts{}).Style(style.Width(theme.SettingsControlWidth)).Label(i18n.T("settings.account.alias"))
+			field.OnChange(func() {
+				live.Sync()
+				defer live.Typed() // typing: the page stays, and the field its focus
 				if name, id := strings.TrimSpace(v.rename), ab.ID; name != "" {
 					a.writes.Chain("addressbooks", func(ctx context.Context) error { return a.svc.RenameAddressBook(ctx, id, name) }, func(err error) {
 						if err != nil {
@@ -259,7 +268,7 @@ func (v *addressBooksView) page(c *ui.Context, ab core.AddressBook) {
 						a.load()
 					})
 				}
-			}
+			})
 			return field
 		})
 	})
@@ -267,21 +276,21 @@ func (v *addressBooksView) page(c *ui.Context, ab core.AddressBook) {
 	if len(ab.Collections) > 1 {
 		foot = i18n.T("settings.addressbooks.collections.foot")
 	}
-	settingsSection(c, i18n.T("settings.addressbooks"), foot, v.bookRows(c, ab)...)
-	settingsSection(c, i18n.T("settings.account.login"), "",
+	settingsSection(i18n.T("settings.addressbooks"), foot, v.bookRows(ab)...)
+	settingsSection(i18n.T("settings.account.login"), "",
 		func() {
-			settingRow(c, i18n.T("settings.account.login.method"), abAuthText(ab), func() ui.Element { v.authAction(c, ab); return ui.Element{} })
+			settingRow(i18n.T("settings.account.login.method"), abAuthText(ab), func() ui.Element { v.authAction(ab); return ui.Element{} })
 		},
 		func() {
-			settingRow(c, "CardDAV", "", func() ui.Element {
-				kit.Text(c, ab.URL, t.Text.Xs).Font(theme.Mono).TextColor(t.Muted).Shrink(1)
+			settingRow("CardDAV", "", func() ui.Element {
+				kit.Text(ab.URL, t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted)).Style(style.Shrink(1))
 				return ui.Element{}
 			})
 		})
-	settingsSection(c, i18n.T("settings.account.remove"), "", func() {
-		settingRow(c, i18n.T("settings.addressbooks.remove.row"), strings.TrimRight(i18n.T("settings.addressbooks.remove.desc"), "。."), func() ui.Element {
-			kit.Button(c, i18n.T("settings.account.remove.button"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Tone: kit.ToneDanger}).
-				Label(i18n.Tf("settings.addressbooks.remove.aria", ab.Name)).OnClick(func() { v.openRemove(ab) })
+	settingsSection(i18n.T("settings.account.remove"), "", func() {
+		settingRow(i18n.T("settings.addressbooks.remove.row"), strings.TrimRight(i18n.T("settings.addressbooks.remove.desc"), "。."), func() ui.Element {
+			kit.Button(i18n.T("settings.account.remove.button"), kit.ButtonOpts{Size: kit.SizeSm, Variant: kit.Outline, Tone: kit.ToneDanger}).
+				Label(i18n.Tf("settings.addressbooks.remove.aria", ab.Name)).OnClick(func() { defer live.Bump(); v.openRemove(ab) })
 			return ui.Element{}
 		})
 	})
@@ -308,7 +317,7 @@ func abAuthText(ab core.AddressBook) string {
 	return i18n.Tf("settings.account.login.secret", presetSecretName(ab.Preset))
 }
 
-func (v *addressBooksView) authAction(c *ui.Context, ab core.AddressBook) {
+func (v *addressBooksView) authAction(ab core.AddressBook) {
 	aria := i18n.Tf("settings.addressbooks.auth.aria", ab.Name)
 	variant := kit.Outline
 	if ab.Status == "reauth_required" {
@@ -319,13 +328,13 @@ func (v *addressBooksView) authAction(c *ui.Context, ab core.AddressBook) {
 		if v.reauth[ab.ID] {
 			label, disabled = i18n.T("settings.account.reauth.waiting"), true
 		}
-		kit.Button(c, label, kit.ButtonOpts{Variant: variant, Size: kit.SizeSm, Disabled: disabled}).
-			Label(aria).OnClick(func() { v.reauthorize(ab) })
+		kit.Button(label, kit.ButtonOpts{Variant: variant, Size: kit.SizeSm, Disabled: disabled}).
+			Label(aria).OnClick(func() { defer live.Bump(); v.reauthorize(ab) })
 		return
 	}
 	label := i18n.Tf("settings.account.login.update", presetSecretName(ab.Preset))
-	kit.Button(c, label, kit.ButtonOpts{Variant: variant, Size: kit.SizeSm}).
-		Label(aria).OnClick(func() { v.openPassword(ab) })
+	kit.Button(label, kit.ButtonOpts{Variant: variant, Size: kit.SizeSm}).
+		Label(aria).OnClick(func() { defer live.Bump(); v.openPassword(ab) })
 }
 
 // link adds the address book acc's credentials reach (the switch turned on).
@@ -465,7 +474,7 @@ func (v *addressBooksView) byID(id int64) (core.AddressBook, bool) {
 	return core.AddressBook{}, false
 }
 
-func (v *addressBooksView) dialogView(c *ui.Context) {
+func (v *addressBooksView) dialogView() {
 	if v.dialog == "" {
 		return
 	}
@@ -476,7 +485,7 @@ func (v *addressBooksView) dialogView(c *ui.Context) {
 	a := v.a
 	switch v.dialog {
 	case "add":
-		v.addDialogView(c)
+		v.addDialogView()
 	case "password":
 		ab, ok := v.byID(v.dlgID)
 		if !ok {
@@ -486,17 +495,20 @@ func (v *addressBooksView) dialogView(c *ui.Context) {
 		secretLabel := presetSecretName(ab.Preset)
 		title := i18n.Tf("settings.account.login.update", secretLabel)
 		body := func() {
-			ui.Field(c, secretLabel, func() { secretInput(c, &v.password, &v.showSecret) }).
+			ui.Field(secretLabel, func() { secretInput(&v.password, &v.showSecret) }).
 				Description(i18n.T("onboarding.secret.help"))
-			secretWhitespaceHint(c, &v.password)
+			secretWhitespaceHint(&v.password)
 			if v.dlgErr != nil {
-				kit.Alert(c, kit.ToneDanger, humanize(v.dlgErr), nil)
+				kit.Alert(kit.ToneDanger, humanize(v.dlgErr), nil)
 			}
 		}
-		pw, id, updateAuth, gen := v.password, ab.ID, v.updateAuth, v.dlgGen
-		kit.Dialog(c, &v.open, title, kit.DialogOpts{Size: kit.DialogSm, Close: i18n.T("common.close")}, body, func() {
-			kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(v.close)
-			kit.Button(c, i18n.T("common.save"), kit.ButtonOpts{Disabled: v.busy || pw == ""}).OnClick(func() {
+		id, updateAuth, gen := ab.ID, v.updateAuth, v.dlgGen
+		kit.Dialog(live.Sig(&v.open), title, kit.DialogOpts{Size: kit.DialogSm, Close: i18n.T("common.close")}, body, func() {
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(v.close))
+			kit.Button(i18n.T("common.save"), kit.ButtonOpts{}).Disabled(live.F(func() bool { return v.busy || v.password == "" })).OnClick(func() {
+				live.Sync()
+				defer live.Bump()
+				pw := v.password // as typed: the dialog is not made anew by typing
 				v.busy, v.dlgErr = true, nil
 				a.writes.Chain("addressbooks", func(ctx context.Context) error {
 					_, err := updateAuth(ctx, id, pw, "", core.OAuthClient{})
@@ -520,15 +532,16 @@ func (v *addressBooksView) dialogView(c *ui.Context) {
 			return
 		}
 		id, gen := ab.ID, v.dlgGen
-		kit.Dialog(c, &v.open, i18n.Tf("settings.addressbooks.remove.title", ab.Name),
+		kit.Dialog(live.Sig(&v.open), i18n.Tf("settings.addressbooks.remove.title", ab.Name),
 			kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.T("settings.addressbooks.remove.desc"), Close: i18n.T("common.close")},
 			func() {
 				if v.dlgErr != nil {
-					kit.Alert(c, kit.ToneDanger, humanize(v.dlgErr), nil)
+					kit.Alert(kit.ToneDanger, humanize(v.dlgErr), nil)
 				}
 			}, func() {
-				kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(v.close)
-				kit.Button(c, i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Disabled: v.busy}).OnClick(func() {
+				kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(v.close))
+				kit.Button(i18n.T("common.delete"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger, Disabled: v.busy}).OnClick(func() {
+					defer live.Bump()
 					v.busy, v.dlgErr = true, nil
 					a.writes.Chain("addressbooks", func(ctx context.Context) error {
 						return a.svc.RemoveAddressBook(ctx, id)
@@ -549,9 +562,19 @@ func (v *addressBooksView) dialogView(c *ui.Context) {
 	}
 }
 
-func (v *addressBooksView) addDialogView(c *ui.Context) {
+func (v *addressBooksView) addDialogView() {
+	// Its body and buttons follow the state: the kind and the setup chosen show their fields.
+	kit.Dialog(live.Sig(&v.open), i18n.T("settings.addressbooks.add"),
+		kit.DialogOpts{Size: kit.DialogMd, Top: true, Desc: i18n.T("settings.addressbooks.dialog.sub"), Close: i18n.T("common.close")},
+		func() { live.Page(func() { body, _ := v.addDialogParts(); body() }) },
+		func() { live.Page(func() { _, footer := v.addDialogParts(); footer() }) })
+}
+
+// addDialogParts are the add dialog's body and buttons as the state has them.
+func (v *addressBooksView) addDialogParts() (body, footer func()) {
+	c := ui.Current()
 	a := v.a
-	t, th := theme.Of(c), c.Theme()
+	t, th := theme.Of(), ui.Untrack(c.Theme)
 	pub := auth.GoogleCardDAVOAuth().Public
 	// The kind comes from where the dialog was opened (添加账户: CardDAV 通讯录, or a
 	// provider with 邮件 unticked): iCloud, Fastmail and Gmail are chosen there.
@@ -562,32 +585,32 @@ func (v *addressBooksView) addDialogView(c *ui.Context) {
 		}
 	}
 
-	body := func() {
+	body = func() {
 		if v.preset == core.PresetGoogle {
-			ui.Field(c, i18n.T("settings.addressbooks.name.optional"), func() {
-				kit.Input(c, &v.name, kit.InputOpts{Placeholder: "Google"})
+			ui.Field(i18n.T("settings.addressbooks.name.optional"), func() {
+				kit.Input(live.Sig(&v.name), kit.InputOpts{Placeholder: "Google"})
 			})
-			v.client.choice(c, pub)
-			v.client.view(c, a, i18n.T("settings.account.client.secret_help"), pub)
+			v.client.choice(pub)
+			v.client.view(a, i18n.T("settings.account.client.secret_help"), pub)
 			if v.signIn.waiting() {
-				ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Center).Children(func() {
-					kit.Spinner(c)
-					kit.Text(c, i18n.T("onboarding.oauth.opened"), t.Text.Xs).TextColor(t.Muted).Grow(1).Shrink(1)
+				ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
+					kit.Spinner()
+					kit.Text(i18n.T("onboarding.oauth.opened"), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.Grow(1)).Style(style.Shrink(1))
 					if v.signIn.url != "" {
 						u := v.signIn.url
-						kit.Button(c, i18n.T("onboarding.oauth.reopen"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm}).
-							OnClick(func() { a.do(func(context.Context) error { return a.plat.OpenURL(u) }, a.toastErr) })
+						kit.Button(i18n.T("onboarding.oauth.reopen"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm}).
+							OnClick(func() { defer live.Bump(); a.do(func(context.Context) error { return a.plat.OpenURL(u) }, a.toastErr) })
 					}
 				})
 			}
 		} else {
 			if hint := presetHint(v.preset); hint != "" {
-				kit.Block(c, ui.Column(c), kit.ToneCard).Gap(th.Space(1)).Padding(th.Space(3)).Children(func() {
-					kit.Text(c, hint, t.Text.Xs).TextColor(t.Muted)
+				kit.Block(ui.Column(), kit.ToneCard).Style(style.Gap(th.Space(1))).Style(style.Padding(th.Space(3))).Children(func() {
+					kit.Text(hint, t.Text.Xs).Style(style.TextColor(t.Muted))
 					if curPreset.HelpURL != "" {
 						u := curPreset.HelpURL
-						kit.Button(c, i18n.T("settings.addressbooks.help.link"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm}).
-							AlignSelf(ui.Start).OnClick(func() { a.do(func(context.Context) error { return a.plat.OpenURL(u) }, a.toastErr) })
+						kit.Button(i18n.T("settings.addressbooks.help.link"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeSm}).
+							Style(style.AlignSelf(style.Start)).OnClick(func() { defer live.Bump(); a.do(func(context.Context) error { return a.plat.OpenURL(u) }, a.toastErr) })
 					}
 				})
 			}
@@ -598,8 +621,8 @@ func (v *addressBooksView) addDialogView(c *ui.Context) {
 					{Value: setupManual, Label: i18n.T("settings.addressbooks.setup.manual")},
 					{Value: setupAdvanced, Label: i18n.T("settings.addressbooks.setup.advanced")},
 				}
-				f := ui.Field(c, i18n.T("settings.addressbooks.setup"), func() {
-					kit.Select(c, &v.setup, setups).Label(i18n.T("settings.addressbooks.setup"))
+				f := ui.Field(i18n.T("settings.addressbooks.setup"), func() {
+					kit.Select(live.SigChoice(&v.setup), setups).Label(i18n.T("settings.addressbooks.setup"))
 				})
 				if v.setup == setupAuto {
 					f.Description(i18n.T("settings.addressbooks.setup.auto.help"))
@@ -612,68 +635,72 @@ func (v *addressBooksView) addDialogView(c *ui.Context) {
 			case core.PresetFastmail:
 				userPlaceholder = "you@fastmail.com"
 			}
-			ui.Field(c, i18n.T("onboarding.username"), func() {
-				kit.Input(c, &v.username, kit.InputOpts{Placeholder: userPlaceholder})
+			ui.Field(i18n.T("onboarding.username"), func() {
+				kit.Input(live.Sig(&v.username), kit.InputOpts{Placeholder: userPlaceholder})
 			})
 			secLabel := presetSecretName(v.preset)
-			ui.Field(c, secLabel, func() { secretInput(c, &v.password, &v.showSecret) })
-			secretWhitespaceHint(c, &v.password)
+			ui.Field(secLabel, func() { secretInput(&v.password, &v.showSecret) })
+			secretWhitespaceHint(&v.password)
 			if custom && v.setup != setupAuto {
-				f := ui.Field(c, i18n.T("settings.addressbooks.server"), func() {
-					kit.Input(c, &v.serverURL, kit.InputOpts{Placeholder: "dav.example.com", Mono: true})
+				f := ui.Field(i18n.T("settings.addressbooks.server"), func() {
+					kit.Input(live.Sig(&v.serverURL), kit.InputOpts{Placeholder: "dav.example.com", Mono: true})
 				})
 				if v.setup == setupManual {
 					f.Description(i18n.T("settings.addressbooks.server.help"))
 				}
 			}
 			if custom && v.setup == setupAdvanced {
-				ui.Row(c).Gap(th.Space(2)).AlignItems(ui.Start).Children(func() {
-					ui.Field(c, i18n.T("settings.addressbooks.path"), func() {
-						kit.Input(c, &v.serverPath, kit.InputOpts{Placeholder: "/principals/users/alice/", Mono: true})
-					}).Grow(1)
-					ui.Field(c, i18n.T("onboarding.port"), func() {
-						kit.Input(c, &v.serverPort, kit.InputOpts{Placeholder: i18n.T("settings.addressbooks.port.auto")})
-					}).Width(theme.PortWidth)
+				ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Start)).Children(func() {
+					ui.Field(i18n.T("settings.addressbooks.path"), func() {
+						kit.Input(live.Sig(&v.serverPath), kit.InputOpts{Placeholder: "/principals/users/alice/", Mono: true})
+					}).Style(style.Grow(1))
+					ui.Field(i18n.T("onboarding.port"), func() {
+						kit.Input(live.Sig(&v.serverPort), kit.InputOpts{Placeholder: i18n.T("settings.addressbooks.port.auto")})
+					}).Style(style.Width(theme.PortWidth))
 				})
-				kit.Text(c, i18n.T("settings.addressbooks.ssl"), t.Text.Xs).TextColor(t.Muted)
+				kit.Text(i18n.T("settings.addressbooks.ssl"), t.Text.Xs).Style(style.TextColor(t.Muted))
 			}
-			ui.Field(c, i18n.T("settings.addressbooks.name.optional"), func() {
-				kit.Input(c, &v.name, kit.InputOpts{Placeholder: presetPlaceholderName(v.preset)})
+			ui.Field(i18n.T("settings.addressbooks.name.optional"), func() {
+				kit.Input(live.Sig(&v.name), kit.InputOpts{Placeholder: presetPlaceholderName(v.preset)})
 			})
 		}
 
 		if v.dlgErr != nil {
-			kit.Alert(c, kit.ToneDanger, humanize(v.dlgErr), nil)
+			kit.Alert(kit.ToneDanger, humanize(v.dlgErr), nil)
 		}
 	}
 
-	footer := func() {
-		kit.Button(c, i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(v.close)
+	footer = func() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(v.close))
 		if v.preset == core.PresetGoogle {
-			client := v.client.client(pub)
-			incomplete := client.ID == "" || client.Secret == ""
-			kit.Button(c, i18n.T("onboarding.own_client.signin"), kit.ButtonOpts{
-				Disabled: v.busy || v.signIn.waiting() || incomplete,
-			}).OnClick(func() { v.submitGoogleAdd(client) })
-			return
-		}
-		_, urlOK := v.startURL()
-		incomplete := strings.TrimSpace(v.username) == "" || v.password == "" || !urlOK
-		label := i18n.T("onboarding.connect")
-		if v.busy { // discovery takes a while: the spinner in the button, as the contacts page's refresh
-			connecting := i18n.T("onboarding.check.connecting")
-			kit.ButtonFrame(c, kit.ButtonOpts{Disabled: true}).Label(connecting).Children(func() {
-				kit.Spinner(c).Size(theme.Icon, theme.Icon)
-				ui.Text(c, connecting)
+			blocked := live.F(func() bool { // typing the client in does not make the dialog anew
+				client := v.client.client(pub)
+				return v.busy || v.signIn.waiting() || client.ID == "" || client.Secret == ""
+			})
+			kit.Button(i18n.T("onboarding.own_client.signin"), kit.ButtonOpts{}).Disabled(blocked).OnClick(func() {
+				live.Sync()
+				defer live.Bump()
+				v.submitGoogleAdd(v.client.client(pub)) // as typed now
 			})
 			return
 		}
-		kit.Button(c, label, kit.ButtonOpts{Disabled: incomplete}).OnClick(v.submitPasswordAdd)
+		incomplete := live.F(func() bool { // typing does not make the dialog anew
+			_, urlOK := v.startURL()
+			return strings.TrimSpace(v.username) == "" || v.password == "" || !urlOK
+		})
+		label := i18n.T("onboarding.connect")
+		if v.busy { // discovery takes a while: the spinner in the button, as the contacts page's refresh
+			connecting := i18n.T("onboarding.check.connecting")
+			kit.ButtonFrame(kit.ButtonOpts{Disabled: true}).Label(connecting).Children(func() {
+				kit.Spinner().Style(style.Width(theme.Icon), style.Height(theme.Icon))
+				ui.Text(connecting)
+			})
+			return
+		}
+		kit.Button(label, kit.ButtonOpts{}).Disabled(incomplete).OnClick(live.H(v.submitPasswordAdd))
 	}
 
-	kit.Dialog(c, &v.open, i18n.T("settings.addressbooks.add"),
-		kit.DialogOpts{Size: kit.DialogMd, Top: true, Desc: i18n.T("settings.addressbooks.dialog.sub"), Close: i18n.T("common.close")},
-		body, footer)
+	return body, footer
 }
 
 // The custom dialog's 账户类型, as macOS Contacts: 自动 finds the server from
@@ -793,7 +820,7 @@ func (v *addressBooksView) submitGoogleAdd(client core.OAuthClient) {
 	})
 }
 
-func presetMark(c *ui.Context, preset string, size float32) {
+func presetMark(preset string, size float32) {
 	brandID := ""
 	switch preset {
 	case core.PresetICloud:
@@ -805,16 +832,16 @@ func presetMark(c *ui.Context, preset string, size float32) {
 	}
 	if brandID != "" {
 		if b := icons.Brand(brandID); b != nil {
-			markTile(c, b, size)
+			markTile(b, size)
 			return
 		}
 	}
-	iconMark(c, "contacts", size)
+	iconMark("contacts", size)
 }
 
 // iconMark is icon on a mark's tile, for an entry with no logo of its own.
-func iconMark(c *ui.Context, icon string, size float32) {
-	t := theme.Of(c)
+func iconMark(icon string, size float32) {
+	t := theme.Of()
 	r := t.Radius.Md
 	if size <= theme.MarkSm {
 		r = t.Radius.Sm
@@ -827,9 +854,9 @@ func iconMark(c *ui.Context, icon string, size float32) {
 	if size > theme.MarkMd { // the window's larger tile: the hover tint, no outline
 		r, fill, border = t.Radius.Lg, t.HoverTint, 0
 	}
-	tile := ui.Box(c).Size(size, size).Shrink(0).Radius(r).Background(fill).Border(border, t.Border).Center()
+	tile := ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Radius(r), style.Background(fill), style.BorderWidth(border), style.BorderColor(t.Border), style.Align(style.Center), style.Justify(style.Center))
 	tile.Children(func() {
-		ui.Icon(c, icons.Get(icon)).Size(iconSz, iconSz).TextColor(t.Foreground)
+		ui.Icon(icons.Get(icon)).Style(style.Width(iconSz), style.Height(iconSz)).Style(style.TextColor(t.Foreground))
 	})
 }
 
@@ -881,6 +908,14 @@ func abDetailText(ab core.AddressBook) string {
 type accountEntry struct {
 	acc *core.Account
 	ab  *core.AddressBook
+}
+
+// name is what the entry is called: the account's address, the book's name.
+func (e accountEntry) name() string {
+	if e.acc != nil {
+		return accountName(*e.acc)
+	}
+	return e.ab.Name
 }
 
 func (e accountEntry) key() core.AccountEntry {

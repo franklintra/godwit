@@ -1,11 +1,16 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	netmail "net/mail"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/core/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -166,6 +171,74 @@ func TestMCPSendFirstTime(t *testing.T) {
 	_, err = e.s.RequestMCPSend(bg, d.ID, d.Revision)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"carol@example.com", "dave@example.com"}, e.pendingSends(t)[0].FirstTime)
+}
+
+// The confirmation shows Godwit's interface what accepting it mails, a
+// program's placeholders restored as in the draft list (ADR 0043), while a
+// program reading the request or the draft back still gets the placeholders
+// and a notification shows only the subject as the program wrote it (#1084).
+func TestMCPSendShownRestored(t *testing.T) {
+	const card = "4111 1111 1111 1111"
+	e, _ := mcpSendEnv(t, MCPSendConfirm, true)
+	m, err := e.s.masker()
+	require.NoError(t, err)
+	p, err := m.Text(card)
+	require.NoError(t, err)
+	addr, err := m.Text("erin@example.com")
+	require.NoError(t, err)
+	api := WithExternalSource(bg, AuditMCP)
+	d, err := e.s.NewDraft(api, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To, d.Subject, d.HTML = []string{addr}, "Card "+p, "<p>Card "+p+"</p>"
+	d, err = e.s.SaveDraft(api, d)
+	require.NoError(t, err)
+	_, err = e.s.RequestMCPSend(api, d.ID, d.Revision)
+	require.NoError(t, err)
+
+	ui := WithUISession(bg, e.s)
+	ps, err := e.s.PendingMCPSends(ui)
+	require.NoError(t, err)
+	require.Len(t, ps, 1)
+	list, err := e.s.ListDrafts(ui, e.acc.ID)
+	require.NoError(t, err)
+	shown := slices.DeleteFunc(list, func(x Draft) bool { return x.ID != d.ID })
+	require.Len(t, shown, 1)
+	assert.Equal(t, "Card "+card, ps[0].Draft.Subject)
+	assert.Contains(t, ps[0].Draft.HTML, "Card "+card)
+	assert.Equal(t, []string{"erin@example.com"}, ps[0].Draft.To)
+	assert.Equal(t, []string{"erin@example.com"}, ps[0].FirstTime)
+	assert.Equal(t, shown[0].Subject, ps[0].Draft.Subject, "the confirmation shows what the draft list shows")
+	assert.Equal(t, shown[0].HTML, ps[0].Draft.HTML)
+	assert.Equal(t, "Card "+p, ps[0].Subject, "a notification never shows the restored subject")
+
+	back, err := e.s.PendingMCPSends(api)
+	require.NoError(t, err)
+	require.Len(t, back, 1)
+	assert.Equal(t, "Card "+p, back[0].Draft.Subject, "a program never gets the value back")
+	assert.Equal(t, []string{addr}, back[0].Draft.To)
+	assert.Equal(t, []string{addr}, back[0].FirstTime)
+	again, err := e.s.GetDraft(api, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Card "+p, again.Subject)
+
+	require.NoError(t, e.s.ResolveMCPSend(ui, ps[0].ID, true))
+	assert.Equal(t, ps[0].Draft.Subject, store.Str(e.rows(t, "SELECT subject FROM outbox")[0][0]), "what was confirmed is what is sent")
+	assert.Equal(t, `["erin@example.com"]`, store.Str(e.rows(t, "SELECT rcpts FROM outbox")[0][0]))
+}
+
+// A draft whose placeholder cannot be restored is never sent, so it is never
+// put to the user to confirm.
+func TestMCPSendUnrestorableRefused(t *testing.T) {
+	e, _ := mcpSendEnv(t, MCPSendConfirm, true)
+	api := WithExternalSource(bg, AuditMCP)
+	d, err := e.s.NewDraft(api, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To, d.Subject = []string{"bob@example.com"}, "Card {{BANK_CARD_aaaaaaaaaaaa}}"
+	d, err = e.s.SaveDraft(api, d)
+	require.NoError(t, err)
+	_, err = e.s.RequestMCPSend(api, d.ID, d.Revision)
+	require.ErrorIs(t, err, ErrPlaceholder)
+	assert.Empty(t, e.pendingSends(t))
 }
 
 func TestMCPSendReject(t *testing.T) {
@@ -436,4 +509,84 @@ func TestMCPSendWarnedExpires(t *testing.T) {
 	assert.Equal(t, [][]any{{"stale"}}, e.rows(t, "SELECT decision FROM audit_log WHERE source = 'local_mcp'"))
 	assert.ErrorIs(t, e.s.ResolveMCPSendAcknowledged(bg, id, c.Digest, true), ErrInvalidState)
 	assert.Zero(t, e.outboxLen(t))
+}
+
+// A request is bound to the sender it showed: removing the draft's identity,
+// or changing its address, leaves the draft at its revision yet sends it as
+// another address, so the request goes stale, listed or not, and nothing is
+// queued (#1082). With the identity as it was, it sends as confirmed.
+func TestMCPSendSenderChanged(t *testing.T) {
+	withIdentity := func(t *testing.T) (*syncEnv, Identity, int64, Draft) {
+		e, d := mcpSendEnv(t, MCPSendConfirm, true)
+		ident, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Team", Email: "team@example.org"})
+		require.NoError(t, err)
+		d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, ident.ID, d.Revision)
+		require.NoError(t, err)
+		_, err = e.s.RequestMCPSend(bg, d.ID, d.Revision)
+		require.NoError(t, err)
+		ps := e.pendingSends(t)
+		require.Len(t, ps, 1)
+		require.Equal(t, "team@example.org", ps[0].From)
+		return e, ident, ps[0].ID, d
+	}
+	queuedFrom := func(t *testing.T, e *syncEnv) string {
+		rows := e.rows(t, "SELECT raw_path FROM outbox")
+		require.Len(t, rows, 1)
+		raw, err := os.ReadFile(rows[0][0].(string))
+		require.NoError(t, err)
+		m, err := netmail.ReadMessage(bytes.NewReader(raw))
+		require.NoError(t, err)
+		from, err := m.Header.AddressList("From")
+		require.NoError(t, err)
+		return from[0].Address
+	}
+	changes := map[string]func(t *testing.T, e *syncEnv, ident Identity){
+		"identity removed": func(t *testing.T, e *syncEnv, ident Identity) {
+			require.NoError(t, e.s.RemoveIdentity(bg, ident.ID))
+		},
+		"address changed": func(t *testing.T, e *syncEnv, ident Identity) {
+			addr := "sales@example.org"
+			_, err := e.s.UpdateIdentity(bg, ident.ID, IdentityPatch{Email: &addr})
+			require.NoError(t, err)
+		},
+	}
+	for name, change := range changes {
+		t.Run(name+", confirmed unlisted", func(t *testing.T) {
+			e, ident, id, _ := withIdentity(t)
+			change(t, e, ident)
+			assert.ErrorIs(t, e.s.ResolveMCPSend(bg, id, true), ErrStaleDraft)
+			assert.Zero(t, e.outboxLen(t))
+			assert.Empty(t, e.pendingSends(t))
+			assert.Equal(t, [][]any{{"stale"}}, e.rows(t, "SELECT decision FROM audit_log WHERE source = 'local_mcp'"))
+		})
+		t.Run(name+", listed", func(t *testing.T) {
+			e, ident, id, _ := withIdentity(t)
+			change(t, e, ident)
+			assert.Empty(t, e.pendingSends(t))
+			assert.ErrorIs(t, e.s.ResolveMCPSend(bg, id, true), ErrInvalidState)
+			assert.Zero(t, e.outboxLen(t))
+		})
+	}
+	t.Run("unchanged", func(t *testing.T) {
+		e, _, id, _ := withIdentity(t)
+		require.NoError(t, e.s.ResolveMCPSend(bg, id, true))
+		assert.Equal(t, "team@example.org", queuedFrom(t, e))
+	})
+	t.Run("asked again after the change", func(t *testing.T) {
+		e, ident, _, d := withIdentity(t)
+		require.NoError(t, e.s.RemoveIdentity(bg, ident.ID))
+		assert.Empty(t, e.pendingSends(t))
+		// The change moved the draft to a new revision: asking with the old one is stale.
+		_, err := e.s.RequestMCPSend(bg, d.ID, d.Revision)
+		require.ErrorIs(t, err, ErrStaleDraft)
+		d, err = e.s.GetDraft(bg, d.ID)
+		require.NoError(t, err)
+		_, err = e.s.RequestMCPSend(bg, d.ID, d.Revision)
+		require.NoError(t, err)
+		ps := e.pendingSends(t)
+		require.Len(t, ps, 1)
+		assert.Equal(t, "alice@example.com", ps[0].From, "the account's own address, shown before it is sent")
+		require.NoError(t, e.s.ResolveMCPSend(bg, ps[0].ID, true))
+		assert.Equal(t, "alice@example.com", queuedFrom(t, e))
+	})
 }
