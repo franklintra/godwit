@@ -81,3 +81,16 @@ func TestSidebarNestsAttachedAccounts(t *testing.T) {
 	xb, _ := h.tt.Find("bob@example.com")
 	assert.Greater(t, xb.X, xa.X, "the attached account is one step in")
 }
+
+// A folded parent counts its attached accounts' unread once: Gmail's All
+// Mail and Starred hold the inbox's mail again, so they add nothing.
+func TestChildrenUnreadCountsMailOnce(t *testing.T) {
+	p := &mailPage{folders: map[int64][]core.Folder{2: {
+		{ID: 1, AccountID: 2, Name: "INBOX", Role: "inbox", Unread: 3},
+		{ID: 2, AccountID: 2, Name: "[Gmail]/All Mail", Role: "all", Unread: 5},
+		{ID: 3, AccountID: 2, Name: "[Gmail]/Starred", Role: "flagged", Unread: 1},
+		{ID: 4, AccountID: 2, Name: "[Gmail]/Spam", Role: "junk", Unread: 7},
+		{ID: 5, AccountID: 2, Name: "Work", Unread: 2},
+	}}}
+	assert.Equal(t, 5, p.childrenUnread([]core.Account{{ID: 2, ParentID: 1}}))
+}

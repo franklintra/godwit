@@ -623,13 +623,14 @@ func (p *mailPage) account(acc core.Account, indent float32) {
 	p.saveAccountOpen(acc.ID)
 }
 
-// childrenUnread is the unread of attached accounts, as their folder rows
-// count it (junk and trash aside), inboxes included.
+// childrenUnread is the unread of attached accounts' folder rows, inboxes
+// included, junk and trash aside. Folders with no row (Gmail's All Mail) and
+// Starred hold mail the other rows count already, so they count nothing.
 func (p *mailPage) childrenUnread(children []core.Account) int {
 	n := 0
 	for _, acc := range children {
-		for _, f := range p.folders[acc.ID] {
-			if f.Role != "junk" && f.Role != "trash" {
+		for _, f := range sidebarFolders(acc.ID, p.folders[acc.ID]) {
+			if f.Role != "junk" && f.Role != "trash" && f.Role != "flagged" {
 				n += f.Unread
 			}
 		}
