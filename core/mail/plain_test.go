@@ -101,6 +101,12 @@ func TestFlowed(t *testing.T) {
 	assert.Equal(t, long, strings.Join(lines[:countSoft(lines)+1], ""))
 }
 
+// A quoted signature separator keeps its trailing space: it is the
+// separator, not a soft break, and stays "-- " for the reader (RFC 3676 4.3).
+func TestFlowedQuotedSignatureSeparator(t *testing.T) {
+	assert.Equal(t, "> text\r\n> -- \r\n> Bob\r\n>> -- \r\n", mail.Flowed("> text\n> -- \n> Bob\n>> -- ", 72))
+}
+
 // countSoft is the index of the first line not ending in a soft break.
 func countSoft(lines []string) int {
 	for i, l := range lines {

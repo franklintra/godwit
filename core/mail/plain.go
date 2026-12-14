@@ -328,15 +328,11 @@ func PlainBody(src string) string {
 // breaks after a space, the space left at the end of the line (a soft break);
 // trailing spaces of a line are dropped (they would read as one); a line that
 // starts with a space, ">" or "From " is space-stuffed; a quoted line has its
-// ">"s then a space. The signature separator "-- " stays as it is.
+// ">"s then a space. The signature separator "-- " stays as it is, quoted too.
 func Flowed(text string, width int) string {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	var b strings.Builder
 	for line := range strings.SplitSeq(text, "\n") {
-		if line == "-- " {
-			b.WriteString("-- \r\n")
-			continue
-		}
 		depth := 0
 		for depth < len(line) && line[depth] == '>' {
 			depth++
@@ -344,6 +340,13 @@ func Flowed(text string, width int) string {
 		rest := line[depth:]
 		if depth > 0 {
 			rest = strings.TrimPrefix(rest, " ") // the space after the quote marks
+		}
+		if rest == "-- " { // the signature separator, a quoted one too, keeps its space and is never flowed
+			if depth > 0 {
+				b.WriteString(strings.Repeat(">", depth) + " ")
+			}
+			b.WriteString("-- \r\n")
+			continue
 		}
 		rest = strings.TrimRight(rest, " ")
 		quote := strings.Repeat(">", depth)
