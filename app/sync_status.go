@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/auth"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
@@ -157,18 +159,16 @@ func syncDot(l syncLevel) (s kit.Status, ok bool) {
 	return 0, false
 }
 
+func (a *App) hasSyncAlert(hs []syncHealth) bool {
+	return len(hs) > 0 && a.syncBatch == nil && (hs[0].level == syncAction || hs[0].level == syncRetrying)
+}
+
 // syncAlertCard renders a full-width status card directly above the Settings
 // row when one or more accounts are retrying or need user action, giving the
 // full reason and account name room to read without truncating beside Settings.
-func (a *App) syncAlertCard(hs []syncHealth) (ui.Element, bool) {
+func (a *App) syncAlertCard(hs []syncHealth) ui.Element {
 	c := ui.Current()
-	if len(hs) == 0 || a.syncBatch != nil {
-		return ui.Element{}, false
-	}
 	w := hs[0]
-	if w.level != syncAction && w.level != syncRetrying {
-		return ui.Element{}, false
-	}
 	t, th := theme.Of(), ui.Untrack(c.Theme)
 	tone, fg, dot := kit.ToneWarning, t.WarningText, kit.Attention
 	if w.level == syncAction {
@@ -199,7 +199,7 @@ func (a *App) syncAlertCard(hs []syncHealth) (ui.Element, bool) {
 		})
 		ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.TextColor(fg.Alpha(0.75)), style.GroupHover(style.TextColor(fg)), style.NoShrink(true))
 	})
-	return card, true
+	return card
 }
 
 // syncStatus sits on the right end of the sidebar's footer row beside Settings:
@@ -230,15 +230,36 @@ func (a *App) syncStatus(hs []syncHealth, hasAlert bool) (ui.Element, bool) {
 	default:
 		text = a.syncedAgo()
 	}
+	// Keep the chip and its popover mounted as snapshots arrive. Only the
+	// message count needs to fit beside Settings; folder details live in the menu.
+	caption := func(accessible bool) string {
+		if dotLevel != syncBusy && !hasAlert {
+			return text
+		}
+		messages, reporting := 0, false
+		for _, h := range hs {
+			if p, ok := a.syncProgress[h.acc.ID]; ok {
+				messages += p.Messages
+				reporting = true
+			}
+		}
+		if !reporting || messages == 0 {
+			return text
+		}
+		if accessible {
+			return i18n.Tf("shell.sync.downloaded", messages)
+		}
+		return fmt.Sprintf("↓ %d", messages)
+	}
 	chip := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.syncOpen = !a.syncOpen }}).
-		Style(style.Padding(0, th.Space(1.5))).Style(style.Gap(th.Space(1.5))).Style(style.TextColor(t.Muted)).Expanded(live.F(func() bool { return a.syncOpen })).Label(text).Style(style.Shrink(1)).Style(style.MinWidth(0))
+		Style(style.Padding(0, th.Space(1.5))).Style(style.Gap(th.Space(1.5))).Style(style.TextColor(t.Muted)).Expanded(live.F(func() bool { return a.syncOpen })).Label(live.F(func() string { return caption(true) })).Style(style.Shrink(1)).Style(style.MinWidth(0))
 	chip.Children(func() {
 		if showDot {
 			if s, ok := syncDot(dotLevel); ok {
 				kit.StatusDot(s)
 			}
 		}
-		kit.Text(text, t.Text.Xs).Style(style.SingleLine(true)).Style(style.Shrink(1))
+		kit.Text(live.F(func() string { return caption(false) }), t.Text.Xs).Style(style.SingleLine(true)).Style(style.Shrink(1))
 		ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true))
 	})
 	return chip, true
@@ -319,6 +340,18 @@ func (a *App) syncAccounts(hs []syncHealth, indent float32, act func(func()) fun
 					kit.Text(h.status, xs).Style(style.TextColor(color)).Style(style.SingleLine(true))
 				})
 			})
+			type snapshot struct {
+				progress events.Progress
+				present  bool
+			}
+			live.On(func() snapshot {
+				p, ok := a.syncProgress[h.acc.ID]
+				return snapshot{p, ok}
+			}, func(s snapshot) {
+				if s.present {
+					syncProgressDetails(s.progress, indent)
+				}
+			})
 			if h.reason != "" {
 				r := kit.Text(h.reason, xs).Style(style.TextColor(t.Muted)).Style(style.Padding(0, 0, 0, indent))
 				if h.err != "" {
@@ -338,6 +371,35 @@ func (a *App) syncAccounts(hs []syncHealth, indent float32, act func(func()) fun
 			}
 		})
 	}
+}
+
+func syncProgressDetails(p events.Progress, indent float32) {
+	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
+	ui.Column().Style(style.Padding(0, 0, 0, indent), style.Gap(th.Space(1))).Children(func() {
+		if p.Folder != "" {
+			folder := kit.Text(p.Folder, t.Text.Xs).Style(style.SingleLine(true))
+			kit.Tooltip(folder, p.Folder)
+		}
+		count := i18n.Tf("shell.sync.downloaded", p.Messages)
+		if p.Bytes > 0 {
+			count += " · " + formatBytes(p.Bytes)
+		}
+		if p.Messages > 0 {
+			kit.Text(count, t.Text.Xs).Style(style.TextColor(t.Muted))
+		}
+		elapsed := p.Elapsed.Truncate(time.Second).String()
+		if p.Elapsed > 0 && p.Messages > 0 {
+			rate := fmt.Sprintf("%.1f", float64(p.Messages)/p.Elapsed.Seconds())
+			elapsed += " · " + i18n.Tf("shell.sync.rate", rate)
+		}
+		kit.Text(elapsed, t.Text.Xs).Style(style.TextColor(t.Muted))
+		if p.FoldersTotal > 0 {
+			current := min(p.FoldersDone+1, p.FoldersTotal)
+			folders := i18n.Tf("shell.sync.folders", current, p.FoldersTotal)
+			kit.Text(folders, t.Text.Xs).Style(style.TextColor(t.Muted))
+			kit.Progress(float32(p.FoldersDone), float32(p.FoldersTotal), folders)
+		}
+	})
 }
 
 // accountMark is the account's provider mark or custom icon, with a badge on its corner

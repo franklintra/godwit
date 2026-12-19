@@ -1630,6 +1630,12 @@
   "settings_body_font_size": "Mail body font size",
   "settings_body_font_size_help": "Only the body of the mail you read",
   "settings_body_font_size_ui": "Same as interface",
+  "settings_dark_theme": "Dark theme",
+  "settings_dark_theme_dim": "Dim",
+  "settings_dark_theme_graphite": "Graphite",
+  "settings_dark_theme_help": "The colors used whenever the app is dark",
+  "settings_dark_theme_midnight": "Midnight",
+  "settings_dark_theme_slate": "Slate",
   "settings_density": "Density",
   "settings_density_comfortable": "Comfortable",
   "settings_density_standard": "Standard (default)",
@@ -2623,6 +2629,33 @@
     }
   },
   "shell_sync_syncing": "Syncing…",
+  "shell_sync_downloaded": "{arg1, plural, one {{arg1, number, ::group-off} message downloaded} other {{arg1, number, ::group-off} messages downloaded}}",
+  "@shell_sync_downloaded": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "shell_sync_rate": "{arg1} msg/s",
+  "@shell_sync_rate": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "shell_sync_folders": "Folder {arg1} of {arg2}",
+  "@shell_sync_folders": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "int"
+      }
+    }
+  },
   "toast_close": "Close",
   "tray_hide": "Hide menu bar icon",
   "tray_open": "Open Godwit",
@@ -4703,5 +4736,10 @@
   "settings_shortcuts_search_ask": "Ask Wit",
   "settings_shortcuts_search_close": "Close",
   "menu_format": "Format",
-  "mail_action_move": "Move to"
+  "mail_action_move": "Move to",
+  "settings_account_parent": "Attached to",
+  "settings_account_parent_none": "None",
+  "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",
+  "settings_account_parent_has_children": "Other accounts are attached to this one, so it stays at the top",
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep."
 }
