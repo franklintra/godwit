@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/kit"
+	"github.com/godwit-email/godwit/internal/live"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -93,4 +96,102 @@ func TestChildrenUnreadCountsMailOnce(t *testing.T) {
 		{ID: 5, AccountID: 2, Name: "Work", Unread: 2},
 	}}}
 	assert.Equal(t, 5, p.childrenUnread([]core.Account{{ID: 2, ParentID: 1}}))
+}
+
+// Under 其他文件夹, an attached account's Labels group and label rows indent
+// one step further in than its parent's (ADR 0066).
+func TestSidebarAttachedAccountLabelsIndent(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com", "bob@example.com")
+	parent, child := accs[0], accs[1]
+	_, err := h.env.Svc.UpdateAccount(context.Background(), child.ID, core.AccountPatch{ParentID: &parent.ID})
+	require.NoError(t, err)
+	h.put(parent, "INBOX", coretest.Msg("s@example.com", parent.Email, "Parent mail", "body"))
+	h.put(child, "INBOX", coretest.Msg("s@example.com", child.Email, "Child mail", "body"))
+	h.syncNow(parent)
+	h.syncNow(child)
+	h.waitMail("both messages", func() bool {
+		return h.tt.HasText("Parent mail") && h.tt.HasText("Child mail")
+	})
+
+	page, err := h.env.Svc.ListMessages(context.Background(), core.View{Unified: "inbox"}, "", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	var parentMsg, childMsg int64
+	for _, m := range page.Items {
+		if m.Subject == "Parent mail" {
+			parentMsg = m.ID
+		} else if m.Subject == "Child mail" {
+			childMsg = m.ID
+		}
+	}
+	require.NotZero(t, parentMsg)
+	require.NotZero(t, childMsg)
+
+	// Move 其他文件夹 above the top-level 标签 section so the first 标签 match is
+	// inside 其他文件夹, and show an empty view so mail-row chips and the 草稿
+	// title do not collide with sidebar labels.
+	st := h.app.settings
+	st.SidebarOrder = "accounts,views,labels"
+	h.app.changeSettings(st)
+	h.navigate(Route{Page: PageMail, View: core.View{Unified: "starred"}})
+
+	// Label only the attached account first so its Labels header is the first
+	// 标签 match under 其他文件夹.
+	h.autoLabel(childMsg, "otp")
+	h.waitMail("child account labels loaded", func() bool {
+		return slices.ContainsFunc(h.app.AccountLabels(child.ID), func(l core.Label) bool { return l.Slug == "otp" && l.Count > 0 })
+	})
+
+	p := h.app.mail
+	p.accountsOpen = true
+	p.labelsOpen = false
+	*p.accountOpen(parent.ID) = true
+	*p.accountOpen(child.ID) = true
+	*p.accountLabelsOpen(child.ID) = true
+	live.Bump()
+
+	labelsHead := i18n.T("mail.labels")
+	otpLabel := "验证码"
+	draftsLabel := i18n.T("mail.folder.drafts")
+	h.until("attached account's labels under 其他文件夹", func() bool {
+		h.tt.Frame()
+		ts := h.tt.Texts()
+		ca := slices.Index(ts, child.Email+" · "+i18n.T("mail.other_folders"))
+		return ca >= 0 && slices.Contains(ts[ca:], labelsHead) && slices.Contains(ts[ca:], otpLabel)
+	})
+	parentDrafts, ok := h.tt.Find(draftsLabel)
+	require.True(t, ok)
+	childLabels, ok := h.tt.Find(labelsHead)
+	require.True(t, ok)
+	childOtp, ok := h.tt.Find(otpLabel)
+	require.True(t, ok)
+
+	// Now label the parent too and fold the child's labels, so both first
+	// matches are the parent's.
+	h.autoLabel(parentMsg, "otp")
+	h.waitMail("parent account labels loaded", func() bool {
+		return slices.ContainsFunc(h.app.AccountLabels(parent.ID), func(l core.Label) bool { return l.Slug == "otp" && l.Count > 0 })
+	})
+	*p.accountLabelsOpen(parent.ID) = true
+	*p.accountLabelsOpen(child.ID) = false
+	live.Bump()
+
+	h.until("parent account's labels under 其他文件夹", func() bool {
+		h.tt.Frame()
+		ts := h.tt.Texts()
+		pa := slices.Index(ts, parent.Email+" · "+i18n.T("mail.other_folders"))
+		ca := slices.Index(ts, child.Email+" · "+i18n.T("mail.other_folders"))
+		return pa >= 0 && ca > pa && slices.Contains(ts[pa:ca], labelsHead) && slices.Contains(ts[pa:ca], otpLabel)
+	})
+	parentLabels, ok := h.tt.Find(labelsHead)
+	require.True(t, ok)
+	parentOtp, ok := h.tt.Find(otpLabel)
+	require.True(t, ok)
+
+	assert.Equal(t, parentDrafts.X, parentLabels.X, "parent's Labels header aligns with its Drafts folder")
+	assert.Greater(t, childLabels.X, parentLabels.X, "attached account's Labels header is indented past parent's")
+	assert.Greater(t, childOtp.X, parentOtp.X, "attached account's label row is indented past parent's")
+	assert.Greater(t, parentOtp.X, parentLabels.X, "parent's label row is indented past its Labels header")
+	assert.Greater(t, childOtp.X, childLabels.X, "attached account's label row is indented past its Labels header")
+	assert.Equal(t, childLabels.X-parentLabels.X, childOtp.X-parentOtp.X, "attached Labels header and label row shift by the same indent")
 }

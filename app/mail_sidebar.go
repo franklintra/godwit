@@ -583,7 +583,7 @@ func (p *mailPage) account(acc core.Account, indent float32) {
 						continue
 					}
 					if f.Role == "drafts" {
-						p.accountLabelsNav(acc.ID)
+						p.accountLabelsNav(acc.ID, indent)
 					}
 					if hide != "" && strings.HasPrefix(f.key, hide) {
 						continue
@@ -836,7 +836,7 @@ func (p *mailPage) accountLabelsOpen(id int64) *bool {
 
 // accountLabelsNav is an account's foldable label group in the sidebar, placed
 // between flagged and drafts.
-func (p *mailPage) accountLabelsNav(accID int64) {
+func (p *mailPage) accountLabelsNav(accID int64, indent float32) {
 	labels := p.a.AccountLabels(accID)
 	hasLabels := slices.ContainsFunc(labels, func(l core.Label) bool { return l.Count > 0 })
 	viewInAccount := p.a.route.Page == PageMail && p.a.route.View.AccountID == accID && p.a.route.View.LabelID != 0
@@ -853,7 +853,7 @@ func (p *mailPage) accountLabelsNav(accID int64) {
 	if !*open && totalUnread > 0 {
 		count = strconv.Itoa(totalUnread)
 	}
-	kit.SidebarItem(kit.SidebarItemOpts{Open: live.Sig(open), Indent: 4, Count: count,
+	kit.SidebarItem(kit.SidebarItemOpts{Open: live.Sig(open), Indent: 4 + indent, Count: count,
 		Title: func() {
 			ui.Icon(icons.Get("tag")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
 			ui.Text(i18n.T("mail.labels")).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Shrink(1))
@@ -865,7 +865,7 @@ func (p *mailPage) accountLabelsNav(accID int64) {
 				}
 				v := core.View{AccountID: accID, LabelID: l.ID}
 				on := p.viewShown(v)
-				item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 8, OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) }})
+				item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: 8 + indent, OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) }})
 				p.sideStop(item, v)
 				item.Children(func() {
 					ui.Icon(icons.Get("label-"+l.Icon)).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.TextColor(t.Label(l.Color).Text))

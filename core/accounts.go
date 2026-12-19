@@ -946,14 +946,6 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	if p.LabelKeywords != nil {
 		set("label_keywords", b2i(*p.LabelKeywords))
 	}
-	if p.ParentID != nil {
-		s.parentMu.Lock() // the check and the write, so two attachments cannot make a chain
-		defer s.parentMu.Unlock()
-		if err := s.checkParent(ctx, acc, *p.ParentID); err != nil {
-			return Account{}, err
-		}
-		set("parent_id", nullID(*p.ParentID))
-	}
 	var iconStmts []sqlite.Statement
 	switch {
 	case p.IconImage != nil:
@@ -1039,6 +1031,16 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		set("status", "ok")
 		set("status_detail", "")
 		set("smtp_reauth", 0)
+	}
+	if p.ParentID != nil {
+		// Check and write under parentMu after p.Servers's network checks, so two
+		// attachments cannot make a chain without holding the lock across network I/O.
+		s.parentMu.Lock()
+		defer s.parentMu.Unlock()
+		if err := s.checkParent(ctx, acc, *p.ParentID); err != nil {
+			return Account{}, err
+		}
+		set("parent_id", nullID(*p.ParentID))
 	}
 	var stmts []sqlite.Statement
 	if p.IsDefault != nil && *p.IsDefault {
