@@ -22,9 +22,10 @@ import (
 )
 
 // avatarSettingsChanged reports whether a settings change can affect whether
-// or how remote sender avatars load (remote-image policy or proxy).
+// or how remote sender avatars load (remote-image policy, their sources or proxy).
 func avatarSettingsChanged(old, st core.Settings) bool {
 	return st.RemoteImages != old.RemoteImages ||
+		st.Gravatar != old.Gravatar || st.Favicons != old.Favicons || st.BIMI != old.BIMI ||
 		st.ProxyMode != old.ProxyMode ||
 		st.ProxyURL != old.ProxyURL ||
 		!slices.Equal(st.ProxyBypass, old.ProxyBypass) ||
@@ -100,6 +101,9 @@ func (a *App) settingsEffects(old, st core.Settings) {
 	}
 	if st.Theme != old.Theme {
 		a.plat.SetThemeSource(st.Theme)
+	}
+	if st.UpdateChecks && !old.UpdateChecks {
+		a.readLatest() // what was skipped while they were off
 	}
 	if on := opensAtLogin(st); on != opensAtLogin(old) {
 		plat := a.plat
@@ -331,6 +335,16 @@ func (p *settingsPage) generalView() {
 		sw(&st.UnreadOnAppIcon, i18n.T("settings.unread_on_app_icon"), unreadOnAppIconHelp(st.ShowTrayIcon)),
 		sw(&st.ShowTrayIcon, i18n.T("settings.show_tray_icon"), i18n.T("settings.show_tray_icon.help")),
 	)
+	if st.ShowTrayIcon && goos == "linux" {
+		startup = append(startup, sel(i18n.T("settings.tray_appearance"), "", func() ui.Element {
+			return settingSelect(i18n.T("settings.tray_appearance"), &st.TrayIconAppearance, []kit.Option[string]{
+				{Value: "", Label: i18n.T("settings.remote_images.auto")},
+				{Value: "light", Label: i18n.T("settings.theme.light")},
+				{Value: "dark", Label: i18n.T("settings.theme.dark")},
+				{Value: "color", Label: i18n.T("settings.tray_color")},
+			})
+		}))
+	}
 	if st.ShowTrayIcon {
 		startup = append(startup, sw(&st.UnreadInMenuBar, i18n.T("settings.unread_in_menu_bar"), ""))
 	}

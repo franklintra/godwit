@@ -1132,7 +1132,7 @@ func TestRowUnreadCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitMail("two unread of three", func() bool { return h.items()[0].Unread == 2 })
-	h.until("the dot labeled 2 unread", func() bool { _, ok := h.tt.Find("2 未读"); return ok })
+	h.until("the stripe labeled 2 unread", func() bool { _, ok := h.tt.Find("2 未读"); return ok })
 	if n := h.items()[0].Count; n != 3 {
 		t.Fatalf("the row holds %d messages, want 3", n)
 	}
@@ -1523,8 +1523,7 @@ func TestEmptyFolderLoadingOlder(t *testing.T) {
 	}
 }
 
-// List row avatars align to the same 16 px left visual axis as the list header
-// ("今天"), with the unread dot pinned as a badge on the avatar's top-left corner.
+// The unread stripe belongs in the gutter, without shifting the avatar or text.
 func TestMailListAvatarAlignsWithHeader(t *testing.T) {
 	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
 	base := h.clock.Now()
@@ -1541,19 +1540,35 @@ func TestMailListAvatarAlignsWithHeader(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing sender row: %q", h.tt.Texts())
 	}
-	dot, ok := h.tt.Find(i18n.Tf("mail.row.unread", 1))
+	label := i18n.Tf("mail.row.unread", 1)
+	stripe, ok := h.tt.Find(label)
 	if !ok {
-		t.Fatalf("missing unread dot: %q", h.tt.Texts())
+		t.Fatalf("missing unread marker: %q", h.tt.Texts())
 	}
 	// Avatar (32 px) + gap (10 px) sits directly to the left of the sender column.
 	avatarX := who.X - 42
 	if math.Abs(float64(avatarX-today.X)) > 1 {
 		t.Fatalf("avatar left X = %.1f, group heading X = %.1f (who.X=%.1f): want aligned to 16 px axis", avatarX, today.X, who.X)
 	}
-	// Unread badge (12 px outer with 2 px ring) pins at (-5, -5) relative to avatar corner.
-	if math.Abs(float64(dot.X-(avatarX-5))) > 1 {
-		t.Fatalf("unread dot X = %.1f, want %.1f (corner badge on avatar at %.1f)", dot.X, avatarX-5, avatarX)
+	if stripe.W < 3 || stripe.H < 32 || stripe.X+stripe.W >= avatarX {
+		t.Fatalf("unread marker %+v should span the avatar height in the gutter left of %.1f", stripe, avatarX)
 	}
+	center := stripe.Center()
+	if px := h.tt.Image().RGBAAt(int(center.X), int(center.Y)); px.B <= px.R || px.B <= px.G {
+		t.Fatalf("unread stripe not visible: %v", px)
+	}
+	th, err := h.env.Svc.GetThread(t.Context(), h.items()[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.env.Svc.SetFlags(t.Context(), []int64{th.Messages[0].ID}, []string{`\Seen`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.waitMail("read without shifting sender", func() bool {
+		_, marked := h.tt.Find(label)
+		read, found := h.tt.Find("Kraken")
+		return !marked && found && read.X == who.X && read.Y == who.Y
+	})
 }
 
 // rightClickBelow right-clicks the list's own space, a row's height under the
@@ -2596,5 +2611,48 @@ func TestMailListContextMenuUnsubscribe(t *testing.T) {
 	h.tt.Frame()
 	if !h.tt.HasText(unsubLabel) {
 		t.Fatal("reader did not restore Unsubscribe button after list-menu unsubscribe finished")
+	}
+}
+
+// Scrolled to its end, a folder's list scrolls up under the wheel. With
+// MyGo before v1.0.0-beta.13 the list, whose date headings and rows differ in
+// height, measured its offset afresh as its items ran again and put it back
+// at the end, so each notch up snapped back down (#1124).
+func TestMailListWheelUpLeavesTheBottom(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	for i := range 60 {
+		h.put(accs[0], "INBOX", coretest.Msg(
+			"bob@example.com", "alice@example.com",
+			fmt.Sprintf("msg %03d", i), "body",
+			coretest.Date(base.Add(-time.Duration(i+10)*time.Minute)),
+		))
+	}
+	h.syncNow(accs[0])
+	inbox := h.folderOf(accs[0], "inbox")
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: inbox.ID}}) })
+	h.waitMail("the account's inbox", func() bool {
+		return h.app.route.View.FolderID == inbox.ID && len(h.items()) >= 40 && h.tt.HasText("msg 000")
+	})
+	r, ok := h.tt.Find("msg 000")
+	if !ok {
+		t.Fatal("msg 000 not shown")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	for range 20 { // past the end: the wheel stops there
+		h.tt.Wheel(at, 0, 400, false, 0)
+		h.tt.Advance(time.Second)
+	}
+	bottom := h.app.mail.main.scroll.Y()
+	if bottom < 1000 {
+		t.Fatalf("scrolled down to %v only", bottom)
+	}
+	for i := range 3 {
+		h.tt.Wheel(at, 0, -60, false, 0)
+		h.tt.Advance(time.Second)
+		h.tt.Frame()
+		if y, want := h.app.mail.main.scroll.Y(), bottom-60*float32(i+1); y > want+1 {
+			t.Fatalf("notch %d up from the end: scroll.Y = %v, want %v", i+1, y, want)
+		}
 	}
 }

@@ -747,13 +747,14 @@ func fetchItems(ctx context.Context, svc Service, v core.View, threads bool, cur
 	}
 }
 
-// loadMore appends the next page, unless one is loading already.
-func (p *mailPage) loadMore() {
+// loadMore appends the next page, unless one is loading already, and reports
+// whether it started a read.
+func (p *mailPage) loadMore() bool {
 	if p.savedViewID() != 0 {
-		return // each group loads on its own: viewLoadVisible
+		return false // each group loads on its own: viewLoadVisible
 	}
 	if p.list.loading || p.stalled || p.cursor == "" || p.searched {
-		return
+		return false
 	}
 	a := p.a
 	v, threads, cursor := p.view, p.threads, p.cursor
@@ -780,6 +781,7 @@ func (p *mailPage) loadMore() {
 		}
 		p.cursor = next
 	})
+	return true
 }
 
 // visibleBase are the rows of the active list before hiding rows optimistically
@@ -1809,6 +1811,10 @@ func (p *mailPage) mailList(ls *listSel) {
 		}
 		return d
 	}), nil)
+	// Only hand kit.List a new slice when its row keys or order change: each row
+	// reads its own latest fields from data via live.On, so unrelated Bumps skip
+	// setItems and avoid re-measuring the virtual list's row heights.
+	lines := ui.NewMemoFunc(func() []mailLine { return data.Get().lines }, sameKeys(func(r mailLine) string { return r.key }))
 	scroll := ls.scroll // the list made anew (back from another page) shows the rows it showed
 	if scroll == nil {
 		scroll = ui.NewScrollState()
@@ -1836,7 +1842,7 @@ func (p *mailPage) mailList(ls *listSel) {
 	// may stand in a list with no mail, which hides a list's own children.
 	frame := ui.Column().Style(style.Grow(1), style.MinHeight(0))
 	frame.Children(func() {
-		l = kit.List(func() []mailLine { return data.Get().lines }, func(r mailLine) string { return r.key }, func(r mailLine, _ ui.ListRow) {
+		l = kit.List(lines, func(r mailLine) string { return r.key }, func(r mailLine, _ ui.ListRow) {
 			if r.e.group != "" { // made anew as its count changes, as the view's mail comes and goes
 				latest := func() listEntry {
 					if i, ok := data.Peek().at[r.key]; ok {
@@ -2030,15 +2036,20 @@ func (p *mailPage) mailList(ls *listSel) {
 	// the list leaves nothing to scroll.
 	shown := func(first, last int) {
 		d := data.Peek()
+		var started bool
 		if last >= len(d.es)-5 {
 			if slices.ContainsFunc(d.rows, func(it mailItem) bool { return p.filter == 0 || it.Unread > 0 }) || p.pagingUnread() {
-				p.loadMore()
+				started = p.loadMore()
 			}
-			p.loadOlder()
-			live.Bump()
+			if p.loadOlder() {
+				started = true
+			}
 		}
-		if p.savedViewID() != 0 && !p.searched {
-			p.viewLoadVisible(d.rows, d.es, first, last)
+		if p.savedViewID() != 0 && !p.searched && p.viewLoadVisible(d.rows, d.es, first, last) {
+			started = true
+		}
+		if started {
+			live.Bump()
 		}
 	}
 	ui.Watch(func() [2]int {
@@ -2064,6 +2075,21 @@ func afterLayout[K comparable](key func() K, fn func()) {
 			return false
 		})
 	})
+}
+
+// sameKeys reports whether a and b hold the same row keys in the same order.
+func sameKeys[T any, K comparable](key func(T) K) func(a, b []T) bool {
+	return func(a, b []T) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if key(a[i]) != key(b[i]) {
+				return false
+			}
+		}
+		return true
+	}
 }
 
 // pagingUnread says the unread filter's view still counts unread mail
@@ -2190,11 +2216,11 @@ func (p *mailPage) olderFolder() int64 {
 
 // loadOlder fetches the next page of older mail from the server when the
 // list reached its end locally, unless one is under way, failed (重试 asks
-// again) or the server has nothing older.
-func (p *mailPage) loadOlder() {
+// again) or the server has nothing older. It reports whether it started a fetch.
+func (p *mailPage) loadOlder() bool {
 	f, o := p.olderFolder(), &p.older
 	if f == 0 || p.list.loading || p.stalled || p.cursor != "" || p.searched || p.filter != 0 || o.read.loading || o.err != nil || o.done[f] || o.notYet == f {
-		return
+		return false
 	}
 	a := p.a
 	o.folder = f
@@ -2217,6 +2243,7 @@ func (p *mailPage) loadOlder() {
 		}
 		p.reload() // the list shows what came in
 	})
+	return true
 }
 
 // stopOlder cancels the fetch of older mail; leaving the folder drops its error.
@@ -2327,7 +2354,7 @@ func (p *mailPage) resultWho(it mailItem) string {
 	return it.Who
 }
 
-// resultRow is a search result: no unread gutter, the subject and the start
+// resultRow is a search result: the subject and the start
 // of the text with the matches marked, and the folder it is in.
 func (p *mailPage) resultRow(it mailItem) ui.Element {
 	c := ui.Current()
@@ -2336,9 +2363,9 @@ func (p *mailPage) resultRow(it mailItem) ui.Element {
 	col := ui.Column().Group().Style(style.Padding(th.Space(2.5), th.Space(2)))
 	return col.Children(func() {
 		who := p.resultWho(it)
-		withAvatar(who, p.itemAvatar(it), func() {
+		withAvatarUnread(who, p.itemAvatar(it), it.Unread, func() {
 			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
-				ui.Text(who).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1)) // the lead line, as a list row's
+				ui.Text(who).Style(style.FontWeight(it.rowWeight(500)), style.SingleLine(true), style.Shrink(1))
 				securityIcon(p.a.settings, it.Security)
 				ui.Spacer()
 				p.star(it, func() { p.batch("toggle_star", []mailItem{it}) })
@@ -2351,7 +2378,7 @@ func (p *mailPage) resultRow(it mailItem) ui.Element {
 			if subject == "" {
 				subject = i18n.T("mail.no_subject")
 			}
-			marked(subject, q).Style(style.SingleLine(true))
+			marked(subject, q).Style(style.FontWeight(it.rowWeight(400)), style.SingleLine(true))
 			if it.Snippet != "" {
 				marked(it.Snippet, q).Style(style.FontSize(t.Text.Xs), style.TextColor(t.Muted), style.SingleLine(true))
 			}
@@ -2597,33 +2624,39 @@ func withAvatar(who string, img ui.ImageSource, lines func()) {
 	withAvatarUnread(who, img, 0, lines)
 }
 
-// withAvatarUnread is withAvatar with an unread badge pinned to the avatar's
-// top-left corner when unread > 0, keeping avatars aligned to the list's 16 px axis.
+// Distinguish unread mail by weight as well as color, in either row order.
+func (it mailItem) rowWeight(read style.Weight) style.Weight {
+	if it.Unread > 0 {
+		return 700
+	}
+	return read
+}
+
+// Draw the unread stripe in the existing gutter so marking mail read never
+// moves its avatar or text. Keep the unread count available to screen readers.
 func withAvatarUnread(who string, img ui.ImageSource, unread int, lines func()) {
 	c := ui.Current()
 	t, th := theme.Of(), ui.Untrack(c.Theme)
 	ui.Row().Style(style.Gap(th.Space(2.5))).Children(func() {
+		if unread > 0 {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(2)), style.Top(0), style.Bottom(0),
+				style.Width(th.Space(1)), style.Radius(th.Space(0.5)), style.Background(t.Unread)).
+				PassThrough(true).Label(i18n.Tf("mail.row.unread", unread))
+		}
 		ui.Box().Style(style.AlignSelf(style.Start), style.NoShrink(true)).Children(func() {
 			kit.AvatarImage(who, img).Label("").Role(ui.RoleNone)
-			if unread > 0 {
-				ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(1.25)), style.Top(-th.Space(1.25)), style.Radius(th.Space(1.5)), style.Background(t.Unread), style.BorderWidth(th.Space(0.5)), style.BorderColor(t.Background)).Style(style.Width(th.Space(3)), style.Height(th.Space(3))).
-					Label(i18n.Tf("mail.row.unread", unread))
-			}
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(lines)
 	})
 }
 
 // row is one thread or message: who, when, the subject and the start of the
-// text beside the sender's avatar; unread ones in the foreground, with a corner
-// dot on the avatar that says how many are unread to assistive technology.
+// text beside the sender's avatar.
 // toggleStar is its star's action, nil for a row that only shows (star).
 func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 	c := ui.Current()
 	t := theme.Of()
 	th, small := ui.Untrack(c.Theme), t.Text.Xs
-	// The lead line is medium and the line under it regular, read or not:
-	// read mail steps both a shade down, as the design's rows.
 	ink := t.Subdued
 	if it.Unread > 0 {
 		ink = t.Foreground
@@ -2637,8 +2670,8 @@ func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 			}
 			subjectFirst := p.a.settings.ListRowOrder == core.ListRowSubject
 			// who is who the mail is with, its count and security mark: the line's lead, or its second line.
-			who := func(weight int) {
-				ui.Text(it.Who).Style(style.FontWeight(style.Weight(weight)), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
+			who := func(weight style.Weight) {
+				ui.Text(it.Who).Style(style.FontWeight(it.rowWeight(weight)), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
 				if it.Thread && it.Count > 1 { // how many messages the conversation holds, a plain count as the sidebar's
 					kit.Text(strconv.Itoa(it.Count), small).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Label(i18n.Tf("reader.thread_count", it.Count))
 				}
@@ -2646,7 +2679,7 @@ func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 			}
 			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
 				if subjectFirst {
-					ui.Text(subject).Style(style.FontWeight(500), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
+					ui.Text(subject).Style(style.FontWeight(it.rowWeight(500)), style.TextColor(ink), style.SingleLine(true), style.Shrink(1))
 				} else {
 					who(500)
 				}
@@ -2660,7 +2693,7 @@ func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 			if subjectFirst {
 				ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() { who(400) })
 			} else {
-				ui.Text(subject).Style(style.TextColor(ink), style.SingleLine(true))
+				ui.Text(subject).Style(style.FontWeight(it.rowWeight(400)), style.TextColor(ink), style.SingleLine(true))
 			}
 			icon, line, due, overdue := rowStatus(p.a.clock.Now(), it)
 			if line != "" || due != "" {
