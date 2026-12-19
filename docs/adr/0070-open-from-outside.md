@@ -13,13 +13,19 @@ status: proposed
 - **链接。** `godwit://draft/<id>`、`godwit://message/<id>`、`godwit://message?message-id=<Message-ID>`、`godwit://compose?mailto=…`（或 `to`、`cc`、`bcc`、`subject`、`body`）和 `godwit://reply?message-id=…&body=…&all=1`，都可以带 `account`（地址或 ID）。`mygo.config.ts` 的 `urlSchemes` 在 `mailto`（Godwit 作为系统邮件应用，#1012）之外加上 `godwit`，macOS 的 Info.plist、Linux 的 desktop 条目和 Windows 安装程序都会注册它；MSIX 目前只声明 `mailto`。`godwit://link/…` 仍是 core 给模型看的链接引用，界面拒绝打开它。
 - **两个进程都处理链接。** 界面和后端是同一个应用包，macOS 可能把链接交给其中任何一个，和通知点击一样。两边都处理，后端通过 `showUI`。界面在 5 秒内收到同一个目标会丢掉重复的那次（通知点击已经用这个时间窗口），因为 mygo 也会在第二次启动的参数里找到链接。
 
-## 打开窗口不是 egress
+## 打开窗口的副作用与 egress
 
-显示一封草稿或邮件不发任何邮件，也不请求任何主机。它不写会在之后无人值守时造成 egress 的持久状态：草稿保持原来的 revision 和程序标记（[0043](0043-program-drafts-approve-and-send.md)），只有用户在那个窗口里点「发送」才会发出。所以 `OpenDraft` 和 `OpenMessage` 不写审计行、不需要批准，属于 `full` 角色。它们也在 `mcp` 白名单里，`godwit mcp` 有 `open_draft`、`open_message` 和 `create_draft` 的 `open`。程序最多能把 Godwit 调到前台，这会打扰用户，但程序什么也拿不到：两个方法都不返回草稿或邮件的内容。撰写窗口开着时，`RequestMCPSend` 拒绝这封草稿（`mcp_send_composing`），所以打开草稿不会变成一种发信途径。
+显示一封草稿或邮件不发任何邮件，也不会在之后无人值守时发送邮件；草稿保持原来的 revision 和程序标记（[0043](0043-program-drafts-approve-and-send.md)），只有用户在那个窗口里点「发送」才会发出。但显示一封邮件并非完全没有副作用或网络请求：
+
+- 阅读器显示邮件时会把它标为已读（`\Seen`），并按正常规则同步回邮件服务器。
+- 若发件人受信任或用户设置允许加载远程图片，阅读器会请求这些图片的远程主机。
+- 为了避免外部调用在用户未交互时把邮件正文发给云端模型，`OpenMessage` 和 `godwit://message` 链接打开的邮件会话会在首次显示时抑制自动 AI 摘要、折叠行一句话摘要和快捷回复建议（`noAutoSummary`）。只有用户在界面里主动点击「总结」才会调用模型。`OpenMessage` 通过 `godwit://message/<id>` 与通知点击（`message:<id>`）区分。
+
+`OpenDraft` 和 `OpenMessage` 不写审计行、不需要批准，属于 `full` 角色。它们也在 `mcp` 白名单里，`godwit mcp` 有 `open_draft`、`open_message` 和 `create_draft` 的 `open`。程序最多能把 Godwit 调到前台，这会打扰用户，但程序什么也拿不到：两个方法都不返回草稿或邮件的内容。撰写窗口开着时，`RequestMCPSend` 拒绝这封草稿（`mcp_send_composing`），所以打开草稿不会变成一种发信途径。
 
 在访问范围下（[0045](0045-mcp-access-scope.md)），范围外的草稿或邮件和不存在的一样：同一个错误，什么也不显示。
 
-外部链接最多生成一封草稿，账户用链接指定的或默认账户。链接里的正文是纯文本，其中的链接引用会被拆掉（`core.TextToDraftHTML`），这样发送草稿时不会把预先埋下的 `godwit://link/` 展开成用户邮件里的链接。链接生成的草稿不打程序标记：点链接的是用户，和点邮件里的 `mailto:` 链接一样。
+外部 `godwit://reply` 和 `godwit://compose` 链接生成的草稿会标成来自程序的草稿（`FromProgram = true`，见 [0043](0043-program-drafts-approve-and-send.md)），通过仅限 UI 角色的 `NewProgramDraft` / `NewProgramMailtoDraft`（内部复用 `withProgram(ctx)`）创建，避免外部链接静默塞入一封看起来像用户自己写的「全部回复」或预填草稿。链接里的正文是纯文本，其中的链接引用会被拆掉（`core.TextToDraftHTML`），这样发送草稿时不会把预先埋下的 `godwit://link/` 展开成用户邮件里的链接。普通 `mailto:` 链接仍按用户操作处理，不打程序标记。
 
 ## 按 Message-ID 查找
 
@@ -29,7 +35,7 @@ status: proposed
 
 - **一个只给界面的方法，由后端转发**：后端只能通过事件调用界面，托盘已经在用「事件加上兜底启动」。再开一条通道就要多管一套生命周期。
 - **没有界面连着时拒绝**，像审批的 `ErrNoUI` 那样：审批要等用户，所以不能在用户看不见时开始。打开窗口本身就是这个请求，通知点击也会启动界面，所以 `OpenDraft` 照做。
-- **把链接生成的草稿标成程序草稿**：在浏览器里点 `mailto:` 链接是用户自己的操作，和点邮件里的链接一样。写草稿的脚本应该用本机 API，本机 API 会打标记。
+- **把 `mailto:` 链接生成的草稿也标成程序草稿**：在浏览器里点 `mailto:` 链接是用户自己的操作，和点邮件里的链接一样。`godwit://reply` 和 `godwit://compose` 支持预填正文、`all=1` 和指定账户，所以它们会标成 `FromProgram = true`；写草稿的脚本也应使用本机 API。
 - **`msgid:` 搜索运算符**：Godwit 的搜索框没有运算符，加一个会让用户期待更多。筛选条件和「粘贴的 ID」规则已经够用。
 
 ## Consequences

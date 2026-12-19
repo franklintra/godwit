@@ -1166,6 +1166,22 @@ var Migrations = [][]string{{
 	// A cursor commit checks for flags hidden by pending writes. Keep this
 	// proportional to the queue still to push, independent of op history.
 	`CREATE INDEX ops_pending_flags ON ops(account_id, message_id) WHERE kind = 'flags' AND state = 'pending'`,
+}, {
+	// An attached account (ADR 0066): the account it is shown under in the
+	// sidebar, one level deep. NULL: a top-level account; removing the parent
+	// makes its children top-level again.
+	`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,
+}, {
+	// messages.date, which every list sorts by, is when the message arrived;
+	// sent_at is its Date header. NULL for mail stored before: its date is the
+	// Date header's.
+	`ALTER TABLE messages ADD COLUMN sent_at INTEGER`,
+}, {
+	// A draft's format: 'html' (multipart/alternative) or 'plain' (text/plain,
+	// format=flowed). An account's compose_format is what its new drafts
+	// start in: '' follows Settings.ComposeFormat.
+	`ALTER TABLE drafts ADD COLUMN format TEXT NOT NULL DEFAULT 'html'`,
+	`ALTER TABLE accounts ADD COLUMN compose_format TEXT NOT NULL DEFAULT ''`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

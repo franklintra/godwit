@@ -365,7 +365,7 @@ func TestOpenAndFindOverLocalAPI(t *testing.T) {
 	require.NoError(t, full.Call(ctx, "OpenDraft", nil, d.ID))
 	assert.Equal(t, "draft:"+strconv.FormatInt(d.ID, 10), <-shown)
 	require.NoError(t, mcp.Call(ctx, "OpenMessage", nil, refs[0].ID))
-	assert.Equal(t, "message:"+strconv.FormatInt(refs[0].ID, 10), <-shown)
+	assert.Equal(t, core.OpenMessageURL(refs[0].ID), <-shown)
 	assert.Error(t, full.Call(ctx, "OpenDraft", nil, d.ID+100))
 	assert.Empty(t, shown, "nothing shown for a draft that does not exist")
 	assert.Empty(t, auditRows(t, e.DataDir))

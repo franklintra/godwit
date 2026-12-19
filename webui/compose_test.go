@@ -289,7 +289,7 @@ func TestComposeBoundSurface(t *testing.T) {
 	sort.Strings(names)
 	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "ConfirmFrom", "Decide", "DecideAll", "DecideWithArgs", "Editing", "Finish", "Follow", "Latest", "Load",
 		"Models", "NewAlias", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias",
-		"SetFrom", "SetModel", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
+		"SetFormat", "SetFrom", "SetModel", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -769,12 +769,44 @@ func TestComposeSendSendsLatest(t *testing.T) {
 	assert.True(t, sr.Sent)
 	assert.Equal(t, []int{1}, f.done)
 	assert.True(t, f.queued(t, d.ID))
-	paths, err := filepath.Glob(filepath.Join(f.e.DataDir, "outbox", strconv.FormatInt(d.ID, 10)+"-*.eml"))
+	assert.Contains(t, string(f.queuedRaw(t, d.ID)), "latestbody")
+}
+
+func (f *fixture) queuedRaw(t *testing.T, id int64) []byte {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(f.e.DataDir, "outbox", strconv.FormatInt(id, 10)+"-*.eml"))
 	require.NoError(t, err)
 	require.Len(t, paths, 1)
 	raw, err := os.ReadFile(paths[0])
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "latestbody")
+	return raw
+}
+
+func TestComposeTableSaveReloadSend(t *testing.T) {
+	f := newFixture(t, coretest.WithoutAutoSync())
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	const body = `<table border="1" cellpadding="4" cellspacing="0"><tbody>` +
+		`<tr><th>Item</th><th colspan="2">Details</th></tr>` +
+		`<tr><td><p>Tea</p></td><td></td><td><p></p></td></tr></tbody></table>`
+	res, err := f.page.Save(f.ctx(1), ComposeEdit{To: []string{"bob@example.com"}, Subject: "Order", Body: body, Revision: d.Revision})
+	require.NoError(t, err)
+	require.False(t, res.Conflict)
+	stored, err := f.e.Svc.GetDraft(t.Context(), d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, body, stored.HTML)
+
+	f.c.Release(1)
+	f.c.Attach(2, d.ID)
+	st, err := f.page.Load(f.ctx(2))
+	require.NoError(t, err)
+	assert.Equal(t, body, st.Body)
+	sent, err := f.page.Send(f.ctx(2), st.Revision, "", 0)
+	require.NoError(t, err)
+	require.True(t, sent.Sent)
+	msg, err := mail.Parse(f.queuedRaw(t, d.ID))
+	require.NoError(t, err)
+	assert.Contains(t, msg.HTML, body)
 }
 
 // A program's change while the window is open is not sent unseen: the send
@@ -1107,4 +1139,50 @@ func TestComposeOpenAttachment(t *testing.T) {
 	assert.Equal(t, []opened{{d.ID, 5}}, got)
 	assert.ErrorIs(t, page.OpenAttachment(f.ctx(2), 5), ErrNoDraft, "a window without a draft opens nothing")
 	assert.Len(t, got, 1)
+}
+
+// SetFormat turns the window's draft plain and back: a plain draft's body is
+// its text's paragraphs, its quote the "> " lines it is sent with and its
+// signature text; a save of the page's text keeps it plain. A stale
+// revision is a Conflict.
+func TestComposeSetFormat(t *testing.T) {
+	f := newFixture(t, coretest.WithoutAutoSync())
+	d := f.replyDraft(t)
+	f.c.Attach(1, d.ID)
+	st, err := f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	assert.Equal(t, core.FormatHTML, st.Format)
+	res, err := f.page.Save(f.ctx(1), ComposeEdit{To: st.To, Subject: st.Subject, Body: "<p><b>Sure</b>, see <a href=\"https://e.com\">this</a></p>", Revision: st.Revision})
+	require.NoError(t, err)
+
+	stale, err := f.page.SetFormat(f.ctx(1), core.FormatPlain, st.Revision)
+	require.NoError(t, err)
+	assert.True(t, stale.Conflict)
+	_, err = f.page.SetFormat(f.ctx(1), "rtf", res.Revision)
+	require.Error(t, err)
+
+	ch, err := f.page.SetFormat(f.ctx(1), core.FormatPlain, res.Revision)
+	require.NoError(t, err)
+	require.False(t, ch.Conflict)
+	assert.Equal(t, core.FormatPlain, ch.Format)
+	assert.Equal(t, mail.PlainHTML("Sure, see this (https://e.com)"), ch.Body)
+	assert.Regexp(t, `(?m)^> the plan$`, ch.Quote)
+	assert.Empty(t, ch.QuoteHTML, "a plain draft's quote shows as the text it is sent as, not rendered HTML")
+	assert.Equal(t, "Alice\nGodwit", ch.SignatureHTML, "the text it is sent as, for a pre-wrap block")
+	assert.Greater(t, ch.Revision, res.Revision)
+
+	res, err = f.page.Save(f.ctx(1), ComposeEdit{To: st.To, Subject: st.Subject, Body: mail.PlainHTML("Sure.\n\n  Two spaces"), Revision: ch.Revision})
+	require.NoError(t, err)
+	st, err = f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	assert.Equal(t, core.FormatPlain, st.Format)
+	assert.Equal(t, "Sure.\n\n  Two spaces", mail.PlainText(st.Body))
+	assert.Empty(t, st.QuoteHTML)
+
+	ch, err = f.page.SetFormat(f.ctx(1), core.FormatHTML, res.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, core.FormatHTML, ch.Format)
+	assert.Equal(t, mail.PlainHTML("Sure.\n\n  Two spaces"), ch.Body, "the paragraphs, now HTML")
+	assert.Contains(t, ch.SignatureHTML, "Godwit")
+	assert.Contains(t, ch.QuoteHTML, "the plan", "an HTML draft's quote renders again")
 }

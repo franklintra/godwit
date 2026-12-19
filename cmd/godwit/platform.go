@@ -59,6 +59,7 @@ type platform struct {
 	codeBanner     *signInBanner
 	updateTray     func()
 	setTrayVisible func(visible bool)
+	trayAppearance string
 	trayQuitStop   bool        // 退出并停止收信 shows; UI thread
 	trayUp         atomic.Bool // tray is set: read off the UI thread (TrayShown)
 	appUnread      int         // the app icon's badge (SetAppUnread); UI thread
@@ -259,13 +260,13 @@ func (p *platform) BindTray(act trayActions) {
 			p.trayUp.Store(false)
 			return
 		}
-		if icon, err := trayIcon(trayBoxFor(runtime.GOOS)); err != nil {
+		if icon, template, err := trayImage(p.trayAppearance); err != nil {
 			log.Print(err)
-		} else if p.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: icon, IconIsTemplate: true, ToolTip: "Godwit",
+		} else if p.tray, err = mygo.NewTray(mygo.TrayOptions{Icon: icon, IconIsTemplate: template, ToolTip: "Godwit",
 			Menu: menu()}); err != nil {
 			log.Print(err) // no tray here (Linux without an indicator host)
-		} else if p.trayUp.Store(true); runtime.GOOS == "windows" && act.open != nil {
-			p.tray.OnClick(act.open) // Windows opens the app on a left click; the menu stays on the right
+		} else if p.trayUp.Store(true); (runtime.GOOS == "windows" || runtime.GOOS == "linux") && act.open != nil {
+			p.tray.OnClick(act.open) // Primary activation opens the window; keep the context menu on the right.
 		}
 	}
 }
@@ -330,6 +331,7 @@ type readerShell interface {
 	ui.NativeWebView
 	Page() *mygo.Page
 	CapturePage() ([]byte, error)
+	SetBackgroundColor(color string) error
 	load() error
 	signal(webui.ReaderBinding) error
 	Destroy()
@@ -515,15 +517,27 @@ func (p *platform) NewSignatureView() (ui.NativeWebView, func(int64), func(func(
 // panelBackground is the panel's color for a web view whose page is
 // transparent (the reader's body, the About page's bird): a transparent web
 // view shows the window's material, not the panel. In light-dark, it follows
-// the app's theme as it changes.
-func panelBackground() string {
-	return lightDark(theme.Light().Background, theme.Dark().Background)
+// the app's appearance as it changes, in the dark palette in effect as the
+// view is made (panelColor, as the settings change).
+func panelBackground() string { return panelColor(theme.Dark()) }
+
+// panelColor is panelBackground with dark the dark appearance's tokens.
+func panelColor(dark theme.Tokens) string {
+	return lightDark(theme.Light().Background, dark.Background)
 }
 
 // windowBackground is the window's own fill (theme Window) without a
 // material, in either appearance, as a web view's BackgroundColor.
 func windowBackground() string {
 	return lightDark(theme.Light().Window, theme.Dark().Window)
+}
+
+// setPanelBackground gives a reader shell's web view the panel color color: its
+// page is transparent, so a body shows it, and the dark palette may have changed.
+func setPanelBackground(sh readerShell, color string) {
+	if err := sh.SetBackgroundColor(color); err != nil {
+		log.Printf("the reader's background: %v", err)
+	}
 }
 
 // lightDark is light and dark as a CSS light-dark() color.
@@ -584,6 +598,15 @@ func (p *platform) LatestVersion(ctx context.Context) (string, error) {
 	return u.Version, nil
 }
 
+// syncUpdateChecks makes the updater's automatic checks (its updater.json)
+// follow Settings.UpdateChecks, at start and on every change: the setting
+// is the one place they are chosen. The Store's package has no updater.
+var syncUpdateChecks = func(on bool) {
+	if !packaged() && updater.AutomaticChecks() != on {
+		updater.SetAutomaticChecks(on)
+	}
+}
+
 func (p *platform) UpdatesInstallThemselves() bool {
 	return !packaged() && updater.AutomaticDownloads() // the Store's package: the Store's page installs it
 }
@@ -615,6 +638,14 @@ func (p *platform) BodyGlass(view ui.NativeWebView, top, bottom app.BodyGlassRec
 	}
 }
 
+func (p *platform) BodyPan(view ui.NativeWebView, x, y, dx int) {
+	if v, ok := view.(*bodyView); ok && p.bodies[v.id] == v {
+		if err := webui.ReaderPanned.EmitPage(v.shell.Page(), webui.ReaderPan{Binding: v.id, X: x, Y: y, DX: dx}); err != nil {
+			log.Printf("a sideways scroll to a reader page: %v", err)
+		}
+	}
+}
+
 func (p *platform) TranslateBody(message int64, texts map[string]string) {
 	p.reader.Translate(message, texts)
 }
@@ -632,6 +663,16 @@ func (p *platform) SettingsChanged(st core.Settings) {
 	if err := webui.ThemeChanged.Broadcast(webui.ThemeOf(st)); err != nil {
 		log.Printf("theme to the pages: %v", err)
 	}
+	// The readers' web views are filled with the dark panel until their pages
+	// paint, and behind a body that is transparent: the chosen palette's.
+	panel := panelColor(theme.DarkOf(st.DarkTheme))
+	for _, v := range p.bodies {
+		setPanelBackground(v.shell, panel)
+	}
+	if p.idleBody != nil {
+		setPanelBackground(p.idleBody.shell, panel)
+	}
+	syncUpdateChecks(st.UpdateChecks)
 	if p.reader != nil {
 		p.reader.SettingsChanged(st)
 	}
@@ -816,6 +857,10 @@ var logoInk = struct{ x0, y0, x1, y1 float32 }{44, 144, 488, 352}
 // trayIcon draws the Godwit mark in black on transparent, as a macOS
 // template image (the system tints it), its ink centred and box.inkW wide.
 func trayIcon(box trayBox) ([]byte, error) {
+	return trayMark(box, style.RGB(0, 0, 0))
+}
+
+func trayMark(box trayBox, ink style.Color) ([]byte, error) {
 	svg, err := ui.ParseSVG(assets.Logo)
 	if err != nil {
 		return nil, err
@@ -824,7 +869,7 @@ func trayIcon(box trayBox) ([]byte, error) {
 	img := ui.Render(func() {
 		c := ui.Current()
 		c.Root().Style(style.Background(style.Transparent))
-		ui.Icon(svg).Style(style.Width(512*k), style.Height(512*k)).Style(style.TextColor(style.RGB(0, 0, 0)), style.Position(style.Absolute), style.Left(box.w/2-(logoInk.x0+logoInk.x1)/2*k), style.Top(box.h/2-(logoInk.y0+logoInk.y1)/2*k))
+		ui.Icon(svg).Style(style.Width(512*k), style.Height(512*k)).Style(style.TextColor(ink), style.Position(style.Absolute), style.Left(box.w/2-(logoInk.x0+logoInk.x1)/2*k), style.Top(box.h/2-(logoInk.y0+logoInk.y1)/2*k))
 	}, int(box.w), int(box.h), 1)
 	var b bytes.Buffer
 	err = png.Encode(&b, img)

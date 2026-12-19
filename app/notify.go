@@ -23,6 +23,10 @@ const noteDedupe = 5 * time.Second
 // before the first load waits for it. A click taken already is dropped: the
 // backend and the interface may both be given it.
 func (a *App) NotificationClicked(id string) {
+	a.openNotification(id, false)
+}
+
+func (a *App) openNotification(id string, suppressAutoSummary bool) {
 	defer live.Bump()                                      // called from the platform, outside the view's handlers
 	if num, ok := strings.CutPrefix(id, "mcp_send:"); ok { // its card shows over the page, which stays
 		a.plat.ShowWindow()
@@ -64,6 +68,9 @@ func (a *App) NotificationClicked(id string) {
 		case ok:
 			if a.settings.ThreadView {
 				r.MessageID = 0 // the whole thread, as the list opens it
+			}
+			if suppressAutoSummary && r != a.route {
+				a.mail.reader.suppressSummary = [2]int64{r.ThreadID, r.MessageID}
 			}
 			a.navigate(r)
 		}

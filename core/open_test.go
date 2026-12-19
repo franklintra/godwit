@@ -24,7 +24,7 @@ func TestOpenDraftAndMessage(t *testing.T) {
 
 	require.NoError(t, e.s.OpenDraft(bg, d.ID))
 	require.NoError(t, e.s.OpenMessage(bg, msg))
-	assert.Equal(t, []string{"draft:" + strconv.FormatInt(d.ID, 10), "message:" + strconv.FormatInt(msg, 10)}, shown)
+	assert.Equal(t, []string{"draft:" + strconv.FormatInt(d.ID, 10), OpenMessageURL(msg)}, shown)
 	id, ok := ParseOpenTarget(shown[0], OpenDraftPrefix)
 	assert.True(t, ok)
 	assert.Equal(t, d.ID, id)

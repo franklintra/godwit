@@ -59,6 +59,7 @@ var table = []Error{
 	{Code: "graph_consent", Err: core.ErrGraphConsent},
 	{Code: "account_not_found", Err: core.ErrAccountNotFound},
 	{Code: "account_exists", Err: core.ErrAccountExists},
+	{Code: "account_parent", Err: core.ErrAccountParent},
 	{Code: "bad_account_export", Err: core.ErrBadAccountExport},
 	{Code: "unsupported_export_version", Err: core.ErrUnsupportedExportVersion},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
@@ -296,6 +297,9 @@ var uiOnly = map[string]bool{
 	"DevPreviewSignInCode": true,
 	// Whether the backend's tray shows its icon: the interface's window hides only where it can come back.
 	"TrayShown": true,
+	// Drafts created by the interface from external godwit: links (ADR 0043, 0070):
+	// full and mcp already mark every draft write through externalSourceKey.
+	"NewProgramDraft": true, "NewProgramMailtoDraft": true,
 	// 批准并发送 on a program's draft (ADR 0043): the approval stands for the user's click,
 	// so no program may give it. It sends nothing SendRevision could not.
 	"ApproveDraft": true,

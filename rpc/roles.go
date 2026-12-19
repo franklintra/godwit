@@ -28,9 +28,9 @@ const (
 // FindMessagesByMessageID is a read of stored data. OpenDraft and OpenMessage
 // put a draft or a message the user already has on the user's screen in
 // Godwit (starting its window if none is open) for the user to review: they
-// return nothing of it and send nothing. OpenMessage's message is then shown
-// as the user's own click shows it: marked read, and the reader's features
-// run on it as the user's settings say.
+// return nothing of it and send nothing. OpenMessage marks the message read
+// and loads remote images only as the user's settings allow; automatic AI
+// summaries and quick replies do not run on initial open.
 // Each returns only data inside the access scope the user gave the mcp role
 // (ADR 0045, core/scope.go), what is outside it answering as missing; they
 // behave as described otherwise.

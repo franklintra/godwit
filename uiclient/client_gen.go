@@ -569,6 +569,14 @@ func (cl *Client) NewMailtoDraft(ctx context.Context, accountID int64, link stri
 	return call[core.Draft](cl, ctx, "NewMailtoDraft", accountID, link)
 }
 
+func (cl *Client) NewProgramDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "NewProgramDraft", accountID, mode, sourceMessageID)
+}
+
+func (cl *Client) NewProgramMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "NewProgramMailtoDraft", accountID, link)
+}
+
 func (cl *Client) OpenThread(ctx context.Context, threadID int64, messageID int64) (core.OpenedThread, error) {
 	return call[core.OpenedThread](cl, ctx, "OpenThread", threadID, messageID)
 }

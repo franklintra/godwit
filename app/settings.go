@@ -240,7 +240,10 @@ func (p *settingsPage) refresh(hints []events.Event) {
 		}
 		if hints == nil { // opened: the directory may have changed since
 			p.ext.onDirectory = false // 插件 is its way back
-			p.ext.refreshRegistry()
+			// off in 网络隐私, only the directory's 立即更新 fetches it
+			if a.settings.PluginRegistry {
+				p.ext.refreshRegistry()
+			}
 		}
 	case sec == "about" && hints == nil:
 		a.readLatest()
@@ -313,7 +316,19 @@ func (p *settingsPage) Content() {
 	c := ui.Current()
 	th := ui.Untrack(c.Theme)
 	kit.Panel(panelRadius()).Style(style.Grow(1)).Children(func() {
-		live.Page(func() { p.content(th) })
+		// Most sections still need a rebuild on every page change. Labels
+		// follows only its own controls; a mail refresh must not replace a
+		// button between pointer down and up.
+		type key struct {
+			revision uint64
+			labels   labelPageKey
+		}
+		live.PageOn(func() key {
+			if sec, _ := p.section(); sec == "labels" {
+				return key{labels: p.labels.pageKey(p, c.Theme())}
+			}
+			return key{revision: ui.Untrack(live.Rev)}
+		}, func(key) { p.content(th) })
 	})
 	p.dialogView()
 	live.Show(func() bool { sec, _ := p.section(); return sec == "models" }, p.models.dialog)
@@ -569,7 +584,9 @@ func reorderList[T any, K comparable](items func() []T, key func(T) K, label fun
 	// NoShrink: as high as its rows, the page scrolling rather than the list.
 	return kit.ReorderList(live.F(items), key, func(it T, _ ui.ListRow) {
 		k := key(it)
-		live.On(func() string { x, i, n := at(k); return fmt.Sprint(i, n, x) }, func(string) {
+		// Quote fields: moving a word between a label's name and description
+		// must update the row and its edit handler too.
+		live.On(func() string { x, i, n := at(k); return fmt.Sprintf("%d %d %#v", i, n, x) }, func(string) {
 			if x, i, n := at(k); i >= 0 {
 				row(x, i, n)
 			}
@@ -596,7 +613,8 @@ func settingPick[T comparable](label string, sel *T, opts []kit.Option[T], chang
 
 // privacyView is a page of 隐私与安全: masking with its log (the keychain's
 // state stands by its title), the sender security checks, remote images with
-// the senders trusted to load them, or the blocked senders.
+// the senders trusted to load them, the forwarding services, 网络隐私's
+// connections, or the blocked senders.
 func (p *settingsPage) privacyView(sec string) {
 	switch sec {
 	case "masking":
@@ -607,6 +625,8 @@ func (p *settingsPage) privacyView(sec string) {
 		pageHeading(pageName(sec), i18n.T("settings.remote_images.page.sub"))
 	case "simplelogin":
 		pageHeading(pageName(sec), i18n.T("settings.simplelogin.sub"))
+	case "network":
+		pageHeading(pageName(sec), i18n.T("settings.network.sub"))
 	default:
 		pageHeading(pageName(sec), i18n.T("settings.blocked.sub"))
 	}
@@ -622,6 +642,8 @@ func (p *settingsPage) privacyView(sec string) {
 	case "simplelogin":
 		p.simpleLoginView()
 		p.appleRelayView() // Apple's private relay (ADR 0058): the other forwarding service
+	case "network":
+		p.networkView()
 	default:
 		p.blockedView()
 	}

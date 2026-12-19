@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -88,6 +89,12 @@ func parseOpenLink(link string) (openLink, error) {
 	}
 	kind, arg, _ := strings.Cut(strings.Trim(rest, "/"), "/")
 	q := u.Query()
+	rawQ := parseQueryKeepPlus(u.RawQuery)
+	for _, k := range []string{"message-id", "account", "to", "cc", "bcc", "mailto"} {
+		if v, ok := rawQ[k]; ok {
+			q[k] = v
+		}
+	}
 	l := openLink{kind: openLinkKind(strings.ToLower(kind)), account: q.Get("account")}
 	switch l.kind {
 	case linkDraft, linkMessage:
@@ -132,6 +139,31 @@ func parseOpenLink(link string) (openLink, error) {
 	return openLink{}, errBadLink
 }
 
+// parseQueryKeepPlus decodes a query string with url.PathUnescape so literal
+// '+' is preserved in identifiers and addresses (e.g. Message-IDs and Gmail
+// plus aliases).
+func parseQueryKeepPlus(raw string) url.Values {
+	vals := url.Values{}
+	for raw != "" {
+		var part string
+		part, raw, _ = strings.Cut(raw, "&")
+		if part == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(part, "=")
+		k, err := url.PathUnescape(k)
+		if err != nil {
+			continue
+		}
+		v, err = url.PathUnescape(v)
+		if err != nil {
+			continue
+		}
+		vals.Add(k, v)
+	}
+	return vals
+}
+
 // mailtoOf is a mailto: link with q's to, cc, bcc, subject and body, as
 // core.NewMailtoDraft reads it: percent-encoded, + kept for itself.
 func mailtoOf(q url.Values) string {
@@ -148,13 +180,15 @@ func mailtoOf(q url.Values) string {
 // (Open), after the first load. The same one given again within moments is
 // dropped: the system and a second launch may both hand Godwit a link.
 func (a *App) openTarget(what string) {
-	if at, ok := a.noteSeen[what]; ok && a.clock.Now().Sub(at) < noteDedupe {
+	now := a.clock.Now()
+	if at, ok := a.noteSeen[what]; ok && now.Sub(at) < noteDedupe {
 		return
 	}
 	if a.noteSeen == nil {
 		a.noteSeen = map[string]time.Time{}
 	}
-	a.noteSeen[what] = a.clock.Now()
+	maps.DeleteFunc(a.noteSeen, func(_ string, at time.Time) bool { return now.Sub(at) >= noteDedupe })
+	a.noteSeen[what] = now
 	if id, ok := core.ParseOpenTarget(what, core.OpenDraftPrefix); ok {
 		a.openDraft(id)
 		return
@@ -174,14 +208,14 @@ func (a *App) openTarget(what string) {
 		a.openDraft(l.id)
 	case linkMessage:
 		if l.id != 0 {
-			a.NotificationClicked(core.OpenTarget(core.OpenMessagePrefix, l.id))
+			a.openNotification(core.OpenTarget(core.OpenMessagePrefix, l.id), true)
 			return
 		}
 		a.openByMessageID(l)
 	case linkCompose:
 		acc, ok := a.linkAccount(l.account, a.defaultAccount())
 		if ok {
-			a.mailto(l.mailto, acc)
+			a.mailtoWith(l.mailto, acc, true)
 		}
 	case linkReply:
 		a.openByMessageID(l)
@@ -251,7 +285,7 @@ func (a *App) openByMessageID(l openLink) {
 		if l.all {
 			mode = "reply_all"
 		}
-		d, err := a.svc.NewDraft(ctx, ref.AccountID, mode, ref.ID)
+		d, err := a.svc.NewProgramDraft(ctx, ref.AccountID, mode, ref.ID)
 		if err != nil {
 			return err
 		}
@@ -274,7 +308,7 @@ func (a *App) openByMessageID(l openLink) {
 		case draft != 0:
 			a.plat.OpenCompose(draft)
 		default:
-			a.NotificationClicked(core.OpenTarget(core.OpenMessagePrefix, ref.ID))
+			a.openNotification(core.OpenTarget(core.OpenMessagePrefix, ref.ID), true)
 		}
 	})
 }
