@@ -309,16 +309,37 @@ func trimBlank(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+type plainSection struct {
+	text   string
+	quoted bool // true only for the draft's quote block: leading ">"s are quote depth
+}
+
+func plainBodySections(src string) []plainSection {
+	ed, quote, sig := SplitDraft(src)
+	var out []plainSection
+	if t := trimBlank(PlainText(ed)); t != "" {
+		out = append(out, plainSection{text: t})
+	}
+	if t := trimBlank(PlainText(sig)); t != "" {
+		if rest, ok := strings.CutPrefix(t, "-- \n\n"); ok {
+			t = "-- \n" + rest
+		}
+		out = append(out, plainSection{text: t})
+	}
+	if t := trimBlank(PlainText(quote)); t != "" {
+		out = append(out, plainSection{text: t, quoted: true})
+	}
+	return out
+}
+
 // PlainBody is a draft body (sanitized compose HTML, SplitDraft's parts) as
 // the text of a plain-text message: the new text, the signature, then the
 // quote with its attribution line, in JoinDraft's order, a blank line apart.
 func PlainBody(src string) string {
-	ed, quote, sig := SplitDraft(src)
-	var parts []string
-	for _, p := range []string{ed, sig, quote} {
-		if t := trimBlank(PlainText(p)); t != "" {
-			parts = append(parts, t)
-		}
+	sections := plainBodySections(src)
+	parts := make([]string, len(sections))
+	for i, s := range sections {
+		parts[i] = s.text
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -330,12 +351,37 @@ func PlainBody(src string) string {
 // starts with a space, ">" or "From " is space-stuffed; a quoted line has its
 // ">"s then a space. The signature separator "-- " stays as it is, quoted too.
 func Flowed(text string, width int) string {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	var b strings.Builder
+	writeFlowed(&b, text, width, true)
+	return strings.TrimSuffix(b.String(), "\r\n") + "\r\n"
+}
+
+// flowedBody encodes a draft body as format=flowed (RFC 3676), keeping lines
+// in the editable body and signature literal at depth 0 so leading ">"s are
+// space-stuffed rather than parsed as quote markers.
+func flowedBody(src string, width int) string {
+	sections := plainBodySections(src)
+	if len(sections) == 0 {
+		return "\r\n"
+	}
+	var b strings.Builder
+	for i, s := range sections {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		writeFlowed(&b, s.text, width, s.quoted)
+	}
+	return b.String()
+}
+
+func writeFlowed(b *strings.Builder, text string, width int, parseQuotes bool) {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	for line := range strings.SplitSeq(text, "\n") {
 		depth := 0
-		for depth < len(line) && line[depth] == '>' {
-			depth++
+		if parseQuotes {
+			for depth < len(line) && line[depth] == '>' {
+				depth++
+			}
 		}
 		rest := line[depth:]
 		if depth > 0 {
@@ -359,7 +405,6 @@ func Flowed(text string, width int) string {
 			b.WriteString("\r\n")
 		}
 	}
-	return strings.TrimSuffix(b.String(), "\r\n") + "\r\n"
 }
 
 func needsStuffing(s string) bool {

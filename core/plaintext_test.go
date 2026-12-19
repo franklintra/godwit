@@ -1,6 +1,10 @@
 package core
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -184,4 +188,87 @@ func TestPlainDraftImagesBecomeFiles(t *testing.T) {
 		names = append(names, at.Filename)
 	}
 	assert.ElementsMatch(t, []string{"shot.png", "logo.png"}, names)
+}
+
+// A plain draft never sends signature images, so their size does not count
+// toward attachLimit during enqueue.
+func TestPlainDraftSignatureImageExcludedFromLimit(t *testing.T) {
+	e := newSendEnv(t, false)
+	pic := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			pic.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 4), G: uint8(y * 4), B: uint8((x ^ y) * 4), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, pic))
+	img := buf.Bytes()
+	_, err := setSignature(t, e.s, e.acc.ID, `<img src="`+dataURL("image/png", img)+`">`)
+	require.NoError(t, err)
+	plain := FormatPlain
+	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{ComposeFormat: &plain})
+	require.NoError(t, err)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.To = []string{"bob@example.com"}
+	d.HTML = mail.PlainHTML("hello") + d.HTML
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	cids := mail.CIDs(d.HTML)
+	require.NotEmpty(t, cids)
+
+	// Measure the raw limit above the plain message size but below HTML + stored image.
+	imgs, err := e.s.signatureImages(bg, cids, false)
+	require.NoError(t, err)
+	var imgSize int64
+	for _, a := range imgs {
+		imgSize += int64(a.Size)
+	}
+	raw, _, err := mail.Build(mail.Outgoing{From: d.From, To: d.To, HTML: d.HTML, Plain: true}, e.clock.Now())
+	require.NoError(t, err)
+	require.Less(t, int64(len(raw)), int64(len(d.HTML))+imgSize)
+
+	old := attachLimit
+	attachLimit = int64(len(raw)) + 64
+	t.Cleanup(func() { attachLimit = old })
+	// Sanity: if it were counted toward total, len(d.HTML)+imgSize would exceed attachLimit.
+	require.Greater(t, int64(len(d.HTML))+imgSize, attachLimit)
+	require.NoError(t, e.s.Send(bg, d.ID))
+}
+
+// A stale SaveDraft must not clear draft_attachments.cid.
+func TestPlainDraftStaleSaveLeavesAttachments(t *testing.T) {
+	e := newSendEnv(t, false)
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	shown, err := e.s.AddAttachment(bg, d.ID, imageFile(t, "shot.png", logo(t, 3)), true)
+	require.NoError(t, err)
+	require.NotEmpty(t, shown.ContentID)
+	d, err = e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	d.To = []string{"bob@example.com"}
+	d.HTML = `<p>See:</p><img src="cid:` + shown.ContentID + `">` + d.HTML
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+
+	// Force the draft row to plain while an inline attachment cid is still set.
+	_, err = e.s.db.Execute(bg, "UPDATE drafts SET format = ? WHERE id = ?", FormatPlain, d.ID)
+	require.NoError(t, err)
+
+	stale := d
+	stale.Revision = d.Revision + 99
+	stale.Format = FormatPlain
+	_, err = e.s.SaveDraft(bg, stale)
+	require.ErrorIs(t, err, ErrStaleDraft)
+	got, err := e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Attachments, 1)
+	assert.Equal(t, shown.ContentID, got.Attachments[0].ContentID, "stale save must not touch attachments")
+
+	fresh := got
+	fresh.Format = FormatPlain
+	fresh, err = e.s.SaveDraft(bg, fresh)
+	require.NoError(t, err)
+	require.Len(t, fresh.Attachments, 1)
+	assert.Empty(t, fresh.Attachments[0].ContentID, "matching revision clears cid")
 }

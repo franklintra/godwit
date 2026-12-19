@@ -544,7 +544,7 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 	// A plain body shows no image: the draft's images in the body become its
 	// files, sent as attachments, not dropped with the <img> that showed them.
 	rs, err := s.db.Transaction(ctx, []sqlite.Statement{{SQL: q, Args: args}, {SQL: `UPDATE draft_attachments SET cid = NULL
-		WHERE draft_id = ? AND cid IS NOT NULL AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND format = ?)`, Args: []any{d.ID, d.ID, FormatPlain}}})
+		WHERE draft_id = ? AND cid IS NOT NULL AND changes() > 0 AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND format = ?)`, Args: []any{d.ID, d.ID, FormatPlain}}})
 	if err != nil {
 		return Draft{}, err
 	}
@@ -1137,9 +1137,11 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 		return err
 	}
 	cids := mail.CIDs(d.HTML)
-	imgs, err := s.signatureImages(ctx, cids, false)
-	if err != nil {
-		return err
+	imgs := map[string]mail.Attachment{}
+	if d.Format != FormatPlain {
+		if imgs, err = s.signatureImages(ctx, cids, false); err != nil {
+			return err
+		}
 	}
 	atts, err := s.db.Query(ctx, `SELECT filename, content_type, path, cid, size FROM draft_attachments
 		WHERE draft_id = ? AND (cid IS NULL OR cid IN (SELECT value FROM json_each(?))) ORDER BY id`, draftID, encodeList(cids))
@@ -1147,8 +1149,10 @@ func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []str
 		return err
 	}
 	total := int64(len(d.HTML))
-	for _, a := range imgs {
-		total += int64(a.Size)
+	if d.Format != FormatPlain {
+		for _, a := range imgs {
+			total += int64(a.Size)
+		}
 	}
 	for _, a := range atts.Values {
 		total += store.Int(a[4])
