@@ -105,6 +105,25 @@ func TestShellNavigation(t *testing.T) {
 	want("forward with an empty stack", PageSettings)
 }
 
+func TestSettingsClickDuringSync(t *testing.T) {
+	var acc core.Account
+	h := newHarnessWith(t, []coretest.Option{coretest.WithoutAutoSync()}, func(e *coretest.Env) { acc = e.AddAccount(t, "alice@example.com") })
+	h.until("initial load", func() bool { return h.app.loaded })
+	r, ok := h.tt.Find(i18n.T("shell.nav.settings"))
+	if !ok {
+		t.Fatal("settings button missing")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	h.tt.MoveTo(at)
+	h.tt.Press(at, 0)
+	h.post(func() { h.app.onEvent(events.Event{Type: events.SyncStarted, AccountID: acc.ID}) })
+	h.see(i18n.T("shell.sync.syncing"))
+	h.tt.Release(at)
+	if h.app.route.Page != PageSettings {
+		t.Fatal("lost Settings click during sync")
+	}
+}
+
 func TestSyncStatus(t *testing.T) {
 	var acc core.Account // no background sync: a worker's sync would reset the age
 	h := newHarnessWith(t, []coretest.Option{coretest.WithoutAutoSync()}, func(e *coretest.Env) { acc = e.AddAccount(t, "alice@example.com") })
@@ -167,6 +186,100 @@ func TestSyncWorstFirst(t *testing.T) {
 	}
 }
 
+func TestSyncProgressUpdatesOpenMenuWithoutRefresh(t *testing.T) {
+	h, svc, accs := bootHarness(t, nil, "alice@example.com")
+	h.until("settled", func() bool {
+		return h.app.MailReady() && h.app.mail.viewsKnown && !h.app.mail.viewsPending() && !h.app.loads.loading
+	})
+	refreshes, lists := h.app.refreshes, svc.list.calls.Load()
+	p := events.Progress{Folder: "Project Mercury", Messages: 42, Elapsed: 6 * time.Second, FoldersDone: 2, FoldersTotal: 7}
+	show := func() {
+		h.app.onEvent(events.Event{Type: events.SyncProgress, AccountID: accs[0].ID, Progress: &p})
+		live.Bump()
+	}
+	show() // a missed start does not prevent showing progress
+	h.see("↓ 42")
+	if !h.tt.HasExactText("↓ 42") {
+		t.Fatal("chip should only show the download count")
+	}
+	h.click(i18n.Tf("shell.sync.downloaded", 42))
+	h.see(p.Folder)
+	h.see("6s · " + i18n.Tf("shell.sync.rate", "7.0"))
+	h.see(i18n.Tf("shell.sync.folders", 3, 7))
+	if h.tt.HasText("0 B") {
+		t.Fatal("unknown size shown as zero")
+	}
+	p.Bytes = 2048 // only the popover changes, not the chip
+	show()
+	h.see(i18n.Tf("shell.sync.downloaded", 42) + " · 2.0 KB")
+	p.Folder = "Project Gemini"
+	show()
+	h.see(p.Folder)
+	p.Messages, p.Bytes = 0, 0
+	show()
+	h.see(p.Folder)
+	h.see(i18n.Tf("shell.sync.folders", 3, 7))
+	if h.tt.HasText("↓ 0") || h.tt.HasText(i18n.Tf("shell.sync.rate", "0.0")) || h.tt.HasText(i18n.Tf("shell.sync.downloaded", 0)) {
+		t.Fatal("an idle folder check was shown as a stalled download")
+	}
+	h.advance(2 * refreshEvery)
+	if h.app.refreshes != refreshes || svc.list.calls.Load() != lists {
+		t.Fatalf("progress triggered %d refreshes and %d list reads", h.app.refreshes-refreshes, svc.list.calls.Load()-lists)
+	}
+}
+
+func TestSyncProgressKeepsMenuFocus(t *testing.T) {
+	for _, hidden := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sidebarHidden=%t", hidden), func(t *testing.T) {
+			h, _, accs := bootHarness(t, nil, "alice@example.com")
+			h.until("initial load", func() bool { return h.app.loaded })
+			before := i18n.Language()
+			t.Cleanup(func() { i18n.SetLanguage(before) })
+			i18n.SetLanguage("de")
+			h.app.sidebarHidden = hidden
+			id := accs[0].ID
+			h.app.onEvent(events.Event{Type: events.SyncStarted, AccountID: id})
+			live.Bump()
+			h.see(i18n.T("shell.sync.syncing"))
+			h.click(i18n.T("shell.sync.syncing"))
+			all := i18n.T("shell.sync.all")
+			h.see(all)
+			if err := h.tt.Focus(all); err != nil {
+				t.Fatal(err)
+			}
+			for _, done := range []int{0, 1, 31, 32} {
+				p := events.Progress{Messages: 1000 + done, FoldersDone: done, FoldersTotal: 32}
+				h.app.onEvent(events.Event{Type: events.SyncProgress, AccountID: id, Progress: &p})
+				live.Bump()
+				h.see(fmt.Sprintf("↓ %d", p.Messages))
+				h.see(fmt.Sprintf("Ordner %d von 32", min(done+1, 32)))
+				if !h.tt.Focused(all) {
+					t.Fatal("progress remounted the open sync menu")
+				}
+			}
+		})
+	}
+}
+
+func TestSyncProgressClearsPerAccount(t *testing.T) {
+	h, _, accs := bootHarness(t, nil, "alice@example.com", "bob@example.com")
+	h.until("initial load", func() bool { return h.app.loaded })
+	a, b := accs[0].ID, accs[1].ID
+	for _, id := range []int64{a, b} {
+		h.app.onEvent(events.Event{Type: events.SyncProgress, AccountID: id, Progress: &events.Progress{Messages: 8}})
+	}
+	live.Bump()
+	h.see("↓ 16")
+	h.app.onEvent(events.Event{Type: events.SyncFinished, AccountID: a})
+	if len(h.app.syncProgress) != 1 || h.app.syncProgress[b].Messages != 8 {
+		t.Fatalf("progress after finish: %+v", h.app.syncProgress)
+	}
+	h.app.onEvent(events.Event{Type: events.SyncFailed, AccountID: b, Kind: "timeout"})
+	if len(h.app.syncProgress) != 0 {
+		t.Fatalf("progress after failure: %+v", h.app.syncProgress)
+	}
+}
+
 // A sync's end lost with other events (events.Dropped) does not leave its
 // account syncing until its next round: the status goes back to its last sync.
 func TestSyncingClearsOnDroppedEvents(t *testing.T) {
@@ -181,10 +294,17 @@ func TestSyncingClearsOnDroppedEvents(t *testing.T) {
 	})
 	h.see("同步中")
 	h.post(func() {
+		h.app.onEvent(events.Event{Type: events.SyncProgress, AccountID: a.ID, Progress: &events.Progress{Messages: 23}})
+		live.Bump()
+	})
+	h.see("↓ 23")
+	h.post(func() {
 		h.app.onEvent(events.Event{Type: events.Dropped})
 		live.Bump()
 	})
-	h.until("syncing cleared", func() bool { return !h.app.syncBusy(a.ID) && !h.tt.HasText("同步中") })
+	h.until("syncing cleared", func() bool {
+		return !h.app.syncBusy(a.ID) && len(h.app.syncProgress) == 0 && !h.tt.HasText("↓ 23")
+	})
 }
 
 // TestSyncAllMultiAccountBatch: the status shows syncing until the last account
@@ -933,8 +1053,12 @@ func TestSidebarScrollbarFlushWithContentBorder(t *testing.T) {
 }
 
 // TestVibrancyShowsThroughTopBar: with the window's material on, the top
-// bar is drawn transparent, with the sidebar beside the content.
+// bar is drawn over it as a tint of the window's color (the light one's, and
+// the dark palettes' but Midnight's) or, in Midnight, not at all, with the
+// sidebar beside the content.
 func TestVibrancyShowsThroughTopBar(t *testing.T) {
+	prev := theme.ActiveDark()
+	t.Cleanup(func() { theme.SetDark(prev) })
 	h, _ := withAccount(t)
 	h.app.vibrancy = true
 	live.Bump()
@@ -946,15 +1070,25 @@ func TestVibrancyShowsThroughTopBar(t *testing.T) {
 	img := h.tt.Image()
 	tint := float32(theme.MaterialTint)
 	// The top bar's middle, above its text: light, the Window tint over the
-	// material, which still shows a little; dark, the material alone.
+	// material, which still shows a little; dark, Midnight's material alone,
+	// the other palettes' Window tint again.
 	if px, want := img.RGBAAt(img.Bounds().Dx()/2, 4).A, uint8(255*tint); px < want-1 || px > want+1 {
 		t.Errorf("top bar alpha %d: want %d, the material showing a little through the tint", px, want)
 	}
 	h.tt.SetDark(true)
-	h.tt.Frame()
-	img = h.tt.Image()
-	if px := img.RGBAAt(img.Bounds().Dx()/2, 4); px.A != 0 {
-		t.Errorf("dark top bar pixel %v: want transparent, the material showing", px)
+	for _, c := range []struct {
+		palette string
+		want    uint8
+	}{{core.DarkMidnight, 0}, {core.DarkDim, uint8(255 * tint)}, {core.DarkSlate, uint8(255 * tint)}} {
+		st := h.app.settings
+		st.DarkTheme = c.palette
+		h.app.changeSettings(st)
+		live.Bump()
+		h.tt.Frame()
+		img = h.tt.Image()
+		if px := img.RGBAAt(img.Bounds().Dx()/2, 4); diff(px.A, c.want) > 1 {
+			t.Errorf("dark top bar in %s: pixel %v, want alpha %d", c.palette, px, c.want)
+		}
 	}
 }
 

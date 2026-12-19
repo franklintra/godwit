@@ -217,3 +217,21 @@ func TestFindInlinePGP(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Nil(t, p)
 }
+
+func TestEscapeFromIgnoresBodyCTE(t *testing.T) {
+	var signed []byte
+	o := mail.Outgoing{
+		From:    "Alice <alice@example.com>",
+		To:      []string{"bob@example.com"},
+		Subject: "CTE in body",
+		HTML:    "<p>Content-Transfer-Encoding: 7bit</p><p>From the body</p>",
+		OpenPGP: &mail.OpenPGP{Sign: func(data []byte) ([]byte, string, error) {
+			signed = append([]byte(nil), data...)
+			return []byte("-----BEGIN PGP SIGNATURE-----\n\nfake\n-----END PGP SIGNATURE-----\n"), "pgp-sha256", nil
+		}},
+	}
+	_, _, err := mail.Build(o, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	assert.NotContains(t, string(signed), "\r\nFrom ", "body text mentioning 7bit must not disable From escaping")
+	assert.Contains(t, string(signed), "\r\n=46rom=\r\n the body")
+}

@@ -157,9 +157,11 @@ type Service struct {
 	settingsMu sync.Mutex                  // settings read then written (SetSettings, the trusted senders)
 	settingsAt settingsReads               // what loadSettings read, while the store has not written since
 	proxy      atomic.Pointer[proxyConfig] // the saved proxy (loadProxy, SetSettings), read by Proxy
+	switches   atomic.Pointer[netSwitches] // 网络隐私's saved switches (loadNetSwitches, SetSettings)
 	editMu     sync.Mutex                  // local changes (SetFlags, Move, Delete, drafts, Send) read then write
 	ruleRunMu  sync.Mutex                  // one rule run at a time (runRule): the consumer, a retry, a run over existing mail
 
+	outboxLocks sync.Map // account ID → 1-slot semaphore, independent of the receive lock
 	workersMu   sync.Mutex
 	workers     map[int64]*worker
 	closed      bool
@@ -244,6 +246,7 @@ type Service struct {
 	hookWakes         map[chan struct{}]struct{} // each running dispatcher's wake-up
 	labelsMu          sync.Mutex                 // label writes: a name is checked and saved under it
 	sigMu             sync.Mutex                 // signature writes (read, images stored, HTML saved, unused images cleaned), and a draft taking a signature; before editMu
+	parentMu          sync.Mutex                 // attaching an account: the one-level check and the write (ADR 0066)
 	identityMu        sync.Mutex                 // identity writes: the uniqueness check and the write
 	labelWake         chan struct{}              // wakes the label classifier
 	labelQuiet        quietSince                 // its last look found no work (pollWait)
@@ -372,6 +375,10 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		// an unreadable settings row must not keep mail from starting; the default, 跟随系统, stands until a save
 		slog.Warn("proxy settings unreadable, following the system proxy", "err", err)
 		s.setProxy(defaultSettings(), "")
+	}
+	if err := s.loadNetSwitches(ctx); err != nil {
+		slog.Warn("network privacy settings unreadable, using the defaults", "err", err)
+		s.setNetSwitches(defaultSettings())
 	}
 	// the hooks are package-wide: the last Service started owns them; they are
 	// set once and read the owner atomically, as an earlier Service's dial may still run

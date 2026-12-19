@@ -274,13 +274,39 @@ func (s *Service) decryptInto(ctx context.Context, g *gpg.GPG, v *OpenPGPView, d
 	}
 }
 
-// signatureView sums up gpg's first signature, checking the key's user IDs
-// against the sender's address from.
+// signatureView inspects all of gpg's signatures and reports the worst one,
+// checking each key's user IDs against the sender's address from and rejecting
+// weak digests (MD5, SHA-1) as verified.
 func (s *Service) signatureView(ctx context.Context, g *gpg.GPG, r gpg.Result, err error, from string) *OpenPGPSignature {
 	if err != nil || len(r.Signatures) == 0 {
 		return &OpenPGPSignature{Status: OpenPGPCheckFailed, Detail: string(gpg.SigError)}
 	}
-	sig := r.Signatures[0]
+	var worst *OpenPGPSignature
+	for _, sig := range r.Signatures {
+		v := s.singleSignatureView(ctx, g, sig, from)
+		if worst == nil || sigSeverity(v.Status) > sigSeverity(worst.Status) {
+			worst = v
+		}
+	}
+	return worst
+}
+
+func sigSeverity(status string) int {
+	switch status {
+	case OpenPGPBad:
+		return 4
+	case OpenPGPCheckFailed:
+		return 3
+	case OpenPGPUnknownKey:
+		return 2
+	case OpenPGPUnverified:
+		return 1
+	default: // OpenPGPVerified
+		return 0
+	}
+}
+
+func (s *Service) singleSignatureView(ctx context.Context, g *gpg.GPG, sig gpg.Signature, from string) *OpenPGPSignature {
 	v := &OpenPGPSignature{Detail: string(sig.Status), Fingerprint: sig.PrimaryFingerprint, KeyID: sig.KeyID,
 		UserID: sig.UserID, Created: sig.Created, Trust: string(sig.Trust), TrustModel: sig.TrustModel}
 	vouched := false // the trust model vouches for the sender's own user ID, not only another of the key's
@@ -303,7 +329,9 @@ func (s *Service) signatureView(ctx context.Context, g *gpg.GPG, r gpg.Result, e
 		v.Status = OpenPGPCheckFailed
 	case gpg.SigGood:
 		v.Status = OpenPGPUnverified
-		if sig.Trust.Valid() && vouched {
+		if sig.HashAlgo == 1 || sig.HashAlgo == 2 { // MD5, SHA-1
+			v.Detail = "weak_hash"
+		} else if sig.Trust.Valid() && vouched {
 			v.Status = OpenPGPVerified
 		}
 	default: // expired signature, expired or revoked key

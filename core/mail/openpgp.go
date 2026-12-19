@@ -164,12 +164,32 @@ func fieldName(f []byte) string {
 // keeping it under 76 characters. Build writes every text part
 // quoted-printable; an entity with a 7bit or 8bit part is left alone.
 func escapeFrom(e []byte) []byte {
-	lower := bytes.ToLower(e)
-	if !bytes.Contains(e, []byte("\r\nFrom ")) || bytes.Contains(lower, []byte("content-transfer-encoding: 7bit")) ||
-		bytes.Contains(lower, []byte("content-transfer-encoding: 8bit")) {
+	if !bytes.Contains(e, []byte("\r\nFrom ")) || hasPlainCTE(e, 0) {
 		return e
 	}
 	return bytes.ReplaceAll(e, []byte("\r\nFrom "), []byte("\r\n=46rom=\r\n "))
+}
+
+// hasPlainCTE reports whether e or any of its MIME subparts declares a 7bit or
+// 8bit Content-Transfer-Encoding in its headers (body text is ignored).
+func hasPlainCTE(e []byte, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	fields, body := splitHeader(e)
+	cte := strings.ToLower(strings.TrimSpace(headerValue(fields, "Content-Transfer-Encoding")))
+	if cte == "7bit" || cte == "8bit" {
+		return true
+	}
+	ct, params := contentType(fields)
+	if strings.HasPrefix(ct, "multipart/") && params["boundary"] != "" {
+		for _, part := range splitMultipart(body, params["boundary"]) {
+			if hasPlainCTE(part, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sevenBit checks the entity survives any transport unchanged: ASCII

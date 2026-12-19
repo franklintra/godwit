@@ -171,7 +171,7 @@ func (s *Service) failedQuoted(ctx context.Context, raw string) ([]Citation, err
 	}
 	out := make([]Citation, 0, len(ids))
 	for _, id := range ids {
-		rows, err := s.db.Query(ctx, "SELECT COALESCE(subject, ''), COALESCE(from_addr, ''), COALESCE(date, 0) FROM messages WHERE id = ?", id)
+		rows, err := s.db.Query(ctx, "SELECT COALESCE(subject, ''), COALESCE(from_addr, ''), COALESCE(sent_at, date, 0) FROM messages WHERE id = ?", id)
 		if err != nil {
 			return nil, err
 		}
@@ -504,6 +504,19 @@ func (s *Service) mailOf(ctx context.Context, job *runJob, n int) (int64, error)
 		}
 	}
 	return 0, fmt.Errorf("mail %d %w: use the id of a mail the tools returned", n, errMailNotFound)
+}
+
+// hasMailRef reports whether message msgID was shown to the model in job's
+// conversation (returned by a tool or quoted by the user).
+func (s *Service) hasMailRef(ctx context.Context, job *runJob, msgID int64) bool {
+	if job == nil || msgID <= 0 {
+		return false
+	}
+	job.refsMu.Lock()
+	defer job.refsMu.Unlock()
+	s.loadRefs(context.WithoutCancel(ctx), job)
+	_, ok := job.refs[msgID]
+	return ok
 }
 
 // contextCites numbers the mail an assist run's context shows (citeContext),

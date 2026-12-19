@@ -24,12 +24,18 @@ import (
 // Settings are the app-wide preferences, stored as one JSON row.
 // ReplyLanguage is "match" (the mail's language) or "reading".
 type Settings struct {
-	Theme, Density                               string
+	Theme, Density string
+	// DarkTheme is the dark palette drawn whenever the app is dark (Theme
+	// "dark", or "system" while the system is): one of DarkThemes. Midnight is
+	// the default (DefaultDarkTheme), "" too, the near-black palette the dark
+	// appearance had before the choice existed. Light mode has one palette.
+	DarkTheme                                    string
 	FontSize, BodyFontSize                       int // BodyFontSize 0 follows FontSize
 	UILanguage, ReadingLanguage, ReplyLanguage   string
 	NoTranslate                                  []string
 	LaunchAtLogin, ShowTrayIcon, UnreadInMenuBar bool
 	UnreadOnAppIcon                              bool
+	TrayIconAppearance                           string `json:",omitempty"` // empty: automatic; light, dark or color
 	// QuitToMenuBar is ⌘Q keeps Godwit in the menu bar (macOS): ⌘Q and the app
 	// menu's Quit hide every window and the Dock icon and leave Godwit running
 	// in the menu bar, still receiving mail, rather than quit. It holds only
@@ -104,6 +110,14 @@ type Settings struct {
 	// signature, which clients such as Mutt and Thunderbird recognize and
 	// fold; off by default.
 	SignatureDelimiter bool
+	// ComposeFormat is the format new drafts start in (Draft.Format):
+	// FormatHTML (the default; "" too) or FormatPlain. An account's own
+	// Account.ComposeFormat comes first.
+	ComposeFormat string
+	// ReplyInKind writes a reply in the format of the mail it answers: plain
+	// text to a mail with no HTML, HTML to one with HTML, whatever
+	// ComposeFormat says; off by default. Forwards keep the default.
+	ReplyInKind bool
 	// AutoLabel lets the classifier label new Inbox mail; on by default.
 	// A rescan runs either way.
 	AutoLabel bool
@@ -200,6 +214,30 @@ type Settings struct {
 	// password.
 	ProxyPassword    string `json:",omitempty"`
 	ProxyPasswordSet bool
+	// The connections Godwit makes by itself (网络隐私, Network privacy),
+	// each a switch, on by default.
+	//
+	// ModelCatalog fetches models.dev's catalog of model names and context
+	// windows (Options.ModelsDev): a day old, and when an unlisted model is
+	// asked about. Off, the copy already fetched stays in use.
+	ModelCatalog bool
+	// PluginRegistry refreshes the signed plugin directory (ADR 0016) from
+	// dl.godwit.email a minute after start, then daily, and as 插件 opens.
+	// Off, only RefreshPluginRegistry fetches it, so a release the reviewers
+	// withdraw keeps running until then (trust_revoked waits for it).
+	PluginRegistry bool
+	// Gravatar, Favicons and BIMI are the sources of sender avatars, each
+	// asked only where RemoteImages lets the message's images load:
+	// gravatar.com, by a SHA-256 of the sender's address; the icon of the
+	// sender's site (and of a model service's, ModelServiceAvatar); the logo
+	// the sender's domain publishes at default._bimi. BIMI off also skips
+	// the security scan's mark certificate (VMC) fetch, so no mail is
+	// marked a certified brand.
+	Gravatar, Favicons, BIMI bool
+	// UpdateChecks lets the app ask by itself whether a newer Godwit is out:
+	// the mygo updater's automatic checks (its updater.json, which the app
+	// keeps in step) and the update card's. Off, only Check for Updates asks.
+	UpdateChecks bool
 	// SettingsVersion is 2 once the default text grew from 13 to 14 px and a
 	// stored FontSize was raised by one to keep its sizes; 3 once a stored
 	// BodyFontSize of 14, the old default, became 0 (follow FontSize); 4 once
@@ -259,6 +297,26 @@ func parseSidebarOrder(s string) ([]string, bool) {
 	return order, slices.Equal(sorted, want)
 }
 
+// The dark palettes (Settings.DarkTheme): Midnight is near-black, Dim a soft
+// neutral gray, Graphite a warm gray, Slate a blue-gray. internal/theme
+// draws them.
+const (
+	DarkMidnight = "midnight"
+	DarkDim      = "dim"
+	DarkGraphite = "graphite"
+	DarkSlate    = "slate"
+)
+
+// DarkThemes are the dark palettes in the picker's order, from the darkest.
+var DarkThemes = []string{DarkMidnight, DarkDim, DarkGraphite, DarkSlate}
+
+// DefaultDarkTheme is the palette of a new install, of settings stored before
+// the choice existed, and of an empty or unknown name. To make another the
+// default, change this line, run UPDATE_PREVIEW_THEME=1 go test ./webui -run
+// TestPreviewThemeInSync, and follow the .dark block of web/src/shared/styles.css
+// (TestStylesDarkIsTheDefaultPalette says what differs).
+const DefaultDarkTheme = DarkMidnight
+
 // What leads a list row (Settings.ListRowOrder).
 const (
 	ListRowSender  = "sender"
@@ -295,11 +353,12 @@ const (
 )
 
 func defaultSettings() Settings {
-	return Settings{Theme: "system", Density: "standard", FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
+	return Settings{Theme: "system", Density: "standard", DarkTheme: DefaultDarkTheme, FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
 		BackgroundReceive: BackgroundReceiveUntilQuit, ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, BackgroundSync: BackgroundSyncInbox,
 		ThreadCollapse: true, ThreadCollapseThreshold: DefaultThreadCollapse, AutoLabel: true, LabelDisplay: LabelDisplayBoth, JudgeThreshold: 0.8,
 		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
-		SecurityWarnings: true, VerifiedBadge: true, SecurityAI: false, ProxyMode: ProxySystem}
+		SecurityWarnings: true, VerifiedBadge: true, SecurityAI: false, ProxyMode: ProxySystem,
+		ModelCatalog: true, PluginRegistry: true, Gravatar: true, Favicons: true, BIMI: true, UpdateChecks: true}
 }
 
 var langRE = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
@@ -316,16 +375,22 @@ func (st Settings) validate(kept []mask.Rule) error {
 		return false
 	}
 	switch {
+	case !in(st.TrayIconAppearance, "", "light", "dark", "color"):
+		return fmt.Errorf("invalid tray icon appearance %q", st.TrayIconAppearance)
 	case !in(st.Theme, "system", "light", "dark"):
 		return fmt.Errorf("invalid theme %q", st.Theme)
 	case !in(st.Density, "standard", "comfortable"):
 		return fmt.Errorf("invalid density %q", st.Density)
+	case st.DarkTheme != "" && !slices.Contains(DarkThemes, st.DarkTheme):
+		return fmt.Errorf("invalid dark theme %q", st.DarkTheme)
 	case !in(st.RemoteImages, "", "auto", "trusted", "ask"):
 		return fmt.Errorf("invalid remote images mode %q", st.RemoteImages)
 	case !in(st.MCPSend, "", MCPSendOff, MCPSendConfirm, MCPSendDirect):
 		return fmt.Errorf("invalid MCP send level %q", st.MCPSend)
 	case st.MCPHTTPPort != 0 && (st.MCPHTTPPort < MinMCPHTTPPort || st.MCPHTTPPort > 65535):
 		return fmt.Errorf("the MCP port must be between %d and 65535", MinMCPHTTPPort)
+	case !in(st.ComposeFormat, "", FormatHTML, FormatPlain):
+		return fmt.Errorf("invalid compose format %q", st.ComposeFormat)
 	case summaryRank(st.SummaryMode) < 0:
 		return fmt.Errorf("invalid summary level %q", st.SummaryMode)
 	case !in(st.ProxyMode, "", ProxySystem, ProxyCustom, ProxyOff):
@@ -605,6 +670,8 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 		password = prevPassword // kept as it is
 	}
 	s.setProxy(st, password)
+	s.setNetSwitches(st)
+	s.netSwitched(stored, st)
 	if proxyChanged(st, stored, password, prevPassword) {
 		s.redialAllWorkers()
 	}

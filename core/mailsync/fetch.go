@@ -79,6 +79,7 @@ type result struct {
 	originals Originals
 	dropped   []string // content hashes of messages deleted for good, for originals.Drop
 	core      Core     // nil when the caller gave none
+	backfill  func(messageID, threadID int64)
 }
 
 // gone records messages about to be deleted (or moved between threads) as changed.
@@ -123,6 +124,9 @@ func Sync(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 // folder synced (orphans, hidden locations, claims) to the next full round.
 func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int64, bus *events.Bus, only []backend.FolderRef, older int, core ...Core) (more bool, err error) {
 	var r result
+	if older == 0 && bus != nil {
+		r.backfill = backfillNotifier(bus, accountID, time.Now)
+	}
 	complete := false
 	defer func() {
 		if complete {
@@ -159,11 +163,32 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 	for ref, f := range s.folders {
 		states[ref] = f.state()
 	}
-	more, err = recv.Sync(ctx, backend.SyncRequest{
+	req := backend.SyncRequest{
 		Account: backend.Cursor(a.cursor), Folders: states, Only: only, Older: older,
 		Window: backend.Window{Newest: a.limit, Since: a.since(time.Now())}, Pages: BackfillPages, PageSize: BackfillPage,
 		HeaderFields: headerFields, TextBytes: PartFetchBytes, TextParts: textRefs, Local: s,
-	}, s.commit)
+	}
+	commit := s.commit
+	if older == 0 && bus != nil {
+		var progress roundProgress
+		stop := progress.start(bus, accountID)
+		defer stop()
+		req.FolderProgress = func(ref backend.FolderRef, visited, total int) {
+			name := ""
+			if f := s.folders[ref]; f != nil {
+				name = f.name
+			}
+			progress.folder(name, visited, total)
+		}
+		commit = func(page backend.Page) error {
+			if err := s.commit(page); err != nil {
+				return err
+			}
+			progress.stored(page)
+			return nil
+		}
+	}
+	more, err = recv.Sync(ctx, req, commit)
 	// A folder the server refused was skipped; the others completed.
 	var refused *backend.FolderError
 	if err != nil && !errors.As(err, &refused) {
@@ -709,6 +734,23 @@ func reshow(ctx context.Context, db *store.DB, accountID int64, r *result) error
 	return nil
 }
 
+// backfillNotifier gives the list a snapshot of committed imports during long
+// rounds. Keep the final event intact: threads can still merge later in the round.
+func backfillNotifier(bus *events.Bus, accountID int64, now func() time.Time) func(int64, int64) {
+	next := now().Add(2 * time.Second)
+	var ids, threads []int64
+	return func(id, thread int64) {
+		ids, threads = append(ids, id), append(threads, thread)
+		at := now()
+		if at.Before(next) {
+			return
+		}
+		bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: accountID, MessageIDs: ids, ThreadIDs: threads})
+		ids, threads = nil, nil
+		next = at.Add(2 * time.Second)
+	}
+}
+
 // publish announces what r collected.
 func (r *result) publish(bus *events.Bus, accountID int64) {
 	if len(r.received) > 0 {
@@ -984,16 +1026,14 @@ func toParsed(c *backend.Content) *mail.Parsed {
 			for i := range p.Attachments {
 				p.Attachments[i].Data = nil // downloaded on demand, as the backend's other mail
 			}
-			if p.Date.IsZero() {
-				p.Date = c.Date
-			}
+			dated(p, c)
 			textFromHTML(p)
 			return p
 		}
 	}
 	p := &mail.Parsed{}
 	if h, err := mail.Parse(c.Header); err == nil {
-		p.MessageID, p.Subject, p.Date, p.From, p.To, p.Cc = h.MessageID, h.Subject, h.Date, h.From, h.To, h.Cc
+		p.MessageID, p.Subject, p.Date, p.Arrived, p.From, p.To, p.Cc = h.MessageID, h.Subject, h.Date, h.Arrived, h.From, h.To, h.Cc
 		p.InReplyTo, p.References, p.ReplyTo = h.InReplyTo, h.References, h.ReplyTo
 		p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID = h.ListUnsubscribe, h.ListUnsubscribePost, h.ListID
 		p.AutoSubmitted, p.Precedence = h.AutoSubmitted, h.Precedence
@@ -1001,9 +1041,7 @@ func toParsed(c *backend.Content) *mail.Parsed {
 		p.RuleSent = h.RuleSent
 		p.SimpleLoginAlias, p.SimpleLoginOriginalFrom = h.SimpleLoginAlias, h.SimpleLoginOriginalFrom
 	}
-	if p.Date.IsZero() {
-		p.Date = c.Date
-	}
+	dated(p, c)
 	parts, atts := mail.ParseStructure(c.Structure)
 	p.Attachments = atts
 	for _, tp := range parts {
@@ -1027,6 +1065,22 @@ func toParsed(c *backend.Content) *mail.Parsed {
 	}
 	textFromHTML(p)
 	return p
+}
+
+// dated fills in the dates p's headers lack with when the backend says the
+// server received it. The topmost Received goes before that for p.Arrived:
+// Gmail's internalDate can be the Date header's, days before a delayed
+// message came (#1161).
+func dated(p *mail.Parsed, c *backend.Content) {
+	if p.Arrived.IsZero() {
+		p.Arrived = c.Date
+	}
+	if p.Date.IsZero() {
+		p.Date = c.Date
+		if p.Date.IsZero() {
+			p.Date = p.Arrived
+		}
+	}
 }
 
 // textFromHTML makes p's text from its HTML when it has none, or its text is

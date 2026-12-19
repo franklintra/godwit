@@ -77,6 +77,9 @@ type Platform interface {
 	// it, in CSS pixels: top for the collapsing sticky header and bottom for the
 	// floating reply card. Used when system native glass is unavailable. UI thread only.
 	BodyGlass(view ui.NativeWebView, top, bottom BodyGlassRect)
+	// BodyPan scrolls what a body's page shows at x, y sideways by dx, in CSS
+	// pixels: the page gets no wheel of its own. UI thread only.
+	BodyPan(view ui.NativeWebView, x, y, dx int)
 	// TranslateBody replaces only the body's text nodes; nil shows the original.
 	TranslateBody(message int64, texts map[string]string)
 	// Print prints the message's body page. UI thread only.
@@ -207,11 +210,12 @@ type syncBatch struct {
 
 // App is the interface's state. Every field is read and written on the UI thread.
 type App struct {
-	svc   Service
-	plat  Platform
-	post  func(func())
-	clock Clock
-	oauth OAuthFlow
+	svc           Service
+	plat          Platform
+	post          func(func())
+	clock         Clock
+	oauth         OAuthFlow
+	pendingDrafts map[draftRequest]bool
 
 	ctx      context.Context // cancelled by Close or Start's ctx
 	cancel   context.CancelFunc
@@ -313,6 +317,8 @@ type App struct {
 	ticking    bool                // a minute tick redraws the sync age
 	offScreen  bool                // the main window is out of sight (SetOffScreen): hidden to the menu bar, or minimized
 
+	syncProgress map[int64]events.Progress // latest snapshot of each active round
+
 	addAccount *onboarding // the add-account sheet; nil when closed
 	mail       *mailPage   // the Mail section
 	palette    palette     // the ⌘K search panel
@@ -392,6 +398,7 @@ func New(d Deps) *App {
 	a.pages[PageKit] = &kitPage{}
 	a.dev = d.Dev
 	a.syncing, a.syncAsked, a.syncErr, a.syncedAtBy = map[int64]bool{}, map[int64]bool{}, map[int64]syncFail{}, map[int64]time.Time{}
+	a.syncProgress = map[int64]events.Progress{}
 	a.undoToasts = map[int64]bool{}
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.quit = d.Quit
@@ -435,8 +442,12 @@ func (a *App) watchLatest() {
 }
 
 // readLatest asks the update feed for a newer version, for the sidebar's
-// update card and About's button.
+// update card and About's button; not while automatic update checks are
+// off (Settings.UpdateChecks), when only Check for Updates asks.
 func (a *App) readLatest() {
+	if !a.settings.UpdateChecks {
+		return
+	}
 	var v string
 	var auto bool
 	a.do(func(ctx context.Context) (err error) {
@@ -630,6 +641,7 @@ func (a *App) load() {
 		}
 		gone := func(id int64, _ bool) bool { _, ok := unread[id]; return !ok } // a removed account
 		maps.DeleteFunc(a.syncing, gone)
+		maps.DeleteFunc(a.syncProgress, func(id int64, _ events.Progress) bool { return gone(id, false) })
 		maps.DeleteFunc(a.syncErr, func(id int64, _ syncFail) bool { return gone(id, false) })
 		switch {
 		case len(accs) == 0 && a.route.Page != PageOnboarding:

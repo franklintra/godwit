@@ -179,6 +179,7 @@ type msgBody struct {
 	stopPaint    func()    // cancels the unresponsive page watchdog
 	glass        bodyGlass // what the frosted header and floating reply card cover of the page, as last told it (BodyGlass)
 	glassSet     bool      // whether glass has been sent since the page last reported its height
+	pan          float32   // the part of a pixel of sideways scrolling the page has yet to get (panBody)
 	translation  *aiRun    // the translated text currently displayed by the page
 
 	manualImages  bool  // only the user's 加载 choice for this message, kept across rebinds
@@ -925,11 +926,24 @@ func draftSource(msgs []core.MessageSummary, target int64, mode string) (core.Me
 	return replyTarget(msgs, target)
 }
 
+type draftRequest struct {
+	message int64
+	mode    string
+}
+
 // draft starts a reply, reply-all or forward of m from account acc (0 to
 // look it up by m's folder) and opens it in a compose window. A local
 // archive's mail is answered from the default account that sends (core picks
 // it): the compose window's From picks another.
 func (a *App) draft(m core.MessageSummary, acc int64, mode string) {
+	key := draftRequest{m.ID, mode}
+	if a.pendingDrafts[key] {
+		return
+	}
+	if a.pendingDrafts == nil {
+		a.pendingDrafts = make(map[draftRequest]bool)
+	}
+	a.pendingDrafts[key] = true
 	var id int64
 	a.do(func(ctx context.Context) (err error) {
 		if acc == 0 { // the folders have not loaded yet
@@ -941,6 +955,7 @@ func (a *App) draft(m core.MessageSummary, acc int64, mode string) {
 		id = d.ID
 		return err
 	}, func(err error) {
+		delete(a.pendingDrafts, key)
 		if err != nil {
 			a.toastErr(err)
 			return
@@ -1838,6 +1853,28 @@ func (r *reader) clearGlass(b *msgBody) {
 	}
 }
 
+// panBody gives b's page a wheel or touchpad move that goes mostly sideways, for a mail wider than
+// the column; any other is left to scroll the reader. The page gets whole pixels: what is left of
+// one adds to the next move.
+func (r *reader) panBody(b *msgBody, ev ui.ScrollEvent) bool {
+	if b.view == nil {
+		return false
+	}
+	dx, dy := ev.DX, ev.DY
+	if dx == 0 && ev.Mods&ui.Shift != 0 { // Shift turns a wheel sideways, as the scroll containers have it
+		dx, dy = dy, 0
+	}
+	if math.Abs(float64(dx)) <= math.Abs(float64(dy)) {
+		return false
+	}
+	b.pan += dx
+	if whole := math.Trunc(float64(b.pan)); whole != 0 {
+		b.pan -= float32(whole)
+		r.p.a.plat.BodyPan(b.view, int(ev.X), int(ev.Y), int(whole))
+	}
+	return true
+}
+
 // openReader is the reader whose message the title bar's actions act on: the
 // thread shown (the one before it while a switch builds), when there is one.
 // None when the list is empty, a draft or the outbox shows, or a view is edited.
@@ -1875,7 +1912,26 @@ func (p *mailPage) titleActions() {
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyR, reply("reply"))
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyR, reply("reply_all"))
-	live.Page(p.titleButtons)
+	// Keep the pressed button through unrelated refreshes. A different
+	// session or a changed action must still cancel the press.
+	type buttons struct {
+		target           *session
+		blocked, starred bool
+		role, language   string
+		disabled         [5]string
+	}
+	live.PageOn(func() buttons {
+		r, ok := p.openReader()
+		if !ok {
+			return buttons{}
+		}
+		b := buttons{target: r.session, blocked: p.reader.prev != nil, starred: r.starred(), role: p.currentFolderRole(), language: i18n.Language()}
+		rows := r.items()
+		for i, act := range [...]string{"toggle_star", "inbox", "archive", "junk", "delete"} {
+			b.disabled[i] = p.cannot(rows, act)
+		}
+		return b
+	}, func(buttons) { p.titleButtons() })
 }
 
 // titleButtons are the title bar's actions on the open thread.
@@ -2081,7 +2137,7 @@ func (r *reader) renderMessages() {
 					r.revealAt(m.ID, part)
 					r.message(m)
 				default:
-					live.Page(func() { r.folded(r.now(m)) })
+					r.folded(m)
 				}
 			})
 		})
@@ -2114,14 +2170,6 @@ type (
 	threadPart    struct{ id int64 }
 	threadHistory struct{ first int64 }
 )
-
-// nameMotion moves a message's sender name from its folded row to its
-// open header, and back.
-func nameMotion(id int64) style.Attr {
-	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: theme.MotionBase}, Position: true, Match: senderName{id}})
-}
-
-type senderName struct{ id int64 }
 
 // historyToggle is a history card: when hidden is non-empty, a stacked-paper
 // card summarizing those hidden messages (up to three participant avatars,
@@ -2187,8 +2235,8 @@ func historyDateRange(now time.Time, hidden []core.MessageSummary) string {
 	if len(hidden) == 0 {
 		return ""
 	}
-	first := i18n.FormatDate(hidden[0].Date, now)
-	last := i18n.FormatDate(hidden[len(hidden)-1].Date, now)
+	first := i18n.FormatDate(hidden[0].SentAt, now)
+	last := i18n.FormatDate(hidden[len(hidden)-1].SentAt, now)
 	if first == last {
 		return first
 	}
@@ -2211,9 +2259,32 @@ func foldArrow(rot float32) {
 	})
 }
 
+type badgeState struct {
+	report gomail.SecurityReport
+	shown  bool
+}
+
+func (r *reader) badgeState(sec gomail.SecurityReport) badgeState {
+	return badgeState{sec, showSecurity(r.p.a.settings, sec.Status)}
+}
+
 // folded is a message as one line on a paper: avatar, sender, the start of
 // its text, time, and the chevron that expands it.
 func (r *reader) folded(m core.MessageSummary) {
+	type row struct {
+		from, name, snippet, gist, date string
+		avatar                          ui.ImageSource
+		blocked                         bool
+		badge                           badgeState
+		width                           float32
+	}
+	live.On(func() row {
+		n := r.now(m)
+		return row{n.From, n.FromName, n.Snippet, r.gist(n.ID), listTime(r.p.a.clock.Now(), n.Date), r.shownAvatar(n), r.isBlocked(n.From), r.badgeState(n.Security), r.p.a.readerMaxWidth()}
+	}, func(row) { r.foldedRow(r.now(m)) })
+}
+
+func (r *reader) foldedRow(m core.MessageSummary) {
 	c := ui.Current()
 	t, th := theme.Of(), ui.Untrack(c.Theme)
 	name, _ := senderOf(m)
@@ -2222,7 +2293,7 @@ func (r *reader) folded(m core.MessageSummary) {
 		// 44 high from its content: the paper's 2 and the avatar's 4 above it, as an open message's header has them, so its avatar stays exactly where it was.
 		paperButton(func() { r.toggle(m.ID) }).Style(style.AlignSelf(style.Stretch), style.Gap(th.Space(2.5)), style.Padding(th.Space(0.5), th.Space(3))).Children(func() {
 			kit.AvatarImage(name, avatar).Style(style.Margin(th.Space(1), 0))
-			ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.NoShrink(true), nameMotion(m.ID))
+			ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.NoShrink(true))
 			if r.isBlocked(m.From) {
 				kit.Badge(i18n.T("reader.blocked_badge"))
 			}
@@ -2238,7 +2309,7 @@ func (r *reader) folded(m core.MessageSummary) {
 			} else {
 				ui.Text(m.Snippet).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 			}
-			kit.Text(listTime(r.p.a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
+			kit.Text(listTime(r.p.a.clock.Now(), m.SentAt), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 			foldArrow(0)
 		})
 	})
@@ -2409,8 +2480,18 @@ func (r *reader) details(anchor ui.Element, m core.MessageSummary, b *msgBody) {
 	if b != nil && b.msg.ReplyTo != "" {
 		replyTo = splitAddresses(b.msg.ReplyTo)
 	}
-	date := m.Date.In(now.Location())
-	kit.PopoverAt(anchor, live.Sig(&r.detailsOpen), kit.Below(style.Start), func() {
+	date := m.SentAt.In(now.Location())
+	kit.PopoverPanel(anchor, live.Sig(&r.detailsOpen), kit.Below(style.Start), func(panel ui.Element) {
+		// The overlay is outside the reader's scroll tree. Forward vertical
+		// motion without making the selectable addresses click-through.
+		panel.OnScroll(func(ev ui.ScrollEvent) bool {
+			s := r.scroll
+			if s == nil || ev.DY == 0 {
+				return false
+			}
+			s.ScrollTo(s.X(), s.Y()+ev.DY)
+			return true
+		})
 		cut := map[string]bool{} // values cut to fit, by their text
 		// A value cut to fit copies whole: a selection there holds only what shows.
 		copyWhole := func(parts []ui.SelectedText) transfer.Data {
@@ -2501,7 +2582,8 @@ func (r *reader) message(m core.MessageSummary) {
 	r.column().Style(style.Padding(th.Space(2), th.Space(3), th.Space(2.5)), style.Gap(th.Space(3.5))).Children(func() {
 		// the header, 14 above what follows; the AI parts, alerts and body in a column of their own 10 apart
 		ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(2.5))).Children(func() {
-			live.Page(func() { r.messageHead(r.now(m)) })
+			r.messageHead(m)
+			live.Page(func() { r.messageNotices(r.now(m)) })
 			r.messageBody(m)
 		})
 		live.Page(func() { r.messageFoot(r.now(m)) })
@@ -2535,20 +2617,34 @@ func (r *reader) messageSecurity(m core.MessageSummary) gomail.SecurityReport {
 	return sec
 }
 
-// messageHead is an open message's sender, its AI parts and cards, and what
-// stands for its body until it is ready, or the alerts over it.
+// Keep the recipient popover and its text selection alive while other parts
+// of the message (avatar, security, images, AI cards) finish loading.
 func (r *reader) messageHead(m core.MessageSummary) {
+	type header struct {
+		from, name  string
+		via         core.SimpleLoginVia
+		relay, fold bool
+	}
+	live.On(func() header {
+		n := r.now(m)
+		k := header{from: n.From, name: n.FromName, relay: n.Via != nil, fold: len(r.msgs) > 1}
+		if n.Via != nil {
+			k.via = *n.Via
+		}
+		return k
+	}, func(header) { r.senderRow(r.now(m)) })
+}
+
+func (r *reader) senderRow(m core.MessageSummary) {
 	c := ui.Current()
 	t, th := theme.Of(), ui.Untrack(c.Theme)
-	b := r.bodies[m.ID]
-	sec := r.messageSecurity(m)
 	name, addr := senderOf(m)
 	// The sender, its avatar or name, opens its actions (block, copy,
 	// mail from them); it no longer folds.
 	target := cmp.Or(addr, m.From)
 	senderActions := func(e ui.Element) {
 		if target != "" {
-			e.Menu(func(menu *ui.Menu) { r.senderMenu(menu, addr, target, m.ID, sec) })
+			e.Menu(func(menu *ui.Menu) { r.senderMenu(menu, addr, target, m.ID, r.messageSecurity(r.now(m))) })
 		}
 	}
 	ui.Row().Style(style.Gap(th.Space(2.5)), style.Align(style.Center), style.Margin(0, 0, th.Space(1.5), 0)).Children(func() {
@@ -2557,17 +2653,20 @@ func (r *reader) messageHead(m core.MessageSummary) {
 			Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1), 0, 0, 0))
 		senderActions(avatar)
 		avatar.Children(func() {
-			// Until the avatar is fetched or refused, a pulse, or in a thread what
-			// its folded row showed (no grey flash as it opens); then the image or
-			// the initial.
-			switch loading := b == nil || b.err == nil && !b.ready || b.avatarRun.loading; {
-			case loading && len(r.msgs) == 1:
-				kit.Skeleton(th.Space(8), th.Space(8)).Style(style.Radius(t.Radius.Lg)).Style(style.NoShrink(true)).Label(name)
-			case loading:
-				kit.AvatarImage(name, r.shownAvatar(m))
-			default:
-				kit.AvatarImage(name, b.avatar)
-			}
+			live.Page(func() {
+				b := r.bodies[m.ID]
+				// Until the avatar is fetched or refused, a pulse, or in a thread what
+				// its folded row showed (no grey flash as it opens); then the image or
+				// the initial.
+				switch loading := b == nil || b.err == nil && !b.ready || b.avatarRun.loading; {
+				case loading && len(r.msgs) == 1:
+					kit.Skeleton(th.Space(8), th.Space(8)).Style(style.Radius(t.Radius.Lg)).Style(style.NoShrink(true)).Label(name)
+				case loading:
+					kit.AvatarImage(name, r.shownAvatar(m))
+				default:
+					kit.AvatarImage(name, b.avatar)
+				}
+			})
 		})
 		// The name's line tops the avatar, whose margin keeps it where its folded row had it.
 		ui.Column().Style(style.Shrink(1), style.Gap(th.Space(0.5)), style.AlignSelf(style.Start), style.Margin(th.Space(1), 0, 0, 0)).Children(func() {
@@ -2577,7 +2676,7 @@ func (r *reader) messageHead(m core.MessageSummary) {
 					Style(style.Padding(th.Space(0.5), th.Space(1.5))).Style(style.Margin(-th.Space(0.5), -th.Space(1.5))).Style(style.Radius(t.Radius.Md))
 				senderActions(who)
 				who.Children(func() {
-					ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), nameMotion(m.ID))
+					ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true))
 					shown := addr
 					if m.Via != nil && m.Via.SenderEmail != "" { // SimpleLogin's real sender; From stays its reverse alias (ADR 0053)
 						shown = m.Via.SenderEmail
@@ -2587,13 +2686,13 @@ func (r *reader) messageHead(m core.MessageSummary) {
 					}
 					ui.Icon(icons.Get("chevron-down")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.TextColor(t.Muted))
 				})
-				if r.isBlocked(m.From) {
+				live.Show(func() bool { return r.isBlocked(m.From) }, func() {
 					badge := kit.Pressable(kit.PressableOpts{})
 					senderActions(badge)
 					badge.Children(func() {
 						kit.Badge(i18n.T("reader.blocked_badge"))
 					})
-				}
+				})
 				switch {
 				case m.Via != nil && m.Via.Relay == core.RelayApple: // Apple's private relay (ADR 0058)
 					text := i18n.T("reader.applerelay.via")
@@ -2606,19 +2705,40 @@ func (r *reader) messageHead(m core.MessageSummary) {
 					via := kit.Badge(i18n.Tf("reader.simplelogin.via", m.Via.Alias))
 					kit.TooltipLabelled(via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))
 				}
-				r.securityBadge(m.ID, sec)
-				r.unsubInline(m.ID, b)
+				live.On(func() badgeState { return r.badgeState(r.messageSecurity(r.now(m))) }, func(s badgeState) { r.securityBadge(m.ID, s.report) })
+				live.On(func() [2]bool { return [2]bool{m.ID == r.unsubMessage(), r.isUnsubscribing(m.ID, r.bodies[m.ID])} }, func([2]bool) { r.unsubInline(m.ID, r.bodies[m.ID]) })
 			})
 			ui.Row().Style(style.Wrap(true), style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
-				r.recipientsLine(m, b)
-				r.trackersNote(b)
-				r.openpgpNote(b)
-				r.imagesNote(m, b, addr)
+				type recipientsKey struct {
+					text, to, cc, replyTo, account string
+					date                           time.Time
+					open                           bool
+				}
+				live.On(func() recipientsKey {
+					n := r.now(m)
+					k := recipientsKey{text: r.recipients(n), date: n.Date, open: r.detailsOpen && r.detailsID == m.ID}
+					if k.open {
+						k.to, k.cc = strings.Join(n.To, "\x00"), strings.Join(n.Cc, "\x00")
+						if b := r.bodies[m.ID]; b != nil {
+							k.replyTo = b.msg.ReplyTo
+						}
+						if len(r.p.a.accounts) > 1 {
+							k.account = r.accountOf(n)
+						}
+					}
+					return k
+				}, func(recipientsKey) { r.recipientsLine(r.now(m), r.bodies[m.ID]) })
+				live.Page(func() {
+					b := r.bodies[m.ID]
+					r.trackersNote(b)
+					r.openpgpNote(b)
+					r.imagesNote(r.now(m), b, addr)
+				})
 			})
 		})
 		ui.Spacer()
 		// on the name's line: its middle, a smaller text's and the chevron's
-		kit.Text(senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1.5), 0, 0, 0))
+		kit.Text(live.F(func() string { return senderDate(r.p.a.clock.Now(), r.now(m).SentAt) }), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1.5), 0, 0, 0))
 		if len(r.msgs) > 1 { // only a thread of more than one message folds
 			fold := kit.Pressable(kit.PressableOpts{OnClick: func() { defer live.Bump(); r.toggle(m.ID) }}).
 				Style(style.Width(th.Space(7)), style.Height(th.Space(7))).Style(style.Radius(t.Radius.Md)).Style(style.Align(style.Center), style.Justify(style.Center)).Style(style.NoShrink(true)).Label(i18n.T("reader.fold")).
@@ -2629,6 +2749,10 @@ func (r *reader) messageHead(m core.MessageSummary) {
 			kit.TooltipLabelled(fold, i18n.T("reader.fold"))
 		}
 	})
+}
+
+func (r *reader) messageNotices(m core.MessageSummary) {
+	b := r.bodies[m.ID]
 	r.aiArea(m)
 	r.cards(m)
 	switch {
@@ -2712,6 +2836,7 @@ func (r *reader) messageBody(m core.MessageSummary) {
 			}
 			return th.Space(6)
 		})))
+		wv.OnScroll(func(ev ui.ScrollEvent) bool { return r.panBody(b, ev) })
 		if goos != "linux" {
 			wv.Style(style.Radius(t.Radius.Xl), style.Overflow(style.Clip))
 		}

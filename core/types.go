@@ -72,6 +72,13 @@ type Account struct {
 	Kind                                    string // "" a mail account, KindLocalArchive
 	ReceiveOnly                             bool   // added without working SMTP: it syncs but never sends (ErrReceiveOnly)
 	Position                                int    // its place in the accounts list, shared with standalone address books (ReorderAccountEntries)
+	// ComposeFormat is the format its new drafts start in (Draft.Format):
+	// FormatHTML, FormatPlain, or "" for Settings.ComposeFormat.
+	ComposeFormat string
+	// ParentID is the account this one is attached to (ADR 0066): the
+	// sidebar shows it under that account, as one of its mailboxes. 0 for
+	// a top-level account. Only one level: a parent has none itself.
+	ParentID int64
 	// Features is what its receiving server can do (协议能力), recorded at
 	// the add-account check, a server change and each sign-in (ADR 0034);
 	// nil before the first. See Unsupported.
@@ -163,6 +170,8 @@ type AccountPatch struct {
 	IconImage              []byte  // an uploaded png, jpeg, gif, webp or svg: Icon becomes image:<n>
 	AIInstructions         *string // trimmed, at most MaxAIInstructions runes
 	LabelKeywords          *bool   // turning it on imports the server's keywords at once
+	ComposeFormat          *string // Account.ComposeFormat: FormatHTML, FormatPlain or "" for the settings'
+	ParentID               *int64  // Account.ParentID: the account to attach it to, 0 to detach (ErrAccountParent)
 }
 
 // AccountIcon is an account's uploaded icon image.

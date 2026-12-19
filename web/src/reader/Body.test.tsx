@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import type { ReaderBinding, ReaderBody, ReaderGlass, Theme } from "@/mygo";
+import type { ReaderBinding, ReaderBody, ReaderGlass, ReaderPan, Theme } from "@/mygo";
 
 const h = vi.hoisted(() => {
   const load = vi.fn();
@@ -16,6 +16,7 @@ const h = vi.hoisted(() => {
     body: new Set<(b: ReaderBody) => void>(),
     theme: new Set<(t: Theme) => void>(),
     glass: new Set<(g: ReaderGlass) => void>(),
+    pan: new Set<(p: ReaderPan) => void>(),
   };
 });
 vi.mock("@/mygo", () => ({
@@ -35,6 +36,7 @@ vi.mock("@/mygo", () => ({
     readerBody: { on: h.on(h.body) },
     theme: { on: h.on(h.theme) },
     readerGlass: { on: h.on(h.glass) },
+    readerPan: { on: h.on(h.pan) },
   },
 }));
 
@@ -193,6 +195,41 @@ test("what the bars cover blurs via translate3d refs and fades briefly on fast f
   emit({ top: { x: 0, y: 200, w: 696, h: 44, r: 0 }, bottom: empty });
   expect(band("top")?.style.display).toBe("block");
   expect(band("bottom")?.style.display).toBe("none");
+});
+
+test("a sideways scroll moves the innermost box that can, then the body", async () => {
+  const { doc } = await start(
+    body(1, '<div id="code" style="overflow-x:auto"><b id="in">x</b></div><p id="out">y</p>'),
+  );
+  const get = (id: string) => doc.getElementById(id) as HTMLElement;
+  const [wrap, code] = [get("godwit-body"), get("code")];
+  // jsdom lays nothing out: give both boxes a range, as a browser clamps them.
+  const ranged = (el: HTMLElement, max: number) => {
+    let left = 0;
+    Object.defineProperty(el, "scrollLeft", {
+      get: () => left,
+      set: (v: number) => {
+        left = Math.max(0, Math.min(max, v));
+      },
+    });
+  };
+  ranged(wrap, 100);
+  ranged(code, 30);
+  wrap.style.overflowX = "auto";
+  let under = get("in");
+  doc.elementFromPoint = () => under;
+  const pan = (dx: number, binding = 1) => {
+    act(() => {
+      for (const f of h.pan) f({ binding, x: 5, y: 5, dx });
+    });
+    return [code.scrollLeft, wrap.scrollLeft];
+  };
+  expect(pan(20, 2)).toEqual([0, 0]); // another mail's
+  expect(pan(40)).toEqual([30, 0]);
+  expect(pan(40)).toEqual([30, 40]); // the code block is at its end
+  expect(pan(-10)).toEqual([20, 40]);
+  under = get("out");
+  expect(pan(500)).toEqual([20, 100]);
 });
 
 test("the iframe is sandboxed (scripts allowed for WebKit's listeners; the CSP forbids them), borderless and unscrolled", async () => {
@@ -581,6 +618,32 @@ test("dark neutral mail keeps readable text and distinct card and secondary text
   expect(style("card").backgroundColor).not.toBe(style("paper").backgroundColor);
   expect(style("paper").filter).not.toContain("invert");
   expect(input.html).toBe(html);
+});
+
+// The dark palettes (internal/theme/dark.go) differ in background; the mail's canvas is the theme's.
+const slateTheme: Theme = {
+  ...darkTheme,
+  dark: {
+    "--background": "#22272e",
+    "--foreground": "#c9d4df",
+    "--muted-foreground": "#97a4b3",
+    "--muted": "#39414b",
+  },
+};
+
+test("dark mail sits on the chosen dark theme's background, and follows a change of it", async () => {
+  const html = `<div id="paper" style="background:#fff;color:#111"><p id="primary">Order received</p></div>`;
+  const { doc, win } = await start(body(1, html, { theme: darkTheme }));
+  const paper = () => win.getComputedStyle(doc.getElementById("paper") as HTMLElement);
+  expect(paper().backgroundColor).toBe("rgb(10, 10, 10)"); // Midnight
+  act(() => {
+    for (const receive of h.theme) receive(slateTheme);
+  });
+  const next = await loaded();
+  const slate = next.win.getComputedStyle(next.doc.getElementById("paper") as HTMLElement);
+  expect(slate.backgroundColor).toBe("rgb(34, 39, 46)"); // Slate's #22272e, not a black box on a gray pane
+  const text = next.win.getComputedStyle(next.doc.getElementById("primary") as HTMLElement).color;
+  expect(Number(text.match(/\d+/)?.[0])).toBeGreaterThan(150);
 });
 
 test("first-line and first-letter styles keep their complete original region while ordinary text adapts", async () => {

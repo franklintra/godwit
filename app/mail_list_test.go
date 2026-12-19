@@ -128,6 +128,81 @@ func (h *harness) scrollLoad(n int) {
 	})
 }
 
+// A posted sync update can land between the two halves of one click.
+func TestMailClickAcrossRefresh(t *testing.T) {
+	for _, target := range []string{"sidebar", "list", "action"} {
+		t.Run(target, func(t *testing.T) {
+			h, accs := mailHarness(t, nil, "alice@example.com")
+			h.putMany(accs[0], 2)
+			h.waitMail("two messages", func() bool { return len(h.items()) == 2 })
+			first, second := h.items()[0], h.items()[1]
+			h.openThread(first.ID)
+			p := h.app.mail
+			h.until("reader ready", func() bool { return p.reader.loaded && !p.list.loading })
+			label := map[string]string{
+				"sidebar": i18n.T("mail.unified.starred"),
+				"list":    second.Subject,
+				"action":  i18n.T("mail.action.star"),
+			}[target]
+			r, ok := h.tt.Find(label)
+			if !ok {
+				t.Fatalf("no %q", label)
+			}
+			pt := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+			h.tt.MoveTo(pt)
+			h.tt.Press(pt, 0)
+			seq := p.reloadSeq
+			if target == "action" {
+				// A changed unread count also rebuilds the title next to the button.
+				// Two arrivals outnumber even a concurrent mark-read of the first thread.
+				for i, subject := range []string{"more", "another"} {
+					h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", accs[0].Email, subject, "body", at(h.clock.Now(), 2+i)))
+				}
+				h.syncNow(accs[0])
+				h.post(p.reload)
+			} else {
+				h.post(p.refreshList)
+			}
+			h.until("refresh landed", func() bool { return p.reloadSeq > seq && !p.list.loading && !p.reader.read.loading })
+			h.tt.Release(pt)
+			switch target {
+			case "sidebar":
+				if h.app.route.View.Unified != "starred" {
+					t.Fatalf("sidebar click lost: %+v", h.app.route)
+				}
+			case "list":
+				if h.app.route.ThreadID != second.ID {
+					t.Fatalf("list click lost: %+v", h.app.route)
+				}
+			case "action":
+				h.waitMail("the open thread starred", p.reader.starred)
+				if h.app.route.ThreadID != first.ID {
+					t.Fatalf("star click lost: %+v", h.app.route)
+				}
+			}
+		})
+	}
+}
+
+func TestSidebarRefreshAfterCanceledClick(t *testing.T) {
+	h, _ := mailHarness(t, nil, "alice@example.com")
+	r := h.findSidebar(i18n.T("mail.unified.starred"))
+	pt := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	h.tt.MoveTo(pt)
+	h.tt.Press(pt, 0)
+	h.app.accounts[0].Alias = "Renamed"
+	live.Bump()
+	h.tt.Frame()
+	if h.tt.HasText("Renamed") {
+		t.Fatal("sidebar replaced while pressed")
+	}
+	h.tt.Release(ui.Point{})
+	h.tt.Frame()
+	if !h.tt.HasText("Renamed") || h.app.route.View.Unified != "inbox" {
+		t.Fatal("releasing outside should refresh the sidebar without navigating")
+	}
+}
+
 func TestSidebarAccountsAndViews(t *testing.T) {
 	h, accs := mailHarness(t, nil, "alice@example.com", "carol@example.com")
 	alias := "Work"
@@ -1132,7 +1207,7 @@ func TestRowUnreadCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitMail("two unread of three", func() bool { return h.items()[0].Unread == 2 })
-	h.until("the dot labeled 2 unread", func() bool { _, ok := h.tt.Find("2 未读"); return ok })
+	h.until("the stripe labeled 2 unread", func() bool { _, ok := h.tt.Find("2 未读"); return ok })
 	if n := h.items()[0].Count; n != 3 {
 		t.Fatalf("the row holds %d messages, want 3", n)
 	}
@@ -1514,17 +1589,87 @@ func TestEmptyFolderLoadingOlder(t *testing.T) {
 		o := &h.app.mail.older
 		return !o.read.loading && (o.done[f.ID] || o.err != nil || o.notYet == f.ID)
 	})
-	h.post(func() { h.app.mail.older.read.loading = true })
+	h.post(func() { h.app.mail.list.loading = true })
+	h.advance(refreshEvery)
+	h.see(i18n.T("mail.empty")) // a background refresh keeps the settled empty state
+	syncingTitle := i18n.T("shell.sync.syncing")
+	countText := func(want string) int {
+		n := 0
+		for _, s := range h.tt.Texts() {
+			if s == want {
+				n++
+			}
+		}
+		return n
+	}
+	h.post(func() {
+		h.app.mail.list.loading = false
+		h.app.syncing[accs[0].ID] = true
+	})
+	h.advance(refreshEvery)
+	h.see(i18n.T("mail.empty")) // an already-synced empty folder stays empty during background sync
+	bgSyncCount := countText(syncingTitle)
+	h.post(func() {
+		delete(h.app.syncedAtBy, accs[0].ID)
+		h.app.mail.older.read.loading = true
+	})
 	h.advance(refreshEvery)
 	for _, s := range h.tt.Texts() {
 		if s == "没有邮件" || strings.HasPrefix(s, "正在加载更早") {
 			t.Fatalf("%q while the empty folder loads: %q", s, h.tt.Texts())
 		}
 	}
+	if got := countText(syncingTitle); got != bgSyncCount {
+		t.Fatalf("empty folder showed syncing (%d vs %d) while loading older mail: %q", got, bgSyncCount, h.tt.Texts())
+	}
+	h.post(func() {
+		h.app.mail.older.read.loading = false
+	})
+	h.advance(refreshEvery)
+	if h.tt.HasText(i18n.T("mail.empty")) {
+		t.Fatalf("expected syncing empty state before initial sync completes: %q", h.tt.Texts())
+	}
+	if got := countText(syncingTitle); got != bgSyncCount+1 {
+		t.Fatalf("expected list syncing state (%d vs %d): %q", got, bgSyncCount+1, h.tt.Texts())
+	}
 }
 
-// List row avatars align to the same 16 px left visual axis as the list header
-// ("今天"), with the unread dot pinned as a badge on the avatar's top-left corner.
+func TestUnifiedInboxInitialSyncing(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}}) })
+	h.until("unified inbox loaded", func() bool {
+		return h.app.mail.view == core.View{Unified: "inbox"} && !h.app.mail.list.loading && h.app.mail.listLanded
+	})
+	syncingTitle := i18n.T("shell.sync.syncing")
+	countText := func(want string) int {
+		n := 0
+		for _, s := range h.tt.Texts() {
+			if s == want {
+				n++
+			}
+		}
+		return n
+	}
+	h.post(func() {
+		h.app.syncing[accs[0].ID] = true
+		h.app.syncedAtBy[accs[0].ID] = h.clock.Now()
+	})
+	h.advance(refreshEvery)
+	h.see(i18n.T("mail.empty")) // already synced: stays empty during background sync
+	bgSyncCount := countText(syncingTitle)
+	h.post(func() {
+		delete(h.app.syncedAtBy, accs[0].ID)
+	})
+	h.advance(refreshEvery)
+	if h.tt.HasText(i18n.T("mail.empty")) {
+		t.Fatalf("expected unified inbox syncing state before initial sync completes: %q", h.tt.Texts())
+	}
+	if got := countText(syncingTitle); got != bgSyncCount+1 {
+		t.Fatalf("expected unified inbox list syncing state (%d vs %d): %q", got, bgSyncCount+1, h.tt.Texts())
+	}
+}
+
+// The unread stripe belongs in the gutter, without shifting the avatar or text.
 func TestMailListAvatarAlignsWithHeader(t *testing.T) {
 	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
 	base := h.clock.Now()
@@ -1541,19 +1686,35 @@ func TestMailListAvatarAlignsWithHeader(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing sender row: %q", h.tt.Texts())
 	}
-	dot, ok := h.tt.Find(i18n.Tf("mail.row.unread", 1))
+	label := i18n.Tf("mail.row.unread", 1)
+	stripe, ok := h.tt.Find(label)
 	if !ok {
-		t.Fatalf("missing unread dot: %q", h.tt.Texts())
+		t.Fatalf("missing unread marker: %q", h.tt.Texts())
 	}
 	// Avatar (32 px) + gap (10 px) sits directly to the left of the sender column.
 	avatarX := who.X - 42
 	if math.Abs(float64(avatarX-today.X)) > 1 {
 		t.Fatalf("avatar left X = %.1f, group heading X = %.1f (who.X=%.1f): want aligned to 16 px axis", avatarX, today.X, who.X)
 	}
-	// Unread badge (12 px outer with 2 px ring) pins at (-5, -5) relative to avatar corner.
-	if math.Abs(float64(dot.X-(avatarX-5))) > 1 {
-		t.Fatalf("unread dot X = %.1f, want %.1f (corner badge on avatar at %.1f)", dot.X, avatarX-5, avatarX)
+	if stripe.W < 3 || stripe.H < 32 || stripe.X+stripe.W >= avatarX {
+		t.Fatalf("unread marker %+v should span the avatar height in the gutter left of %.1f", stripe, avatarX)
 	}
+	center := stripe.Center()
+	if px := h.tt.Image().RGBAAt(int(center.X), int(center.Y)); px.B <= px.R || px.B <= px.G {
+		t.Fatalf("unread stripe not visible: %v", px)
+	}
+	th, err := h.env.Svc.GetThread(t.Context(), h.items()[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.env.Svc.SetFlags(t.Context(), []int64{th.Messages[0].ID}, []string{`\Seen`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.waitMail("read without shifting sender", func() bool {
+		_, marked := h.tt.Find(label)
+		read, found := h.tt.Find("Kraken")
+		return !marked && found && read.X == who.X && read.Y == who.Y
+	})
 }
 
 // rightClickBelow right-clicks the list's own space, a row's height under the
@@ -2597,4 +2758,65 @@ func TestMailListContextMenuUnsubscribe(t *testing.T) {
 	if !h.tt.HasText(unsubLabel) {
 		t.Fatal("reader did not restore Unsubscribe button after list-menu unsubscribe finished")
 	}
+}
+
+// Scrolled to its end, a folder's list scrolls up under the wheel. With
+// MyGo before v1.0.0-beta.13 the list, whose date headings and rows differ in
+// height, measured its offset afresh as its items ran again and put it back
+// at the end, so each notch up snapped back down (#1124).
+func TestMailListWheelUpLeavesTheBottom(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	base := h.clock.Now()
+	for i := range 60 {
+		h.put(accs[0], "INBOX", coretest.Msg(
+			"bob@example.com", "alice@example.com",
+			fmt.Sprintf("msg %03d", i), "body",
+			coretest.Date(base.Add(-time.Duration(i+10)*time.Minute)),
+		))
+	}
+	h.syncNow(accs[0])
+	inbox := h.folderOf(accs[0], "inbox")
+	h.post(func() { h.navigate(Route{Page: PageMail, View: core.View{FolderID: inbox.ID}}) })
+	h.waitMail("the account's inbox", func() bool {
+		return h.app.route.View.FolderID == inbox.ID && len(h.items()) >= 40 && h.tt.HasText("msg 000")
+	})
+	r, ok := h.tt.Find("msg 000")
+	if !ok {
+		t.Fatal("msg 000 not shown")
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	for range 20 { // past the end: the wheel stops there
+		h.tt.Wheel(at, 0, 400, false, 0)
+		h.tt.Advance(time.Second)
+	}
+	bottom := h.app.mail.main.scroll.Y()
+	if bottom < 1000 {
+		t.Fatalf("scrolled down to %v only", bottom)
+	}
+	for i := range 3 {
+		h.tt.Wheel(at, 0, -60, false, 0)
+		h.tt.Advance(time.Second)
+		h.tt.Frame()
+		if y, want := h.app.mail.main.scroll.Y(), bottom-60*float32(i+1); y > want+1 {
+			t.Fatalf("notch %d up from the end: scroll.Y = %v, want %v", i+1, y, want)
+		}
+	}
+}
+
+// Mail delayed on the way is listed where it arrived, with that time; the
+// reader shows its Date header's (#1161).
+func TestDelayedMailListedByArrival(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	now := h.clock.Now()
+	arrived, sent := now.Add(-time.Minute), now.AddDate(0, 0, -3)
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "On time", "body", coretest.Date(now.AddDate(0, 0, -1))))
+	h.put(accs[0], "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Delayed", "body", coretest.Date(sent), coretest.Received(arrived)))
+	h.syncNow(accs[0])
+	h.waitMail("both", func() bool { return len(h.items()) == 2 })
+	if it := h.items()[0]; it.Subject != "Delayed" || it.Date.Unix() != arrived.Unix() {
+		t.Fatalf("first is %q at %v, want Delayed at %v", it.Subject, it.Date, arrived)
+	}
+	h.see(listTime(now, arrived))
+	h.click("Delayed")
+	h.see(senderDate(now, sent))
 }
