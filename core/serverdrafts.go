@@ -465,8 +465,11 @@ func (s *Service) checkServerCopies(ctx context.Context, recv backend.Receiver, 
 		if len(newer.Values) > 0 {
 			continue // replaced by Godwit itself: removeStaleCopies forgets it
 		}
-		if edits == nil && acc.ServerDrafts {
-			if edits, err = s.foreignDrafts(ctx, recv, acc.ID, sd.folder); err != nil {
+		if !acc.ServerDrafts {
+			return nil // do not emit spurious server_gone or download foreign drafts while off
+		}
+		if edits == nil {
+			if edits, err = s.foreignDrafts(ctx, recv, acc, sd.folder); err != nil {
 				return err
 			}
 		}
@@ -494,12 +497,17 @@ type foreignDraft struct {
 }
 
 // foreignDrafts reads the DraftIDHeader of the messages in folder that are
-// no draft's copy, the newest 200, by its value.
-func (s *Service) foreignDrafts(ctx context.Context, recv backend.Receiver, accountID int64, folder string) (map[string]foreignDraft, error) {
+// no draft's copy, the newest 200 on IMAP (25 on other backends, whose
+// Headers downloads each full message sequentially), by its value.
+func (s *Service) foreignDrafts(ctx context.Context, recv backend.Receiver, acc Account, folder string) (map[string]foreignDraft, error) {
+	limit := 200
+	if acc.Receiving.Protocol != auth.IMAP {
+		limit = 25
+	}
 	rows, err := s.db.Query(ctx, `SELECT m.id, IFNULL(m.message_id, ''), l.server_ref, IFNULL(m.date, 0) FROM messages m
 		JOIN message_locations l ON l.message_id = m.id JOIN folders f ON f.id = l.folder_id
 		WHERE m.account_id = ? AND f.account_id = ? AND f.server_ref = ? AND l.server_ref IS NOT NULL AND `+notServerDraft+`
-		ORDER BY m.date DESC, m.id DESC LIMIT 200`, accountID, accountID, folder)
+		ORDER BY m.date DESC, m.id DESC LIMIT ?`, acc.ID, acc.ID, folder, limit)
 	if err != nil || len(rows.Values) == 0 {
 		return map[string]foreignDraft{}, err
 	}
@@ -557,29 +565,51 @@ func (s *Service) serverDraftConflict(ctx context.Context, recv backend.Receiver
 		return err
 	}
 	serverWins := f.date.After(d.UpdatedAt)
-	kind, rev := "local_newer", int64(0)
-	if serverWins {
-		kind = "server_newer"
-		if _, err := s.copyDraft(ctx, d); err != nil {
-			return err
-		}
-		if rev, err = s.replaceDraft(ctx, d.ID, theirs, files); err != nil {
-			return err
-		}
-	} else {
-		theirs.Mode, theirs.SourceMessageID = d.Mode, d.SourceMessageID
-		if _, err := s.createDraft(ctx, theirs, files, d.FromProgram); err != nil {
-			return err
-		}
-		s.serverDraftFlush.Store(d.ID, true) // the draft replaces their copy now
-	}
-	if _, err := s.db.Transaction(ctx, []sqlite.Statement{
+	kind := "local_newer"
+	sdStmts := []sqlite.Statement{
 		{SQL: "UPDATE server_drafts SET state = 'removed' WHERE id = ?", Args: []any{sd.id}},
 		{SQL: `INSERT INTO server_drafts(account_id, draft_id, token, message_id_hdr, message_id, revision, folder, server_ref, state, seen, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stored', 1, ?)`,
-			Args: []any{acc.ID, d.ID, sd.token, f.mid, nullID(f.messageID), rev, sd.folder, f.ref, s.clk().Now().Unix()}},
-	}); err != nil {
-		return err
+			Args: []any{acc.ID, d.ID, sd.token, f.mid, nullID(f.messageID), int64(0), sd.folder, f.ref, s.clk().Now().Unix()}},
+	}
+	if serverWins {
+		kind = "server_newer"
+		sdStmts[1] = sqlite.Statement{
+			SQL: `INSERT INTO server_drafts(account_id, draft_id, token, message_id_hdr, message_id, revision, folder, server_ref, state, seen, created_at)
+				VALUES (?, ?, ?, ?, ?, (SELECT revision FROM drafts WHERE id = ?), ?, ?, 'stored', 1, ?)`,
+			Args: []any{acc.ID, d.ID, sd.token, f.mid, nullID(f.messageID), d.ID, sd.folder, f.ref, s.clk().Now().Unix()},
+		}
+		// Fail fast if the draft is queued before staging files or copying a backup.
+		s.editMu.Lock()
+		err = s.checkWritable(ctx, d.ID)
+		s.editMu.Unlock()
+		if err != nil {
+			return err
+		}
+		// Stage files before creating the backup draft, and remove the backup if
+		// committing the replacement fails (e.g., a concurrent send queues d).
+		staged, err := s.stageDraftFiles(d.ID, files)
+		if err != nil {
+			return err
+		}
+		defer removeStagedFiles(staged)
+		backup, err := s.copyDraft(ctx, d)
+		if err != nil {
+			return err
+		}
+		if _, err := s.commitReplaceDraft(ctx, d.ID, theirs, staged, sdStmts); err != nil {
+			return errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), backup.ID))
+		}
+	} else {
+		theirs.Mode, theirs.SourceMessageID, theirs.IdentityID, theirs.From = d.Mode, d.SourceMessageID, d.IdentityID, d.From
+		backup, err := s.createDraft(ctx, theirs, files, d.FromProgram)
+		if err != nil {
+			return err
+		}
+		if _, err := s.db.Transaction(ctx, sdStmts); err != nil {
+			return errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), backup.ID))
+		}
+		s.serverDraftFlush.Store(d.ID, true) // the draft replaces their copy now
 	}
 	s.bus.Publish(events.Event{Type: events.DraftConflict, AccountID: acc.ID, Kind: kind})
 	s.bus.Publish(events.Event{Type: events.DraftsChanged, AccountID: acc.ID})
@@ -740,12 +770,73 @@ func (s *Service) copyDraft(ctx context.Context, d Draft) (Draft, error) {
 	return s.createDraft(ctx, d, files, d.FromProgram)
 }
 
-// replaceDraft overwrites the addresses, subject, body and attachments of
-// draft id with d's and files, whatever its revision: a compose window
-// editing it then finds it changed elsewhere (ErrStaleDraft). A draft in the
-// outbox stays (ErrStaleDraft). It returns the draft's new revision.
-func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []mail.Attachment) (int64, error) {
-	html, err := s.sanitizeDraft(ctx, id, d.HTML)
+type stagedDraftFile struct {
+	filename, contentType, cid, path string
+	size                             int
+}
+
+// stageDraftFiles validates sizes and writes files to temporary paths in the
+// draft's directory without modifying draft_attachments.
+func (s *Service) stageDraftFiles(draftID int64, files []mail.Attachment) ([]stagedDraftFile, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	for _, f := range files {
+		if int64(len(f.Data)) > attachLimit {
+			return nil, ErrTooLarge
+		}
+	}
+	dir := s.draftDir(draftID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	staged := make([]stagedDraftFile, 0, len(files))
+	for _, f := range files {
+		cid := ""
+		if f.Inline && f.ContentID != "" {
+			cid = f.ContentID
+		}
+		tmp, err := os.CreateTemp(dir, ".stage-*")
+		if err != nil {
+			removeStagedFiles(staged)
+			return nil, err
+		}
+		path := tmp.Name()
+		if _, err := tmp.Write(f.Data); err != nil {
+			tmp.Close()
+			os.Remove(path)
+			removeStagedFiles(staged)
+			return nil, err
+		}
+		if err := tmp.Close(); err != nil {
+			os.Remove(path)
+			removeStagedFiles(staged)
+			return nil, err
+		}
+		staged = append(staged, stagedDraftFile{
+			filename:    cmp.Or(f.Filename, "attachment"),
+			contentType: cmp.Or(f.ContentType, "application/octet-stream"),
+			cid:         cid,
+			path:        path,
+			size:        len(f.Data),
+		})
+	}
+	return staged, nil
+}
+
+func removeStagedFiles(staged []stagedDraftFile) {
+	for _, f := range staged {
+		if f.path != "" {
+			os.Remove(f.path)
+		}
+	}
+}
+
+// commitReplaceDraft atomically replaces draft id's content, attachments, and
+// runs extraStmts in one durable transaction. On success, staged file paths
+// are cleared (now owned by draft_attachments) and old files are unlinked.
+func (s *Service) commitReplaceDraft(ctx context.Context, id int64, d Draft, staged []stagedDraftFile, extraStmts []sqlite.Statement) (int64, error) {
+	sigs, err := s.signatureCIDs(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -754,28 +845,77 @@ func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []m
 		s.editMu.Unlock()
 		return 0, err
 	}
+	isPlain := false
+	if fr, ferr := s.db.Query(ctx, "SELECT 1 FROM drafts WHERE id = ? AND format = ?", id, FormatPlain); ferr == nil && len(fr.Values) > 0 {
+		isPlain = true
+	} else if ferr != nil {
+		s.editMu.Unlock()
+		return 0, ferr
+	}
+	cids := make(map[string]bool, len(sigs)+len(staged))
+	for k, v := range sigs {
+		cids[k] = v
+	}
+	for i := range staged {
+		if isPlain {
+			staged[i].cid = ""
+		} else if staged[i].cid != "" {
+			cids[staged[i].cid] = true
+		}
+	}
+	html := mail.SanitizeDraft(d.HTML, cids)
 	old, err := s.db.Query(ctx, "SELECT path FROM draft_attachments WHERE draft_id = ?", id)
 	if err == nil {
-		_, err = s.db.DurableTransaction(ctx, []sqlite.Statement{
-			{SQL: `UPDATE drafts SET to_addrs = ?, cc_addrs = ?, bcc_addrs = ?, reply_to = ?, subject = ?, body_html = ?,
-				updated_at = ?, revision = revision + 1 WHERE id = ?`,
-				Args: []any{encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, html, time.Now().Unix(), id}},
-			{SQL: "DELETE FROM draft_attachments WHERE draft_id = ?", Args: []any{id}},
-		})
+		stmts := make([]sqlite.Statement, 0, 2+len(staged)+len(extraStmts))
+		stmts = append(stmts,
+			sqlite.Statement{
+				SQL: `UPDATE drafts SET to_addrs = ?, cc_addrs = ?, bcc_addrs = ?, reply_to = ?, subject = ?, body_html = ?,
+					updated_at = ?, revision = revision + 1 WHERE id = ?`,
+				Args: []any{encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, html, s.clk().Now().Unix(), id},
+			},
+			sqlite.Statement{SQL: "DELETE FROM draft_attachments WHERE draft_id = ?", Args: []any{id}},
+		)
+		for _, f := range staged {
+			stmts = append(stmts, sqlite.Statement{
+				SQL:  "INSERT INTO draft_attachments(draft_id, filename, content_type, size, cid, path) VALUES (?, ?, ?, ?, ?, ?)",
+				Args: []any{id, f.filename, f.contentType, f.size, nullText([]byte(f.cid)), f.path},
+			})
+		}
+		stmts = append(stmts, extraStmts...)
+		_, err = s.db.DurableTransaction(ctx, stmts)
 	}
 	s.editMu.Unlock()
 	if err != nil {
 		return 0, err
+	}
+	for i := range staged {
+		staged[i].path = "" // committed: caller's deferred cleanup must not remove it
 	}
 	for _, r := range old.Values {
 		if p := store.Str(r[0]); p != "" {
 			os.Remove(p) // a file left behind is only an orphan (removeDraftDir)
 		}
 	}
-	if err := s.addDraftFiles(ctx, id, d.HTML, files); err != nil {
+	return s.draftRevision(ctx, id)
+}
+
+// replaceDraft overwrites the addresses, subject, body and attachments of
+// draft id with d's and files, whatever its revision: a compose window
+// editing it then finds it changed elsewhere (ErrStaleDraft). A draft in the
+// outbox stays (ErrStaleDraft). It returns the draft's new revision.
+func (s *Service) replaceDraft(ctx context.Context, id int64, d Draft, files []mail.Attachment) (int64, error) {
+	s.editMu.Lock()
+	err := s.checkWritable(ctx, id)
+	s.editMu.Unlock()
+	if err != nil {
 		return 0, err
 	}
-	return s.draftRevision(ctx, id)
+	staged, err := s.stageDraftFiles(id, files)
+	if err != nil {
+		return 0, err
+	}
+	defer removeStagedFiles(staged)
+	return s.commitReplaceDraft(ctx, id, d, staged, nil)
 }
 
 // OpenServerDraft makes the message, a draft another app saved in its
