@@ -213,6 +213,7 @@ type App struct {
 	svc           Service
 	plat          Platform
 	post          func(func())
+	postNoBump    func(func())
 	clock         Clock
 	oauth         OAuthFlow
 	pendingDrafts map[draftRequest]bool
@@ -311,6 +312,8 @@ type App struct {
 	syncing    map[int64]bool      // accounts syncing now
 	syncAsked  map[int64]bool      // accounts whose SyncNow, asked for here, has not returned
 	syncErr    map[int64]syncFail  // each account's failing sync, until it syncs
+	syncTopic  *live.Topic         // what the sync status reads of syncing, syncErr, syncedAt (syncChanged)
+	minute     *ui.Signal[int]     // the window's minute, for the ages the sync status shows (minuteTick)
 	syncOpen   bool                // the sync status's account list shows
 	syncedAt   time.Time           // the last successful sync; zero before one
 	syncedAtBy map[int64]time.Time // each account's last successful sync since launch
@@ -367,7 +370,7 @@ type App struct {
 func init() { kit.FieldOf = live.FieldOf }
 
 func New(d Deps) *App {
-	a := &App{settings: d.Settings, settingsOK: d.Settings, setLanguage: d.SetLanguage, svc: d.Svc, plat: d.Platform, post: live.Post(d.Post), clock: d.Clock, oauth: d.OAuth, sysLang: d.SystemLanguage, vibrancy: d.Vibrancy, externalAlways: d.ExternalAlways, appUnread: -1, mcpEnv: mcpclients.Local}
+	a := &App{settings: d.Settings, settingsOK: d.Settings, setLanguage: d.SetLanguage, svc: d.Svc, plat: d.Platform, post: live.Post(d.Post), postNoBump: d.Post, clock: d.Clock, oauth: d.OAuth, sysLang: d.SystemLanguage, vibrancy: d.Vibrancy, externalAlways: d.ExternalAlways, appUnread: -1, mcpEnv: mcpclients.Local}
 	kit.Glass = d.Vibrancy // dialogs frost their panels over a window on a material
 	if a.setLanguage == nil {
 		a.setLanguage = func(tag string) { i18n.SetLanguage(cmp.Or(tag, a.sysLang)) }
@@ -400,6 +403,7 @@ func New(d Deps) *App {
 	a.syncing, a.syncAsked, a.syncErr, a.syncedAtBy = map[int64]bool{}, map[int64]bool{}, map[int64]syncFail{}, map[int64]time.Time{}
 	a.syncProgress = map[int64]events.Progress{}
 	a.undoToasts = map[int64]bool{}
+	a.syncTopic = live.NewTopic()
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.quit = d.Quit
 	a.pumpDone = make(chan struct{})
@@ -422,13 +426,27 @@ func (a *App) Start(ctx context.Context) {
 				if !ok {
 					return
 				}
-				a.onUI(func() { a.onEvent(ev) })
+				a.postEvent(ev)
 			}
 		}
 	}()
 	a.load()
 	a.checkLoginItem()
 	a.after(latestFirst, a.watchLatest)
+}
+
+func (a *App) postEvent(ev events.Event) {
+	if ev.Type != events.MessagesChanged {
+		a.onUI(func() { a.onEvent(ev) })
+		return
+	}
+	// Invalidate prefetch and queue the refresh now. Only the refresh
+	// changes visible state, and its timer already bumps the UI.
+	a.postNoBump(func() {
+		if a.ctx.Err() == nil {
+			a.onEvent(ev)
+		}
+	})
 }
 
 // latestFirst leaves the updater's own check at launch, which may start
@@ -818,10 +836,11 @@ func (a *App) ComposeWindowsChanged() {
 	}
 }
 
-// onUI posts f to the UI thread unless the App has closed by then.
+// onUI posts f to the UI thread unless the App has closed by then. The
+// post Bumps after f (live.Post): a Bump here too would make every Page
+// anew twice.
 func (a *App) onUI(f func()) {
 	a.post(func() {
-		defer live.Bump()
 		if a.ctx.Err() == nil {
 			f()
 		}

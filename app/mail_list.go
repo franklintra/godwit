@@ -132,8 +132,10 @@ type mailPage struct {
 	outbox                   []outboxEntry           // every account's
 	scheduled                []outboxEntry           // every account's, sent later (isScheduled); not in outbox
 	drafts                   []core.Draft            // the drafts folder's account's (every account's in allDrafts), when it shows
+	serverDrafts             []core.MessageSummary   // un-adopted drafts in the account's server Drafts folder (#1042)
 	draftCount               int                     // every account's but archives', for the sidebar
 	draftSel                 int64                   // the draft the pane shows; 0 for none
+	serverDraftSel           int64                   // the selected foreign server draft message ID; 0 for none
 	draftView                map[int64]draftInfo     // by draft, made when the drafts load
 	sending                  draftSend               // the pane's send in flight, or awaiting warnings' acknowledgement
 	accOpen                  map[int64]*bool         // account groups unfolded in the sidebar, by account
@@ -146,6 +148,7 @@ type mailPage struct {
 	outboxScroll             kit.ScrollKeeper        // the outbox's and Scheduled's, as theirs is (by which)
 	labelsOpen, accountsOpen bool                    // the sidebar's groups unfolded
 	spring                   sidebarSpring           // sidebar groups and folders spring-opened during a mail drag
+	sideSum                  sideSum                 // sidebarKey's hash, kept for its buffer
 
 	searchOpen, searched bool
 	query                string
@@ -475,6 +478,7 @@ func (p *mailPage) reloadList(cached bool) {
 		p.main.reset()
 		p.closeSearch()
 		p.draftSel = 0
+		p.serverDraftSel = 0
 		p.sending.ask = false // a warnings dialog does not outlive its view
 		want, toEnd = 0, false
 	}
@@ -494,6 +498,7 @@ func (p *mailPage) reloadList(cached bool) {
 		outbox       []outboxEntry
 		scheduled    []outboxEntry
 		drafts       []core.Draft
+		serverDrafts []core.MessageSummary
 		draftCount   int
 		items        []mailItem
 		cursor       string
@@ -593,6 +598,25 @@ func (p *mailPage) reloadList(cached bool) {
 					drafts[i].HTML, err = a.svc.InlineSignatureImages(ctx, drafts[i].HTML)
 				}
 			}
+			for _, id := range ids {
+				if err != nil {
+					break
+				}
+				for _, f := range folders[id] {
+					if f.Role == "drafts" && f.ID != 0 {
+						page, perr := a.svc.ListMessages(ctx, core.View{FolderID: f.ID}, "", 200)
+						if perr != nil {
+							err = perr
+							break
+						}
+						serverDrafts = append(serverDrafts, page.Items...)
+						break
+					}
+				}
+			}
+			slices.SortStableFunc(serverDrafts, func(x, y core.MessageSummary) int {
+				return cmp.Or(y.Date.Compare(x.Date), cmp.Compare(y.ID, x.ID))
+			})
 		default:
 			items, cursor, err = fetchItems(ctx, a.svc, v, threads, "", want, toEnd)
 		}
@@ -616,7 +640,7 @@ func (p *mailPage) reloadList(cached bool) {
 			p.main.reset() // thread IDs and message IDs do not mix
 			p.clearLeaving()
 		}
-		p.folders, p.drafts, p.threads = folders, drafts, threads
+		p.folders, p.drafts, p.serverDrafts, p.threads = folders, drafts, serverDrafts, threads
 		if counts {
 			p.outbox, p.scheduled = outbox, scheduled
 			p.draftCount = draftCount
@@ -1321,19 +1345,28 @@ func findFolder(folders map[int64][]core.Folder, id int64) (core.Folder, bool) {
 	return core.Folder{}, false
 }
 
+// inboxCounts is the unified inbox's total and unread message counts across
+// every account's inbox folder, including MailboxUnread (ADR 0052). ok is
+// false when no inbox folder has loaded yet.
+func (p *mailPage) inboxCounts() (total, unread int, ok bool) {
+	for _, fs := range p.folders {
+		for _, f := range fs {
+			if f.Role == "inbox" {
+				total += f.Total
+				unread += f.Unread + f.MailboxUnread
+				ok = true
+			}
+		}
+	}
+	return total, unread, ok
+}
+
 // inboxUnread is the unified inbox's unread: every inbox's, and the
 // mailboxes of identities whose mail left their account's inbox (Mailbox
 // only), which the unified inbox keeps (ADR 0052).
 func (p *mailPage) inboxUnread() int {
-	n := 0
-	for _, fs := range p.folders {
-		for _, f := range fs {
-			if f.Role == "inbox" {
-				n += f.Unread + f.MailboxUnread
-			}
-		}
-	}
-	return n
+	_, unread, _ := p.inboxCounts()
+	return unread
 }
 
 // viewUnread is the unread mail a view counts: what 全部已读 would mark read.
@@ -1400,67 +1433,199 @@ func unreadSub(n int) string {
 	return i18n.Tf("mail.unread_count", n)
 }
 
-// Title names the view the route shows, with its unread count.
+func mailSub(parts ...string) string {
+	var out []string
+	for _, s := range parts {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " · ")
+}
+
+func withSelected(base string, selected int) string {
+	if selected < 2 {
+		return base
+	}
+	return mailSub(base, i18n.Tf("mail.selected_count", selected))
+}
+
+func folderSub(total, unread, selected int) string {
+	return withSelected(mailSub(i18n.Tf("mail.message_count", total), unreadSub(unread)), selected)
+}
+
+// selectedCount is the number of visible list rows currently multi-selected,
+// or 0 when fewer than 2 rows are selected (a single open row is not shown).
+// It reads ls().sel.Keys() so reactive title subtitles update on click changes.
+func (p *mailPage) selectedCount() int {
+	if p.viewEdit != nil || p.listPane() != "" {
+		return 0
+	}
+	l := p.ls()
+	if l.sel == nil || len(l.sel.Keys()) < 2 {
+		return 0
+	}
+	n := 0
+	for _, it := range p.shown() {
+		if l.sel.PeekHas(it.key()) {
+			n++
+		}
+	}
+	if n < 2 {
+		return 0
+	}
+	return n
+}
+
+// folderTotalExact reports whether Folder.Total matches the folder's list
+// view. ListFolders counts all shown locations in O(1) without scanning read
+// history (ADR 0052), so an account inbox with MailboxOnly rules or a Sent
+// folder on an account with identities can hold hidden mail that Total counts.
+func (p *mailPage) folderTotalExact(f core.Folder) bool {
+	switch f.Role {
+	case "inbox":
+		if p.a.sl.state.Mailbox == core.MailboxOnly || p.a.appleRelay.Mailbox == core.MailboxOnly {
+			return false
+		}
+		return !slices.ContainsFunc(p.a.identities, func(i core.Identity) bool {
+			return i.AccountID == f.AccountID && i.Mailbox == core.MailboxOnly
+		})
+	case "sent":
+		return !slices.ContainsFunc(p.a.identities, func(i core.Identity) bool {
+			return i.AccountID == f.AccountID
+		})
+	default:
+		return true
+	}
+}
+
+// hasUnread reports whether the current view's metadata counts unread mail
+// (matching the pre-total-count Title() subtitle semantics for pagingUnread).
+func (p *mailPage) hasUnread() bool {
+	v := p.a.route.View
+	if id, ok := savedViewOf(v); ok {
+		_, found := p.savedView(id)
+		return found
+	}
+	if l, ok := p.a.label(v.LabelID); ok && v.LabelID != 0 {
+		if v.AccountID != 0 {
+			return p.accountLabelUnread(v.AccountID, v.LabelID) > 0
+		}
+		return l.Unread > 0
+	}
+	if id, ok := identityOf(v); ok {
+		_, found := p.a.identity(id)
+		return found && p.mailboxUnread[id] > 0
+	}
+	if acc, alias, ok := simpleLoginOf(v); ok {
+		b, _ := p.simpleLoginBox(acc, alias)
+		return b.Unread > 0
+	}
+	if acc, alias, ok := appleRelayOf(v); ok {
+		b, _ := p.appleRelayBox(acc, alias)
+		return b.Unread > 0
+	}
+	switch {
+	case v.Unified == "inbox":
+		return p.inboxUnread() > 0
+	case v.Unified == "starred" || strings.HasPrefix(v.Unified, "starred:") || v.Unified == "outbox" || v.Unified == "scheduled":
+		return false
+	default:
+		if _, ok := draftsOf(p.folders, v); ok {
+			return false
+		}
+		if f, ok := p.folder(v.FolderID); ok {
+			return f.Unread > 0
+		}
+	}
+	return false
+}
+
+// Title names the view the route shows, with its message, unread, and
+// multi-selection counts.
 func (p *mailPage) Title() (string, string) {
 	v := p.a.route.View
+	sel := p.selectedCount()
 	if id, ok := savedViewOf(v); ok {
 		if b, ok := p.savedView(id); ok {
 			total := 0
 			for _, g := range p.viewGroups {
 				total += g.total
 			}
-			return b.Name, i18n.Tf("view.count", total)
+			return b.Name, withSelected(i18n.Tf("view.count", total), sel)
 		}
 		return "", ""
 	}
 	if l, ok := p.a.label(v.LabelID); ok && v.LabelID != 0 {
-		unread := l.Unread
+		count, unread := l.Count, l.Unread
 		if v.AccountID != 0 {
-			unread = p.accountLabelUnread(v.AccountID, v.LabelID)
+			al, found := p.accountLabel(v.AccountID, v.LabelID)
+			if !found {
+				return l.Name, withSelected("", sel)
+			}
+			count, unread = al.Count, al.Unread
 		}
-		return l.Name, unreadSub(unread)
+		return l.Name, folderSub(count, unread, sel)
 	}
 	if id, ok := identityOf(v); ok {
 		if i, found := p.a.identity(id); found {
-			return mailboxName(i), unreadSub(p.mailboxUnread[id])
+			return mailboxName(i), withSelected(unreadSub(p.mailboxUnread[id]), sel)
 		}
 		return "", ""
 	}
 	if acc, alias, ok := simpleLoginOf(v); ok {
 		b, _ := p.simpleLoginBox(acc, alias)
-		return simpleLoginName(b), unreadSub(b.Unread)
+		return simpleLoginName(b), withSelected(unreadSub(b.Unread), sel)
 	}
 	if acc, alias, ok := appleRelayOf(v); ok {
 		b, _ := p.appleRelayBox(acc, alias)
-		return appleRelayName(b), unreadSub(b.Unread)
+		return appleRelayName(b), withSelected(unreadSub(b.Unread), sel)
 	}
 	switch {
 	case v.Unified == "inbox":
-		return i18n.T("mail.unified.inbox"), unreadSub(p.inboxUnread())
+		if total, unread, ok := p.inboxCounts(); ok {
+			return i18n.T("mail.unified.inbox"), folderSub(total, unread, sel)
+		}
+		return i18n.T("mail.unified.inbox"), withSelected("", sel)
 	case v.Unified == "starred" || strings.HasPrefix(v.Unified, "starred:"):
-		return i18n.T("mail.unified.starred"), ""
+		return i18n.T("mail.unified.starred"), withSelected("", sel)
 	case v.Unified == "outbox":
 		return i18n.T("mail.outbox"), ""
 	case v.Unified == "scheduled":
 		return i18n.T("mail.scheduled"), ""
 	default:
-		if _, ok := draftsOf(p.folders, v); ok && v.FolderID == 0 {
+		if _, ok := draftsOf(p.folders, v); ok {
+			if f, found := p.folder(v.FolderID); found {
+				return folderName(f), ""
+			}
 			return i18n.T("mail.folder.drafts"), ""
 		}
 		if f, ok := p.folder(v.FolderID); ok {
-			return folderName(f), unreadSub(f.Unread)
+			unread := f.Unread
+			if f.Role == "junk" || f.Role == "trash" {
+				unread = 0
+			}
+			if !p.folderTotalExact(f) {
+				return folderName(f), withSelected(unreadSub(unread), sel)
+			}
+			return folderName(f), folderSub(f.Total, unread, sel)
 		}
 	}
 	return "", ""
 }
 
-func (p *mailPage) accountLabelUnread(accID, labelID int64) int {
+func (p *mailPage) accountLabel(accID, labelID int64) (core.Label, bool) {
 	for _, l := range p.a.AccountLabels(accID) {
 		if l.ID == labelID {
-			return l.Unread
+			return l, true
 		}
 	}
-	return 0
+	return core.Label{}, false
+}
+
+func (p *mailPage) accountLabelUnread(accID, labelID int64) int {
+	l, _ := p.accountLabel(accID, labelID)
+	return l.Unread
 }
 
 // listTime is a row's time: the clock today (i18n.FormatTime), then
@@ -1519,8 +1684,17 @@ func (p *mailPage) Content() {
 			})
 		}, func() {
 			kit.Panel(r).Style(style.Grow(1)).Children(func() {
-				live.On(p.isDraftsView, func(drafts bool) {
-					if drafts {
+				live.On(func() string {
+					switch {
+					case p.isDraftsView() && p.serverDraftSel != 0:
+						return "reader"
+					case p.isDraftsView():
+						return "draft"
+					default:
+						return "reader"
+					}
+				}, func(mode string) {
+					if mode == "draft" {
 						live.Page(p.draftPane)
 					} else {
 						p.reader.view()
@@ -1645,7 +1819,7 @@ func (p *mailPage) showsFilterTabs() bool {
 }
 
 func (p *mailPage) filterTabs() {
-	kit.Tabs(live.SigChoice(&p.filter), kit.TabsOpts{}, kit.TabLabels(i18n.T("mail.filter.all"), i18n.T("mail.filter.unread"))).OnChange(func() {
+	kit.Tabs(live.SigChoice(&p.filter), kit.TabsOpts{}, kit.TabLabels(i18n.T("mail.filter.all"), i18n.T("mail.filter.unread"))).Style(style.NoShrink(true)).OnChange(func() {
 		live.Sync()
 		defer live.Bump()
 		p.main.kept = "" // the filter chosen applies to the mail open too
@@ -2117,8 +2291,7 @@ func sameKeys[T any, K comparable](key func(T) K) func(a, b []T) bool {
 // pagingUnread says the unread filter's view still counts unread mail
 // beyond the loaded pages: then it pages on, behind placeholder rows.
 func (p *mailPage) pagingUnread() bool {
-	_, unread := p.Title()
-	return p.filter != 0 && unread != "" && p.cursor != "" && !p.stalled && !p.searched
+	return p.filter != 0 && p.hasUnread() && p.cursor != "" && !p.stalled && !p.searched
 }
 
 // rowIndex is the index of the row of key in rows, -1 for none.

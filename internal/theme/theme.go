@@ -148,7 +148,7 @@ const (
 	TitleSearchWidth      = 360 // the top bar's search field, which shrinks in a narrow window
 	SplitTitleSearchWidth = 400 // the centered search field in the split Windows/Linux title bar
 	TitleNameMax          = 200 // the top bar's title, then its subtitle: longer ones end in …
-	TitleSubMax           = 112
+	TitleSubMax           = 240
 	SyncAccountMax        = 80   // the account's name in the sync status row
 	DialogSmWidth         = 440  // confirmations
 	BackdropBlur          = 4    // a frosted panel blurs what is behind it 4× this much
@@ -515,8 +515,29 @@ func Adaptive(l, d Tokens) Tokens {
 // Tint is HoverTint at n times its opacity, in either appearance. A color
 // of Adaptive scales its opacity only down (Alpha past 1 does nothing), so
 // steps past HoverTint are made from each appearance's own.
+//
+// Views call it as they are made, and its colors are kept by step. Every dark
+// palette in dark.go shares the same HoverTint (white at 8%), and darkSet
+// caches them once; if a palette ever chooses a different HoverTint, the
+// palette must be part of the key.
 func Tint(n float32) style.Color {
-	return style.LightDark(Light().HoverTint.Alpha(n), Dark().HoverTint.Alpha(n))
+	tints.Lock()
+	defer tints.Unlock()
+	if c, ok := tints.m[n]; ok {
+		return c
+	}
+	c := style.LightDark(Light().HoverTint.Alpha(n), Dark().HoverTint.Alpha(n))
+	if tints.m == nil {
+		tints.m = map[float32]style.Color{}
+	}
+	tints.m[n] = c
+	return c
+}
+
+// tints are Tint's colors made so far, by step.
+var tints struct {
+	sync.Mutex
+	m map[float32]style.Color
 }
 
 func mygoTheme(t Tokens) *ui.Theme {

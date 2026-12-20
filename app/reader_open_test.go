@@ -309,6 +309,13 @@ func TestReaderPrefetchedNextPaintsWithoutCall(t *testing.T) {
 	h.until("both neighbours prefetched", func() bool {
 		return len(r.pre.opens) == 2 && r.pre.opens[behind] != nil && r.pre.opens[behind].ot != nil && r.pre.opens[ahead].ot != nil
 	})
+	// A security verdict names just the message, not its thread.
+	pf := r.pre.opens[ahead]
+	r.prefetchEvent(events.Event{Type: events.MessagesChanged, AccountID: accs[0].ID, MessageIDs: []int64{pf.ot.MessageID}})
+	if r.pre.opens[ahead] != nil || r.pre.opens[behind] == nil {
+		t.Fatalf("an event on one message left %v", r.pre.opens)
+	}
+	r.pre.opens[ahead] = pf
 	r.prefetchEvent(events.Event{Type: events.MessagesChanged, ThreadIDs: []int64{ahead[0]}})
 	if r.pre.opens[ahead] != nil || r.pre.opens[behind] == nil {
 		t.Fatalf("an event on one thread left %v", r.pre.opens)
@@ -320,6 +327,54 @@ func TestReaderPrefetchedNextPaintsWithoutCall(t *testing.T) {
 	r.prefetchEvent(events.Event{Type: events.MessagesChanged})
 	if len(r.pre.opens) != 0 {
 		t.Fatalf("an event naming nothing left %v", r.pre.opens)
+	}
+}
+
+// The prefetch's own steps (the wait before it, each read landing, the wait
+// before the row behind) change nothing a binding reads: none of them Bumps,
+// which would make every Page anew for state nothing shows.
+func TestReaderPrefetchBumpsForNothing(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	for _, s := range []string{"One", "Two", "Three"} {
+		h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, s, s+" body"))
+	}
+	p, r := h.app.mail, h.app.mail.reader
+	h.waitMail("three rows", func() bool { return len(p.shown()) == 3 })
+	rows := p.shown()
+	p.open(rows, 1)
+	h.until("the open painted", func() bool { b := r.bodies[r.newestID()]; return b != nil && b.shown })
+	h.settleOpen()
+	h.until("the open's writes and loads idle", func() bool {
+		if len(h.app.writes.keys) > 0 || len(h.app.writes.chains) > 0 {
+			return false
+		}
+		if h.app.loads.loading || h.app.loadAgain || p.list.loading || p.listAgain || p.viewsPending() || r.read.loading {
+			return false
+		}
+		if (!r.skills.done && r.skills.at != r.visit) || r.skills.loading || (!r.actions.done && r.actions.at != r.visit) || r.actions.loading {
+			return false
+		}
+		id := r.newestID()
+		st, b := r.ai[id], r.bodies[id]
+		if st == nil || b == nil {
+			return false
+		}
+		return (st.cards.done || st.cards.at == r.visit) && !st.cards.loading &&
+			(st.tags.done || st.tags.at == r.visit) && !st.tags.loading &&
+			!b.read.loading && !b.avatarRun.loading
+	})
+	h.inWindow = true // as the app's window runs what the App posts
+	ahead, behind := rowRoute(rows[2]), rowRoute(rows[0])
+	h.app.onUI(func() { r.dropPrefetched(); r.prefetchSoon() })
+	h.drain()
+	h.tt.Frame()
+	bumps := live.Rev()
+	h.advance(prefetchAfterPaint)
+	h.until("the row ahead prefetched", func() bool { pf := r.pre.opens[ahead]; return pf != nil && pf.ot != nil })
+	h.advance(prefetchIdle)
+	h.until("both neighbours prefetched", func() bool { pf := r.pre.opens[behind]; return pf != nil && pf.ot != nil })
+	if n := live.Rev() - bumps; n != 0 {
+		t.Errorf("the prefetch Bumped %d times, want none", n)
 	}
 }
 

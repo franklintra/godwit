@@ -70,6 +70,7 @@ type Service interface {
 	ExportAccountsFile(ctx context.Context) (string, error)
 	FetchAttachments(ctx context.Context, attachmentIDs []int64, fn func(path string, info core.AttachmentInfo) error) (err error)
 	Find(ctx context.Context, q core.FindQuery) (core.FindResult, error)
+	FindMessagesByMessageID(ctx context.Context, messageID string) ([]core.MessageRef, error)
 	FirstTimeRecipients(ctx context.Context, addrs []string) ([]string, error)
 	GetDraft(ctx context.Context, id int64) (core.Draft, error)
 	GetMessage(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error)
@@ -136,6 +137,9 @@ type Service interface {
 	MoveToRole(ctx context.Context, ids []int64, role string) error
 	NewDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error)
 	NewMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error)
+	NewProgramDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error)
+	NewProgramMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error)
+	OpenServerDraft(ctx context.Context, messageID int64) (int64, error)
 	PendingLabels(ctx context.Context) (int, error)
 	PendingMCPSends(ctx context.Context) ([]core.MCPSend, error)
 	PluginCards(ctx context.Context, messageID int64) ([]core.Card, error)

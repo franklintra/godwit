@@ -46,6 +46,7 @@ var table = []Error{
 	{Code: "not_on_server_yet", Err: core.ErrNotOnServerYet},
 	{Code: "stale_draft", Err: core.ErrStaleDraft},
 	{Code: "not_program_draft", Err: core.ErrNotProgramDraft},
+	{Code: "not_server_draft", Err: core.ErrNotServerDraft},
 	{Code: "not_synced", Err: core.ErrNotSynced},
 	{Code: "run_active", Err: core.ErrRunActive},
 	{Code: "security_scan_busy", Err: core.ErrSecurityScanBusy, Key: "settings.security.rescan.busy"},
@@ -138,6 +139,7 @@ var table = []Error{
 	{Code: "mcp_send_composing", Err: core.ErrMCPSendComposing},
 	{Code: "mcp_send_busy", Err: core.ErrMCPSendBusy},
 	{Code: "no_ui", Err: core.ErrNoUI},
+	{Code: "no_window", Err: core.ErrNoWindow},
 	{Code: "no_outbox_draft", Err: core.ErrNoOutboxDraft},
 	{Code: "no_unsubscribe", Err: core.ErrNoUnsubscribe},
 	{Code: "unsubscribe_web", Err: core.ErrUnsubscribeWeb},
@@ -305,9 +307,15 @@ var uiOnly = map[string]bool{
 	"DevPreviewSignInCode": true,
 	// Whether the backend's tray shows its icon: the interface's window hides only where it can come back.
 	"TrayShown": true,
+	// Drafts created by the interface from external godwit: links (ADR 0043, 0070):
+	// full and mcp already mark every draft write through externalSourceKey.
+	"NewProgramDraft": true, "NewProgramMailtoDraft": true,
 	// 批准并发送 on a program's draft (ADR 0043): the approval stands for the user's click,
 	// so no program may give it. It sends nothing SendRevision could not.
 	"ApproveDraft": true,
+	// A closed compose window's draft goes to the server at once (ADR 0050); programs' drafts
+	// follow ServerDraftIdle like any other.
+	"FlushServerDraft": true,
 	// Settings' 全部去掉 for other apps' and Wit's reply dates, the user's way out when an agent
 	// wrote many: no program wipes them in bulk, and the undo writes rows past setDeadline's checks.
 	"RemoveAppAndWitDeadlines": true, "UndoRemoveAppAndWitDeadlines": true,

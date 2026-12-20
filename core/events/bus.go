@@ -42,6 +42,10 @@ const (
 	IdentitiesChanged   = "identities.changed"    // an account's 发件身份 were added, changed or removed (ADR 0047)
 	SimpleLoginChanged  = "simplelogin.changed"   // the SimpleLogin integration's settings, cached aliases or mailboxes changed (ADR 0053)
 	MCPHTTPChanged      = "mcp_http.changed"      // the MCP endpoint over HTTP started, stopped or failed, or its token changed (ADR 0057)
+	// DraftConflict: a server draft of AccountID changed both here and in
+	// another app, or another app removed it (ADR 0050); Kind says which:
+	// server_newer, local_newer or server_gone.
+	DraftConflict = "drafts.conflict"
 	// NotificationClicked: the backend got a click on notification Notification
 	// while a ui client is connected; the interface opens what it shows. With
 	// none, the backend starts the interface for it instead.
@@ -55,7 +59,10 @@ const (
 	BackendStopping = "backend.stopping"
 	// OpenRequested and ComposeRequested: Open or Compose was chosen in the
 	// backend's tray while a ui client is connected; the interface shows its
-	// main window, or a new compose window.
+	// main window, or a new compose window. An OpenRequested with Open set
+	// asks for that instead, as `godwit --open` does: a draft or message a
+	// program asked to show (core.OpenTarget), or a godwit: or mailto: URL
+	// the system handed the backend.
 	OpenRequested    = "open.requested"
 	ComposeRequested = "compose.requested"
 	// SignInCodePreview: a development build's interface asked to preview
@@ -98,7 +105,8 @@ type Event struct {
 	MessageIDs []int64
 	Error      string
 	// Kind is a sync.failed's conn.FailureKind (dns, connect, timeout, tls,
-	// auth, protocol), or empty when the connection was fine.
+	// auth, protocol), or empty when the connection was fine; a
+	// drafts.conflict's kind of conflict.
 	Kind string
 	// ConversationID is set on approvals.changed and runs.changed.
 	ConversationID int64
@@ -106,6 +114,9 @@ type Event struct {
 	Done, Total int
 	// Notification is set on notification.clicked: the clicked notification's ID.
 	Notification string
+	// Open is set on an open.requested for something other than the main
+	// window: what `godwit --open` would open.
+	Open string
 	// DraftID is set on a drafts.changed that changed one draft's content
 	// outside its compose window (Wit's edit_draft): one open on it reloads.
 	DraftID  int64

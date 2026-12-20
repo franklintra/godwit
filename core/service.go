@@ -120,6 +120,11 @@ type Options struct {
 	// TrayShown reports whether the backend's tray shows Godwit's icon; nil:
 	// it has none (no graphical session).
 	TrayShown func() bool
+	// ShowUI opens what (an OpenTarget) in Godwit's interface for OpenDraft
+	// and OpenMessage: a connected interface is asked on its events, else
+	// the backend starts one. nil: the backend can show no window (no
+	// desktop session), and those return ErrNoWindow.
+	ShowUI func(what string) error
 	// MCPHTTPStatus reports the MCP endpoint over HTTP (ADR 0057) the
 	// backend serves; nil: this process serves none (MCPHTTPUnavailable).
 	MCPHTTPStatus func() MCPHTTPStatus
@@ -274,6 +279,9 @@ type Service struct {
 	nativeEnv         []string           // and its whole environment
 	registryMu        sync.Mutex         // registry cache writes; registryErr
 	registryErr       string             // why the last registry refresh failed; "" it did not
+
+	serverDraftMu    sync.Mutex // server_drafts decisions: a sync's server drafts step, a take-over; before editMu
+	serverDraftFlush sync.Map   // draft IDs (int64) to store at the next round, without waiting ServerDraftIdle
 
 	catalog     atomic.Pointer[ai.ModelCatalog] // models.dev's (modelcatalog.go); nil knows none
 	catalogTry  atomic.Int64                    // when a fetch last started, Unix nanoseconds
@@ -750,17 +758,33 @@ func (s *Service) lockAccount(ctx context.Context, id int64) (unlock func(), err
 	return unlock, nil
 }
 
-// acquireAccount is lockAccount leaving a kept connection to the caller.
-func (s *Service) acquireAccount(ctx context.Context, id int64) (unlock func(), err error) {
+func (s *Service) accountLock(id int64) chan struct{} {
 	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	if s.locks == nil {
 		s.locks = map[int64]chan struct{}{}
 	}
 	if s.locks[id] == nil {
 		s.locks[id] = make(chan struct{}, 1)
 	}
-	sem := s.locks[id]
-	s.locksMu.Unlock()
+	return s.locks[id]
+}
+
+// tryLockAccount takes the account's sync lock if free, leaving a kept
+// connection untouched. It never waits or invokes beforeLockWait.
+func (s *Service) tryLockAccount(id int64) (unlock func(), ok bool) {
+	sem := s.accountLock(id)
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, true
+	default:
+		return nil, false
+	}
+}
+
+// acquireAccount is lockAccount leaving a kept connection to the caller.
+func (s *Service) acquireAccount(ctx context.Context, id int64) (unlock func(), err error) {
+	sem := s.accountLock(id)
 	select {
 	case sem <- struct{}{}:
 		return func() { <-sem }, nil
@@ -1076,6 +1100,13 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
 		return err
 	}
+	// After the fetch, which shows what other apps did in the Drafts folder.
+	if err := s.syncServerDrafts(ctx, recv, accountID); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Warn("server drafts not synced", "account", accountID, "err", err)
+	}
 	if useSMTP && smtpErr == nil && !folders {
 		smtpErr = s.processOutbox(ctx, recv, accountID, explicit)
 	}
@@ -1275,11 +1306,17 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 // delete of its message waits to be pushed. It needs no message row.
 const locPurgeWaits = "EXISTS (SELECT 1 FROM ops o WHERE o.message_id = l.message_id AND o.kind = 'purge' AND o.state = 'pending')"
 
-// folderTotals counts, per folder of account ?, the shown locations whose
+// locDeleted matches a location alias l whose message is marked \Deleted on
+// the server (unexpunged by another IMAP client) for account ?1. Evaluated once
+// per query from the messages_deleted covering partial index without reading
+// message rows.
+const locDeleted = `l.message_id IN (SELECT m.id FROM messages m WHERE m.account_id = ?1 AND instr(m.flags, '\Deleted') > 0)`
+
+// folderTotals counts, per folder of account ?1, the shown locations whose
 // message notPurgedCond keeps. It reads no message row.
 const folderTotals = `SELECT l.folder_id, count(*)
 	FROM folders f JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
-	WHERE f.account_id = ? AND NOT ` + locPurgeWaits + ` GROUP BY l.folder_id`
+	WHERE f.account_id = ?1 AND NOT ` + locPurgeWaits + ` AND NOT ` + locDeleted + ` GROUP BY l.folder_id`
 
 // folderUnread counts, per folder, the shown locations of account ?'s
 // unread messages that notPurgedCond keeps. A location's message is in its

@@ -325,8 +325,16 @@ func (cl *Client) Find(ctx context.Context, q core.FindQuery) (core.FindResult, 
 	return call[core.FindResult](cl, ctx, "Find", q)
 }
 
+func (cl *Client) FindMessagesByMessageID(ctx context.Context, messageID string) ([]core.MessageRef, error) {
+	return call[[]core.MessageRef](cl, ctx, "FindMessagesByMessageID", messageID)
+}
+
 func (cl *Client) FirstTimeRecipients(ctx context.Context, addrs []string) ([]string, error) {
 	return call[[]string](cl, ctx, "FirstTimeRecipients", addrs)
+}
+
+func (cl *Client) FlushServerDraft(ctx context.Context, draftID int64) error {
+	return callErr(cl, ctx, "FlushServerDraft", draftID)
 }
 
 func (cl *Client) ForgetImageFailure(urls []string) {
@@ -569,6 +577,14 @@ func (cl *Client) NewMailtoDraft(ctx context.Context, accountID int64, link stri
 	return call[core.Draft](cl, ctx, "NewMailtoDraft", accountID, link)
 }
 
+func (cl *Client) NewProgramDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "NewProgramDraft", accountID, mode, sourceMessageID)
+}
+
+func (cl *Client) NewProgramMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "NewProgramMailtoDraft", accountID, link)
+}
+
 func (cl *Client) OpenPGPKeys(ctx context.Context) ([]core.OpenPGPKey, error) {
 	return call[[]core.OpenPGPKey](cl, ctx, "OpenPGPKeys")
 }
@@ -583,6 +599,10 @@ func (cl *Client) OpenPGPRecipientKeys(ctx context.Context, addrs []string) ([]c
 
 func (cl *Client) OpenPGPStatus(ctx context.Context) (core.GPGInfo, error) {
 	return call[core.GPGInfo](cl, ctx, "OpenPGPStatus")
+}
+
+func (cl *Client) OpenServerDraft(ctx context.Context, messageID int64) (int64, error) {
+	return call[int64](cl, ctx, "OpenServerDraft", messageID)
 }
 
 func (cl *Client) OpenThread(ctx context.Context, threadID int64, messageID int64) (core.OpenedThread, error) {

@@ -328,6 +328,7 @@
   "error_stale_approval": "This action changed after it was proposed. Review it again.",
   "error_stale_draft": "The draft was changed elsewhere.",
   "error_not_program_draft": "No program wrote this draft.",
+  "error_not_server_draft": "This message is not a draft on the server.",
   "error_too_large": "The attachment exceeds the size limit.",
   "error_message_too_large": "This is too large to pass to Godwit’s background process in one go.",
   "error_link_ref": "A link in this draft points to an email that is no longer available. Replace the link before sending.",
@@ -376,6 +377,16 @@
   "link_copy": "Copy link",
   "link_open": "Open",
   "link_title": "Open this link?",
+  "open_bad_link": "Godwit can’t open this link",
+  "open_no_account": "Godwit has no account {arg1}",
+  "@open_no_account": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "open_no_message": "Godwit has no message with this Message-ID",
   "mail_accounts": "Accounts",
   "mail_action_archive": "Archive",
   "mail_action_delete": "Delete",
@@ -391,6 +402,9 @@
   "mail_draft_chip": "Editing",
   "mail_draft_delete": "Delete draft",
   "mail_draft_edit": "Continue editing",
+  "mail_draft_conflict_server_newer": "A draft was changed in another app after you changed it here. The other app's version is kept; yours is saved as a separate draft.",
+  "mail_draft_conflict_local_newer": "A draft was also changed in another app. Your newer version is kept; the other app's is saved as a separate draft.",
+  "mail_draft_conflict_server_gone": "Another app sent or deleted a draft. It stays here until you send or delete it.",
   "mail_draft_heading": "Drafts · {arg1}",
   "@mail_draft_heading": {
     "placeholders": {
@@ -423,6 +437,7 @@
   "mail_draft_from_program_detail": "A program (an agent, a script, a plugin or Wit) wrote or changed this draft. Check the recipients and the text before you send it.",
   "mail_draft_approve": "Approve and send",
   "mail_draft_too_long": "This draft is too long to show in full here. Open Continue editing to check all of it and send it from there.",
+  "mail_draft_on_server": "On the server",
   "mail_empty": "No mail",
   "mail_failed": "{arg1, number, ::group-off} messages could not be processed",
   "@mail_failed": {
@@ -581,6 +596,22 @@
   "mail_unified_starred": "Starred",
   "mail_unread_count": "{arg1, number, ::group-off} unread",
   "@mail_unread_count": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "mail_message_count": "{arg1, plural, one {{arg1, number, ::group-off} message} other {{arg1, number, ::group-off} messages}}",
+  "@mail_message_count": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "mail_selected_count": "{arg1, number, ::group-off} selected",
+  "@mail_selected_count": {
     "placeholders": {
       "arg1": {
         "type": "int"
@@ -789,6 +820,7 @@
   "onboarding_oauth_opened": "The sign-in page is open in your browser",
   "onboarding_oauth_opening": "Opening the sign-in page…",
   "onboarding_oauth_reopen": "Open the browser again",
+  "onboarding_microsoft365_consent": "Sign in with your work or school account. Godwit uses Microsoft Graph to receive and send mail. Your organization may require an administrator to approve access to your mailbox.",
   "onboarding_oauth_sub": "Sign in to your Microsoft account in the browser",
   "onboarding_oauth_sub_gmail": "Sign in to your Google account in the browser",
   "onboarding_open_help": "Open {arg1} settings ↗",
@@ -956,6 +988,7 @@
   "provider_other": "Other Mail",
   "provider_other_mark": "@",
   "provider_outlook": "Outlook / Hotmail",
+  "provider_microsoft365_mark": "M",
   "provider_outlook_mark": "O",
   "provider_qq": "QQ Mail",
   "provider_qq_mark": "QQ",
@@ -1112,6 +1145,7 @@
   },
   "reader_print": "Print email",
   "reader_reply": "Reply",
+  "reader_edit_draft": "Edit draft",
   "reader_reply_all": "Reply all",
   "reader_reply_wit": "Ask Wit to reply to {arg1}…",
   "reader_program_reply": "A program drafted a reply: {arg1}",
@@ -1456,6 +1490,8 @@
   "settings_account_openpgp_sign_help": "Recipients can check that a message is from you and was not changed.",
   "settings_account_openpgp_encrypt": "Encrypt when possible",
   "settings_account_openpgp_encrypt_help": "Encrypt a new message when every recipient has a valid key in your keyring.",
+  "settings_account_server_drafts": "Keep drafts on the server",
+  "settings_account_server_drafts_help": "Drafts are also saved in the account's Drafts folder, so other mail apps and tools see them and can change them. Off, drafts stay on this computer.",
   "settings_account_make_default": "Default sending account",
   "settings_account_make_default_help": "Used when writing from All Inboxes",
   "settings_account_name": "Sender name",

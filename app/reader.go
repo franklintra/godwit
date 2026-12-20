@@ -80,6 +80,10 @@ type readerPane struct {
 	// open's result is applied.
 	seed *core.OpenedThread
 	pre  prefetchState // the next and previous rows' opens, read ahead (reader_prefetch.go)
+	// suppressSummary is the [ThreadID, MessageID] of the next session opened
+	// programmatically (core.OpenMessage / godwit://message) so automatic AI
+	// summaries and quick replies do not run on initial display.
+	suppressSummary [2]int64
 }
 
 // session is the thread, or message, the pane shows: from the route naming
@@ -92,6 +96,9 @@ type session struct {
 
 	key [2]int64        // the route's ThreadID and MessageID shown
 	why core.ViewReason // why it is in the view shown
+	// noAutoSummary suppresses automatic AI summaries, gists and quick replies
+	// on initial display when opened programmatically (OpenMessage / godwit://message).
+	noAutoSummary bool
 
 	deadline  *core.Deadline // its 回复日期 in effect, nil for none
 	unreplied bool           // its 回复状态 is 未回复: with no date, the 等你处理 line offers 设回复日期
@@ -141,7 +148,11 @@ type session struct {
 // newSession starts the session of thread k.
 func (p *readerPane) newSession(k [2]int64) *session {
 	p.visits++
-	return &session{visit: p.visits, key: k, open: map[int64]bool{}, historyOpen: map[int64]bool{}, bodies: map[int64]*msgBody{}}
+	noAuto := k[0] != 0 && p.suppressSummary == k
+	if k[0] != 0 {
+		p.suppressSummary = [2]int64{}
+	}
+	return &session{visit: p.visits, key: k, noAutoSummary: noAuto, open: map[int64]bool{}, historyOpen: map[int64]bool{}, bodies: map[int64]*msgBody{}}
 }
 
 // close closes the session's pages and drops what it has under way.
@@ -241,6 +252,12 @@ func (r *reader) sync(reread bool) {
 		r.stopAI()
 		r.session.close()
 		r.session, r.prev = r.prev, nil
+		if k[0] != 0 && r.suppressSummary == k {
+			r.session.noAutoSummary = true
+		}
+		if k[0] != 0 {
+			r.suppressSummary = [2]int64{}
+		}
 		r.visits++
 		r.visit, r.aiCtx, r.aiStop = r.visits, nil, nil // the previous visit's fetches were cancelled
 		for id := range r.open {
@@ -961,6 +978,31 @@ func (a *App) draft(m core.MessageSummary, acc int64, mode string) {
 			return
 		}
 		a.plat.OpenCompose(id)
+	})
+}
+
+// inServerDrafts reports whether m is in a Drafts folder on its server: a
+// draft another app saved, which 编辑草稿 makes a Godwit draft (ADR 0050).
+func (r *reader) inServerDrafts(m core.MessageSummary) bool {
+	return slices.ContainsFunc(m.FolderIDs, func(id int64) bool {
+		f, ok := r.p.folder(id)
+		return ok && f.Role == "drafts"
+	})
+}
+
+// openServerDraft makes message id, another app's draft, a Godwit draft and
+// opens it in a compose window; the message then leaves the lists.
+func (a *App) openServerDraft(id int64) {
+	var draftID int64
+	a.do(func(ctx context.Context) (err error) {
+		draftID, err = a.svc.OpenServerDraft(ctx, id)
+		return err
+	}, func(err error) {
+		if err != nil {
+			a.toastErr(err)
+			return
+		}
+		a.OpenDraft(draftID)
 	})
 }
 
@@ -2737,6 +2779,10 @@ func (r *reader) senderRow(m core.MessageSummary) {
 			})
 		})
 		ui.Spacer()
+		if r.inServerDrafts(m) {
+			kit.Button(i18n.T("reader.edit_draft"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "square-pen"}).
+				Style(style.NoShrink(true), style.AlignSelf(style.Start)).OnClick(func() { defer live.Bump(); r.p.a.openServerDraft(m.ID) })
+		}
 		// on the name's line: its middle, a smaller text's and the chevron's
 		kit.Text(live.F(func() string { return senderDate(r.p.a.clock.Now(), r.now(m).SentAt) }), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true)).Style(style.AlignSelf(style.Start)).Style(style.Margin(th.Space(1.5), 0, 0, 0))
 		if len(r.msgs) > 1 { // only a thread of more than one message folds

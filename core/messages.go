@@ -275,10 +275,18 @@ func decodeCursor(c string) (date, id int64, err error) {
 	return date, id, nil
 }
 
+// notDeleted checks \Deleted through the messages_deleted partial index so
+// queries filtering by notPurgedCond keep covering indexes on m without reading
+// message rows (SQLite otherwise prefers dm's rowid lookup).
+const notDeleted = `NOT EXISTS (SELECT 1 FROM messages dm INDEXED BY messages_deleted WHERE dm.account_id = m.account_id AND dm.id = m.id AND instr(dm.flags, '\Deleted') > 0)`
+
 // notPurgedCond is the condition on messages alias m that no permanent delete
-// of it waits (in its undo window or for the push): lists, searches and counts
-// leave those out at once, before the server expunges them.
-const notPurgedCond = "NOT " + mailsync.PurgeWaits
+// of it waits (in its undo window or for the push) and it is not marked
+// \Deleted on the server (unexpunged by another IMAP client): lists, searches
+// and counts leave those out at once, before the server expunges them. They
+// leave out a draft's server copy too (notServerDraft): the draft itself
+// shows instead.
+const notPurgedCond = "NOT " + mailsync.PurgeWaits + " AND " + notDeleted + " AND " + notServerDraft
 
 // shownFolder is the one folder message alias m is reported in (ADR 0034) of
 // those it shows in: the inbox, else another (lowest id), else All Mail. A
@@ -424,6 +432,10 @@ type SearchQuery struct {
 	LabelID        int64 // mail with this label on
 	Unread         *bool // true for unread (\Seen absent), false for read (\Seen present)
 	Starred        *bool // true for starred (\Flagged present), false for unstarred
+	// MessageID is the RFC 5322 Message-ID, exactly, with or without its
+	// angle brackets (NormalizeMessageID): one message, in each account
+	// that has it.
+	MessageID string
 
 	fromHeaders []string // the stored From headers of FromAddr (withSenders)
 }
@@ -431,7 +443,7 @@ type SearchQuery struct {
 // Filtered reports whether a filter beyond the account is set: such a query
 // needs no text.
 func (q SearchQuery) Filtered() bool {
-	return strings.TrimSpace(q.From) != "" || strings.TrimSpace(q.FromAddr) != "" || !q.Since.IsZero() || !q.Until.IsZero() || q.HasAttachments || q.LabelID != 0 || q.Unread != nil || q.Starred != nil
+	return strings.TrimSpace(q.From) != "" || strings.TrimSpace(q.FromAddr) != "" || !q.Since.IsZero() || !q.Until.IsZero() || q.HasAttachments || q.LabelID != 0 || q.Unread != nil || q.Starred != nil || NormalizeMessageID(q.MessageID) != ""
 }
 
 // Search finds synced messages; accountID 0 searches every account.
@@ -446,7 +458,14 @@ func likeArg(s string) string {
 
 // SearchWith finds synced messages matching q, newest first. A query with
 // neither text nor a filter finds nothing.
+//
+// Text that is one Message-ID in angle brackets, as a header shows it
+// (<id@host>), finds that message (MessageID) instead: there is no search
+// syntax, but a pasted Message-ID is never meant as words.
 func (s *Service) SearchWith(ctx context.Context, q SearchQuery, limit int) ([]MessageSummary, error) {
+	if mid, ok := bracketedMessageID(q.Text); ok && q.MessageID == "" {
+		q.Text, q.MessageID = "", mid
+	}
 	if strings.TrimSpace(q.Text) == "" && !q.Filtered() {
 		return nil, nil
 	}
@@ -565,6 +584,10 @@ func searchFilter(q SearchQuery) (string, []any) {
 		} else {
 			cond += ` AND instr(m.flags, '\Seen') > 0`
 		}
+	}
+	if mid := NormalizeMessageID(q.MessageID); mid != "" {
+		cond += " AND " + messageIDCond
+		args = append(args, mid)
 	}
 	if q.Starred != nil {
 		if *q.Starred {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // prefetched is the open (OpenThread) of a row beside the one shown, read
@@ -59,6 +60,7 @@ func (r *reader) prefetchSoon() {
 		if r.key == k && r.loaded {
 			r.prefetch()
 		}
+		live.Unchanged() // nothing shown reads the prefetch
 	})
 }
 
@@ -136,6 +138,7 @@ func (r *reader) prefetchNext() {
 		ps.rest = a.after(wait, func() {
 			ps.rest = nil
 			r.prefetchNext()
+			live.Unchanged()
 		})
 		return
 	}
@@ -153,6 +156,7 @@ func (r *reader) prefetchNext() {
 		return err
 	}, func(err error) {
 		if ps.opens[k] != pf {
+			live.Unchanged()
 			return
 		}
 		if err != nil || slices.ContainsFunc(ot.Thread.Messages, func(m core.MessageSummary) bool { return slices.Contains(pf.changed, m.ID) }) {
@@ -161,6 +165,7 @@ func (r *reader) prefetchNext() {
 			pf.ot, pf.at, pf.changed = &ot, a.clock.Now(), nil
 		}
 		r.prefetchNext()
+		live.Unchanged()
 	})
 }
 

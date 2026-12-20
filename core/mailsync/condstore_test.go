@@ -55,6 +55,9 @@ type csIMAPServer struct {
 	listStatus          int
 	stores              int
 	omitBody, omitFlags uint32 // omit this UID once from the indicated FETCH
+	// zohoSearch answers a MODSEQ search that matches nothing as Zoho does,
+	// with two SPs: "* SEARCH  (MODSEQ n)".
+	zohoSearch bool
 }
 
 func startCSIMAPServer(t *testing.T, caps string, refuseStore bool, order []string, folders map[string]*csFolder) *csIMAPServer {
@@ -279,9 +282,12 @@ func (s *csIMAPServer) serve(c net.Conn) {
 				}
 				uids = append(uids, strconv.FormatUint(uint64(m.uid), 10))
 			}
+			zoho := s.zohoSearch && minModSeq > 0
 			s.mu.Unlock()
 			if len(uids) > 0 {
 				fmt.Fprintf(c, "* SEARCH %s\r\n", strings.Join(uids, " "))
+			} else if zoho {
+				fmt.Fprintf(c, "* SEARCH  (MODSEQ %d)\r\n", mf.modseq)
 			} else {
 				fmt.Fprintf(c, "* SEARCH\r\n")
 			}
@@ -877,4 +883,98 @@ func TestCondStoreNonPermanentFlagStoreReconciles(t *testing.T) {
 	state, _, _ = e.op(op4)
 	assert.Equal(t, "done", state)
 	assert.EqualValues(t, 0, store.Int(e.rows("SELECT snapshot_needed FROM folders WHERE id=?", e.folder("INBOX"))[0][0]))
+}
+
+// Zoho answers a UID SEARCH MODSEQ that matches nothing with two SPs before
+// the mod-sequence ("* SEARCH  (MODSEQ n)"); the folder must still sync
+// (godwit#1178).
+func TestCondStoreZohoEmptyModSeqSearch(t *testing.T) {
+	e, srv, f := condInbox(t, 0,
+		csMsg{uid: 1, msgID: "a@x", modseq: 4},
+		csMsg{uid: 3, msgID: "c@x", modseq: 5},
+	)
+	srv.mu.Lock()
+	srv.zohoSearch = true
+	f.modseq = 6
+	srv.mu.Unlock()
+
+	e.sync()
+	e.id("a@x")
+	e.id("c@x")
+}
+
+// A message marked \Deleted by another IMAP client without EXPUNGE keeps its
+// local row and location (with \Deleted normalized in messages.flags so core
+// hides it from views and counts) instead of being deleted and re-imported on
+// undelete. A newly arrived \Deleted message is not imported, and removing
+// \Deleted flips flags in place without changing the message ID or logging a
+// duplicate message.received event.
+func TestDeletedFlagKeepsLocationAndNoDuplicateArrival(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps string
+		cs   bool
+	}{
+		{"condstore", "IMAP4rev1 UIDPLUS UNSELECT CONDSTORE LIST-STATUS", true},
+		{"snapshot", "IMAP4rev1 UIDPLUS UNSELECT", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &csFolder{
+				validity: 1,
+				uidnext:  3,
+				modseq:   5,
+				msgs: []csMsg{
+					{uid: 1, msgID: "m1@x", flags: `\Seen`, modseq: 5},
+					{uid: 2, msgID: "m2@x", flags: `\Seen`, modseq: 5},
+				},
+			}
+			srv := startCSIMAPServer(t, tc.caps, false, []string{"INBOX"}, map[string]*csFolder{"INBOX": f})
+			e := newCondStoreEnv(t, srv, 2000)
+			e.sync()
+			assert.Equal(t, []string{"m1@x INBOX 0000000001:0000000001 shown", "m2@x INBOX 0000000001:0000000002 shown"}, e.where())
+			id2 := store.Int(e.rows("SELECT id FROM messages WHERE message_id='m2@x'")[0][0])
+			arrivalsBefore := store.Int(e.rows("SELECT count(*) FROM events_log WHERE type='message.received' AND message_id=?", id2)[0][0])
+
+			// Another client marks UID 2 \Deleted (even non-canonical casing) without EXPUNGE.
+			srv.mu.Lock()
+			f.msgs[1].flags = `\Seen \deleted`
+			f.modseq = 6
+			f.msgs[1].modseq = 6
+			srv.mu.Unlock()
+
+			srv.resetCounts()
+			e.sync()
+			assert.Equal(t, []string{"m1@x INBOX 0000000001:0000000001 shown", "m2@x INBOX 0000000001:0000000002 shown"}, e.where())
+			assert.Contains(t, store.Str(e.rows("SELECT flags FROM messages WHERE id=?", id2)[0][0]), `\Deleted`)
+			assert.EqualValues(t, 0, store.Int(e.rows("SELECT snapshot_needed FROM folders WHERE id=?", e.folder("INBOX"))[0][0]))
+
+			if tc.cs {
+				// Next unchanged round skips INBOX even with the unexpunged \Deleted message still on server.
+				srv.resetCounts()
+				e.sync()
+				assert.Empty(t, srv.selects)
+			}
+
+			// A brand-new message arriving already marked \Deleted is not imported.
+			srv.mu.Lock()
+			f.uidnext = 4
+			f.modseq = 7
+			f.msgs = append(f.msgs, csMsg{uid: 3, msgID: "m3@x", flags: `\Seen \Deleted`, modseq: 7})
+			srv.mu.Unlock()
+			e.sync()
+			assert.Empty(t, e.rows("SELECT id FROM messages WHERE message_id='m3@x'"))
+
+			// Removing \Deleted (undelete) flips flags in place: same local ID, no duplicate arrival.
+			srv.mu.Lock()
+			f.msgs[1].flags = `\Seen`
+			f.modseq = 8
+			f.msgs[1].modseq = 8
+			srv.mu.Unlock()
+
+			e.sync()
+			assert.Equal(t, id2, store.Int(e.rows("SELECT id FROM messages WHERE message_id='m2@x'")[0][0]))
+			assert.NotContains(t, store.Str(e.rows("SELECT flags FROM messages WHERE id=?", id2)[0][0]), `\Deleted`)
+			assert.Equal(t, arrivalsBefore, store.Int(e.rows("SELECT count(*) FROM events_log WHERE type='message.received' AND message_id=?", id2)[0][0]))
+		})
+	}
 }

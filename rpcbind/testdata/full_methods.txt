@@ -76,6 +76,7 @@ ExportAccounts
 FailQuestion
 FetchModels
 Find
+FindMessagesByMessageID
 FirstTimeRecipients
 GetAppleRelayForward
 GetAttachment
@@ -142,9 +143,12 @@ MoveToRole
 NewConversation
 NewDraft
 NewMailtoDraft
+OpenDraft
+OpenMessage
 OpenPGPKeys
 OpenPGPRecipientKeys
 OpenPGPStatus
+OpenServerDraft
 PendingLabels
 PendingMCPSends
 PendingOps
