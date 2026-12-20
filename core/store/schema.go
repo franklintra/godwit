@@ -1183,6 +1183,11 @@ var Migrations = [][]string{{
 	`ALTER TABLE drafts ADD COLUMN format TEXT NOT NULL DEFAULT 'html'`,
 	`ALTER TABLE accounts ADD COLUMN compose_format TEXT NOT NULL DEFAULT ''`,
 }, {
+	// Unexpunged \Deleted mail (marked by another IMAP client without EXPUNGE):
+	// folderTotals checks this partial index so counting a folder still reads
+	// no message row when no mail is marked \Deleted.
+	`CREATE INDEX IF NOT EXISTS messages_deleted ON messages(account_id, id) WHERE instr(flags, '\Deleted') > 0`,
+}, {
 	// Server drafts (ADR 0050): 1 keeps the account's drafts in its Drafts
 	// folder as well as here.
 	`ALTER TABLE accounts ADD COLUMN server_drafts INTEGER NOT NULL DEFAULT 0`,
