@@ -52,6 +52,12 @@ type harness struct {
 	mu    sync.Mutex
 	queue []func()
 	logs  []string // what the App logged
+
+	win *ui.Context // tt's window, for inWindow
+	// inWindow posts what the App posts into the window, where the next
+	// frame runs it with no Bump of drain's, as the app's window does
+	// (win.Update): for counting the work as it is outside the tests.
+	inWindow bool
 }
 
 func newHarness(t *testing.T, setup ...func(*coretest.Env)) *harness {
@@ -124,7 +130,7 @@ func (h *harness) connectUI() {
 
 // mount shows h.app in a new Tester, h.tt.
 func (h *harness) mount() {
-	h.tt = ui.NewTester(h.app.View, 1280, 820)
+	h.tt = ui.NewTester(func() { h.win = ui.Current(); h.app.View() }, 1280, 820)
 	h.mounted = true
 }
 
@@ -229,6 +235,12 @@ func (h *harness) drain() bool {
 		h.mu.Unlock()
 		if len(q) == 0 {
 			return ran
+		}
+		if h.inWindow {
+			for _, f := range q {
+				h.win.Post(f)
+			}
+			return true // they run in the next frame
 		}
 		for _, f := range q {
 			f()
@@ -642,6 +654,7 @@ type fakeBodyView struct {
 	discarded    bool // the physical renderer was not fit for reuse
 	translations map[string]string
 	glass        bodyGlass // the last BodyGlass
+	pans         [][3]int  // each BodyPan's x, y, dx
 }
 
 // NewBodyView records "NewBodyView <message>" and makes a fake page;
@@ -690,6 +703,14 @@ func (p *fakePlatform) BodyGlass(view ui.NativeWebView, top, bottom BodyGlassRec
 	defer p.mu.Unlock()
 	if v, ok := view.(*fakeBodyView); ok {
 		v.glass = bodyGlass{top: top, bottom: bottom}
+	}
+}
+
+func (p *fakePlatform) BodyPan(view ui.NativeWebView, x, y, dx int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if v, ok := view.(*fakeBodyView); ok {
+		v.pans = append(v.pans, [3]int{x, y, dx})
 	}
 }
 

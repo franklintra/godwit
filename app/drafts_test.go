@@ -389,3 +389,69 @@ func TestDraftChangedReachesItsWindow(t *testing.T) {
 		}
 	}
 }
+
+// emptyWhole checks that the empty state text has a size, not collapsed at the list's
+// edge, and keeps its place through the list's later reads (#1160).
+func (h *harness) emptyWhole(text string, read func()) {
+	h.t.Helper()
+	h.see(text)
+	h.tt.Frame()
+	first, ok := h.tt.Find(text)
+	if !ok || first.W < 1 || first.H < 1 {
+		h.t.Fatalf("%s at %+v, want it whole", text, first)
+	}
+	for range 2 {
+		h.post(read)
+		h.advance(refreshEvery)
+		h.see(text)
+		h.tt.Frame()
+		if b, _ := h.tt.Find(text); b != first {
+			h.t.Fatalf("%s at %+v after a read, want it still at %+v", text, b, first)
+		}
+	}
+}
+
+func TestDraftsEmptyStaysWhole(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	if err := h.env.IMAP(accs[0].ID).User.Create("Drafts", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.syncNow(accs[0])
+	h.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}})
+	h.emptyWhole(i18n.T("mail.empty"), func() { h.app.mail.reload() })
+	if h.tt.HasText("服务器上的草稿") {
+		t.Fatal("server drafts section shown when there are no foreign server drafts")
+	}
+}
+
+func TestForeignServerDraftsShownInDraftsView(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	im := h.env.IMAP(accs[0].ID)
+	if err := im.User.Create("Drafts", nil); err != nil {
+		t.Fatal(err)
+	}
+	h.put(accs[0], "Drafts", []byte("Message-ID: <gmail-draft@x>\r\nFrom: alice@example.com\r\nTo: Bob <bob@example.com>\r\nSubject: Remote draft\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello from Gmail\r\n"))
+	h.syncNow(accs[0])
+	h.navigate(Route{Page: PageMail, View: core.View{FolderID: h.folderOf(accs[0], "drafts").ID}})
+	h.see("服务器上的草稿")
+	h.see("Remote draft")
+	if h.tt.HasText(i18n.T("mail.empty")) {
+		t.Fatal("empty state shown with a foreign server draft")
+	}
+	h.click("Remote draft")
+	h.see("编辑草稿")
+	h.click("编辑草稿")
+	var id int64
+	h.until("a compose window", func() bool {
+		var ok bool
+		id, ok = h.lastCompose()
+		return ok
+	})
+	d, err := h.env.Svc.GetDraft(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Subject != "Remote draft" {
+		t.Fatalf("adopted draft subject = %q, want Remote draft", d.Subject)
+	}
+}

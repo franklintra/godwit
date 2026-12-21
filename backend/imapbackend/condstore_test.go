@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
+
 	"github.com/godwit-email/godwit/backend"
 	"github.com/godwit-email/godwit/backend/conn"
 )
@@ -346,5 +348,51 @@ func TestSyncInboxFirstAndAgainWhenChanged(t *testing.T) {
 	}
 	if want := []string{"INBOX", "INBOX", "Archive"}; !slices.Equal(selects, want) {
 		t.Fatalf("SELECT order = %q, want %q", selects, want)
+	}
+}
+
+// Upstream's longer folder cursor (CONDSTORE state in the folder cursor) is
+// still read, so a cursor written by an upstream build keeps its UIDVALIDITY
+// and last UID here; this build writes the short form (ADR 0061).
+func TestFolderCursorEncodeDecode(t *testing.T) {
+	legacy := folderCursor{validity: 7, last: 42}
+	if got := encodeFolderCursor(legacy); got != "0000000007:0000000042" {
+		t.Fatalf("legacy encode = %q", got)
+	}
+	if got := decodeFolderCursor("0000000007:0000000042"); got != legacy {
+		t.Fatalf("legacy decode = %+v, want %+v", got, legacy)
+	}
+
+	full := folderCursor{validity: 7, last: 42, modseq: 999, uidnext: 43, count: 12}
+	enc := encodeFolderCursor(full)
+	if enc != "0000000007:0000000042:999:43:12" {
+		t.Fatalf("full encode = %q", enc)
+	}
+	if got := decodeFolderCursor(enc); got != full {
+		t.Fatalf("full decode = %+v, want %+v", got, full)
+	}
+	if got := decodeFolderCursor("0000000007:0000000042:bad:43:12"); got != legacy {
+		t.Fatalf("corrupt modseq fallback = %+v, want %+v", got, legacy)
+	}
+	if got := decodeFolderCursor(""); got != (folderCursor{}) {
+		t.Fatalf("empty decode = %+v", got)
+	}
+}
+
+func TestFlagsPermanent(t *testing.T) {
+	seen := []imap.Flag{imap.FlagSeen}
+	for _, tc := range []struct {
+		name string
+		sel  imap.SelectData
+		want bool
+	}{
+		{"no PERMANENTFLAGS: all permanent", imap.SelectData{}, true},
+		{"read-only keeps nothing", imap.SelectData{ReadOnly: true}, false},
+		{"listed", imap.SelectData{PermanentFlags: []imap.Flag{imap.FlagSeen}}, true},
+		{"not listed", imap.SelectData{PermanentFlags: []imap.Flag{imap.FlagFlagged}}, false},
+	} {
+		if got := flagsPermanent(&tc.sel, seen); got != tc.want {
+			t.Errorf("%s: flagsPermanent = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

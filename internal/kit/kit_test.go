@@ -65,13 +65,14 @@ func TestKitAvatarImage(t *testing.T) {
 	}
 }
 
-// themed runs body under the tokens the settings give, as the app does.
+// themed runs body under the tokens the settings give, as the app does, in
+// the Midnight dark palette: the design's variables these tests pin are its.
 func themed(body func()) func() { return themedDensity("standard", body) }
 
 func themedDensity(density string, body func()) func() {
 	return func() {
 		c := ui.Current()
-		st := core.Settings{Theme: "system", Density: density, FontSize: 14, BodyFontSize: 14}
+		st := core.Settings{Theme: "system", DarkTheme: core.DarkMidnight, Density: density, FontSize: 14, BodyFontSize: 14}
 		theme.ApplyEach(theme.FromSettings(st, false), theme.FromSettings(st, true))
 		// made anew as the appearance changes (Tester.SetDark), with its tokens
 		ui.DynamicOn(func() bool { return c.Theme().Dark }, func(bool) { body() })
@@ -1738,6 +1739,24 @@ func TestKbdKeys(t *testing.T) {
 			if got := strings.Join(kbdKeys(in), " "); got != want {
 				t.Errorf("%s %s: %q, want %q", osName, in, got, want)
 			}
+		}
+	}
+}
+
+// A page laid out unseen is still drawn on Linux, where GTK 4 skips a widget
+// at opacity 0 and WebKitGTK then never reports the page painted (#1112).
+func TestUnseenOpacity(t *testing.T) {
+	old := goos
+	t.Cleanup(func() { goos = old })
+
+	goos = "linux"
+	if op := unseenOpacity(); op <= 0 || op > 1.0/255 {
+		t.Errorf("linux: opacity %v, want the least GTK draws (1/255)", op)
+	}
+	for _, osName := range []string{"darwin", "windows"} {
+		goos = osName
+		if op := unseenOpacity(); op != 0 {
+			t.Errorf("%s: opacity %v, want 0", osName, op)
 		}
 	}
 }

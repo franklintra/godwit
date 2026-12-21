@@ -282,7 +282,9 @@ func TestRefreshRereadsOpenThreadOnlyWhenChanged(t *testing.T) {
 	ts := inboxThreads(t, h, alice)
 	open := ts[0]
 	h.app.navigate(Route{Page: PageMail, View: core.View{Unified: "inbox"}, ThreadID: open.ID})
-	h.until("the thread", func() bool {
+	// Opening marks the thread read: its event's refresh is due, so fire it
+	// (waitMail), or settled waits on it for ever.
+	h.waitMail("the thread", func() bool {
 		return settled(h) && h.app.mail.reader.key[0] == open.ID && len(h.app.mail.reader.msgs) > 0
 	})
 	sameAsFull(h, "opened")

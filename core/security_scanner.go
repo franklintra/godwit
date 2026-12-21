@@ -54,7 +54,7 @@ func (s *Service) runSecurityScanner(ctx context.Context) {
 			failures = 0
 		case err == nil:
 			failures = 0
-			ok = s.hookWait(ctx, hookPoll, s.securityWake)
+			ok = s.pollWait(ctx, s.securityWake, &s.securityQuiet)
 		default:
 			failures++
 			ok = s.hookWait(ctx, hookBackoff(failures), nil)
@@ -85,13 +85,10 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 	s.securityMu.Unlock()
 	defer func() { s.securityMu.Lock(); s.securityRunning = false; s.securityMu.Unlock() }()
 
-	settingsRow, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = 'app'")
+	at := s.db.Writes()
+	settingsSnapshot, _, err := s.settingsRow(ctx)
 	if err != nil {
 		return 0, err
-	}
-	settingsSnapshot := ""
-	if len(settingsRow.Values) > 0 {
-		settingsSnapshot = store.Str(settingsRow.Values[0][0])
 	}
 	st, err := s.loadSettings(ctx)
 	if err != nil {
@@ -120,6 +117,7 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if len(rows.Values) == 0 {
+		s.securityQuiet.none(at)
 		return 0, nil
 	}
 
@@ -153,7 +151,7 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		id := store.Int(r[0])
+		id, accountID := store.Int(r[0]), store.Int(r[5])
 		// A stopped run must not continue invoking the model for the rest of a
 		// previously fetched batch. An already executing call may still finish.
 		queued, err := s.db.Query(ctx, "SELECT 1 FROM messages WHERE id=? AND security_scanned_at=0", id)
@@ -181,7 +179,7 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		// own unless a list sent it through their address (fromSelf), from
 		// any of the account's addresses, its 发件身份 included.
 		if store.Int(r[7]) != 0 {
-			isOwnEmail, _ = fromSelf(sets[store.Int(r[5])], fromAddr, store.Str(r[4]), store.Str(r[6]))
+			isOwnEmail, _ = fromSelf(sets[accountID], fromAddr, store.Str(r[4]), store.Str(r[6]))
 		}
 
 		// Step 1: Native evaluation (Header, SPF/DKIM/DMARC, Spoofing, Freemail)
@@ -273,7 +271,7 @@ func (s *Service) scanSecurityBatch(ctx context.Context) (int, error) {
 		if res[1].Changes > 0 {
 			completed++
 			s.notifyHooks()
-			s.bus.Publish(events.Event{Type: events.MessagesChanged})
+			s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: accountID, MessageIDs: []int64{id}})
 		}
 	}
 	return completed, scanErr

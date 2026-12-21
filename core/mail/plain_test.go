@@ -75,6 +75,12 @@ func TestPlainBody(t *testing.T) {
 	assert.Equal(t, "Thanks, will do.\n\n-- \nAlice Liddell\nGodwit\n\nOn Tue, Bob wrote:\n> Can you send it?\n>\n> Bob", mail.PlainBody(draft))
 }
 
+func TestPlainBodySignatureDelimiter(t *testing.T) {
+	assert.Equal(t, "-- \nAlice", mail.PlainBody(`<div data-godwit="signature"><p>-- </p><p>Alice</p></div>`))
+	assert.Equal(t, "-- \nAlice\n\nGodwit", mail.PlainBody(`<div data-godwit="signature"><p>-- </p><p>Alice</p><p>Godwit</p></div>`))
+	assert.Equal(t, "Hi\n\n-- \nAlice", mail.PlainBody(mail.JoinDraft(`<p>Hi</p>`, "", `<div data-godwit="signature"><p>-- </p><p>Alice</p></div>`)))
+}
+
 func TestFlowed(t *testing.T) {
 	long := strings.Repeat("word ", 30) + "end"
 	got := mail.Flowed(long+"\nshort  \n> "+long+"\n>\n-- \nFrom here\n >odd\nverylong"+strings.Repeat("x", 100), 72)
@@ -99,6 +105,12 @@ func TestFlowed(t *testing.T) {
 
 	// Unwrapping per RFC 3676 (joining soft-broken lines) gives the paragraph back.
 	assert.Equal(t, long, strings.Join(lines[:countSoft(lines)+1], ""))
+}
+
+// A quoted signature separator keeps its trailing space: it is the
+// separator, not a soft break, and stays "-- " for the reader (RFC 3676 4.3).
+func TestFlowedQuotedSignatureSeparator(t *testing.T) {
+	assert.Equal(t, "> text\r\n> -- \r\n> Bob\r\n>> -- \r\n", mail.Flowed("> text\n> -- \n> Bob\n>> -- ", 72))
 }
 
 // countSoft is the index of the first line not ending in a soft break.
@@ -169,4 +181,20 @@ func TestBuildPlainKeepsSoftBreaks(t *testing.T) {
 	require.NoError(t, err)
 	first, _, _ := strings.Cut(string(dec), "\r\n")
 	assert.True(t, strings.HasSuffix(first, " "), "%q", first)
+}
+
+// Lines starting with ">" typed in the editable body or signature are
+// space-stuffed per RFC 3676 rather than treated as quote-depth markers; only
+// the quote block's ">" prefixes stay quote marks.
+func TestBuildPlainStuffsBodyLeadingAngle(t *testing.T) {
+	draft := mail.JoinDraft(mail.PlainHTML("> note\n>> redirect"),
+		`<blockquote data-godwit="quote"><p>On Tue, Bob wrote:</p><blockquote>Can you send it?</blockquote></blockquote>`,
+		`<div data-godwit="signature"><p>-- </p><p>Alice</p><p>&gt; motto</p></div>`)
+	raw, _, err := mail.Build(mail.Outgoing{From: "me@x.com", To: []string{"a@y.com"}, Plain: true, HTML: draft}, time.Now())
+	require.NoError(t, err)
+	e, err := message.Read(strings.NewReader(string(raw)))
+	require.NoError(t, err)
+	body, err := io.ReadAll(e.Body)
+	require.NoError(t, err)
+	assert.Equal(t, " > note\r\n >> redirect\r\n\r\n-- \r\nAlice\r\n\r\n > motto\r\n\r\nOn Tue, Bob wrote:\r\n> Can you send it?\r\n", string(body))
 }

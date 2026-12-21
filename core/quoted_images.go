@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/store"
@@ -17,6 +18,11 @@ import (
 const quoteImageCountMax = 32
 const quoteImageBytesMax = 2 << 20
 const quoteImagesTotalMax = 10 << 20
+
+// replyImageTimeout bounds waiting on uncached network fetches for optional
+// quoted images in a reply, without cancelling the draft or skipping images
+// already cached on disk.
+var replyImageTimeout = 1500 * time.Millisecond
 
 // copyQuoteImages makes source image references draft-owned before saving the quote.
 // The source is looked up again through the same account and access scope as buildDraft.
@@ -60,12 +66,37 @@ func (s *Service) copyQuoteImages(ctx context.Context, d Draft, sourceAccount in
 		}
 		sources[id] = source{store.Int(r[0]), store.Int(r[2])}
 	}
-	fetcher := s.newAttachmentFetcher(ctx)
-	defer fetcher.close()
 	// The mcp role may reply but not download attachments (rpc/roles.go): for
 	// it, only images already on this device are copied.
 	src, _ := ctx.Value(externalSourceKey{}).(string)
-	fetcher.cacheOnly = src == AuditMCP && uiSessionFromContext(ctx) == nil
+	cacheOnly := src == AuditMCP && uiSessionFromContext(ctx) == nil
+	// A sync may hold the account lock for minutes. Bound the total wait
+	// for optional uncached reply images without cancelling the draft itself
+	// or dropping images that are already cached on disk.
+	fetchCtx := ctx
+	if !cacheOnly && (d.Mode == "reply" || d.Mode == "reply_all") {
+		var cancel context.CancelFunc
+		fetchCtx, cancel = context.WithTimeout(ctx, replyImageTimeout)
+		defer cancel()
+	}
+	fetcher := s.newAttachmentFetcher(fetchCtx)
+	defer fetcher.close()
+	fetcher.cacheOnly = cacheOnly
+	// Once fetchCtx expires, still check and copy locally cached images on the
+	// parent context without waiting on the account lock or touching the network.
+	var cached *attachmentFetcher
+	getCached := func(attID int64) (string, AttachmentInfo, error) {
+		if cached == nil {
+			cached = s.newAttachmentFetcher(ctx)
+			cached.cacheOnly = true
+		}
+		return cached.get(attID)
+	}
+	defer func() {
+		if cached != nil {
+			cached.close()
+		}
+	}()
 	remap := map[string]string{}
 	tried := map[string]bool{}
 	budget := imagefetch.NewBudget()
@@ -85,7 +116,16 @@ func (s *Service) copyQuoteImages(ctx context.Context, d Draft, sourceAccount in
 		if !ok || ambiguous[id] || src.size > quoteImageBytesMax {
 			continue
 		}
-		path, info, err := fetcher.get(src.id)
+		var path string
+		var info AttachmentInfo
+		if fetchCtx.Err() != nil {
+			path, info, err = getCached(src.id)
+		} else {
+			path, info, err = fetcher.get(src.id)
+			if err != nil && fetchCtx.Err() != nil && ctx.Err() == nil {
+				path, info, err = getCached(src.id)
+			}
+		}
 		if err != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return Draft{}, cerr

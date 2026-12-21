@@ -39,6 +39,7 @@ type aiRun struct {
 	doc               richtext.Doc // a plugin action's HTML output
 	markdown          *markdown.Options
 	translations      map[string]string
+	subject           string
 	err               error
 	running, done     bool
 	target            core.Target // what it ran on
@@ -170,7 +171,7 @@ func (r *reader) summaryShown(st *msgAI) bool {
 	if st.sumShown != nil {
 		return *st.sumShown
 	}
-	return summaryOnOpen(r.p.a.settings)
+	return !r.noAutoSummary && summaryOnOpen(r.p.a.settings)
 }
 
 // summaryOnOpen is whether 邮件总结 summarizes mail as it opens: any level but 关.
@@ -182,6 +183,20 @@ func summaryOnOpen(st core.Settings) bool {
 // into the current reading language.
 func (r *reader) trShown(st *msgAI) bool {
 	return st.showTr && st.translation != nil && st.translation.lang == r.readingLang()
+}
+
+// translatedSubject is the subject translation of the newest message shown
+// in the header, when the translation run supplied one.
+func (r *reader) translatedSubject() string {
+	m, ok := r.last()
+	if !ok {
+		return ""
+	}
+	st := r.ai[m.ID]
+	if st == nil || !r.trShown(st) || st.translation == nil {
+		return ""
+	}
+	return st.translation.subject
 }
 
 // aiContext is the context of the session's AI work.
@@ -219,7 +234,7 @@ func (r *reader) stopAI() {
 // and its plugin cards. Each runs once.
 func (r *reader) startFor(id int64) {
 	st := r.state(id)
-	if last, _ := r.last(); id == last.ID && r.taskReady("summarize") && summaryOnOpen(r.p.a.settings) && st.summary == nil {
+	if last, _ := r.last(); id == last.ID && r.taskReady("summarize") && !r.noAutoSummary && summaryOnOpen(r.p.a.settings) && st.summary == nil {
 		st.summary = r.summarize(id)
 	}
 	r.loadCards(id, false)
@@ -257,7 +272,7 @@ func (r *reader) reloadPluginParts() {
 // small model, under Settings.SummaryMode): "" until it comes, and when it
 // fails or there is no model, so the row keeps the start of its text.
 func (r *reader) gist(id int64) string {
-	if !r.taskReady("") || !summaryOnOpen(r.p.a.settings) {
+	if !r.taskReady("") || r.noAutoSummary || !summaryOnOpen(r.p.a.settings) {
 		return ""
 	}
 	st, get := r.state(id), r.gistFn
@@ -285,7 +300,7 @@ func (r *reader) startAI() {
 	for id := range r.open {
 		r.startFor(id)
 	}
-	if target, ok := r.replyTarget(); ok && r.taskReady("") && r.p.a.settings.QuickReplies {
+	if target, ok := r.replyTarget(); ok && r.taskReady("") && !r.noAutoSummary && r.p.a.settings.QuickReplies {
 		r.loadQuick(target.ID, false)
 	}
 	r.loadSkills(false)
@@ -354,6 +369,9 @@ func (r *reader) streamOn(t core.Target, skill string) *aiRun {
 					run.text += s
 					if translations != nil {
 						run.translations = translations
+					}
+					if ev.Subject != "" {
+						run.subject = ev.Subject
 					}
 					if first {
 						live.Bump()
@@ -724,7 +742,7 @@ func (r *reader) citeCard(anchor ui.Element, m core.MessageSummary) {
 			ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() {
 				ui.Row().Style(style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() { // when, on the name's line
 					ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.Grow(1), style.Shrink(1))
-					kit.Text(senderDate(r.p.a.clock.Now(), m.Date), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
+					kit.Text(senderDate(r.p.a.clock.Now(), m.SentAt), t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 				})
 				if addr != "" && addr != name {
 					kit.Text(addr, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
@@ -764,7 +782,7 @@ func (r *reader) sourceLabel(m core.MessageSummary) string {
 			break
 		}
 	}
-	return listTime(r.p.a.clock.Now(), m.Date) + " · " + who
+	return listTime(r.p.a.clock.Now(), m.SentAt) + " · " + who
 }
 
 // reveal opens message id, from the history if it is there, and scrolls to it.

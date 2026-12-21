@@ -250,7 +250,7 @@ const plainType = "text/plain; charset=utf-8; format=flowed"
 // quoted-printable, which keeps flowed's soft breaks (trailing spaces) safe
 // from servers that strip them and an OpenPGP signature over the part valid.
 func plainPart(safe string) (text, cte string) {
-	text = Flowed(PlainBody(safe), FlowedWidth)
+	text = flowedBody(safe, FlowedWidth)
 	for l := range strings.SplitSeq(strings.TrimSuffix(text, "\r\n"), "\r\n") {
 		if len(l) > 998 || strings.HasSuffix(l, " ") {
 			return text, "quoted-printable"

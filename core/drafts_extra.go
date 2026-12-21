@@ -63,7 +63,7 @@ func (s *Service) SetDraftAccount(ctx context.Context, id, accountID, revision i
 	if def != nil {
 		identityID = def.ID
 	}
-	return s.setDraftFrom(ctx, id, accountID, identityID, revision)
+	return s.setDraftFrom(ctx, id, accountID, identityID, revision, nil)
 }
 
 // SetDraftFrom sends the draft from accountID as its identity identityID
@@ -80,7 +80,7 @@ func (s *Service) SetDraftFrom(ctx context.Context, id, accountID, identityID, r
 	if err := s.auditMCPDraft(ctx, "SetDraftFrom", id, s.draftMoveFound(ctx), id, accountID, identityID, identityID); err != nil {
 		return Draft{}, err
 	}
-	return s.setDraftFrom(ctx, id, accountID, identityID, revision)
+	return s.setDraftFrom(ctx, id, accountID, identityID, revision, nil)
 }
 
 // draftMoveFound finds draft ? and account ? in the scope, and the
@@ -92,7 +92,7 @@ func (s *Service) draftMoveFound(ctx context.Context) string {
 }
 
 // setDraftFrom is SetDraftFrom, unaudited.
-func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, revision int64) (Draft, error) {
+func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, revision int64, alias *SimpleLoginAlias) (Draft, error) {
 	s.sigMu.Lock() // the signature read stays the one stored, its images with it (NewDraft)
 	defer s.sigMu.Unlock()
 	acc, err := s.account(ctx, accountID)
@@ -105,19 +105,25 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 	if acc.ReceiveOnly {
 		return Draft{}, ErrReceiveOnly
 	}
-	var to *Identity
+	from := &draftSender{accountID: accountID}
+	if alias != nil {
+		if !alias.hasMailbox(acc.Email) {
+			return Draft{}, ErrSimpleLoginMailbox
+		}
+		from.alias = alias.Email
+	}
 	if identityID != 0 {
-		i, err := s.identity(ctx, identityID, accountID)
+		identity, err := s.identity(ctx, identityID, accountID)
 		if err != nil {
 			return Draft{}, err
 		}
-		to = &i
+		from.identity = &identity
 	}
-	sig, err := s.signatureOf(ctx, acc, to)
+	sig, err := s.signatureOf(ctx, acc, from.identity)
 	if err != nil {
 		return Draft{}, err
 	}
-	return s.resign(ctx, id, revision, sig, &draftSender{accountID: accountID, identity: to})
+	return s.resign(ctx, id, revision, sig, from)
 }
 
 // SetDraftSignature puts signature signatureID in the body in place of the
@@ -138,10 +144,12 @@ func (s *Service) SetDraftSignature(ctx context.Context, id, signatureID, revisi
 }
 
 // draftSender is the account a draft moves to and the 发件身份 it sends as
-// there (nil: the account's own address).
+// there (nil: the account's own address), and the SimpleLogin alias it is
+// sent from through that address ("" for none).
 type draftSender struct {
 	accountID int64
 	identity  *Identity
+	alias     string
 }
 
 // resign stores draft id at revision signed with sig (as stored, "" for none)
@@ -160,6 +168,37 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 	}
 	if d.Revision != revision {
 		return Draft{}, ErrStaleDraft
+	}
+	// A non-full program (godwit mcp, a plugin, Wit) must not move a draft to
+	// an account whose defaults or missing key lower its OpenPGP protection.
+	if from != nil && from.accountID != d.AccountID && fromProgram(ctx) == 1 && !s.fullRole(ctx) {
+		rows, err := s.db.Query(ctx, "SELECT openpgp_sign, openpgp_encrypt FROM drafts WHERE id = ?", id)
+		if err != nil {
+			return Draft{}, err
+		}
+		var signCol, encCol any
+		if len(rows.Values) > 0 {
+			signCol, encCol = rows.Values[0][0], rows.Values[0][1]
+		}
+		next, err := s.draftOpenPGP(ctx, from.accountID, signCol, encCol)
+		if err != nil {
+			return Draft{}, err
+		}
+		if (d.OpenPGP.Sign && !next.Sign) || encryptRank[next.Encrypt] < encryptRank[d.OpenPGP.Encrypt] {
+			return Draft{}, ErrOpenPGPDowngrade
+		}
+		if d.OpenPGP.Sign || d.OpenPGP.Encrypt != OpenPGPEncryptOff {
+			a, err := s.accountOpenPGP(ctx, from.accountID)
+			if err != nil {
+				return Draft{}, err
+			}
+			if a.Key == "" {
+				return Draft{}, ErrOpenPGPDowngrade
+			}
+		}
+	}
+	if from != nil && from.alias != "" && from.accountID == d.AccountID && d.IdentityID == 0 {
+		return s.bindDraftAlias(ctx, id, revision, from.alias)
 	}
 	cids, err := s.draftCIDs(ctx, id) // the draft's own images stay in its body
 	if err != nil {
@@ -199,10 +238,8 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 		args = append([]any{from.accountID, nullID(identityID), replyTo, encodeList(cc), auto}, args...)
 	}
 	stmts := []sqlite.Statement{{SQL: q, Args: args}}
-	if from != nil { // a From picked here is not a SimpleLogin alias (ADR 0053); a signature change keeps it
-		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM simplelogin_drafts WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND revision = ?)",
-			Args: []any{id, id, revision + 1}})
-		// nor a reply through an Apple relay alias (ADR 0058)
+	if from != nil {
+		stmts = append(stmts, draftAliasStmt(id, from.alias))
 		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM apple_relay_drafts WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND revision = ?)",
 			Args: []any{id, id, revision + 1}})
 	}

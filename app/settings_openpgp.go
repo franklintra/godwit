@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -116,11 +116,11 @@ func (v *openpgpView) chooseGPG(a *App, reset bool) {
 
 // section draws the account's OpenPGP settings.
 func (v *openpgpView) section(a *App, acc core.Account) {
-	c := ui.Current()
 	if v.byAcc == nil && !v.reading {
 		v.byAcc = map[int64]core.AccountOpenPGP{}
 		v.read(a)
 	}
+	th := ui.Untrack(ui.Current().Theme)
 	gpgRow := func() {
 		desc := "…"
 		if v.gpg != nil {
@@ -131,10 +131,16 @@ func (v *openpgpView) section(a *App, acc core.Account) {
 			}
 		}
 		settingRow("GnuPG", desc, func() ui.Element {
-			ui.Row().Style(s.Gap(ui.Untrack(c.Theme).Space(3)), s.Align(s.Center)).Children(func() {
-				rowButton(i18n.T("settings.account.openpgp.gpg.choose"), kit.Outline, v.busy).OnClick(func() { defer live.Bump(); v.chooseGPG(a, false) })
+			ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+				rowButton(i18n.T("settings.account.openpgp.gpg.choose"), kit.Outline, v.busy).OnClick(func() {
+					defer live.Bump()
+					v.chooseGPG(a, false)
+				})
 				if v.gpg != nil && v.gpg.Configured != "" {
-					rowButton(i18n.T("settings.account.openpgp.gpg.reset"), kit.Outline, v.busy).OnClick(func() { defer live.Bump(); v.chooseGPG(a, true) })
+					rowButton(i18n.T("settings.account.openpgp.gpg.reset"), kit.Outline, v.busy).OnClick(func() {
+						defer live.Bump()
+						v.chooseGPG(a, true)
+					})
 				}
 			})
 			return ui.Element{}

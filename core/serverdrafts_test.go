@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,8 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/godwit-email/godwit/backend"
+	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/godwit-email/godwit/core/mail"
@@ -467,4 +471,135 @@ func TestServerDraftsSwitchAudited(t *testing.T) {
 	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{ServerDrafts: &on})
 	require.NoError(t, err)
 	assert.Equal(t, 1, audits(), "not a Local API call")
+}
+
+func TestServerDraftKeepsIdentityFrom(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	ident, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example"})
+	require.NoError(t, err)
+	d := e.newDraftTo(t, "plan", "text")
+	_, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, ident.ID, d.Revision)
+	require.NoError(t, err)
+	e.idle(t)
+	raws := e.rawOnServer(t, "Drafts")
+	require.Len(t, raws, 1)
+	assert.Contains(t, parsed(t, raws[0]).From, "contact@acme.example", "the copy is from the sender the draft sends as")
+}
+
+func TestServerDraftChangedElsewhereWhileQueued(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	d, token := e.seenCopy(t)
+	require.NoError(t, e.s.Send(bg, d.ID)) // in the undo window: read-only
+	e.expungeAll(t, "Drafts")
+	e.put(t, "Drafts", foreignDraftEml("their@x", "theirs", time.Now().Add(time.Hour).Format(time.RFC1123Z), DraftIDHeader+": "+token))
+	e.sync(t)
+	e.sync(t)
+	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM drafts"), "no copy of the queued draft per round")
+	got, err := e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "mine", got.Subject, "the queued draft goes as it was queued")
+}
+
+// replaceDraft refuses a queued draft or oversized attachment without removing
+// existing draft_attachments rows or files on disk.
+func TestReplaceDraftPreservesAttachmentsOnFailure(t *testing.T) {
+	e := newServerDraftsEnv(t, false)
+	d := e.newDraftTo(t, "mine", "my text")
+	att, _, err := e.s.addAttachment(bg, d.ID, -1, "keep.txt", "text/plain", "", []byte("important"))
+	require.NoError(t, err)
+	rows, err := e.s.db.Query(bg, "SELECT path FROM draft_attachments WHERE id = ?", att.ID)
+	require.NoError(t, err)
+	require.Len(t, rows.Values, 1)
+	attPath := store.Str(rows.Values[0][0])
+
+	_, err = e.s.replaceDraft(bg, d.ID, Draft{Subject: "too big"}, []mail.Attachment{{Filename: "big.bin", Data: make([]byte, attachLimit+1)}})
+	assert.ErrorIs(t, err, ErrTooLarge)
+	_, err = os.Stat(attPath)
+	require.NoError(t, err, "existing attachment file must stay on disk")
+	got, err := e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Attachments, 1)
+	assert.Equal(t, "keep.txt", got.Attachments[0].Filename)
+
+	require.NoError(t, e.s.Send(bg, d.ID))
+	_, err = e.s.replaceDraft(bg, d.ID, Draft{Subject: "race"}, nil)
+	assert.ErrorIs(t, err, ErrStaleDraft)
+	_, err = os.Stat(attPath)
+	require.NoError(t, err, "queued draft attachment must stay on disk")
+	got, err = e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Attachments, 1)
+	assert.Equal(t, "mine", got.Subject)
+}
+
+// local_newer keeps the server version as a backup draft with the local draft's
+// IdentityID and From intact.
+func TestServerDraftLocalNewerPreservesIdentity(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	ident, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Name: "Acme", Email: "contact@acme.example"})
+	require.NoError(t, err)
+	d := e.newDraftTo(t, "mine", "my text")
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, ident.ID, d.Revision)
+	require.NoError(t, err)
+	e.idle(t)
+	e.sync(t)
+	require.Equal(t, 1, e.count(t, "SELECT count(*) FROM server_drafts WHERE seen = 1"))
+	token := store.Str(e.rows(t, "SELECT token FROM server_drafts")[0][0])
+
+	e.expungeAll(t, "Drafts")
+	e.put(t, "Drafts", foreignDraftEml("their@x", "theirs", time.Now().Add(-time.Hour).Format(time.RFC1123Z), DraftIDHeader+": "+token))
+	e.sync(t)
+
+	drafts, err := e.s.ListDrafts(bg, e.acc.ID)
+	require.NoError(t, err)
+	require.Len(t, drafts, 2)
+	var backup Draft
+	for _, x := range drafts {
+		if x.Subject == "theirs" {
+			backup = x
+		}
+	}
+	require.NotZero(t, backup.ID)
+	assert.Equal(t, ident.ID, backup.IdentityID)
+	assert.Contains(t, backup.From, "contact@acme.example")
+}
+
+// Turning ServerDrafts off stops emitting spurious server_gone events for
+// previously stored copies removed on the server.
+func TestServerDraftOffNoSpuriousGone(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	_, _ = e.seenCopy(t)
+	off := false
+	_, err := e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{ServerDrafts: &off})
+	require.NoError(t, err)
+	ch, cancel := e.s.bus.Subscribe()
+	defer cancel()
+	e.expungeAll(t, "Drafts")
+	e.sync(t)
+	assert.Empty(t, ofType(collect(ch), events.DraftConflict))
+}
+
+type countingHeadersReceiver struct {
+	backend.Receiver
+	calls int
+}
+
+func (c *countingHeadersReceiver) Headers(ctx context.Context, folder backend.FolderRef, refs []backend.MessageRef, fields []string) (map[backend.MessageRef][]byte, error) {
+	c.calls += len(refs)
+	return map[backend.MessageRef][]byte{}, nil
+}
+
+// Non-IMAP backends cap foreignDrafts header lookups at 25 messages per round.
+func TestForeignDraftsCapNonIMAP(t *testing.T) {
+	e := newServerDraftsEnv(t, true)
+	for i := range 35 {
+		e.put(t, "Drafts", eml(fmt.Sprintf("f%d@x", i), "alice@example.com", "bob@example.com", fmt.Sprintf("draft %d", i), day, "body"))
+	}
+	e.sync(t)
+	acc := e.acc
+	acc.Receiving.Protocol = auth.Graph
+	cr := &countingHeadersReceiver{}
+	_, err := e.s.foreignDrafts(bg, cr, acc, "Drafts")
+	require.NoError(t, err)
+	assert.Equal(t, 25, cr.calls)
 }

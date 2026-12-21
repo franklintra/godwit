@@ -43,8 +43,10 @@ func (l refsLocal) Lost(context.Context) ([]string, error) { return nil, nil }
 // snapshotServer serves an INBOX with UIDs 1, 2 and 3 whose full FLAGS
 // FETCH leaves UID 2 out, as DavMail does while it refetches a message from
 // Graph. stillThere says whether UID SEARCH UID 2 finds it, and refetch
-// whether a FETCH of UID 2 alone returns it.
-func snapshotServer(t *testing.T, stillThere, refetch bool) int {
+// whether a FETCH of UID 2 alone returns it. bridgeNo makes a UID SEARCH
+// naming the missing UID 2 answer NO "no such message", as Proton Bridge does.
+func snapshotServer(t *testing.T, stillThere, refetch bool, bridgeNo ...bool) int {
+	noSuch := len(bridgeNo) > 0 && bridgeNo[0]
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -90,6 +92,9 @@ func snapshotServer(t *testing.T, stillThere, refetch bool) int {
 						w(tag + " OK [READ-ONLY] selected")
 					case "UID SEARCH":
 						switch {
+						case strings.Contains(args, "UID 2") && !stillThere && noSuch:
+							w(tag + " NO no such message")
+							continue
 						case strings.Contains(args, "UID 2") && stillThere:
 							w("* SEARCH 2")
 						case strings.Contains(args, "UID 2"):
@@ -176,5 +181,18 @@ func TestSnapshotConfirmsSkippedMessages(t *testing.T) {
 func TestSnapshotPostponedWhenFetchSkipsAgain(t *testing.T) {
 	if snaps := snapshotRound(t, snapshotServer(t, true, false)); len(snaps) != 0 {
 		t.Fatalf("got %d snapshots, want none", len(snaps))
+	}
+}
+
+// Proton Bridge answers a UID SEARCH naming a UID it no longer has with NO
+// "no such message" instead of an empty result: the message is gone, and
+// the round takes its snapshot instead of failing the folder.
+func TestSnapshotTakesBridgeNoAsGone(t *testing.T) {
+	snaps := snapshotRound(t, snapshotServer(t, false, false, true))
+	if len(snaps) != 1 {
+		t.Fatalf("got %d snapshots, want 1", len(snaps))
+	}
+	if _, ok := snaps[0].Messages[backend.MessageRef(Encode(1, 2))]; ok {
+		t.Fatal("UID 2 gone: snapshot still has it")
 	}
 }

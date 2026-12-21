@@ -20,6 +20,11 @@ const (
 // OpenMessagePrefix) and id.
 func OpenTarget(prefix string, id int64) string { return prefix + strconv.FormatInt(id, 10) }
 
+// OpenMessageURL is the godwit: link OpenMessage hands Options.ShowUI so the
+// interface distinguishes a programmatic open from a notification click
+// (message:<id>) and suppresses automatic AI summaries on initial display.
+func OpenMessageURL(id int64) string { return "godwit://message/" + strconv.FormatInt(id, 10) }
+
 // ParseOpenTarget reads an OpenTarget of prefix; false for anything else.
 func ParseOpenTarget(what, prefix string) (int64, bool) {
 	num, ok := strings.CutPrefix(what, prefix)
@@ -51,11 +56,13 @@ func (s *Service) OpenDraft(ctx context.Context, draftID int64) error {
 	return s.showUI(OpenTarget(OpenDraftPrefix, draftID))
 }
 
-// OpenMessage shows message messageID to the user in Godwit's main window,
-// as a click on its notification does: its conversation in the folder it
-// shows in. It reads nothing for the caller and changes no mail beyond what
-// showing it in the reader does for the user. A message outside the mcp
-// role's access scope is not found, as a missing one (ADR 0045).
+// OpenMessage shows message messageID to the user in Godwit's main window:
+// its conversation in the folder it shows in. It reads nothing for the caller
+// and hands Options.ShowUI OpenMessageURL(id) so the interface marks the
+// message read and loads remote images only as the user's settings allow,
+// without triggering automatic AI summaries or quick replies on initial
+// display. A message outside the mcp role's access scope is not found, as a
+// missing one (ADR 0045).
 func (s *Service) OpenMessage(ctx context.Context, messageID int64) error {
 	id, err := s.resolveID(ctx, messageID)
 	if err != nil {
@@ -68,7 +75,7 @@ func (s *Service) OpenMessage(ctx context.Context, messageID int64) error {
 	if len(rows.Values) == 0 {
 		return fmt.Errorf("message %d not found", messageID)
 	}
-	return s.showUI(OpenTarget(OpenMessagePrefix, id))
+	return s.showUI(OpenMessageURL(id))
 }
 
 // showUI hands what to Options.ShowUI: ErrNoWindow without one.

@@ -32,6 +32,8 @@ type DialogOpts struct {
 	Size               DialogSize
 	Desc, Close        string
 	Danger, Alert, Top bool
+	// KeepOnOutside makes the backdrop absorb clicks so a form survives a stray press.
+	KeepOnOutside bool
 	// DescText is a description that changes, followed, in place of Desc.
 	DescText func() string
 	// DescStyle restyles the description, as a readout that turns Danger.
@@ -60,6 +62,9 @@ func Dialog(open *ui.Signal[bool], title string, o DialogOpts, body, footer func
 	countFrost(open)
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Background(scrim), fade(theme.MotionBase))
+		if o.KeepOnOutside {
+			backdrop.OnClick(func() {})
+		}
 		if o.Top {
 			backdrop.Style(s.Justify(s.Start), s.Padding(theme.DialogTop, 0, 0, 0))
 		} else {
@@ -198,10 +203,14 @@ func (m scrim) NativeGlass() (ui.NativeGlassSpec, bool) {
 	return ui.NativeGlassSpec{}, m.native && (m.tint.Themed() || m.tint.A < 255)
 }
 
-var (
-	lightWindow = theme.Light().Window
-	darkWindow  = theme.Dark().Window
-)
+// windowBacking is the window's own color under a frosted panel, in the
+// appearance's palette (the dark one is the user's choice, read as it paints).
+func windowBacking(dark bool) style.Color {
+	if dark {
+		return theme.Dark().Window
+	}
+	return theme.Light().Window
+}
 
 type frostProg struct {
 	sh            *shader.Shader
@@ -245,10 +254,7 @@ func (m scrim) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 		fillRounded(p, box, s.tint, radii)
 		return
 	}
-	backing := lightWindow
-	if p.Theme().Dark {
-		backing = darkWindow
-	}
+	backing := windowBacking(p.Theme().Dark)
 	if p.Preferences().ReduceTransparency {
 		fillRounded(p, box, s.tint.Over(backing), radii) // Over keeps it opaque, as Reduce Transparency asks
 		return
@@ -343,11 +349,16 @@ func BarMix(from, to style.Color, k float32) ui.Material {
 // PopoverAt is a panel placed by anchor as place says while open; a press
 // outside or Escape closes it.
 func PopoverAt(anchor ui.Element, open *ui.Signal[bool], place ui.Placement, body func()) {
+	PopoverPanel(anchor, open, place, func(ui.Element) { body() })
+}
+
+// PopoverPanel is PopoverAt with access to the whole panel, including its padding.
+func PopoverPanel(anchor ui.Element, open *ui.Signal[bool], place ui.Placement, body func(ui.Element)) {
 	countFrost(open)
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		panel.Style(rise(theme.MotionFast))
 		popoverCard(panel)
-		body()
+		body(panel)
 	}, place)
 }
 

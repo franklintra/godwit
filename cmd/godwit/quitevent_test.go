@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/rpc"
 	"github.com/godwit-email/godwit/uiclient"
 )
 
@@ -216,7 +218,9 @@ func TestQuitEventAsksInterfaceFirst(t *testing.T) {
 	if ui.saveErr != nil {
 		t.Errorf("the interface's save before quitting: %v", ui.saveErr)
 	}
-	if ui.stopErr != nil {
+	// The backend may drop the connection as it goes, before its reply is
+	// out; the interface quits all the same (endBackend).
+	if ui.stopErr != nil && !errors.Is(ui.stopErr, rpc.ErrClosed) {
 		t.Errorf("the interface's stop: %v", ui.stopErr)
 	}
 	exitedWith(t, done, stderr)

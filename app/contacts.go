@@ -212,10 +212,11 @@ func (p *contactsPage) load() {
 	})
 }
 
-// loadMore reads the next page of the contact's mail, one read at a time.
-func (p *contactsPage) loadMore() {
+// loadMore reads the next page of the contact's mail, one read at a time, and
+// reports whether it started a read.
+func (p *contactsPage) loadMore() bool {
 	if p.more || p.cursor == "" || p.read.loading {
-		return
+		return false
 	}
 	a := p.a
 	addr, cursor := p.detailOf, p.cursor
@@ -233,6 +234,7 @@ func (p *contactsPage) loadMore() {
 		}
 		p.mail, p.cursor = append(p.mail, page.Items...), page.NextCursor
 	})
+	return true
 }
 
 // choose shows addr beside the list, as a click on its row does.
@@ -274,12 +276,14 @@ func (p *contactsPage) current() (core.Contact, bool) {
 	return ct, i >= 0
 }
 
-// Sidebar: the page switch and search, then the categories with their counts.
-func (p *contactsPage) Sidebar() { live.Page(p.sidebar) }
+// Sidebar: the page switch, then the categories with their counts.
+func (p *contactsPage) Sidebar() {
+	p.a.sidebarHead()
+	live.Page(p.sidebar)
+}
 
 func (p *contactsPage) sidebar() {
 	t := theme.Of()
-	p.a.sidebarHead()
 	p.a.sidebarScroll(func() {
 		for i, cat := range contactCats {
 			n := 0
@@ -419,24 +423,28 @@ func (p *contactsPage) listView() {
 		}
 		return contactLine{}, false
 	}
-	l := kit.List(lines.Get, contactLine.key, func(cl contactLine, _ ui.ListRow) {
-		if cl.head != "" {
-			kit.Text(cl.head, t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Background(t.Background),
-				style.Padding(th.Space(2), th.Space(2.5), th.Space(0.5), th.Space(2)))
-			return
-		}
-		k := cl.key()
-		live.On(func() string {
-			x, _ := byKey(lines.Get(), k)
-			return fmt.Sprint(x.ct, contactAllBlocked(p.a, x.ct), p.avatar(x.ct) != nil)
-		}, func(string) {
-			if x, ok := byKey(lines.Peek(), k); ok { // made anew as the key changes
-				p.row(x.ct)
+	listLines := ui.NewMemoFunc(lines.Get, sameKeys(contactLine.key))
+	// The empty state goes over the list, not in it, as the mail list's: in an
+	// empty list it collapses to nothing once the list's items change (#1160).
+	var l *ui.ListElement[contactLine, string]
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		l = kit.List(listLines, contactLine.key, func(cl contactLine, _ ui.ListRow) {
+			if cl.head != "" {
+				kit.Text(cl.head, t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Background(t.Background),
+					style.Padding(th.Space(2), th.Space(2.5), th.Space(0.5), th.Space(2)))
+				return
 			}
-		})
-	}).Header(func(cl contactLine) bool { return cl.head != "" }).Select(sel).
-		Style(style.Grow(1), style.Padding(0, th.Space(2)), style.Gap(theme.Stroke))
-	l.Children(func() {
+			k := cl.key()
+			live.On(func() string {
+				x, _ := byKey(lines.Get(), k)
+				return fmt.Sprint(x.ct, contactAllBlocked(p.a, x.ct), p.avatar(x.ct) != nil)
+			}, func(string) {
+				if x, ok := byKey(lines.Peek(), k); ok { // made anew as the key changes
+					p.row(x.ct)
+				}
+			})
+		}).Header(func(cl contactLine) bool { return cl.head != "" }).Select(sel).
+			Style(style.Grow(1), style.Padding(0, th.Space(2)), style.Gap(theme.Stroke))
 		live.On(func() string {
 			switch {
 			case len(p.shown()) > 0 || p.read.loading:
@@ -619,8 +627,9 @@ func (p *contactsPage) detailMail() {
 		}
 		return core.MessageSummary{}, false
 	}
+	mailLines := ui.NewMemoFunc(func() []core.MessageSummary { return slices.Clone(mail()) }, sameKeys(func(m core.MessageSummary) int64 { return m.ID }))
 	scroll := ui.NewScrollState()
-	l := kit.List(mail, func(m core.MessageSummary) int64 { return m.ID }, func(m core.MessageSummary, _ ui.ListRow) {
+	l := kit.List(mailLines, func(m core.MessageSummary) int64 { return m.ID }, func(m core.MessageSummary, _ ui.ListRow) {
 		id := m.ID
 		live.On(func() string { // made anew as its mail changes, or the avatar comes
 			x, _ := at(id)
@@ -637,8 +646,7 @@ func (p *contactsPage) detailMail() {
 	// Judged by the rows the last frame showed, as the scroll changes, and
 	// once the mail changed is laid out.
 	shown := func(_, last int) {
-		if n := len(mail()); n > 0 && last >= n-5 {
-			p.loadMore()
+		if n := len(mail()); n > 0 && last >= n-5 && p.loadMore() {
 			live.Bump()
 		}
 	}

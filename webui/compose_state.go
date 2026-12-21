@@ -90,9 +90,11 @@ type ComposeState struct {
 	Signatures []SignatureChoice `json:"signatures"`
 	// From is the sending account's ID; Identity the account's identity the
 	// draft is sent as, 0 for the account's own address.
-	From     int64 `json:"from"`
-	Identity int64 `json:"identity"`
-	// Alias is the SimpleLogin alias the draft is sent from, 0 for none: it
+	From        int64  `json:"from"`
+	Identity    int64  `json:"identity"`
+	FromAddress string `json:"fromAddress,omitempty"`
+	FromError   string `json:"fromError,omitempty"`
+	// Alias is the SimpleLogin alias the draft is sent from, 0 for none, -1 if unlisted: it
 	// then leaves from the account's address to reverse aliases (ADR 0053).
 	Alias int64 `json:"alias,omitempty"`
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
@@ -111,12 +113,13 @@ type ComposeState struct {
 	Body string `json:"body"`
 	// Quote is read-only plain text: a plain draft's as it is sent, its
 	// lines after "> ". SignatureHTML is the signature as sanitized HTML, its
-	// images as data: URLs (core.SignatureShown), ""
-	// for none: the page shows it as is, read-only. A plain draft's is its
-	// text, escaped, for a white-space: pre-wrap block.
+	// images as data: URLs (core.SignatureShown), "" for none: the page
+	// shows it as is, read-only. A plain draft's is its text, escaped, for a
+	// white-space: pre-wrap block.
 	Quote string `json:"quote"`
 	// QuoteHTML is read-only sanitized HTML, with draft-scoped images as
-	// validated raster data URLs and links made inert. Quote is its text fallback.
+	// validated raster data URLs and links made inert. Quote is its text
+	// fallback, and all a plain draft has ("").
 	QuoteHTML     string `json:"quoteHtml,omitempty"`
 	SignatureHTML string `json:"signatureHtml"`
 	// Format is core.Draft.Format: "plain" edits the body as text.
@@ -201,6 +204,7 @@ type Change struct {
 // FromChange is the outcome of a sender switch (SetFrom).
 type FromChange struct {
 	Change
+	FromAddress string `json:"fromAddress,omitempty"`
 	// ReplyTo is the draft's stored Reply-To: the switch may have set the
 	// identity's, and the page then shows it.
 	ReplyTo string `json:"replyTo"`
@@ -243,7 +247,8 @@ type SendResult struct {
 	// Sent means it is in the outbox and the window closes.
 	Sent bool `json:"sent"`
 	// Conflict means the draft is not at the revision sent: nothing was sent.
-	Conflict bool `json:"conflict"`
+	Conflict  bool   `json:"conflict"`
+	FromError string `json:"fromError,omitempty"`
 	// Warnings, with Digest, need the user's go-ahead: Send again with Digest.
 	Warnings []SendWarning `json:"warnings"`
 	Digest   string        `json:"digest"`

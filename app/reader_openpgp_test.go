@@ -34,6 +34,8 @@ func TestOpenPGPSummary(t *testing.T) {
 			i18n.Tf("reader.openpgp.unknown_key", "0123456789ABCDEF"), "shield"},
 		{"decrypted and signed", openpgpState{view: &core.OpenPGPView{Kind: "encrypted", Decrypted: true, Signature: sig(core.OpenPGPVerified, "good", true)}},
 			i18n.T("reader.openpgp.decrypted") + " · " + i18n.Tf("reader.openpgp.verified", "Bob Example"), "shield-check"},
+		{"verified, wrapped in other text", openpgpState{view: &core.OpenPGPView{Kind: "signed", Partial: true, Signature: sig(core.OpenPGPVerified, "good", true)}},
+			i18n.Tf("reader.openpgp.verified", "Bob Example") + " · " + i18n.T("reader.openpgp.partial"), "shield"},
 		{"not for me", openpgpState{view: &core.OpenPGPView{Kind: "encrypted", DecryptError: "no_secret_key"}},
 			i18n.T("reader.openpgp.no_secret_key"), "lock"},
 	} {

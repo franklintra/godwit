@@ -592,7 +592,7 @@ func (p *settingsPage) accountView(acc core.Account) {
 			return ui.Element{}
 		}),
 	}
-	if !isArchive(acc) { // attached to another account's sidebar row (ADR 0067)
+	if !isArchive(acc) { // attached to another account's sidebar row (ADR 0066)
 		basic = append(basic, func() { p.parentRow(acc) })
 	}
 	if !isArchive(acc) { // never the default
@@ -1706,7 +1706,7 @@ func (p *settingsPage) mailboxSection(id int64) {
 	settingsSection(i18n.T("settings.account.mailbox"), i18n.T("settings.account.mailbox.help"), rows...)
 }
 
-// parentOptions are the accounts acc can be attached to (ADR 0067): none,
+// parentOptions are the accounts acc can be attached to (ADR 0066): none,
 // or a top-level mail account other than itself; an account others are
 // attached to stays top-level, so it has only none (and its own parent,
 // should one be stored).

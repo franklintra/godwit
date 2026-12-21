@@ -72,6 +72,22 @@ func (k Key) HasEmail(addr string) bool {
 	return false
 }
 
+// VouchesFor reports whether the user's trust model vouches for the key's
+// user ID with addr (marginal or better): a key valid through another of
+// its user IDs says nothing of this one.
+func (k Key) VouchesFor(addr string) bool {
+	if unusable(k.Validity) {
+		return false
+	}
+	addr = strings.ToLower(addr)
+	for _, u := range k.UserIDs {
+		if u.Email == addr && validLetter(u.Validity) {
+			return true
+		}
+	}
+	return false
+}
+
 // SecretKeys lists the user's secret keys.
 func (g *GPG) SecretKeys(ctx context.Context) ([]Key, error) {
 	out, _, _, err := g.run(ctx, "list-secret-keys", QuickTimeout, nil, nil, "--list-secret-keys")

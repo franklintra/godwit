@@ -3,7 +3,7 @@ package app
 import (
 	"cmp"
 
-	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/internal/i18n"
@@ -17,7 +17,6 @@ import (
 // naming where it goes, with the switch that stops it; then remote images
 // and the proxy, set on their own pages (docs/adr/0049-network-privacy-switches.md).
 func (p *settingsPage) networkView() {
-	c := ui.Current()
 	sw := func(on *bool, title, help string) func() {
 		return func() {
 			kit.FieldWith(kit.FieldOpts{Horizontal: true, Switch: live.Sig(on)}, i18n.T(title), i18n.T(help), "", nil)
@@ -33,14 +32,15 @@ func (p *settingsPage) networkView() {
 		sw(&p.st.Favicons, "settings.network.favicons", "settings.network.favicons.help"),
 		sw(&p.st.BIMI, "settings.network.bimi", "settings.network.bimi.help"),
 	)
+	c := ui.Current()
 	t, th, a := theme.Of(), ui.Untrack(c.Theme), p.a
 	// link is a row's value, a button that opens the page where it is set.
 	link := func(label, value, page string) func() {
 		return func() {
 			settingRow(label, "", func() ui.Element {
-				kit.ButtonFrame(kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Label(value).Style(s.Gap(th.Space(1)), s.TextColor(t.Muted)).Children(func() {
+				kit.ButtonFrame(kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).Label(value).Style(style.Gap(th.Space(1)), style.TextColor(t.Muted)).Children(func() {
 					ui.Text(value).Role(ui.RoleNone) // the button's Label names it
-					ui.Icon(icons.Get("chevron-right")).Style(s.Width(theme.IconSm), s.Height(theme.IconSm))
+					ui.Icon(icons.Get("chevron-right")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm))
 				}).OnClick(func() {
 					defer live.Bump()
 					a.navigate(Route{Page: PageSettings, Settings: page})

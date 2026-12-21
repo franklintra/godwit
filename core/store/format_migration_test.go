@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/godwit-email/godwit/core/store"
@@ -11,9 +13,11 @@ import (
 // Drafts and accounts stored before draft formats existed read as HTML
 // drafts and as accounts that follow the settings' default.
 func TestMigrationDraftFormat(t *testing.T) {
-	all := store.ForkMigrations
-	store.ForkMigrations = nil // upstream's schema alone: the columns are fork steps (FORK.md)
-	defer func() { store.ForkMigrations = all }()
+	all := store.Migrations
+	i := slices.IndexFunc(all, func(m []string) bool { return strings.Contains(strings.Join(m, "\n"), "ADD COLUMN compose_format") })
+	require.Positive(t, i)
+	store.Migrations = all[:i]
+	defer func() { store.Migrations = all }()
 	path := filepath.Join(t.TempDir(), "format.db")
 	db, err := store.Open(t.Context(), path)
 	require.NoError(t, err)
@@ -22,7 +26,7 @@ func TestMigrationDraftFormat(t *testing.T) {
 	_, err = db.Execute(t.Context(), "INSERT INTO drafts(id,account_id,mode,body_html,updated_at) VALUES (1,1,'new','<p>hi</p>',1)")
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
-	store.ForkMigrations = all
+	store.Migrations = all
 	db, err = store.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer db.Close()

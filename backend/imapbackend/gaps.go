@@ -26,8 +26,11 @@ var gapRecent = 24 * time.Hour
 // backfill's and Older's; a months window narrows the candidates with one UID
 // SEARCH over their span. A folder whose first sync or range backfill is not
 // done is left to them.
-func (s *syncer) fillGaps(ctx context.Context, f *folder, on []imap.UID) error {
-	return s.fillGapsOf(ctx, f, on, nil, true)
+// It reports incomplete when a page came back short (a FETCH left a UID
+// out) or the round's pages ran out, so that a CONDSTORE folder takes its
+// whole snapshot again next round.
+func (s *syncer) fillGaps(ctx context.Context, f *folder, on []imap.UID) (bool, error) {
+	return s.fillGapsHeld(ctx, f, on, nil, true)
 }
 
 // fillGapsOf is fillGaps for a caller that may already hold f's locations
@@ -35,10 +38,20 @@ func (s *syncer) fillGaps(ctx context.Context, f *folder, on []imap.UID) error {
 // (undeleted false): the CONDSTORE flags pass, whose UID SEARCH lists every
 // message (ADR 0061). Then the one UID SEARCH over the candidates' span also
 // leaves out \Deleted, whatever the window, so the pass costs no more
-// commands than a months window already does.
+// commands than a months window already does. An incomplete fill asks the
+// folder's next round for a whole snapshot (retrySnapshot).
 func (s *syncer) fillGapsOf(ctx context.Context, f *folder, on []imap.UID, held map[backend.MessageRef]string, undeleted bool) error {
+	incomplete, err := s.fillGapsHeld(ctx, f, on, held, undeleted)
+	if err != nil || !incomplete {
+		return err
+	}
+	return s.retrySnapshot(f)
+}
+
+// fillGapsHeld is fillGaps and fillGapsOf's work.
+func (s *syncer) fillGapsHeld(ctx context.Context, f *folder, on []imap.UID, held map[backend.MessageRef]string, undeleted bool) (bool, error) {
 	if s.req.Local == nil || !f.synced || f.last == 0 || !s.windowFilled(f) {
-		return nil
+		return false, nil
 	}
 	slices.Sort(on)
 	on = slices.Compact(on)
@@ -50,7 +63,7 @@ func (s *syncer) fillGapsOf(ctx context.Context, f *folder, on []imap.UID, held 
 	if held == nil {
 		var err error
 		if held, err = s.held(ctx, f); err != nil {
-			return err
+			return false, err
 		}
 	}
 	var gaps []imap.UID
@@ -60,7 +73,7 @@ func (s *syncer) fillGapsOf(ctx context.Context, f *folder, on []imap.UID, held 
 		}
 	}
 	if len(gaps) == 0 {
-		return nil
+		return false, nil
 	}
 	since := s.req.Window.Since
 	if s.req.Window.Newest > 0 {
@@ -71,7 +84,7 @@ func (s *syncer) fillGapsOf(ctx context.Context, f *folder, on []imap.UID, held 
 		span.AddRange(gaps[0], gaps[len(gaps)-1])
 		found, err := s.c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{span}, Since: since, NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
 		if err != nil {
-			return err
+			return false, err
 		}
 		keep := map[imap.UID]bool{}
 		for _, u := range found.AllUIDs() {
@@ -79,20 +92,24 @@ func (s *syncer) fillGapsOf(ctx context.Context, f *folder, on []imap.UID, held 
 		}
 		gaps = slices.DeleteFunc(gaps, func(u imap.UID) bool { return !keep[u] })
 		if len(gaps) == 0 {
-			return nil
+			return false, nil
 		}
 	}
 	slog.Info("imap: importing messages the server has below the cursor", "folder", f.name, "count", len(gaps),
 		"first", uint32(gaps[0]), "last", uint32(gaps[len(gaps)-1]))
+	incomplete := false
 	for page := range slices.Chunk(gaps, s.page) {
 		if s.budget <= 0 {
 			s.more = true // this round's pages are spent; the next round finds the rest
-			return nil
+			return true, nil
 		}
 		s.budget--
 		msgs, _, located, err := s.fetchImport(ctx, f, imap.UIDSetNum(page...), true)
 		if err != nil {
-			return err
+			return false, err
+		}
+		if len(msgs)+len(located) < len(page) {
+			incomplete = true
 		}
 		cutoff := s.now().Add(-gapRecent)
 		var fresh, old []*imapclient.FetchMessageBuffer
@@ -107,17 +124,17 @@ func (s *syncer) fillGapsOf(ctx context.Context, f *folder, on []imap.UID, held 
 		slices.SortFunc(fresh, byUID)
 		if len(old)+len(located) > 0 {
 			if err := s.appear(f, old, true, located, nil); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if len(fresh) > 0 {
 			// With f's state, as fetchNew's last page: an inbox announces them now, not at the round's end.
 			if err := s.appear(f, fresh, false, nil, func() {}); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return incomplete, nil
 }
 
 // windowFilled says whether f's range backfill is done (always, for a count

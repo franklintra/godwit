@@ -322,9 +322,12 @@ func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit fun
 		return false, err
 	}
 	var errs []error
-	for _, ref := range refs {
-		if req.Only != nil && !slices.Contains(req.Only, ref) {
-			continue
+	if req.Only != nil {
+		refs = slices.DeleteFunc(refs, func(ref backend.FolderRef) bool { return !slices.Contains(req.Only, ref) })
+	}
+	for i, ref := range refs {
+		if req.FolderProgress != nil {
+			req.FolderProgress(ref, i, len(refs))
 		}
 		err := r.syncFolder(ctx, req, ref, commit)
 		var re *ResponseError
@@ -536,6 +539,7 @@ func (r *Receiver) syncFolder(ctx context.Context, req backend.SyncRequest, fold
 			}
 		}
 
+		lastFlush := time.Now()
 		for _, m := range live {
 			loc := backend.Location{Folder: folder, Ref: backend.MessageRef(m.ID), ServerID: m.ID}
 			// Delta responses may return only changed properties on an update; fetch
@@ -575,6 +579,15 @@ func (r *Receiver) syncFolder(ctx context.Context, req backend.SyncRequest, fold
 				Backfill: !st.Synced,
 				Content:  content,
 			})
+			// MIME downloads can take minutes per delta page. Persist initial
+			// imports in small batches, but advance the cursor only below.
+			if !st.Synced && time.Since(lastFlush) >= 2*time.Second {
+				if err := commit(backend.Page{Changes: changes}); err != nil {
+					return err
+				}
+				changes = nil
+				lastFlush = time.Now()
+			}
 		}
 
 		// The page commits with the link that follows it, so an interrupted

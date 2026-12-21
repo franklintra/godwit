@@ -23,6 +23,10 @@ const noteDedupe = 5 * time.Second
 // before the first load waits for it. A click taken already is dropped: the
 // backend and the interface may both be given it.
 func (a *App) NotificationClicked(id string) {
+	a.openNotification(id, false)
+}
+
+func (a *App) openNotification(id string, suppressAutoSummary bool) {
 	defer live.Bump()                                      // called from the platform, outside the view's handlers
 	if num, ok := strings.CutPrefix(id, "mcp_send:"); ok { // its card shows over the page, which stays
 		a.plat.ShowWindow()
@@ -64,6 +68,9 @@ func (a *App) NotificationClicked(id string) {
 		case ok:
 			if a.settings.ThreadView {
 				r.MessageID = 0 // the whole thread, as the list opens it
+			}
+			if suppressAutoSummary && r != a.route {
+				a.mail.reader.suppressSummary = [2]int64{r.ThreadID, r.MessageID}
 			}
 			a.navigate(r)
 		}
@@ -113,27 +120,24 @@ func (a *App) showUnread(inbox int) {
 // new compose window.
 const OpenWindow, OpenCompose = "window", "compose"
 
-// Open shows what a launch (godwit --open), the backend's tray or a
-// program (core.OpenDraft, OpenMessage) asks for: OpenWindow, OpenCompose,
-// a draft (draft:<id>) in its compose window, a mailto: or godwit: link
-// (openTarget), or else a notification id such as message:<id>
-// (NotificationClicked).
+// Open shows what a launch (godwit --open, or a mailto: or godwit: link the
+// system hands Godwit), the backend's tray or a program (core.OpenDraft,
+// OpenMessage) asks for: OpenWindow, OpenCompose, a draft (draft:<id>) in
+// its compose window, a mailto: or godwit: link (openTarget), or else a
+// notification id such as message:<id> (NotificationClicked).
 func (a *App) Open(what string) {
 	defer live.Bump() // called from the platform, outside the view's handlers
 	_, draft := core.ParseOpenTarget(what, core.OpenDraftPrefix)
+	link := draft || IsOpenURL(what)
 	switch {
 	case what == OpenWindow:
 		a.plat.ShowWindow()
-	case what == OpenCompose || draft || IsOpenURL(what):
-		if !a.loaded { // no account to write from yet: after the first load, as a click waits
-			a.plat.ShowWindow()
-			a.noteFirst = what
-			return
-		}
-		if what == OpenCompose {
-			a.Compose()
-			return
-		}
+	case !a.loaded && (what == OpenCompose || link): // no account to write from yet: after the first load, as a click waits
+		a.plat.ShowWindow()
+		a.noteFirst = what
+	case what == OpenCompose:
+		a.Compose()
+	case link:
 		a.openTarget(what)
 	default:
 		a.NotificationClicked(what)
@@ -227,6 +231,39 @@ func (a *App) TrayIconShown() bool {
 		return shown
 	}
 	return a.settings.ShowTrayIcon
+}
+
+// QuitsToMenuBar reports whether st asks ⌘Q to keep Godwit in the menu bar
+// (QuitToMenuBar) and the menu bar can hold it: macOS, with the tray icon
+// showing (the way back: a user who hid it did not ask to lose the app) and
+// 后台收信 going on after the window closes. The app menu says so.
+func QuitsToMenuBar(st core.Settings) bool { return st.QuitToMenuBar && menuBarHolds(st) }
+
+// StartsHidden reports whether, on the named system, st asks an interface
+// the system opened at login to keep its window closed (StartHidden, with
+// LaunchAtLogin) and the menu bar can hold Godwit meanwhile (menuBarHoldsOn):
+// the tray icon is the way to the window. The settings offer it only then.
+func StartsHidden(system string, st core.Settings) bool {
+	return st.StartHidden && st.LaunchAtLogin && menuBarHoldsOn(system, st)
+}
+
+// menuBarHolds reports whether the menu bar can keep Godwit under st, which
+// is when 按 ⌘Q 保留在菜单栏 is offered: see QuitsToMenuBar.
+func menuBarHolds(st core.Settings) bool { return menuBarHoldsOn(goos, st) }
+
+// menuBarHoldsOn is menuBarHolds on the named system.
+func menuBarHoldsOn(system string, st core.Settings) bool {
+	return system == "darwin" && st.ShowTrayIcon && st.BackgroundReceive != core.BackgroundReceiveStopOnClose
+}
+
+// QuitToMenuBar reports whether ⌘Q and the app menu's Quit hide Godwit to
+// the menu bar rather than quit: QuitsToMenuBar, with the tray icon really
+// showing and the backend keeping on as the window closes (KeepInBackground,
+// which an enabled rule can turn on under 关窗后停止). Asked as the key is
+// pressed, on the UI thread: bounded, a backend that does not answer taken at
+// the settings' word.
+func (a *App) QuitToMenuBar() bool {
+	return QuitsToMenuBar(a.settings) && a.TrayIconShown() && a.KeepInBackground()
 }
 
 // KeepInBackground reports whether the backend keeps receiving once the

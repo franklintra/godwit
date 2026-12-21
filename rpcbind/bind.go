@@ -217,16 +217,16 @@ func NewCodec() *rpc.Codec {
 			return core.EgressApprovalRequired{Plugin: e.Plugin, Hosts: e.Hosts}
 		},
 		rpc.DecodeDetail[core.EgressApprovalRequired])
-	// SimpleLogin's own refusal (a quota, a plan), its message fit to show as it is.
-	rpc.RegisterType(c, "simplelogin_error",
-		func(e *core.SimpleLoginError) any { return *e },
-		rpc.DecodeDetail[core.SimpleLoginError])
 	rpc.RegisterType(c, "openpgp_failed",
 		func(e *core.OpenPGPError) any { return *e },
 		rpc.DecodeDetail[core.OpenPGPError])
 	rpc.RegisterType(c, "openpgp_keys_missing",
 		func(e *core.OpenPGPKeysMissingError) any { return *e },
 		rpc.DecodeDetail[core.OpenPGPKeysMissingError])
+	// SimpleLogin's own refusal (a quota, a plan), its message fit to show as it is.
+	rpc.RegisterType(c, "simplelogin_error",
+		func(e *core.SimpleLoginError) any { return *e },
+		rpc.DecodeDetail[core.SimpleLoginError])
 	rpc.RegisterType(c, "no_role_folder",
 		func(e *core.ErrNoRoleFolder) any { return *e },
 		rpc.DecodeDetail[core.ErrNoRoleFolder])
@@ -318,6 +318,9 @@ var uiOnly = map[string]bool{
 	"DevPreviewSignInCode": true,
 	// Whether the backend's tray shows its icon: the interface's window hides only where it can come back.
 	"TrayShown": true,
+	// Drafts created by the interface from external godwit: links (ADR 0043, 0070):
+	// full and mcp already mark every draft write through externalSourceKey.
+	"NewProgramDraft": true, "NewProgramMailtoDraft": true,
 	// 批准并发送 on a program's draft (ADR 0043): the approval stands for the user's click,
 	// so no program may give it. It sends nothing SendRevision could not.
 	"ApproveDraft": true,

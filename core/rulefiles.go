@@ -109,8 +109,6 @@ func NumberedName(name string, n int) string {
 	return stem + " (" + strconv.Itoa(n) + ")" + ext
 }
 
-func numberedName(name string, n int) string { return NumberedName(name, n) }
-
 // FileName makes s a file name: separators and control characters become
 // _, leading and trailing dots and spaces go, and a name Windows reserves
 // (CON, COM1.txt…) gets a _ in front. Empty, it is fallback.
@@ -250,9 +248,9 @@ func fetchFailure(err error) string {
 }
 
 // namingValues are the message's token values, unsanitized; the date is the
-// mail's, in local time.
+// mail's Date header, in local time.
 func (s *Service) namingValues(ctx context.Context, msgID int64) (map[string]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT m.subject, m.from_addr, m.date, a.email FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?`, msgID)
+	rows, err := s.db.Query(ctx, `SELECT m.subject, m.from_addr, COALESCE(m.sent_at, m.date), a.email FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?`, msgID)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +296,7 @@ func (s *Service) ruleDir(ctx context.Context, runID int64, dest string, levels 
 		return "", failure, nil
 	}
 	for n := 1; n <= maxNumbered; n++ {
-		dir = filepath.Join(parent, numberedName(levels[len(levels)-1], n))
+		dir = filepath.Join(parent, NumberedName(levels[len(levels)-1], n))
 		if _, err := os.Lstat(dir); err == nil {
 			continue
 		}
@@ -350,7 +348,7 @@ const maxNumbered = 1000
 // holding data is taken as this one, written before a crash.
 func createNew(dir, name string, data []byte) (string, error) {
 	for n := 1; n <= maxNumbered; n++ {
-		p := filepath.Join(dir, numberedName(name, n))
+		p := filepath.Join(dir, NumberedName(name, n))
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, fs.ErrExist) {
 			if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, data) {
@@ -392,5 +390,5 @@ func (s *Service) mailDocument(ctx context.Context, msgID int64) (string, error)
 		`body{font-family:-apple-system,system-ui,"PingFang SC","Hiragino Sans","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:14px;line-height:1.5;color:#0a0a0a}` +
 		`.godwit-head{border-bottom:1px solid #e5e5e5;margin-bottom:16px;padding-bottom:8px}.godwit-head h1{font-size:20px;margin:0 0 4px}.godwit-head p{margin:0;color:#525252}` +
 		`</style></head><body><div class="godwit-head"><h1>` + esc(m.Subject) + `</h1><p>` + esc(people) + `</p><p>` +
-		esc(m.Date.Local().Format("2006-01-02 15:04")) + `</p></div>` + body + `</body></html>`, nil
+		esc(m.SentAt.Local().Format("2006-01-02 15:04")) + `</p></div>` + body + `</body></html>`, nil
 }

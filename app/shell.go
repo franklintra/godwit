@@ -192,15 +192,25 @@ func (a *App) onEvent(ev events.Event) {
 	case events.AddressBooksChanged:
 		a.mail.reader.avatarsChanged(contactsChanged)
 		a.contacts().avatars = nil
-	case events.SyncStarted: // only the sync status shows it: nothing it reads changed, so no refresh
+	case events.SyncStarted:
+		delete(a.syncProgress, ev.AccountID)
 		a.syncing[ev.AccountID] = true
+		a.syncChanged()
 		return
-	case events.Dropped: // events were lost: a sync's end may be among them, and a round still running says so again only at its end
+	case events.SyncProgress: // status only: mail changes have their own events
+		if ev.Progress != nil {
+			a.syncing[ev.AccountID] = true // the start may have been dropped
+			a.syncProgress[ev.AccountID] = *ev.Progress
+		}
+		return
+	case events.Dropped: // a sync's end may have been lost
+		clear(a.syncProgress)
 		clear(a.syncing)
 	case events.SyncFinished:
 		_, failed := a.syncErr[ev.AccountID]
 		waiting := a.mail.older.notYet != 0
 		delete(a.syncing, ev.AccountID)
+		delete(a.syncProgress, ev.AccountID)
 		delete(a.syncErr, ev.AccountID)
 		now := a.clock.Now()
 		if a.syncBatch == nil { // a Sync All sets it once all its accounts finish
@@ -216,10 +226,13 @@ func (a *App) onEvent(ev events.Event) {
 			// across accounts, and each full refresh read the views.
 			a.countsOwed = true
 			a.trailCounts(countsEvery)
+			// Nothing outside syncTopic changed on this early-return path.
+			a.syncChanged()
 			return
 		}
 	case events.SyncFailed:
 		delete(a.syncing, ev.AccountID)
+		delete(a.syncProgress, ev.AccountID)
 		f := a.syncErr[ev.AccountID]
 		f.err, f.kind = ev.Error, ev.Kind
 		if f.since.IsZero() {
@@ -481,7 +494,7 @@ func (c *changes) addEvent(ev events.Event) {
 		d.Drafts = true
 	case events.ModelsChanged, events.SkillsChanged, events.PluginsChanged, events.MCPChanged:
 		d.Models = true
-	case events.ApprovalsChanged, events.RunsChanged, events.MCPSendsChanged, events.SyncStarted, events.SyncFailed,
+	case events.ApprovalsChanged, events.RunsChanged, events.MCPSendsChanged, events.SyncStarted, events.SyncProgress, events.SyncFailed,
 		events.ImportProgress, events.Dropped, events.DraftConflict, events.MCPHTTPChanged:
 		// Nothing the load, the list or the reader shows; a loss is in the
 		// journal, which each reader asks.
@@ -548,9 +561,10 @@ func (c *changes) thread(id int64) bool {
 	return c.rows() || c.threads[id]
 }
 
-// tick redraws once a minute, so the sync age stays current.
+// tick redraws once a minute, so the sync age stays current, unless the
+// window is out of sight (SetOffScreen).
 func (a *App) tick() {
-	if a.ticking {
+	if a.ticking || a.offScreen {
 		return
 	}
 	a.ticking = true
@@ -558,6 +572,22 @@ func (a *App) tick() {
 		a.ticking = false
 		a.tick()
 	})
+}
+
+// SetOffScreen tells the App its main window went out of sight (closed to the
+// menu bar or minimized) or came back. Out of sight, what only the screen
+// shows stops: the minute tick, which would rebuild the pages of a hidden
+// window every minute; back, the tick starts again at once. A reader's
+// shell nothing shows is the platform's to drop. UI thread.
+func (a *App) SetOffScreen(off bool) {
+	defer live.Bump() // called from the platform, outside the view's handlers
+	if a.offScreen == off {
+		return
+	}
+	a.offScreen = off
+	if !off {
+		a.tick()
+	}
 }
 
 // actionToastTime is how long a toast with an action shows unless it says,
@@ -610,14 +640,15 @@ func (a *App) reportButton(err error, tone kit.Tone) {
 func (a *App) View() {
 	c := ui.Current()
 	kit.ToastClock(a.clock.Now)
+	a.minute = minuteTick() // before the sync status reads it
 	type look struct {
-		theme, density, lang string
-		font, body           int
-		bar                  ui.TitleBar
+		theme, darkTheme, density, lang string
+		font, body                      int
+		bar                             ui.TitleBar
 	}
 	live.On(func() look {
 		st := a.settings
-		return look{st.Theme, st.Density, i18n.Language(), st.FontSize, st.BodyFontSize, c.TitleBar().Get()}
+		return look{st.Theme, st.DarkTheme, st.Density, i18n.Language(), st.FontSize, st.BodyFontSize, c.TitleBar().Get()}
 	}, func(look) {
 		theme.ApplySettings(a.settings)
 		a.view()
@@ -764,10 +795,23 @@ func (a *App) titleKey() titleKey {
 	if b, ok := a.page().(breadcrumber); ok {
 		k.parent, k.current, k.crumb = b.Breadcrumb()
 	}
-	k.title, k.sub = a.page().Title()
+	title, sub := a.page().Title()
+	k.title = title
+	if k.page == PageSettings {
+		k.sub = sub
+	}
 	_, k.contacts = a.page().(*contactsPage)
 	k.filterTabs = a.route.Page == PageMail && a.mail.showsFilterTabs()
 	return k
+}
+
+// titleSub returns the current page's reactive subtitle so count and selection
+// changes update in place without rebuilding the title bar or filter tabs.
+func (a *App) titleSub() func() string {
+	return live.F(func() string {
+		_, sub := a.page().Title()
+		return sub
+	})
 }
 
 // titleShrink makes the title give way first when the window is narrow: the
@@ -815,7 +859,7 @@ func (a *App) titleBar(h float32) {
 			if k.title != "" || searchable { // the search field keeps its place without a title
 				// the list's width and the gap to the reader, as the panels below
 				ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, 0, 0, th.Space(4))).Children(func() {
-					titleText(k.title, k.sub)
+					titleText(k.title, a.titleSub())
 					a.mail.titleMenu()
 				})
 			}
@@ -823,25 +867,24 @@ func (a *App) titleBar(h float32) {
 				a.titleSearch()
 			}
 			ui.Spacer()
-			if k.page == PageMail {
-				a.mail.titleActions()
-			}
 			if k.contacts {
 				a.page().(*contactsPage).titleActions()
 			}
 		})
+		// An unread count change replaces the title, not a pressed action.
+		live.Show(func() bool { return a.route.Page == PageMail }, a.mail.titleActions)
 		a.titleSync()
 	})
 	_ = t
 }
 
 // titleText is a page's title and the muted subtitle after it.
-func titleText(title, sub string) {
+func titleText(title string, sub func() string) {
 	t := theme.Of()
 	ui.Text(title).Style(s.FontWeight(500), s.SingleLine(true), s.MaxWidth(theme.TitleNameMax), s.Shrink(1))
-	if sub != "" {
-		kit.Text(sub, t.Text.Xs).Style(s.TextColor(t.Muted), s.SingleLine(true), s.MaxWidth(theme.TitleSubMax), s.Shrink(1))
-	}
+	live.Show(func() bool { return sub() != "" }, func() {
+		kit.Text(sub, t.Text.Xs).Style(s.TextColor(t.Muted), s.SingleLine(true), s.MaxWidth(theme.TitleSubMax), s.Shrink(4))
+	})
 }
 
 // splitTitleBar is the Windows/Linux global title bar (Fluent 2 A1): the
@@ -992,7 +1035,7 @@ func (a *App) contextBar() {
 				switch {
 				case k.page == PageMail:
 					ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, th.Space(2), 0, th.Space(1))).Children(func() {
-						titleText(k.title, k.sub)
+						titleText(k.title, a.titleSub())
 						a.mail.titleMenu()
 						ui.Spacer()
 						if k.filterTabs {
@@ -1000,19 +1043,19 @@ func (a *App) contextBar() {
 						}
 					})
 					ui.Spacer()
-					a.mail.titleActions()
 				case k.contacts:
 					ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, th.Space(2), 0, th.Space(1))).Children(func() {
-						titleText(k.title, k.sub)
+						titleText(k.title, a.titleSub())
 					})
 					ui.Spacer()
 					a.page().(*contactsPage).titleActions()
 				case k.title != "":
 					ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Padding(0, 0, 0, th.Space(1))).Children(func() {
-						titleText(k.title, k.sub)
+						titleText(k.title, a.titleSub())
 					})
 				}
 			})
+			live.Show(func() bool { return a.route.Page == PageMail }, a.mail.titleActions)
 		})
 		a.titleSync()
 	})
@@ -1245,6 +1288,44 @@ func sidebarInset() float32 {
 	return th.Space(3) + th.Space(2)
 }
 
+// sidebarRows refreshes like live.Page, except while a row is pressed.
+func sidebarRows(rows func(press func(bool))) {
+	var generation uint64
+	sidebarRowsOn(func() uint64 {
+		generation++
+		return generation
+	}, rows)
+}
+
+// sidebarRowsOn refreshes like live.PageOn, except while a row is pressed.
+func sidebarRowsOn(key func() uint64, rows func(press func(bool))) {
+	// Rebuilding a pressed row discards the click. Keep this sidebar until
+	// release, including a release outside the row or a drag taking over.
+	// OnPress(false) precedes OnClick, so catch up after the event.
+	c := ui.Current()
+	var held bool
+	var last uint64
+	hasLast := false
+	released := ui.NewSignal(uint64(0))
+	press := func(down bool) {
+		held = down
+		if !held {
+			c.Post(func() { released.Set(released.Peek() + 1) })
+		}
+	}
+	live.PageOn(func() uint64 {
+		if held {
+			released.Get() // only a deferred rebuild needs to observe the release
+			if hasLast {
+				return last
+			}
+		}
+		last = key()
+		hasLast = true
+		return last
+	}, func(uint64) { rows(press) })
+}
+
 // sidebarScroll scrolls a page's sidebar list (sidebarInset). The sidebar is
 // made anew as what it shows changes (a new mail's count, a Bump), which keeps
 // the list where it was scrolled to; another page's sidebar starts at its top.
@@ -1291,52 +1372,88 @@ func (a *App) sidebarFoot() {
 				ui.Text("Kit")
 			})
 		}
-		tick := minuteTick()
-		live.On(func() string { return a.syncKey(tick) }, func(string) {
+		// Settings must outlive a change to the status beside it.
+		key := a.syncKey
+		placement := ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: theme.PopupOffset}
+		live.On(key, func(string) {
 			hs := a.syncHealths()
-			alertCard, hasAlert := a.syncAlertCard(hs)
-			foot := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(th.Space(1)))
-			foot.Children(func() {
-				b := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings}) }}).
-					Style(s.Gap(th.Space(2)), s.NoShrink(true))
-				b.Children(func() {
-					kit.SidebarIcon(b, "sliders-horizontal", false)
-					kit.Text(i18n.T("shell.nav.settings"), t.Text.Sm).Style(s.SingleLine(true))
-				})
-				a.syncStatus(hs, hasAlert)
-			})
-			if len(hs) > 0 {
-				anchor := foot
-				if hasAlert {
-					anchor = alertCard
-				}
-				kit.PopoverAt(anchor, live.Sig(&a.syncOpen), ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: theme.PopupOffset}, func() { a.syncMenu(hs) })
+			if a.hasSyncAlert(hs) {
+				card := a.syncAlertCard(hs)
+				kit.PopoverAt(card, live.Sig(&a.syncOpen), placement, func() { a.syncMenu(hs) })
 			}
+		})
+		foot := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(th.Space(1)))
+		foot.Children(func() {
+			b := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.navigate(Route{Page: PageSettings}) }}).
+				Style(s.Gap(th.Space(2)), s.NoShrink(true))
+			b.Children(func() {
+				kit.SidebarIcon(b, "sliders-horizontal", false)
+				kit.Text(i18n.T("shell.nav.settings"), t.Text.Sm).Style(s.SingleLine(true))
+			})
+			live.On(key, func(string) {
+				hs := a.syncHealths()
+				hasAlert := a.hasSyncAlert(hs)
+				a.syncStatus(hs, hasAlert)
+				if len(hs) > 0 && !hasAlert {
+					kit.PopoverAt(foot, live.Sig(&a.syncOpen), placement, func() { a.syncMenu(hs) })
+				}
+			})
 		})
 	})
 }
 
-// syncKey sums up what the sync status shows: its parts are made anew as it
-// changes. Call it in the binding of a component that made a minuteTick,
-// passed here, so "synced 5 minutes ago" moves on.
-func (a *App) syncKey(tick *ui.Signal[int]) string {
-	tick.Get()
+// syncKey sums up what the sync status shows, excluding progress snapshots so
+// they never remount the popover. Call it in a binding: it follows the syncs
+// (syncTopic) and the window's minute (a.minute), so "synced 5 minutes ago"
+// moves on.
+func (a *App) syncKey() string {
+	a.syncTopic.Get()
+	if a.minute != nil {
+		a.minute.Get()
+	}
 	return fmt.Sprint(a.syncHealths(), a.syncBatch != nil, a.syncedAgo(), a.sidebarHidden, a.route.Page == PageSettings)
 }
 
+// syncChanged follows a sync starting, or ending as it was going: the
+// sync status shows it (syncTopic), and outside Settings, whose pages
+// show each account's sync, nothing else does, so no Page is made anew.
+// A failure, or the end of one, changes the accounts' badges: Bump.
+func (a *App) syncChanged() {
+	a.syncTopic.Bump()
+	if a.route.Page != PageSettings {
+		live.Unchanged()
+	}
+}
+
 // minuteTick is a signal that moves on every minute while the component
-// making it lasts, waking only what reads it.
+// making it lasts, waking only what reads it. While the window is hidden
+// it stops, and it moves on as the window shows again.
 func minuteTick() *ui.Signal[int] {
 	c := ui.Current()
 	n := ui.NewSignal(0)
+	hidden := c.WindowHidden()
 	var cancel func()
 	var tick func()
 	tick = func() {
+		cancel = nil
+		if hidden.Peek() {
+			return // shown again, it ticks (below)
+		}
 		n.Set(n.Peek() + 1)
 		cancel = c.After(time.Minute, tick)
 	}
 	cancel = c.After(time.Minute, tick)
-	ui.OnCleanup(func() { cancel() })
+	ui.Watch(hidden.Get, func(h, _ bool) {
+		if !h && cancel == nil {
+			n.Set(n.Peek() + 1)
+			cancel = c.After(time.Minute, tick)
+		}
+	})
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
 	return n
 }
 

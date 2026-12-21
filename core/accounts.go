@@ -503,13 +503,13 @@ func b2i(b bool) int {
 const accountCols = `id, email, name, alias, COALESCE((SELECT html FROM signatures WHERE id = signature_id), ''), username, is_default, sync_limit, recv_auth, status,
 	recv_host, recv_port, recv_security, send_host, send_port, send_security, smtp_reauth, provider, status_detail,
 	sync_since_months, (SELECT count(*) FROM folders WHERE account_id = accounts.id), signature_id, icon, ai_instructions, oauth_client_id, label_keywords, kind, receive_only,
-	recv_protocol, send_protocol, features, recv_path, send_auth, position, server_drafts, COALESCE(parent_id, 0), compose_format, send_username, imap_poll_minutes`
+	recv_protocol, send_protocol, features, recv_path, send_auth, position, send_username, imap_poll_minutes, compose_format, COALESCE(parent_id, 0), server_drafts`
 
 // ErrAccountNotFound is returned for an account id that does not exist.
 var ErrAccountNotFound = errors.New("account not found")
 
 // ErrAccountParent refuses an attachment that would not be one level deep
-// under a top-level mail account (ADR 0067): an account attached to itself,
+// under a top-level mail account (ADR 0066): an account attached to itself,
 // to an account that is attached to another, to a local archive, a local
 // archive attached to anything, and an account that others are attached to.
 var ErrAccountParent = errors.New("an account can only be attached to a top-level mail account, one level deep")
@@ -570,8 +570,8 @@ func scanAccount(r []any) Account {
 		Sending:   Server{store.Str(r[29]), store.Str(r[13]), int(store.Int(r[14])), Security(store.Str(r[15])), "", store.Str(r[32])},
 		Provider:  store.Str(r[17]), StatusDetail: store.Str(r[18]), SignatureID: store.Int(r[21]), Icon: store.Str(r[22]),
 		AIInstructions: store.Str(r[23]), OAuthClientID: store.Str(r[24]), LabelKeywords: store.Int(r[25]) == 1, Kind: store.Str(r[26]),
-		ReceiveOnly: store.Int(r[27]) == 1, Position: int(store.Int(r[33])), ServerDrafts: store.Int(r[34]) == 1, ParentID: store.Int(r[35]), ComposeFormat: store.Str(r[36]),
-		SendUsername: store.Str(r[37]), IMAPPollMinutes: int(store.Int(r[38])),
+		ReceiveOnly: store.Int(r[27]) == 1, Position: int(store.Int(r[33])), SendUsername: store.Str(r[34]), IMAPPollMinutes: int(store.Int(r[35])), ComposeFormat: store.Str(r[36]),
+		ParentID: store.Int(r[37]), ServerDrafts: store.Int(r[38]) == 1,
 	}
 	if sendsViaReceiving(a.Receiving.Protocol) {
 		// EWS, JMAP, Graph and Gmail API send through the receiving server, whose
@@ -676,6 +676,7 @@ func (s *Service) RemoveAccount(ctx context.Context, id int64) error {
 	if _, err := s.db.DurableExecute(ctx, "DELETE FROM accounts WHERE id = ?", id); err != nil { // cascades to its address book
 		return err
 	}
+	s.outboxLocks.Delete(id) // both workers and explicit calls have stopped
 	// The account's row goes, and its mail with it (a default moves on).
 	s.accountsChanged(0)
 	s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: id})
@@ -950,14 +951,6 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	if p.ServerDrafts != nil {
 		set("server_drafts", b2i(*p.ServerDrafts))
 	}
-	if p.ParentID != nil {
-		s.parentMu.Lock() // the check and the write, so two attachments cannot make a chain
-		defer s.parentMu.Unlock()
-		if err := s.checkParent(ctx, acc, *p.ParentID); err != nil {
-			return Account{}, err
-		}
-		set("parent_id", nullID(*p.ParentID))
-	}
 	if p.ComposeFormat != nil {
 		if *p.ComposeFormat != "" && !draftFormats[*p.ComposeFormat] {
 			return Account{}, fmt.Errorf("invalid compose format %q", *p.ComposeFormat)
@@ -1050,6 +1043,16 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		set("status_detail", "")
 		set("smtp_reauth", 0)
 	}
+	if p.ParentID != nil {
+		// Check and write under parentMu after p.Servers's network checks, so two
+		// attachments cannot make a chain without holding the lock across network I/O.
+		s.parentMu.Lock()
+		defer s.parentMu.Unlock()
+		if err := s.checkParent(ctx, acc, *p.ParentID); err != nil {
+			return Account{}, err
+		}
+		set("parent_id", nullID(*p.ParentID))
+	}
 	var stmts []sqlite.Statement
 	if p.IsDefault != nil && *p.IsDefault {
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET is_default = 0 WHERE id <> ?", Args: []any{id}})
@@ -1062,6 +1065,10 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 		if e, ok := apiAudit(ctx, "UpdateAccount", id, acc.Receiving.Host); ok && e.Source != AuditUI {
 			stmts = append(stmts, gateway.Audit(e, s.secrets.Redact))
 		}
+	}
+	if p.Sync != nil && *p.Sync != acc.Sync && acc.Receiving.Protocol == auth.IMAP {
+		// Held mail outside a new count window can mask holes within it.
+		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE folders SET snapshot_needed = 1 WHERE account_id = ?", Args: []any{id}})
 	}
 	if len(cols) > 0 {
 		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE accounts SET " + strings.Join(cols, ", ") + " WHERE id = ?",
@@ -1123,9 +1130,8 @@ func (s *Service) UpdateAccount(ctx context.Context, id int64, p AccountPatch) (
 	}
 	if p.Servers != nil {
 		s.redialWorker(id) // the next round dials the new servers
-	} else if p.Sync != nil || p.IMAPPollMinutes != nil && *p.IMAPPollMinutes != acc.IMAPPollMinutes ||
-		p.ServerDrafts != nil && *p.ServerDrafts && !acc.ServerDrafts {
-		s.wakeWorker(id) // the next round backfills, switches between IDLE and polling, or stores the drafts
+	} else if p.Sync != nil || p.ServerDrafts != nil && *p.ServerDrafts && !acc.ServerDrafts || p.IMAPPollMinutes != nil && *p.IMAPPollMinutes != acc.IMAPPollMinutes {
+		s.wakeWorker(id) // the next round backfills, stores the drafts or switches between IDLE and polling
 	}
 	if p.LabelKeywords != nil && *p.LabelKeywords && !acc.LabelKeywords { // the keywords already synced show at once
 		if err := s.importKeywordLabels(ctx, id); err != nil {
@@ -1147,7 +1153,7 @@ func forgetServer(id int64, why, keep string, args ...any) []sqlite.Statement {
 	return []sqlite.Statement{
 		mailsync.ConflictAll(id, why),
 		{SQL: "UPDATE accounts SET cursor = NULL WHERE id = ?", Args: []any{id}},
-		{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL WHERE account_id = ?", Args: []any{id}},
+		{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL, snapshot_needed = 0 WHERE account_id = ?", Args: []any{id}},
 		{SQL: "UPDATE message_locations SET server_ref = NULL WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?) AND (" + keep + ")", Args: append([]any{id}, args...)},
 		{SQL: "DELETE FROM message_locations WHERE message_id IN (SELECT id FROM messages WHERE account_id = ?) AND (server_ref IS NOT NULL OR NOT (" + keep + "))", Args: append([]any{id}, args...)},
 	}

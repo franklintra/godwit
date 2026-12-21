@@ -76,7 +76,7 @@ func cacheFiles(dataDir string) int {
 
 // The mcp role's whole surface, compared with every method of *core.Service.
 func TestMCPAllowlistContents(t *testing.T) {
-	want := []string{"AgentMailAccounts", "AgentMailDeleteDraft", "AgentMailEditDraft", "AgentMailForward", "AgentMailReply", "AgentMailSend", "FindMessagesByMessageID", "GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListFolders",
+	want := []string{"AgentMailAccounts", "AgentMailDeleteDraft", "AgentMailEditDraft", "AgentMailForward", "AgentMailReply", "AgentMailSend", "FindMessagesByMessageID", "GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListDraftsPage", "ListFolders",
 		"ListIdentities", "ListMessages", "ListSimpleLoginAliases", "ListThreads", "NewDraft", "OpenDraft", "OpenMessage", "RequestMCPSend", "SaveDraft", "SavedViews", "Search", "SearchContacts",
 		"SetDraftFrom", "SetDraftOpenPGP", "SetDraftSimpleLoginAlias", "SetThreadDeadline", "ViewContents", "ViewGroupPage"}
 	newMode := []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`"new"`), json.RawMessage(`0`)}
@@ -366,7 +366,7 @@ func TestOpenAndFindOverLocalAPI(t *testing.T) {
 	require.NoError(t, full.Call(ctx, "OpenDraft", nil, d.ID))
 	assert.Equal(t, "draft:"+strconv.FormatInt(d.ID, 10), <-shown)
 	require.NoError(t, mcp.Call(ctx, "OpenMessage", nil, refs[0].ID))
-	assert.Equal(t, "message:"+strconv.FormatInt(refs[0].ID, 10), <-shown)
+	assert.Equal(t, core.OpenMessageURL(refs[0].ID), <-shown)
 	assert.Error(t, full.Call(ctx, "OpenDraft", nil, d.ID+100))
 	assert.Empty(t, shown, "nothing shown for a draft that does not exist")
 	assert.Empty(t, auditRows(t, e.DataDir))
@@ -842,6 +842,30 @@ func TestAuditResendFailureStopsCall(t *testing.T) {
 	require.ErrorAs(t, err, &we)
 	assert.Equal(t, rpc.CodeInternal, we.Code)
 	assert.Equal(t, "failed", outboxState(t, e.Svc, acc.ID, id), "not re-queued")
+}
+
+// Turning on ServerDrafts through the Local API (full role) writes an
+// audit_log row, since from then on drafts leave the machine unattended;
+// leaving it unchanged or turning it off does not.
+func TestAuditServerDraftsFullAPI(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	full := dial(t, listen(t, e.Svc), rpc.RoleFull)
+
+	on, off := true, false
+	var updated core.Account
+	require.NoError(t, full.Call(ctx, "UpdateAccount", &updated, acc.ID, core.AccountPatch{ServerDrafts: &on}))
+	assert.True(t, updated.ServerDrafts)
+	require.NoError(t, full.Call(ctx, "UpdateAccount", &updated, acc.ID, core.AccountPatch{ServerDrafts: &on}))
+	require.NoError(t, full.Call(ctx, "UpdateAccount", &updated, acc.ID, core.AccountPatch{ServerDrafts: &off}))
+	assert.False(t, updated.ServerDrafts)
+
+	rows := auditRows(t, e.DataDir)
+	require.Len(t, rows, 1, "only the false -> true transition is audited")
+	assert.Equal(t, "local_api", store.Str(rows[0][0]))
+	assert.Equal(t, "UpdateAccount", store.Str(rows[0][1]))
+	assert.Equal(t, acc.ID, store.Int(rows[0][2]))
 }
 
 // A program raising 邮件总结 to 收到就总结, which sends mail to the model

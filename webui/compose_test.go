@@ -310,9 +310,9 @@ func TestComposeBoundSurface(t *testing.T) {
 		names = append(names, typ.Method(i).Name)
 	}
 	sort.Strings(names)
-	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "Decide", "DecideAll", "DecideWithArgs", "Editing", "Finish", "Follow", "Latest", "Load",
-		"Models", "NewAlias", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "OpenPGPMissing", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias", "SetFormat",
-		"SetFrom", "SetModel", "SetOpenPGP", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
+	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "ConfirmFrom", "Decide", "DecideAll", "DecideWithArgs", "Editing", "Finish", "Follow", "Latest", "Load",
+		"Models", "NewAlias", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "OpenPGPMissing", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias",
+		"SetFormat", "SetFrom", "SetModel", "SetOpenPGP", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -499,6 +499,120 @@ func TestComposeSetAccountStale(t *testing.T) {
 	assert.Equal(t, f.acc.ID, f.stored(t, d.ID).AccountID)
 }
 
+func TestComposeConfirmFromChecksIdentityAddress(t *testing.T) {
+	window := newFixture(t, coretest.WithoutAutoSync())
+	ctx := window.ctx(1)
+	service := window.e.Svc
+	identity, err := service.AddIdentity(ctx, window.acc.ID, core.IdentityInput{Name: "Acme", Email: "Orders@acme.example"})
+	require.NoError(t, err)
+	draft := window.draft(t, "new", 0)
+	window.c.Attach(1, draft.ID)
+	change, err := window.page.SetFrom(ctx, window.acc.ID, identity.ID, draft.Revision)
+	require.NoError(t, err)
+	require.Equal(t, identity.Email, change.FromAddress)
+	_, err = window.page.SetAlias(ctx, window.acc.ID, 99, change.Revision)
+	require.ErrorIs(t, err, core.ErrSimpleLoginOff)
+	require.NoError(t, service.RemoveIdentity(ctx, identity.ID))
+	confirmation, err := window.page.ConfirmFrom(ctx, change.Revision, change.FromAddress)
+	require.NoError(t, err)
+	require.True(t, confirmation.Conflict)
+	state, err := window.page.Latest(ctx)
+	require.NoError(t, err)
+	require.Equal(t, change.Revision+1, state.Revision)
+	assert.Equal(t, window.acc.Email, state.FromAddress)
+	assert.Equal(t, "error.stale_draft", state.FromError)
+	result, err := window.page.Send(ctx, state.Revision, "", 0)
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.FromError)
+	assert.False(t, result.Sent)
+	assert.False(t, window.queued(t, draft.ID))
+}
+
+func TestComposeSendChecksConfirmedIdentity(t *testing.T) {
+	for _, attempt := range []struct {
+		name   string
+		digest string
+		at     int64
+	}{
+		{"now", "", 0},
+		{"acknowledged", "prior-warning", 0},
+		{"later", "", time.Now().Add(time.Hour).UnixMilli()},
+	} {
+		t.Run(attempt.name, func(t *testing.T) {
+			window := newFixture(t, coretest.WithoutAutoSync())
+			ctx := window.ctx(1)
+			service := window.e.Svc
+			identity, err := service.AddIdentity(ctx, window.acc.ID, core.IdentityInput{Email: "team@example.org"})
+			require.NoError(t, err)
+			draft := window.draft(t, "new", 0)
+			window.c.Attach(1, draft.ID)
+			change, err := window.page.SetFrom(ctx, window.acc.ID, identity.ID, draft.Revision)
+			require.NoError(t, err)
+			_, err = window.page.SetAlias(ctx, window.acc.ID, 99, change.Revision)
+			require.ErrorIs(t, err, core.ErrSimpleLoginOff)
+			confirmed, err := window.page.ConfirmFrom(ctx, change.Revision, identity.Email)
+			require.NoError(t, err)
+			require.False(t, confirmed.Conflict)
+			saved, err := window.page.Save(ctx, ComposeEdit{Revision: confirmed.Revision, Body: "after confirmation", To: []string{"bob@example.com"}})
+			require.NoError(t, err)
+			require.False(t, saved.Conflict)
+			require.NoError(t, service.RemoveIdentity(ctx, identity.ID))
+			stored := window.stored(t, draft.ID)
+			require.Equal(t, saved.Revision+1, stored.Revision)
+			require.Equal(t, window.acc.Email, draftFromAddress(stored))
+			sent, err := window.page.Send(ctx, saved.Revision, attempt.digest, attempt.at)
+			require.NoError(t, err)
+			require.False(t, window.queued(t, draft.ID))
+			assert.False(t, sent.Sent)
+			assert.True(t, sent.Conflict)
+			assert.Equal(t, "error.stale_draft", sent.FromError)
+			assert.Empty(t, window.done)
+			latest, err := window.page.Latest(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, window.acc.Email, latest.FromAddress)
+			assert.NotEmpty(t, latest.FromError)
+			retry, err := window.page.Send(ctx, latest.Revision, "", 0)
+			require.NoError(t, err)
+			assert.False(t, retry.Sent)
+			assert.NotEmpty(t, retry.FromError)
+			assert.Equal(t, stored, window.stored(t, draft.ID))
+		})
+	}
+}
+
+type lostFromReply struct{ Service }
+
+func (service lostFromReply) SetDraftFrom(ctx context.Context, id, account, identity, revision int64) (core.Draft, error) {
+	if _, err := service.Service.SetDraftFrom(ctx, id, account, identity, revision); err != nil {
+		return core.Draft{}, err
+	}
+	return core.Draft{}, context.DeadlineExceeded
+}
+
+func TestComposeFromLostReplyRequiresReload(t *testing.T) {
+	window := newFixture(t, coretest.WithoutAutoSync())
+	ctx := window.ctx(1)
+	other := window.e.AddAccount(t, "other@example.com")
+	draft := window.draft(t, "new", 0)
+	window.c.Attach(1, draft.ID)
+	_, err := window.page.Load(ctx)
+	require.NoError(t, err)
+	window.c.SetService(lostFromReply{window.c.svc})
+	change, err := window.page.SetFrom(ctx, other.ID, 0, draft.Revision)
+	require.NoError(t, err)
+	require.True(t, change.Conflict)
+	state, err := window.page.Latest(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, other.Email, state.FromAddress)
+	assert.Equal(t, draft.Revision+1, state.Revision)
+	require.NotEmpty(t, state.FromError)
+	result, err := window.page.Send(ctx, state.Revision, "", 0)
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.FromError)
+	assert.False(t, result.Sent)
+	assert.False(t, window.queued(t, draft.ID))
+}
+
 func TestComposeSetSignature(t *testing.T) {
 	f := newFixture(t)
 	work, err := f.e.Svc.CreateSignature(t.Context(), "Work")
@@ -678,12 +792,44 @@ func TestComposeSendSendsLatest(t *testing.T) {
 	assert.True(t, sr.Sent)
 	assert.Equal(t, []int{1}, f.done)
 	assert.True(t, f.queued(t, d.ID))
-	paths, err := filepath.Glob(filepath.Join(f.e.DataDir, "outbox", strconv.FormatInt(d.ID, 10)+"-*.eml"))
+	assert.Contains(t, string(f.queuedRaw(t, d.ID)), "latestbody")
+}
+
+func (f *fixture) queuedRaw(t *testing.T, id int64) []byte {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(f.e.DataDir, "outbox", strconv.FormatInt(id, 10)+"-*.eml"))
 	require.NoError(t, err)
 	require.Len(t, paths, 1)
 	raw, err := os.ReadFile(paths[0])
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "latestbody")
+	return raw
+}
+
+func TestComposeTableSaveReloadSend(t *testing.T) {
+	f := newFixture(t, coretest.WithoutAutoSync())
+	d := f.draft(t, "new", 0)
+	f.c.Attach(1, d.ID)
+	const body = `<table border="1" cellpadding="4" cellspacing="0"><tbody>` +
+		`<tr><th>Item</th><th colspan="2">Details</th></tr>` +
+		`<tr><td><p>Tea</p></td><td></td><td><p></p></td></tr></tbody></table>`
+	res, err := f.page.Save(f.ctx(1), ComposeEdit{To: []string{"bob@example.com"}, Subject: "Order", Body: body, Revision: d.Revision})
+	require.NoError(t, err)
+	require.False(t, res.Conflict)
+	stored, err := f.e.Svc.GetDraft(t.Context(), d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, body, stored.HTML)
+
+	f.c.Release(1)
+	f.c.Attach(2, d.ID)
+	st, err := f.page.Load(f.ctx(2))
+	require.NoError(t, err)
+	assert.Equal(t, body, st.Body)
+	sent, err := f.page.Send(f.ctx(2), st.Revision, "", 0)
+	require.NoError(t, err)
+	require.True(t, sent.Sent)
+	msg, err := mail.Parse(f.queuedRaw(t, d.ID))
+	require.NoError(t, err)
+	assert.Contains(t, msg.HTML, body)
 }
 
 // A program's change while the window is open is not sent unseen: the send
@@ -1044,6 +1190,7 @@ func TestComposeSetFormat(t *testing.T) {
 	assert.Equal(t, core.FormatPlain, ch.Format)
 	assert.Equal(t, mail.PlainHTML("Sure, see this (https://e.com)"), ch.Body)
 	assert.Regexp(t, `(?m)^> the plan$`, ch.Quote)
+	assert.Empty(t, ch.QuoteHTML, "a plain draft's quote shows as the text it is sent as, not rendered HTML")
 	assert.Equal(t, "Alice\nGodwit", ch.SignatureHTML, "the text it is sent as, for a pre-wrap block")
 	assert.Greater(t, ch.Revision, res.Revision)
 
@@ -1053,10 +1200,12 @@ func TestComposeSetFormat(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, core.FormatPlain, st.Format)
 	assert.Equal(t, "Sure.\n\n  Two spaces", mail.PlainText(st.Body))
+	assert.Empty(t, st.QuoteHTML)
 
 	ch, err = f.page.SetFormat(f.ctx(1), core.FormatHTML, res.Revision)
 	require.NoError(t, err)
 	assert.Equal(t, core.FormatHTML, ch.Format)
 	assert.Equal(t, mail.PlainHTML("Sure.\n\n  Two spaces"), ch.Body, "the paragraphs, now HTML")
 	assert.Contains(t, ch.SignatureHTML, "Godwit")
+	assert.Contains(t, ch.QuoteHTML, "the plan", "an HTML draft's quote renders again")
 }

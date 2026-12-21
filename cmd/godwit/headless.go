@@ -41,6 +41,7 @@ var inMain bool
 type headlessPlatform interface {
 	app.NotificationSink
 	BindTray(trayActions)
+	SetTrayAppearance(string)
 	SetTrayVisible(visible bool)
 	SetTrayQuitStop(on bool)
 	SetTrayUnread(n int)
@@ -116,7 +117,7 @@ func mygoHeadlessDesktop() *headlessDesktop {
 			})
 			defer offClick()
 			// A mailto: or godwit: link the system handed this process, the
-			// same bundle as the interface (ADR 0066): the interface opens it.
+			// same bundle as the interface (ADR 0070): the interface opens it.
 			offURL := mygo.App.OnOpenURL(func(u string) {
 				if svc != nil && app.IsOpenURL(u) {
 					_ = showUI(svc, dataDir, u) // logged there
@@ -297,12 +298,12 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 		opts.StopWithUI = os.Getenv("MYGO_ENV") == "development" // mygo dev runs the interface so; we inherit it
 	}
 	opts.TrayShown = func() bool { return trayShown != nil && trayShown() }
-	mcpHTTP := newBackendMCPHTTP(dataDir, !uiStarted)
-	opts.MCPHTTPStatus = mcpHTTP.Status
 	var show func(what string) error // set with the Service, before the Local API serves
 	if d != nil {                    // a desktop session: a window can be shown, or the interface started
 		opts.ShowUI = func(what string) error { return show(what) }
 	}
+	mcpHTTP := newBackendMCPHTTP(dataDir, !uiStarted)
+	opts.MCPHTTPStatus = mcpHTTP.Status
 	var notifyMCP func(id int64) bool // set with the platform, before the Local API serves
 	if d != nil && d.newPlatform != nil {
 		opts.NotifyMCPSend = func(id int64) bool { return notifyMCP != nil && notifyMCP(id) }
@@ -419,6 +420,7 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 		Language:   func() string { return lang },
 		Post:       post,
 		Logf:       logWarn,
+		Gather:     runtime.GOOS == "windows",
 	})
 	ch, unsub := svc.Subscribe()
 	if tray != nil {
@@ -622,9 +624,9 @@ func showUI(svc *core.Service, dataDir, what string) error {
 }
 
 // openEvent is the event that asks a connected interface to open what:
-// the tray's Open and Compose, a draft or a link with Open set, and else a
-// notification id (message:<id> as well, whether a click or OpenMessage
-// gave it).
+// the tray's Open and Compose, a draft or a link with Open set (including
+// OpenMessage's godwit://message/<id>), and else a notification id
+// (message:<id>).
 func openEvent(what string) events.Event {
 	_, draft := core.ParseOpenTarget(what, core.OpenDraftPrefix)
 	switch {
@@ -760,6 +762,7 @@ func (t *backendTray) Start() {
 	t.dirtyMu.Unlock()
 	t.plat.SetThemeSource(snap.st.Theme)
 	t.plat.SetLanguage(snap.st.UILanguage, t.sysLang)
+	t.plat.SetTrayAppearance(snap.st.TrayIconAppearance)
 	t.plat.SetTrayVisible(snap.st.ShowTrayIcon)
 	t.plat.SetTrayQuitStop(snap.st.BackgroundReceive == core.BackgroundReceiveAlways)
 	t.updateUnread(t.inboxUnread())
@@ -1092,6 +1095,9 @@ func (t *backendTray) applySnapshot(snap traySnapshot, d trayDirty, err error) {
 			}
 			if snap.st.UILanguage != t.settings.UILanguage {
 				t.plat.SetLanguage(snap.st.UILanguage, t.sysLang)
+			}
+			if snap.st.TrayIconAppearance != t.settings.TrayIconAppearance {
+				t.plat.SetTrayAppearance(snap.st.TrayIconAppearance)
 			}
 			if snap.st.ShowTrayIcon != t.settings.ShowTrayIcon {
 				t.plat.SetTrayVisible(snap.st.ShowTrayIcon)

@@ -336,7 +336,9 @@ func fullRound(rounds <-chan []backend.FolderRef, d time.Duration) bool {
 func TestFocusCatchUpOncePerWindow(t *testing.T) {
 	rounds := focusRounds(t)
 	setFor(t, &focusCatchUp, focusCatchUp) // restored after the service closes: the UI session's teardown reads it
-	e, _ := newWorkerEnv(t)                // its first round was full
+	e, _ := newWorkerEnv(t)
+	// Its first round was full; its hook runs after SyncFinished, so wait for it.
+	require.True(t, fullRound(rounds, 5*time.Second), "no first full round")
 	ui := WithUISession(t.Context(), e.s)
 	require.NoError(t, e.s.SetUIForeground(ui, false))
 	require.True(t, e.s.InboxOnly())

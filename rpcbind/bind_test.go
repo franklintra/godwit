@@ -353,10 +353,10 @@ func TestWireCodesPinned(t *testing.T) {
 		"ai_error":                 &ai.Error{Code: ai.CodeCanceled},
 		"no_role_folder":           &core.ErrNoRoleFolder{Role: "junk"},
 		"model_error":              &core.ModelError{Code: "model_not_ready"},
-		"simplelogin_error":        &core.SimpleLoginError{Status: 403, Message: "Please upgrade to create a reverse-alias"},
-		"invalid_header":           &mail.HeaderError{Name: "From", Problem: mail.HeaderReserved},
 		"openpgp_failed":           &core.OpenPGPError{Op: "signing", Message: "Operation cancelled"},
 		"openpgp_keys_missing":     &core.OpenPGPKeysMissingError{Addresses: []string{"carol@example.com"}},
+		"simplelogin_error":        &core.SimpleLoginError{Status: 403, Message: "Please upgrade to create a reverse-alias"},
+		"invalid_header":           &mail.HeaderError{Name: "From", Problem: mail.HeaderReserved},
 		"agent_mail":               &core.AgentMailError{Message: "to must hold at least one recipient"},
 		"agent_mail_scoped":        core.ErrAgentMailScoped,
 	}

@@ -3,6 +3,7 @@ package imapbackend
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
@@ -84,6 +85,10 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 		}
 		if hi != 0 && s.condstore {
 			s.setMod(f, modFolder{Validity: f.validity, ModSeq: hi, Full: now.Unix()})
+		} else {
+			// NOMODSEQ (or no CONDSTORE) now: a mod-sequence kept from
+			// before would let a later round skip changes made meanwhile.
+			s.forgetMod(f)
 		}
 		s.stats.snapshots++
 		return nil
@@ -94,6 +99,7 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 		return nil
 	}
 	var changes []backend.Change
+	search := false // a changed UID local storage lacks: the count cannot be trusted
 	if hi != prev.ModSeq {
 		var set imap.UIDSet
 		set.AddRange(1, imap.UID(f.last))
@@ -101,20 +107,35 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 		if err != nil {
 			return err
 		}
+		var live []backend.MessageRef
 		for _, b := range bufs {
 			if b.UID != 0 && uint32(b.UID) <= f.last {
 				changes = append(changes, backend.FlagsChanged{Location: backend.Location{Folder: f.fref(), Ref: f.ref(uint32(b.UID))},
-					Flags: flagsOf(b.Flags)})
+					Flags: s.syncFlags(b.Flags)})
+				if !isDeleted(b.Flags) {
+					live = append(live, f.ref(uint32(b.UID)))
+				}
 			}
 		}
+		// A server that replaces a message under a new UID below UIDNEXT
+		// (an Exchange gateway) keeps the count: the new UID changed, but
+		// local storage does not hold it.
+		held, err := s.heldRefs(ctx, f, live)
+		if err != nil {
+			return err
+		}
+		search = slices.ContainsFunc(live, func(ref backend.MessageRef) bool { return !held[ref] })
 	}
-	gone, err := s.expunged(ctx, f)
+	gone, err := s.expunged(ctx, f, search)
 	if err != nil {
 		return err
 	}
 	changes = append(changes, gone...)
 	if len(changes) > 0 {
-		if err := s.put(f, changes, false); err != nil {
+		// With f's state, so that local storage keeps a snapshot due when
+		// a pending flags op holds back a change the mod-sequence now
+		// moves past (its STORE may then succeed without a new one).
+		if err := s.put(f, changes, true); err != nil {
 			return err
 		}
 	}
@@ -126,18 +147,20 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 // no longer has. The selected mailbox's message count, kept current by the
 // server's EXISTS and EXPUNGE responses, is compared with what local storage
 // holds; only a difference costs a UID SEARCH, whose UIDs local storage
-// lacks are imported (fillGaps).
-func (s *syncer) expunged(ctx context.Context, f *folder) ([]backend.Change, error) {
+// lacks are imported (fillGaps). search skips the count and always asks.
+func (s *syncer) expunged(ctx context.Context, f *folder, search bool) ([]backend.Change, error) {
 	mb := s.c.Mailbox()
 	if mb == nil {
 		return nil, nil
 	}
-	have, err := s.heldCount(ctx, f)
-	if err != nil {
-		return nil, err
-	}
-	if have == int(mb.NumMessages) {
-		return nil, nil
+	if !search {
+		have, err := s.heldCount(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		if have == int(mb.NumMessages) {
+			return nil, nil
+		}
 	}
 	s.stats.searches++
 	var upto imap.UIDSet
@@ -163,6 +186,14 @@ func (s *syncer) expunged(ctx context.Context, f *folder) ([]backend.Change, err
 	// The count also differs when the server has a message local storage
 	// lacks: one whose UID came below the cursor.
 	return gone, s.fillGapsOf(ctx, f, found.AllUIDs(), held, false)
+}
+
+// forgetMod drops f's mod-sequence, so its next round takes a whole snapshot.
+func (s *syncer) forgetMod(f *folder) {
+	if _, ok := s.mod.Folders[f.name]; ok {
+		delete(s.mod.Folders, f.name)
+		s.modChanged = true
+	}
 }
 
 func (s *syncer) setMod(f *folder, m modFolder) {

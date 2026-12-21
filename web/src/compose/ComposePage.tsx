@@ -48,6 +48,7 @@ import {
   Fields,
   type FieldsEdit,
   type FieldsHandle,
+  fromAddress,
 } from "./fields/Fields";
 import { useFileDrop } from "./fileDrop";
 import { Headers } from "./Headers";
@@ -275,9 +276,37 @@ const fmt = (d: Date) =>
 
 /** The read-only signature: Go's sanitized HTML (core.SignatureShown), "" for none. */
 const sigOf = (s: { signatureHtml: string }) => s.signatureHtml;
-/** The Apple relay alias a draft replies through (ADR 0058), "" unknown; undefined for none. */
-const relayOf = (s: { appleRelay?: boolean; appleRelayAlias?: string }) =>
-  s.appleRelay ? (s.appleRelayAlias ?? "") : undefined;
+function senderOf(draft: ComposeState | BodyChange) {
+  const { from, identity, alias = 0 } = draft;
+  const relay = draft.appleRelay ? (draft.appleRelayAlias ?? "") : undefined;
+  const address =
+    draft.fromAddress ?? relay ?? fromAddress(draft.accounts, from, identity, alias).email ?? "";
+  return { from, identity, alias, relay, address };
+}
+
+function senderAccounts(accounts: ComposeState["accounts"], sender: ReturnType<typeof senderOf>) {
+  const { from, identity, alias, address, relay } = sender;
+  if (
+    relay !== undefined ||
+    !address ||
+    fromAddress(accounts, from, identity, alias).email === address
+  )
+    return accounts;
+  return accounts.map((account) => {
+    if (alias) {
+      const aliases = account.aliases?.map((item) =>
+        item.id === alias ? { ...item, email: address } : item,
+      );
+      return { ...account, aliases };
+    }
+    if (account.id !== from) return account;
+    if (!identity) return { ...account, email: address };
+    const identities = account.identities.map((item) =>
+      item.id === identity ? { ...item, email: address } : item,
+    );
+    return { ...account, identities };
+  });
+}
 
 const editOf = (s: ComposeEdit): ComposeEdit => ({
   to: s.to,
@@ -391,18 +420,32 @@ function Compose({
   const [format, setFormat] = useState(state.format);
   const formatRef = useRef(state.format);
   const [fieldsKey, setFieldsKey] = useState(0); // remounts the fields
-  const [from, setFrom] = useState(state.from);
-  const [identity, setIdentity] = useState(state.identity); // ADR 0045: 0 is the account's own address
-  const [alias, setAlias] = useState(state.alias ?? 0); // ADR 0053: the SimpleLogin alias it is sent from, 0 none
-  // ADR 0058: a reply through an Apple relay alias, the alias ("" unknown); undefined for other drafts.
-  const [relay, setRelay] = useState(relayOf(state));
+  const [sender, setSender] = useState(() => senderOf(state));
+  const [accounts, setAccounts] = useState(() => senderAccounts(state.accounts, sender));
+  const { from, identity, alias, relay, address } = sender;
+  const [fromCheck, setFromCheck] = useState({ pending: false, error: state.fromError ?? "" });
+  const currentCheck = useRef(fromCheck);
+  const checkFrom = (error: string, pending = false) => {
+    currentCheck.current = { error, pending };
+    setFromCheck(currentCheck.current);
+  };
+  const adoptSender = (draft: ComposeState | BodyChange) => {
+    const next = senderOf(draft);
+    const error = currentCheck.current.error || ("fromError" in draft && draft.fromError) || "";
+    setSender(next);
+    setAccounts(senderAccounts(draft.accounts, next));
+    checkFrom(error && next.address !== address ? "error.stale_draft" : error);
+  };
   const [aliasFor, setAliasFor] = useState(0); // the account a new alias is asked for, 0 while closed
   const [pickAlias, setPickAlias] = useState(false); // "Other alias…" open
-  const [accounts, setAccounts] = useState(state.accounts);
   const [signatures, setSignatures] = useState(state.signatures);
   const [fromProgram, setFromProgram] = useState(state.fromProgram); // ADR 0043: check before sending
   const [pgp, setPgp] = useState(state.openpgp); // ADR 0046: signed, encrypted
-  const [pgpMissing, setPgpMissing] = useState<string[]>([]); // recipients without a key
+  const [pgpLookup, setPgpLookup] = useState<{
+    key: string;
+    missing: string[];
+    failed: boolean;
+  } | null>(null); // recipient key lookup result for the matching recipientsKey
   const [signature, setSignature] = useState(sigOf(state));
   const [quote, setQuote] = useState(state.quote);
   const [quoteHtml, setQuoteHtml] = useState(state.quoteHtml ?? "");
@@ -541,12 +584,8 @@ function Compose({
       setF(cur.current);
       setFormat(l.format);
       if (reformat) setInitial((i) => ({ body: l.body, n: i.n + 1 }));
-      setAccounts(l.accounts); // the account may be one added since the window opened
       setSignatures(l.signatures);
-      setFrom(l.from);
-      setIdentity(l.identity);
-      setAlias(l.alias ?? 0);
-      setRelay(relayOf(l));
+      adoptSender(l);
       setFromProgram(l.fromProgram);
       setPgp(l.openpgp);
       setSignature(sigOf(l));
@@ -736,19 +775,26 @@ function Compose({
   // The recipients without a valid OpenPGP key, read from the local keyring while encryption is asked for.
   const recipientsKey = JSON.stringify([...f.to, ...f.cc, ...f.bcc]);
   const recipientCount = f.to.length + f.cc.length + f.bcc.length;
+  const needPgpCheck = pgp.available && pgp.encrypt !== "off" && recipientCount > 0;
+  const curPgpLookup = pgpLookup && pgpLookup.key === recipientsKey ? pgpLookup : null;
+  const pgpMissing = curPgpLookup?.missing ?? [];
+  const pgpCheckFailed = curPgpLookup?.failed ?? false;
+  const pgpChecking = needPgpCheck && !curPgpLookup;
   useEffect(() => {
     const addrs = JSON.parse(recipientsKey) as string[];
     if (!pgp.available || pgp.encrypt === "off" || addrs.length === 0) {
-      setPgpMissing([]);
+      setPgpLookup(null);
       return;
     }
     let live = true;
     const id = setTimeout(() => {
       api.openPGPMissing(addrs).then(
         (m) => {
-          if (live) setPgpMissing(m ?? []);
+          if (live) setPgpLookup({ key: recipientsKey, missing: m ?? [], failed: false });
         },
-        () => {},
+        () => {
+          if (live) setPgpLookup({ key: recipientsKey, missing: [], failed: true });
+        },
       );
     }, 300);
     return () => {
@@ -761,82 +807,80 @@ function Compose({
 
   /** Sends now, or at at (unix ms) for Send later; digest goes ahead despite its warnings. */
   const send = async (digest = "", at = 0) => {
-    if (!sv || locked || sending) return;
+    const allowed = () =>
+      currentCheck.current === fromCheck && !fromCheck.pending && !fromCheck.error;
+    if (!sv || locked || sending || !allowed()) return;
     setSending(true);
     try {
-      const r = await sv.run((rev) =>
-        api.send(rev, digest, at).then((s) => ({ ...s, revision: rev })),
-      );
-      if (!r) return; // not saved: the status says why
-      if (r.sent) finish();
-      setWarnings({ list: r.warnings ?? [], digest: r.digest, at });
-      setBlocked(r.blocked);
+      const sent = await sv.run(async (revision) => {
+        const result = allowed() ? await api.send(revision, digest, at) : undefined;
+        return { revision, conflict: !!result?.conflict, result };
+      });
+      const result = sent?.result;
+      if (!result) return;
+      if (result.sent) finish();
+      if (result.fromError) checkFrom(result.fromError);
+      setWarnings({ list: result.warnings ?? [], digest: result.digest, at });
+      setBlocked(result.blocked);
     } catch (e) {
       failure(e);
     } finally {
       setSending(false);
     }
   };
-  const onFrom = async (account: number, ident: number) => {
-    if (!sv || (account === from && ident === identity && alias === 0 && relay === undefined))
+  const chooseSender = async (choice?: { account: number; identity: number; alias: number }) => {
+    if (!sv || gate.frozen || busy.current || doneRef.current || currentCheck.current.pending)
       return;
-    const prev = { from, identity, alias, relay };
-    const back = () => {
-      setFrom(prev.from);
-      setIdentity(prev.identity);
-      setAlias(prev.alias);
-      setRelay(prev.relay);
-    };
-    setFrom(account);
-    setIdentity(ident);
-    setAlias(0); // another From is no SimpleLogin alias
-    setRelay(undefined); // nor an Apple relay alias (core unbinds it)
+    if (currentCheck.current !== fromCheck || (!choice && !fromCheck.error)) return;
+    checkFrom(currentCheck.current.error, true);
+    setWarnings({ list: [], digest: "", at: 0 });
+    setBlocked(null);
     try {
-      const r = await sv.run((rev) => api.setFrom(account, ident, rev));
-      if (!r || r.conflict) back();
-      else {
-        setPgp(r.openpgp); // the new account's key, or none
-        setSignature(sigOf(r));
-        setSavedAt(fmt(new Date(r.updatedAt)));
-        // The identity's Reply-To may have replaced the draft's: shown, and kept by the next save.
-        if (r.replyTo !== cur.current.replyTo) edit({ replyTo: r.replyTo });
-        // On a reply, an identity shown as a mailbox keeps its group in Cc (ADR 0052).
-        const cc = r.cc ?? [];
-        if (JSON.stringify(cc) !== JSON.stringify(cur.current.cc)) edit({ cc });
-      }
+      const result = await sv.run(async (revision) => {
+        if (!choice) return api.confirmFrom(revision, address);
+        const { account, identity, alias } = choice;
+        const change = alias
+          ? await api.setAlias(account, alias, revision)
+          : await api.setFrom(account, identity, revision);
+        if (change.conflict) return change;
+        const snapshot = {
+          ...cur.current,
+          revision: change.revision,
+          cc: change.cc ?? [],
+          replyTo: change.replyTo,
+        };
+        cur.current = snapshot;
+        const next = {
+          from: account,
+          identity,
+          alias,
+          relay: undefined,
+          address:
+            change.fromAddress ?? fromAddress(accounts, account, identity, alias).email ?? "",
+        };
+        flushSync(() => {
+          setF(snapshot);
+          setSender(next);
+          setAccounts((previous) => senderAccounts(previous, next));
+          setPgp(change.openpgp); // the new account's key, or none
+          setSignature(sigOf(change));
+          setSavedAt(fmt(new Date(change.updatedAt)));
+        });
+        return { ...change, snapshot };
+      });
+      if (result && !result.conflict) checkFrom("");
+      else if (sv.status === "conflict") checkFrom("error.stale_draft");
+      else checkFrom("compose.status.unsaved");
     } catch (e) {
-      back();
-      failure(e);
+      checkFrom(message(e) || "error.generic");
     }
   };
-  // A SimpleLogin alias (ADR 0053): the account it goes through first, if another, then the alias.
-  const onAlias = async (account: number, al: number) => {
-    if (!sv || (account === from && al === alias)) return;
-    const prev = { from, identity, alias, relay };
-    const back = () => {
-      setFrom(prev.from);
-      setIdentity(prev.identity);
-      setAlias(prev.alias);
-      setRelay(prev.relay);
-    };
-    setFrom(account);
-    setIdentity(0);
-    setAlias(al);
-    setRelay(undefined); // a SimpleLogin alias ends a reply through an Apple relay alias
-    try {
-      if (account !== prev.from || prev.identity !== 0) {
-        const r = await sv.run((rev) => api.setFrom(account, 0, rev));
-        if (!r || r.conflict) return back();
-        setSignature(sigOf(r));
-      }
-      const r = await sv.run((rev) => api.setAlias(al, rev));
-      if (!r || r.conflict) back();
-      else setSavedAt(fmt(new Date(r.updatedAt)));
-    } catch (e) {
-      back();
-      failure(e);
-    }
-  };
+  const onFrom = (account: number, identity: number) =>
+    chooseSender({ account, identity, alias: 0 });
+  const onAlias = (account: number, alias: number) =>
+    account === from && alias === sender.alias
+      ? chooseSender()
+      : chooseSender({ account, identity: 0, alias });
   const createAlias = async (a: NewAlias) =>
     api.newAlias(aliasFor, a.random, a.prefix, a.signedSuffix, a.note);
   const onSignature = async (id: number) => {
@@ -1040,12 +1084,8 @@ function Compose({
       if (saver.current !== sv) return;
       setLatestFailed(false);
       flushSync(() => {
-        setAccounts(l.accounts);
         setSignatures(l.signatures);
-        setFrom(l.from);
-        setIdentity(l.identity);
-        setAlias(l.alias ?? 0);
-        setRelay(relayOf(l));
+        adoptSender(l);
         setFromProgram(l.fromProgram);
         setPgp(l.openpgp);
         setSignature(sigOf(l));
@@ -1233,6 +1273,8 @@ function Compose({
                 menu={api.popupMenu}
                 from={from}
                 identity={identity}
+                address={address}
+                onKeepFrom={fromCheck.error ? () => void chooseSender() : undefined}
                 onFrom={onFrom}
                 signatures={signatures}
                 onSignature={onSignature}
@@ -1250,6 +1292,29 @@ function Compose({
                 onSearch={api.searchContacts}
                 t={t}
               />
+              {fromCheck.error && (
+                <Alert tone="warning" className="mx-4 mt-2">
+                  <p className="font-medium [overflow-wrap:anywhere]">
+                    {fromCheck.error === "error.stale_draft"
+                      ? `${t("compose.from")} ${address || t("compose.from.apple_relay")}`
+                      : t("compose.from.failed", address || t("compose.from.apple_relay"))}
+                  </p>
+                  <p className="[overflow-wrap:anywhere]">{witError(fromCheck.error, t)}</p>
+                  <Button
+                    className="mt-1 self-start"
+                    size="sm"
+                    variant="outline"
+                    disabled={locked || fromCheck.pending}
+                    onClick={() => void chooseSender()}
+                  >
+                    {t(
+                      fromCheck.error === "error.stale_draft"
+                        ? "common.confirm"
+                        : "compose.from.keep",
+                    )}
+                  </Button>
+                </Alert>
+              )}
               <AliasPicker
                 open={pickAlias}
                 aliases={allAliases(accounts)}
@@ -1436,6 +1501,8 @@ function Compose({
                 state={pgp}
                 missing={pgpMissing}
                 recipients={recipientCount}
+                checking={pgpChecking}
+                checkFailed={pgpCheckFailed}
                 frozen={locked}
                 onChange={onOpenPGP}
                 menu={api.popupMenu}
@@ -1443,7 +1510,7 @@ function Compose({
               />
               <SendBar
                 sending={sending}
-                frozen={locked}
+                frozen={locked || fromCheck.pending || !!fromCheck.error}
                 anyway={warned}
                 scheduledFor={state.scheduledFor}
                 onSend={() => (warned ? send(warnings.digest, warnings.at) : send())}

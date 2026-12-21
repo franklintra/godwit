@@ -39,9 +39,6 @@ func (m *modelsView) view() {
 		m.list()
 	}
 	m.localSection()
-	if m.form != nil {
-		m.dialog()
-	}
 }
 
 // close drops the form with its dialog: its pending results are ignored.
@@ -251,28 +248,51 @@ func usageRow(label, desc string, l *line, control func()) {
 	})
 }
 
-// dialog is the add/edit form in a 640-wide dialog; closing it drops the form.
+// Keep the panel outside the page rebuilds: mounting it again replays its entrance.
 func (m *modelsView) dialog() {
-	f := m.form
-	if f == nil {
-		m.open = false
-		return
-	}
 	live.Prepare(func() { // as the fields are typed too
 		if f := m.form; f != nil {
+			if !m.open { // Escape or a click outside
+				m.close()
+				return
+			}
 			f.follow()
 			f.edited()
 		}
 	})
-	title, desc := i18n.T("settings.models.dialog.add"), i18n.T("settings.models.dialog.desc")
-	if f.id != 0 {
-		title, desc = i18n.Tf("settings.models.edit", f.name), svcProvider(f.provider)+" · "+cmp.Or(f.email, f.baseURL)
+	type header struct {
+		title, desc string
+		danger      bool
 	}
-	opts := kit.DialogOpts{Size: kit.DialogLg, Desc: desc, Danger: f.confirmDel, Close: i18n.T("common.close"), Top: true} // grows as a test reports
-	kit.Dialog(live.Sig(&m.open), title, opts, func() { m.formView(f) }, func() { m.footer(f) })
-	if !m.open { // closed by Escape or a click outside
-		m.close()
-	}
+	live.PageOn(func() header {
+		f := m.form
+		if f == nil {
+			return header{}
+		}
+		if f.id == 0 {
+			return header{i18n.T("settings.models.dialog.add"), i18n.T("settings.models.dialog.desc"), false}
+		}
+		return header{i18n.Tf("settings.models.edit", f.name), svcProvider(f.provider) + " · " + cmp.Or(f.email, f.baseURL), f.confirmDel}
+	}, func(h header) {
+		if h.title == "" {
+			return
+		}
+		opts := kit.DialogOpts{Size: kit.DialogLg, Desc: h.desc, Danger: h.danger, Close: i18n.T("common.close"), Top: true}
+		opts.KeepOnOutside = m.form.id == 0
+		kit.Dialog(live.Sig(&m.open), h.title, opts, func() {
+			live.Page(func() {
+				if m.form != nil {
+					m.formView(m.form)
+				}
+			})
+		}, func() {
+			live.On(func() *modelForm { return m.form }, func(f *modelForm) {
+				if f != nil {
+					m.footer(f)
+				}
+			})
+		})
+	})
 }
 
 func (m *modelsView) footer(f *modelForm) {
@@ -357,7 +377,7 @@ func (m *modelsView) formView(f *modelForm) {
 				return ui.Row().Children(func() { // a row, so the tabs hug their labels instead of stretching
 					kit.Tabs(live.SigChoice(&m.group), kit.TabsOpts{}, kit.TabLabels(i18n.T("settings.models.group.sub"), i18n.T("settings.models.group.api"))).OnChange(func() {
 						live.Sync()
-						defer live.Bump()                                               // the dialog made again: its form and footer for the new one
+						defer live.Bump()
 						if m.form != nil && providerGroup(m.form.provider) != m.group { // another group starts the form over on its first tile
 							m.cancelForm()
 							m.form = newForm(providerGroups[m.group][0])
@@ -421,7 +441,7 @@ func (m *modelsView) formView(f *modelForm) {
 			i18n.T("settings.models.gen.switch"), len(gen) > 0, &f.genOn, genWarn, func() {
 				formatSegments(i18n.T("settings.models.gen.formats"), gen, &f.kind, nil)
 				reqLine(gen, f.kind, func() string { return core.ModelEndpoint(f.kind, f.url()) })
-				m.modelPicker(f, f.genPicker())
+				live.On(func() uint64 { return f.connEdits }, func(uint64) { m.modelPicker(f, f.genPicker()) })
 				m.capStatus(f.gen)
 			})
 		capCard(i18n.T("settings.models.use.judge"), i18n.T("settings.models.judge.desc"), i18n.Tf("settings.models.judge.unsupported", svcProvider(f.provider)),
@@ -433,7 +453,7 @@ func (m *modelsView) formView(f *modelForm) {
 					}
 				})
 				reqLine(judge, f.judgeFormat, func() string { return ai.JudgeURL(ai.JudgeFormat(f.judgeFormat), f.url()) })
-				m.modelPicker(f, f.judgePicker())
+				live.On(func() uint64 { return f.connEdits }, func(uint64) { m.modelPicker(f, f.judgePicker()) })
 				m.capStatus(f.judge)
 			})
 	})
@@ -649,6 +669,9 @@ func (f *modelForm) genPicker() picker {
 	return picker{offered: f.offered, manual: &f.manual, add: f.addManual, list: f.list, hint: len(f.offered) == 0, view: &f.genView, cap: core.CapGen,
 		on: func(id string) bool { return slices.Contains(f.models, id) },
 		pick: func(id string) {
+			if id == f.autoModel {
+				f.autoModel = ""
+			}
 			if slices.Contains(f.models, id) {
 				f.models = slices.DeleteFunc(f.models, func(s string) bool { return s == id })
 			} else {
@@ -660,7 +683,7 @@ func (f *modelForm) genPicker() picker {
 func (f *modelForm) judgePicker() picker {
 	return picker{offered: f.decList(), manual: &f.judgeManual, add: f.addJudgeManual, list: f.judgeList, view: &f.judgeView, cap: core.CapJudge,
 		hint: f.id == 0 && len(f.judgeModels) == 0, unlisted: !ai.JudgeFormat(f.judgeFormat).Lists(f.url()),
-		on: func(id string) bool { return id == f.judgeModel }, pick: func(id string) { f.judgeModel = id }}
+		on: func(id string) bool { return id == f.judgeModel }, pick: func(id string) { f.judgeModel, f.autoJudge = id, false }}
 }
 
 // manyModels is how many offered models bring the filter and its toggle.

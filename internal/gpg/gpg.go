@@ -34,6 +34,9 @@ const (
 // 25 MB, and armor and encryption add about a third.
 const MaxOutput = 40 << 20
 
+// MaxStderr bounds what one run may write on stderr (status lines and diagnostics).
+const MaxStderr = 1 << 20
+
 // ErrNotFound means no gpg binary was found.
 var ErrNotFound = errors.New("gpg not found")
 
@@ -155,7 +158,8 @@ func (g *GPG) run(ctx context.Context, op string, timeout time.Duration, stdin [
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout limitedBuffer
 	stdout.max = MaxOutput
-	var stderr bytes.Buffer
+	var stderr limitedBuffer
+	stderr.max = MaxStderr
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = 5 * time.Second
 	hideWindow(cmd)
@@ -163,6 +167,9 @@ func (g *GPG) run(ctx context.Context, op string, timeout time.Duration, stdin [
 	status, messages := splitStatus(stderr.Bytes())
 	if stdout.over {
 		return nil, status, messages, &Error{Op: op, Status: status, Stderr: messages, Err: errors.New("output too large")}
+	}
+	if stderr.over {
+		return nil, status, messages, &Error{Op: op, Status: status, Stderr: messages, Err: errors.New("stderr too large")}
 	}
 	if err != nil {
 		var ee *exec.ExitError
@@ -178,19 +185,23 @@ func (g *GPG) run(ctx context.Context, op string, timeout time.Duration, stdin [
 }
 
 // limitedBuffer keeps at most max bytes and notes that more came.
+// buf is a named field (not embedded) so io.Copy cannot bypass Write via
+// bytes.Buffer.ReadFrom.
 type limitedBuffer struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.max {
+	if b.buf.Len()+len(p) > b.max {
 		b.over = true
 		return 0, errors.New("output too large")
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 // Version is gpg's version, e.g. "2.4.8".
 func (g *GPG) Version(ctx context.Context) (string, error) {

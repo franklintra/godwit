@@ -98,7 +98,7 @@ type Service interface {
 	ListActions(ctx context.Context, kind string) ([]core.ActionInfo, error)
 	ListConversations(ctx context.Context, kind string) ([]core.Conversation, error)
 	ListIdentities(ctx context.Context, accountID int64) ([]core.Identity, error)
-	ListDrafts(ctx context.Context, accountID int64) ([]core.Draft, error)
+	ListDraftsPage(ctx context.Context, accountID int64, cursor string, limit int) (core.DraftPage, error)
 	ListFolders(ctx context.Context, accountID int64) ([]core.Folder, error)
 	ListLabels(ctx context.Context) ([]core.Label, error)
 	ListMCPServers(ctx context.Context) ([]core.MCPServer, error)
@@ -140,6 +140,8 @@ type Service interface {
 	MoveToRole(ctx context.Context, ids []int64, role string) error
 	NewDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error)
 	NewMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error)
+	NewProgramDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (core.Draft, error)
+	NewProgramMailtoDraft(ctx context.Context, accountID int64, link string) (core.Draft, error)
 	OpenServerDraft(ctx context.Context, messageID int64) (int64, error)
 	PendingLabels(ctx context.Context) (int, error)
 	PendingMCPSends(ctx context.Context) ([]core.MCPSend, error)

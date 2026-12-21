@@ -1,6 +1,12 @@
 package gpg
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -242,5 +248,23 @@ func TestEmailOf(t *testing.T) {
 		if got := emailOf(uid); got != want {
 			t.Errorf("emailOf(%q) = %q, want %q", uid, got, want)
 		}
+	}
+}
+
+func TestStderrCap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gpg")
+	script := "#!/bin/sh\nawk 'BEGIN{s=\"x\";for(i=0;i<10;i++)s=s s;for(j=0;j<1100;j++)print s}' >&2\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := &GPG{Path: path}
+	_, _, _, err := g.run(context.Background(), "version", QuickTimeout, nil, nil, "--version")
+	var ge *Error
+	if err == nil || !errors.As(err, &ge) || ge.Err == nil || !strings.Contains(ge.Err.Error(), "stderr too large") {
+		t.Fatalf("err = %v (unwrapped = %v), want stderr too large", err, errors.Unwrap(err))
 	}
 }

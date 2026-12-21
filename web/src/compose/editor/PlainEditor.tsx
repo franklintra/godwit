@@ -37,8 +37,8 @@ export function PlainEditor(props: {
   const { readOnly, placeholder, onChange, t, attach, toolbarSlot, ref } = props;
   const [text, setText] = useState(() => plainText(props.initial));
   const area = useRef<HTMLTextAreaElement>(null);
-  // No images in a plain body: they go as files (the core attaches an inline one as a file). No
-  // formats either: the Format menu stays off, as the area never reports the focus as editing.
+  // No images or formats in a plain body: images go as files (the core attaches an inline one as a
+  // file), and the Format menu never acts here (no onFocusChange, so native keeps it off).
   useImperativeHandle(
     ref,
     () => ({

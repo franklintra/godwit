@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -654,6 +655,34 @@ func TestTruncateAtIdleAndClose(t *testing.T) {
 	require.NoError(t, db.Close(), "a second Close is harmless")
 }
 
+// Idle, the coordinator sleeps: once the WAL is truncated its loop turns no
+// more until a commit, which it checkpoints as before, truncating again
+// after the next idle spell.
+func TestCheckpointerSleepsWhileIdle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "godwit.db")
+	db, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	defer db.Close()
+	restartCheckpointer(db, 10*time.Millisecond, 100*time.Millisecond)
+	ck := db.lanes.ck
+	_, err = db.Execute(t.Context(), "CREATE TABLE t(x BLOB)")
+	require.NoError(t, err)
+	_, err = db.Execute(t.Context(), "INSERT INTO t(x) VALUES (randomblob(100000))")
+	require.NoError(t, err)
+	_, err = db.Query(lane(t.Context(), Interactive), "SELECT count(*) FROM t") // readers open
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return walSize(path) == 0 }, 3*time.Second, 10*time.Millisecond, "TRUNCATE at idle")
+
+	turns := ck.turns.Load()
+	time.Sleep(300 * time.Millisecond) // 30 ticks
+	assert.LessOrEqual(t, ck.turns.Load()-turns, int64(1), "turns while idle")
+
+	_, err = db.Execute(t.Context(), "INSERT INTO t(x) VALUES (randomblob(100000))")
+	require.NoError(t, err)
+	require.Positive(t, walSize(path))
+	require.Eventually(t, func() bool { return walSize(path) == 0 }, 3*time.Second, 10*time.Millisecond, "TRUNCATE at the next idle spell")
+}
+
 // The soft RESTART does not hold the writes beside a reader statement that
 // cannot end in time: it tries once while that statement is young, then
 // waits softRestartPause; once the statement is old it does not try.
@@ -721,35 +750,34 @@ func TestHoldReadersBounded(t *testing.T) {
 // go of W as soon as an interactive statement waits for it.
 func TestSoftRestartYieldsToClick(t *testing.T) {
 	db := openLanesDB(t)
-	readersOf(t, db)
+	rs := readersOf(t, db)
 	db.lanes.stopCheckpointer()
 	ck := &checkpointer{holdAt: 0, softRestartAt: 0, restartAt: 1 << 40, pageSize: 4096}
-	_, err := db.Execute(t.Context(), "INSERT INTO t(x) VALUES (0)")
-	require.NoError(t, err)
-	long, cancel := context.WithCancel(WithLane(context.Background(), Interactive, "Long"))
+	// Use a raw reader outside the bubble: it must not stall virtual time or
+	// give oldestRead a real-time timestamp to compare with the fake clock.
+	long, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		db.Query(long, "SELECT (SELECT count(*) FROM t) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c))")
+		rs.i0.db.Query(long, "SELECT (SELECT count(*) FROM t) + (SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c))")
 	}()
 	defer func() { cancel(); <-done }()
-	require.Eventually(t, func() bool { return db.lanes.oldestRead() > 0 }, time.Second, time.Millisecond)
-	time.Sleep(10 * time.Millisecond)
-	_, err = db.Execute(t.Context(), "INSERT INTO t(x) VALUES (1)")
-	require.NoError(t, err)
 
-	click := make(chan time.Duration, 1)
-	go func() {
-		time.Sleep(40 * time.Millisecond) // the RESTART holds W by then
+	synctest.Test(t, func(t *testing.T) {
+		// Once a commit lands past the reader's snapshot, RESTART sleeps holding W.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			_, err := db.Execute(t.Context(), "INSERT INTO t(x) VALUES (1)")
+			require.NoError(c, err)
+			go db.lanes.checkpointAfterCommits(ck)
+			synctest.Wait()
+			assert.True(c, db.lanes.w.busy, "RESTART holds W")
+		}, time.Second, time.Millisecond)
+
 		start := time.Now()
-		_, err := db.Execute(lane(context.Background(), Interactive), "INSERT INTO t(x) VALUES (2)")
-		assert.NoError(t, err)
-		click <- time.Since(start)
-	}()
-	start := time.Now()
-	db.lanes.checkpointAfterCommits(ck)
-	assert.Less(t, time.Since(start), softRestartFor, "the RESTART gave up early")
-	assert.Less(t, <-click, 100*time.Millisecond, "the click's write")
+		_, err := db.Execute(lane(t.Context(), Interactive), "INSERT INTO t(x) VALUES (2)")
+		require.NoError(t, err)
+		assert.Less(t, time.Since(start), 100*time.Millisecond, "the click's write")
+	})
 }
 
 // doneSpy notes a call to Done, which writePause makes only to wait.

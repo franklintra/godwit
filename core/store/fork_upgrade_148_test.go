@@ -39,18 +39,21 @@ func forkDB94(t *testing.T) string {
 	return path
 }
 
-// The fork database at 94 reaches 1.46's 97: migration 96 skips the Apple
-// relay tables the fork step made, 95 and 97 run, and every fork column,
-// table and row is kept.
-func TestForkUpgrade94To146(t *testing.T) {
-	require.Len(t, store.Migrations, 97)
+// The fork database at 94 reaches 1.48's 104: migration 96 skips the Apple
+// relay tables the fork step made, 99 and 101-104 skip the attached account,
+// plain text, server drafts and OpenPGP objects the fork steps made, 95, 97,
+// 98, 100 and 102 run, and every fork column, table and row is kept.
+func TestForkUpgrade94To148(t *testing.T) {
+	require.Len(t, store.Migrations, 104)
 	path := forkDB94(t)
 	db, err := store.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer db.Close()
-	assert.Equal(t, int64(97), userVersion(t, db))
+	assert.Equal(t, int64(104), userVersion(t, db))
 	assert.True(t, hasColumn(t, db, "accounts", "send_username"), "migration 95 ran")
 	assert.True(t, hasColumn(t, db, "accounts", "imap_poll_minutes"), "migration 97 ran")
+	assert.True(t, hasColumn(t, db, "folders", "snapshot_needed"), "migration 98 ran")
+	assert.True(t, hasColumn(t, db, "messages", "sent_at"), "migration 100 ran")
 	for _, m := range store.ForkMigrations {
 		for _, s := range m.Stmts {
 			ok, err := store.ForkObjectExists(t.Context(), db, s)
@@ -80,7 +83,7 @@ func TestForkUpgrade94To146(t *testing.T) {
 
 	db, err = store.Open(t.Context(), path)
 	require.NoError(t, err, "a second open changes nothing")
-	assert.Equal(t, int64(97), userVersion(t, db))
+	assert.Equal(t, int64(104), userVersion(t, db))
 }
 
 // Without the fork steps (stock 1.46), migration 96 meets the tables the

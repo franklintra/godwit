@@ -24,7 +24,7 @@ import (
 // open an older schema (Migrations cut short) see upstream's alone.
 // TestMigrationsAreUpstreams fails when len(Migrations) differs: a merged
 // branch put a numbered migration in schema.go instead of here.
-var ForkBase = 97
+var ForkBase = 104
 
 // ForkMigration is one fork feature's schema: statements that only add,
 // each an ALTER TABLE … ADD COLUMN, a CREATE TABLE or a CREATE [UNIQUE]
@@ -165,7 +165,7 @@ var ForkMigrations = []ForkMigration{{
 }, {
 	Name: "linked-mailboxes",
 	Stmts: []string{
-		// Attached accounts (ADR 0067): the account another one is shown
+		// Attached accounts (ADR 0066): the account another one is shown
 		// under, one level deep. NULL: a top-level account; removing the
 		// parent makes its children top-level again.
 		`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,

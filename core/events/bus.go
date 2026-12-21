@@ -5,12 +5,24 @@ package events
 import (
 	"slices"
 	"sync"
+	"time"
 )
+
+// Progress is a snapshot for one account's current sync round. Bytes counts
+// message sizes, not wire traffic. A zero folder total means unknown.
+type Progress struct {
+	Folder                    string
+	Messages                  int
+	Bytes                     int64
+	Elapsed                   time.Duration
+	FoldersDone, FoldersTotal int
+}
 
 const (
 	MessageReceived     = "message.received"
 	MessagesChanged     = "messages.changed"
 	SyncStarted         = "sync.started"
+	SyncProgress        = "sync.progress"
 	SyncFinished        = "sync.finished"
 	SyncFailed          = "sync.failed"
 	OutboxChanged       = "outbox.changed"
@@ -103,13 +115,14 @@ type Event struct {
 	Done, Total int
 	// Notification is set on notification.clicked: the clicked notification's ID.
 	Notification string
-	// DraftID is set on a drafts.changed that changed one draft's content
-	// outside its compose window (Wit's edit_draft, or a program's write):
-	// one open on it reloads, or closes when Kind is "deleted".
-	DraftID int64
 	// Open is set on an open.requested for something other than the main
 	// window: what `godwit --open` would open.
 	Open string
+	// DraftID is set on a drafts.changed that changed one draft's content
+	// outside its compose window (Wit's edit_draft, or a program's write):
+	// one open on it reloads, or closes when Kind is "deleted".
+	DraftID  int64
+	Progress *Progress `json:",omitempty"`
 }
 
 // Bus fans events out to subscribers. Publish never blocks.

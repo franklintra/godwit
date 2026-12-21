@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/mail"
 	"os"
 	"slices"
 	"strconv"
@@ -36,7 +35,8 @@ type MessageSummary struct {
 	Subject, From, FromName string
 	Snippet                 string
 	To, Cc                  []string
-	Date                    time.Time
+	Date                    time.Time // when it arrived: what lists sort by and show
+	SentAt                  time.Time // its Date header: what the message itself shows
 	Flags                   []string
 	HasAttachments          bool
 	AuthResults             string
@@ -114,12 +114,12 @@ func (a AttachmentInfo) Name() string {
 // they are files like any other, listed, forwarded and found by name.
 const shownInline = `(inline = 1 AND content_type LIKE 'image/%')`
 
-const msgCols = `m.id, m.thread_id, ` + shownFolder + `, m.subject, m.from_addr, m.snippet, m.to_addrs, m.cc_addrs, m.date, m.flags, m.has_attachments, m.auth_results, m.security_status, m.security_reason, m.security_scanned_at, ` + shownFolders + `, ` + listUnsubscribeCol
+const msgCols = `m.id, m.thread_id, ` + shownFolder + `, m.subject, m.from_addr, m.snippet, m.to_addrs, m.cc_addrs, m.date, m.flags, m.has_attachments, m.auth_results, m.security_status, m.security_reason, m.security_scanned_at, ` + shownFolders + `, ` + listUnsubscribeCol + `, m.sent_at`
 
 var msgColCount = strings.Count(msgCols, ",") + 1
 
 func explicitHeaderName(from string) string {
-	a, err := mail.ParseAddress(from)
+	a, err := gomail.ParseAddress(from)
 	if err != nil {
 		return ""
 	}
@@ -146,9 +146,14 @@ func scanSummary(r []any) MessageSummary {
 	if raw := store.Str(r[16]); raw != "" {
 		hasUnsub = unsubscribeOf(raw, "", "").Method != ""
 	}
+	date := store.Int(r[8])
+	sent := date // mail stored before sent_at: its date is the Date header's
+	if r[17] != nil {
+		sent = store.Int(r[17])
+	}
 	return MessageSummary{ID: store.Int(r[0]), ThreadID: store.Int(r[1]), FolderID: store.Int(r[2]),
 		Subject: store.Str(r[3]), From: from, FromName: explicitHeaderName(from), Snippet: gomail.Snippet(store.Str(r[5])), // clean of what an older sync kept
-		To: jsonList(store.Str(r[6])), Cc: jsonList(store.Str(r[7])), Date: time.Unix(store.Int(r[8]), 0),
+		To: jsonList(store.Str(r[6])), Cc: jsonList(store.Str(r[7])), Date: time.Unix(date, 0), SentAt: time.Unix(sent, 0),
 		Flags: strings.Fields(store.Str(r[9])), HasAttachments: store.Int(r[10]) != 0,
 		AuthResults: authRes, Security: sec, FolderIDs: scanFolderIDs(r[15]), HasUnsubscribe: hasUnsub}
 }
@@ -281,11 +286,18 @@ func decodeCursor(c string) (date, id int64, err error) {
 	return date, id, nil
 }
 
+// notDeleted checks \Deleted through the messages_deleted partial index so
+// queries filtering by notPurgedCond keep covering indexes on m without reading
+// message rows (SQLite otherwise prefers dm's rowid lookup).
+const notDeleted = `NOT EXISTS (SELECT 1 FROM messages dm INDEXED BY messages_deleted WHERE dm.account_id = m.account_id AND dm.id = m.id AND instr(dm.flags, '\Deleted') > 0)`
+
 // notPurgedCond is the condition on messages alias m that no permanent delete
-// of it waits (in its undo window or for the push): lists, searches and counts
-// leave those out at once, before the server expunges them. They leave out a
-// draft's server copy too (notServerDraft): the draft itself shows instead.
-const notPurgedCond = "NOT " + mailsync.PurgeWaits + " AND " + notServerDraft
+// of it waits (in its undo window or for the push) and it is not marked
+// \Deleted on the server (unexpunged by another IMAP client): lists, searches
+// and counts leave those out at once, before the server expunges them. They
+// leave out a draft's server copy too (notServerDraft): the draft itself
+// shows instead.
+const notPurgedCond = "NOT " + mailsync.PurgeWaits + " AND " + notDeleted + " AND " + notServerDraft
 
 // shownFolder is the one folder message alias m is reported in (ADR 0034) of
 // those it shows in: the inbox, else another (lowest id), else All Mail. A
@@ -298,9 +310,13 @@ const shownFolder = `(SELECT sl.folder_id FROM message_locations sl JOIN folders
 // reads it. Without a comma, as shownFolder.
 const shownFolders = `(SELECT group_concat(sl.folder_id) FROM message_locations sl WHERE sl.message_id = m.id AND sl.shown)`
 
-// serverLocation joins, as l and its folder as f, where the server has message
-// alias m (ADR 0034): one row per folder on Gmail, any of which serves a read.
-const serverLocation = "(message_locations l JOIN folders f ON f.id = l.folder_id) ON l.message_id = m.id AND l.server_ref IS NOT NULL"
+// messageWithServerLocation returns the message even without a server location.
+// On Gmail any of its folders serves a read (ADR 0034). Bind the ID on both
+// sides: SQLite otherwise materializes the join for every message.
+const messageWithServerLocation = `FROM messages m
+	LEFT JOIN (message_locations l JOIN folders f ON f.id = l.folder_id)
+		ON l.message_id = ?1 AND l.server_ref IS NOT NULL
+	WHERE m.id = ?1`
 
 // shownIn is the condition that message alias m shows in one of folders, a
 // parenthesized SQL list or subquery of folder IDs.
@@ -710,7 +726,7 @@ func (s *Service) InlineImages(ctx context.Context, id int64, each func(cid stri
 		if it.Err != nil {
 			return it.Err
 		}
-		if data, err := readFile(it.Path); err == nil {
+		if data, err := os.ReadFile(it.Path); err == nil {
 			each(it.CID, gomail.Attachment{Data: data, ContentType: it.ContentType})
 		}
 	}
@@ -829,7 +845,7 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 
 // displayName is the From's name, or its address when it has none.
 func displayName(from string) string {
-	a, err := mail.ParseAddress(from)
+	a, err := gomail.ParseAddress(from)
 	switch {
 	case err != nil:
 		return from

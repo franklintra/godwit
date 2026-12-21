@@ -11,12 +11,12 @@ if (Boolean(provisioningProfile) !== Boolean(entitlements)) {
 export default {
   name: "Godwit",
   identifier: "email.godwit.app",
-  version: "1.46.0", // x-release-please-version
+  version: "1.48.0", // x-release-please-version
   copyright: "© 2026 The Godwit Authors",
   icon: "assets/icon.png",
   // Godwit as the mail app: macOS's Info.plist and Linux's desktop entry offer it
-  // for mailto (the MSIX declares it in msix.yml); links reach OnOpenURL (cmd/godwit/gui.go).
-  // godwit: links too (ADR 0066).
+  // for mailto (the MSIX declares it in msix.yml); godwit: links are Godwit's own
+  // (ADR 0070). Both reach OnOpenURL (cmd/godwit/gui.go).
   urlSchemes: ["mailto", "godwit"],
   main: "./cmd/godwit",
   devUrl: "http://localhost:5173",

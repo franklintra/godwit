@@ -71,7 +71,7 @@ function aliasLabel(al: Alias) {
 }
 
 /**
- * How the From menu names an account: an attached one (ADR 0067, a shared mailbox of its parent)
+ * How the From menu names an account: an attached one (ADR 0066, a shared mailbox of its parent)
  * as "Name <address>", as an identity is; a top-level one by its address.
  */
 export function accountLabel(a: Account) {
@@ -165,6 +165,8 @@ export function Fields({
   accounts,
   from,
   identity = 0,
+  address: senderAddress,
+  onKeepFrom,
   onFrom,
   signatures,
   onSignature,
@@ -189,6 +191,8 @@ export function Fields({
   from: number;
   /** The account's identity the draft is sent as, 0 for the account's own address (ADR 0047). */
   identity?: number;
+  address?: string;
+  onKeepFrom?(): void;
   onFrom(account: number, identity: number): void;
   /** The signatures a draft can take, and the one chosen (0 for none) to put in it. */
   signatures: SignatureChoice[];
@@ -232,8 +236,14 @@ export function Fields({
   const lists: Record<AddressKey, string[]> = { to, cc, bcc, replyTo: replyTo ? [replyTo] : [] };
   const own = fromAddress(accounts, from, identity, alias);
   const relayLabel = relay ? `${relay} · Apple` : t("compose.from.apple_relay");
-  const fromEmail = relay === undefined ? own.email : relay || t("compose.from.apple_relay");
-  const fromTitle = relay === undefined ? own.title : t("compose.from.apple_relay_help");
+  const fromEmail =
+    relay === undefined ? senderAddress || own.email : relay || t("compose.from.apple_relay");
+  const fromTitle =
+    relay !== undefined
+      ? t("compose.from.apple_relay_help")
+      : fromEmail === own.email
+        ? own.title
+        : fromEmail;
   const aliasLabels = onAlias
     ? {
         header: t("compose.from.alias"),
@@ -380,13 +390,14 @@ export function Fields({
             );
             if (!chosen || frozenNow.current) return;
             const [head, rest] = chosen.split(":");
-            if (head === "ar") return; // the relay alias, already the From
+            if (head === "ar") return onKeepFrom?.();
             if (head === "sl") {
               if (rest === "new") onNewAlias?.(newAliasAccount(accounts, from));
               else if (rest === "other") onPickAlias?.();
               else {
                 const al = Number(rest);
                 if (al !== alias) onAlias?.(aliasAccount(accounts, al, from), al);
+                else onKeepFrom?.();
               }
               return;
             }
@@ -394,6 +405,7 @@ export function Fields({
             const ident = Number(rest);
             if (account !== from || ident !== identity || alias !== 0 || relay !== undefined)
               onFrom(account, ident);
+            else onKeepFrom?.();
           }}
         >
           <span className="min-w-0 truncate">{fromEmail}</span>

@@ -55,7 +55,7 @@ var tools = []tool{
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"path":{"type":"string","minLength":1}},"required":["draft_id","revision","path"],"additionalProperties":false}`, addDraftImage},
 	{"open_draft", "Open a draft in a Godwit compose window on the user's screen and bring Godwit to the front, for the user to review, edit and send it themselves. It sends nothing and returns nothing of the draft (use get_draft). Call it only when the user wants to see or finish the draft in Godwit.", false,
 		draftArgs, openDraft},
-	{"open_message", "Open a message in Godwit's main window on the user's screen (its conversation, in the folder it shows in) and bring Godwit to the front. It returns nothing of the message (use get_message). Call it only when the user wants to see the message in Godwit.", false,
+	{"open_message", "Open a message in Godwit's main window on the user's screen (its conversation, in the folder it shows in) and bring Godwit to the front. Showing it marks the message read and loads remote images only as the user's settings allow; automatic AI summaries and quick replies do not run on initial open. It returns nothing of the message (use get_message). Call it only when the user wants to see the message in Godwit.", false,
 		`{"type":"object","properties":{"message_id":{"type":"integer","minimum":1}},"required":["message_id"],"additionalProperties":false}`, openMessage},
 	{"add_draft_attachment", "Attach a file on this computer to a draft as a separate attachment, for the user to review; it is not sent, and the body is unchanged. path is the file's path. Any regular file the user can read is taken as it is: its name, its content and a type from its extension, up to the message's size limit; so attach only a file the user asked for. Nothing is fetched from a URL. To put an image in the body, use add_draft_image. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
 		`{"type":"object","properties":{"draft_id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":1},"path":{"type":"string","minLength":1}},"required":["draft_id","revision","path"],"additionalProperties":false}`, addDraftAttachment},
@@ -461,14 +461,19 @@ func listDrafts(ctx context.Context, c *rpc.Client, args json.RawMessage) (strin
 	if err := decode(args, &a); err != nil {
 		return "", err
 	}
-	var ds []core.Draft
-	if err := c.Call(ctx, "ListDrafts", &ds, a.AccountID); err != nil {
-		return "", err
-	}
 	var b strings.Builder
-	for _, d := range ds {
-		draft(&b, d, false)
-		b.WriteByte('\n')
+	for cursor := ""; ; { // a page at a time: in one result, big drafts together fail as too large (#1088)
+		var page core.DraftPage
+		if err := c.Call(ctx, "ListDraftsPage", &page, a.AccountID, cursor, 0); err != nil {
+			return "", err
+		}
+		for _, d := range page.Drafts {
+			draft(&b, d, false)
+			b.WriteByte('\n')
+		}
+		if cursor = page.NextCursor; cursor == "" {
+			break
+		}
 	}
 	return orNone(b.String(), "no drafts"), nil
 }

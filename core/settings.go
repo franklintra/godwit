@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/agentmail"
@@ -24,12 +25,30 @@ import (
 // Settings are the app-wide preferences, stored as one JSON row.
 // ReplyLanguage is "match" (the mail's language) or "reading".
 type Settings struct {
-	Theme, Density                               string
+	Theme, Density string
+	// DarkTheme is the dark palette drawn whenever the app is dark (Theme
+	// "dark", or "system" while the system is): one of DarkThemes. Midnight is
+	// the default (DefaultDarkTheme), "" too, the near-black palette the dark
+	// appearance had before the choice existed. Light mode has one palette.
+	DarkTheme                                    string
 	FontSize, BodyFontSize                       int // BodyFontSize 0 follows FontSize
 	UILanguage, ReadingLanguage, ReplyLanguage   string
 	NoTranslate                                  []string
 	LaunchAtLogin, ShowTrayIcon, UnreadInMenuBar bool
 	UnreadOnAppIcon                              bool
+	TrayIconAppearance                           string `json:",omitempty"` // empty: automatic; light, dark or color
+	// QuitToMenuBar is ⌘Q keeps Godwit in the menu bar (macOS): ⌘Q and the app
+	// menu's Quit hide every window and the Dock icon and leave Godwit running
+	// in the menu bar, still receiving mail, rather than quit. It holds only
+	// while the tray icon shows (the way back) and BackgroundReceive goes on
+	// after the window closes; otherwise Quit quits. Off by default.
+	QuitToMenuBar bool
+	// StartHidden is 启动时收起到菜单栏 (macOS): an interface the system opens
+	// at login (LaunchAtLogin) keeps its window closed, Godwit in the menu bar
+	// until the tray icon opens it. It holds only where the menu bar can keep
+	// Godwit (app.StartsHidden); a launch by the user opens the window. Off by
+	// default.
+	StartHidden bool
 	// BackgroundReceive is 后台收信, how long the backend keeps receiving
 	// once the interface goes: BackgroundReceiveStopOnClose,
 	// BackgroundReceiveUntilQuit (the default) or BackgroundReceiveAlways.
@@ -291,6 +310,26 @@ func parseSidebarOrder(s string) ([]string, bool) {
 	return order, slices.Equal(sorted, want)
 }
 
+// The dark palettes (Settings.DarkTheme): Midnight is near-black, Dim a soft
+// neutral gray, Graphite a warm gray, Slate a blue-gray. internal/theme
+// draws them.
+const (
+	DarkMidnight = "midnight"
+	DarkDim      = "dim"
+	DarkGraphite = "graphite"
+	DarkSlate    = "slate"
+)
+
+// DarkThemes are the dark palettes in the picker's order, from the darkest.
+var DarkThemes = []string{DarkMidnight, DarkDim, DarkGraphite, DarkSlate}
+
+// DefaultDarkTheme is the palette of a new install, of settings stored before
+// the choice existed, and of an empty or unknown name. To make another the
+// default, change this line, run UPDATE_PREVIEW_THEME=1 go test ./webui -run
+// TestPreviewThemeInSync, and follow the .dark block of web/src/shared/styles.css
+// (TestStylesDarkIsTheDefaultPalette says what differs).
+const DefaultDarkTheme = DarkMidnight
+
 // What leads a list row (Settings.ListRowOrder).
 const (
 	ListRowSender  = "sender"
@@ -327,7 +366,7 @@ const (
 )
 
 func defaultSettings() Settings {
-	return Settings{Theme: "system", Density: "standard", FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
+	return Settings{Theme: "system", Density: "standard", DarkTheme: DefaultDarkTheme, FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
 		BackgroundReceive: BackgroundReceiveUntilQuit, ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, BackgroundSync: BackgroundSyncInbox,
 		ThreadCollapse: true, ThreadCollapseThreshold: DefaultThreadCollapse, AutoLabel: true, LabelDisplay: LabelDisplayBoth, JudgeThreshold: 0.8,
 		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
@@ -350,10 +389,14 @@ func (st Settings) validate(kept []mask.Rule) error {
 		return false
 	}
 	switch {
+	case !in(st.TrayIconAppearance, "", "light", "dark", "color"):
+		return fmt.Errorf("invalid tray icon appearance %q", st.TrayIconAppearance)
 	case !in(st.Theme, "system", "light", "dark"):
 		return fmt.Errorf("invalid theme %q", st.Theme)
 	case !in(st.Density, "standard", "comfortable"):
 		return fmt.Errorf("invalid density %q", st.Density)
+	case st.DarkTheme != "" && !slices.Contains(DarkThemes, st.DarkTheme):
+		return fmt.Errorf("invalid dark theme %q", st.DarkTheme)
 	case !in(st.RemoteImages, "", "auto", "trusted", "ask"):
 		return fmt.Errorf("invalid remote images mode %q", st.RemoteImages)
 	case !in(st.MCPSend, "", MCPSendOff, MCPSendConfirm, MCPSendDirect):
@@ -469,11 +512,11 @@ func (s *Service) loadSettings(ctx context.Context) (Settings, error) {
 // storedSettings is the settings as saved, the user's own default model in them.
 func (s *Service) storedSettings(ctx context.Context) (Settings, error) {
 	st := defaultSettings()
-	rows, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = 'app'")
-	if err != nil || len(rows.Values) == 0 {
+	value, found, err := s.settingsRow(ctx)
+	if err != nil || !found {
 		return st, err
 	}
-	raw := []byte(rows.Values[0][0].(string))
+	raw := []byte(value)
 	var stored struct {
 		FontSize, SettingsVersion int
 		LightBackground           *bool // version 4's switch; off kept every folder syncing
@@ -517,6 +560,48 @@ func (s *Service) storedSettings(ctx context.Context) (Settings, error) {
 	st.ThreadCollapseThreshold = max(MinThreadCollapse, min(MaxThreadCollapse, st.ThreadCollapseThreshold))
 	st.SettingsVersion = settingsVersion
 	return st, nil
+}
+
+// settingsReads keeps the rows loadSettings reads, the settings row and the
+// gateway's default model, each with the count of the store's writes it was
+// read at (store.DB.Writes): while the count stays, the row is as read, for
+// one process owns the database (ownerlock). The loops that wake to look
+// for work read the settings each time, and the store mostly sits still
+// between them.
+type settingsReads struct {
+	mu      sync.Mutex
+	row, gw bool   // read, at rowAt and gwAt
+	rowAt   uint64 // the count of writes the row was read at
+	gwAt    uint64
+	value   string // the settings row's value; found: there is a row
+	found   bool
+	ref, by string // gatewayDefault's
+}
+
+// settingsRow is the settings row's value, found false for none.
+func (s *Service) settingsRow(ctx context.Context) (value string, found bool, err error) {
+	c := &s.settingsAt
+	at := s.db.Writes()
+	c.mu.Lock()
+	if c.row && c.rowAt == at {
+		value, found = c.value, c.found
+		c.mu.Unlock()
+		return value, found, nil
+	}
+	c.mu.Unlock()
+	rows, err := s.db.Query(ctx, "SELECT value FROM settings WHERE key = 'app'")
+	if err != nil {
+		return "", false, err
+	}
+	if found = len(rows.Values) > 0; found {
+		value = store.Str(rows.Values[0][0])
+	}
+	c.mu.Lock()
+	if !c.row || at >= c.rowAt { // a read at an older count keeps a newer one
+		c.row, c.rowAt, c.value, c.found = true, at, value, found
+	}
+	c.mu.Unlock()
+	return value, found, nil
 }
 
 // SetSettings validates and stores st, then announces settings.changed.

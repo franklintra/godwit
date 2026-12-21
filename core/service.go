@@ -120,14 +120,14 @@ type Options struct {
 	// TrayShown reports whether the backend's tray shows Godwit's icon; nil:
 	// it has none (no graphical session).
 	TrayShown func() bool
-	// MCPHTTPStatus reports the MCP endpoint over HTTP (ADR 0057) the
-	// backend serves; nil: this process serves none (MCPHTTPUnavailable).
-	MCPHTTPStatus func() MCPHTTPStatus
 	// ShowUI opens what (an OpenTarget) in Godwit's interface for OpenDraft
 	// and OpenMessage: a connected interface is asked on its events, else
 	// the backend starts one. nil: the backend can show no window (no
 	// desktop session), and those return ErrNoWindow.
 	ShowUI func(what string) error
+	// MCPHTTPStatus reports the MCP endpoint over HTTP (ADR 0057) the
+	// backend serves; nil: this process serves none (MCPHTTPUnavailable).
+	MCPHTTPStatus func() MCPHTTPStatus
 	// StopUIBackend shuts this backend down through its usual close path; set
 	// when the interface started it (ADR 0038). nil: the user started it, and
 	// the ui role's StopUIBackend is refused.
@@ -160,11 +160,13 @@ type Service struct {
 	cacheMu sync.Mutex              // a cached file and its row change together: evict holds no account lock
 
 	settingsMu sync.Mutex                  // settings read then written (SetSettings, the trusted senders)
+	settingsAt settingsReads               // what loadSettings read, while the store has not written since
 	proxy      atomic.Pointer[proxyConfig] // the saved proxy (loadProxy, SetSettings), read by Proxy
 	switches   atomic.Pointer[netSwitches] // 网络隐私's saved switches (loadNetSwitches, SetSettings)
 	editMu     sync.Mutex                  // local changes (SetFlags, Move, Delete, drafts, Send) read then write
 	ruleRunMu  sync.Mutex                  // one rule run at a time (runRule): the consumer, a retry, a run over existing mail
 
+	outboxLocks sync.Map // account ID → 1-slot semaphore, independent of the receive lock
 	workersMu   sync.Mutex
 	workers     map[int64]*worker
 	closed      bool
@@ -180,6 +182,8 @@ type Service struct {
 	extSeen     map[string]string // each external file's stamp at its last sync
 	extBy       atomic.Pointer[string]
 	extDirty    atomic.Bool                         // the user changed a service or server: a name an entry was skipped for may be free now
+	extWake     chan struct{}                       // check the external folder now (wakeExternal)
+	extByRead   bool                                // extBy holds what the external.by row says; under extMu
 	extModels   atomic.Pointer[map[string]OwnModel] // managed services' models by base URL + "\n" + ID, for historyBudget
 	modelMu     sync.RWMutex                        // writers: a model service's row and key change together; readers see both or neither (ponytail: global, per-id if contended)
 	modelHTTP   *http.Client                        // model-service HTTP through the user's proxy (New); tests swap it
@@ -247,9 +251,10 @@ type Service struct {
 	hookWakes         map[chan struct{}]struct{} // each running dispatcher's wake-up
 	labelsMu          sync.Mutex                 // label writes: a name is checked and saved under it
 	sigMu             sync.Mutex                 // signature writes (read, images stored, HTML saved, unused images cleaned), and a draft taking a signature; before editMu
+	parentMu          sync.Mutex                 // attaching an account: the one-level check and the write (ADR 0066)
 	identityMu        sync.Mutex                 // identity writes: the uniqueness check and the write
-	parentMu          sync.Mutex                 // attaching an account: the one-level check and the write (ADR 0067)
 	labelWake         chan struct{}              // wakes the label classifier
+	labelQuiet        quietSince                 // its last look found no work (pollWait)
 	summaryWake       chan struct{}              // wakes 收到就总结's summarizer
 	securityMu        sync.Mutex                 // scan admission and progress scope
 	securityRunning   bool
@@ -258,6 +263,7 @@ type Service struct {
 	securityThrough   int64
 	securityTotal     int
 	securityWake      chan struct{} // wakes the security scanner
+	securityQuiet     quietSince    // its last look found no work (pollWait)
 	reclaimWake       chan struct{} // wakes the free-space reclaimer (reclaimSoon)
 	labelJudge        func(context.Context) (ai.Judge, error)
 	summaryBare       bool // summarize without replyByFormat: the reply-date eval's baseline
@@ -345,6 +351,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	s := &Service{db: db, bus: events.New(), dataDir: opts.DataDir, opts: opts, installID: install, streamsEnd: make(chan struct{}),
 		clock: testClock, hookClock: testHookClock, pluginClock: testPluginClock, labelWake: make(chan struct{}, 1), summaryWake: make(chan struct{}, 1), securityWake: make(chan struct{}, 1), reclaimWake: make(chan struct{}, 1), abWake: make(chan struct{}, 1)}
 	perftrace.Mark("core.install_id")
+	s.extWake = make(chan struct{}, 1)
 	s.journal = newServiceJournal()
 	s.bus.Tap(s.journal.record)
 	s.ledger = &runLedger{db: db, host: s}
@@ -751,17 +758,33 @@ func (s *Service) lockAccount(ctx context.Context, id int64) (unlock func(), err
 	return unlock, nil
 }
 
-// acquireAccount is lockAccount leaving a kept connection to the caller.
-func (s *Service) acquireAccount(ctx context.Context, id int64) (unlock func(), err error) {
+func (s *Service) accountLock(id int64) chan struct{} {
 	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
 	if s.locks == nil {
 		s.locks = map[int64]chan struct{}{}
 	}
 	if s.locks[id] == nil {
 		s.locks[id] = make(chan struct{}, 1)
 	}
-	sem := s.locks[id]
-	s.locksMu.Unlock()
+	return s.locks[id]
+}
+
+// tryLockAccount takes the account's sync lock if free, leaving a kept
+// connection untouched. It never waits or invokes beforeLockWait.
+func (s *Service) tryLockAccount(id int64) (unlock func(), ok bool) {
+	sem := s.accountLock(id)
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, true
+	default:
+		return nil, false
+	}
+}
+
+// acquireAccount is lockAccount leaving a kept connection to the caller.
+func (s *Service) acquireAccount(ctx context.Context, id int64) (unlock func(), err error) {
+	sem := s.accountLock(id)
 	select {
 	case sem <- struct{}{}:
 		return func() { <-sem }, nil
@@ -1283,11 +1306,17 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 // delete of its message waits to be pushed. It needs no message row.
 const locPurgeWaits = "EXISTS (SELECT 1 FROM ops o WHERE o.message_id = l.message_id AND o.kind = 'purge' AND o.state = 'pending')"
 
-// folderTotals counts, per folder of account ?, the shown locations whose
+// locDeleted matches a location alias l whose message is marked \Deleted on
+// the server (unexpunged by another IMAP client) for account ?1. Evaluated once
+// per query from the messages_deleted covering partial index without reading
+// message rows.
+const locDeleted = `l.message_id IN (SELECT m.id FROM messages m WHERE m.account_id = ?1 AND instr(m.flags, '\Deleted') > 0)`
+
+// folderTotals counts, per folder of account ?1, the shown locations whose
 // message notPurgedCond keeps. It reads no message row.
 const folderTotals = `SELECT l.folder_id, count(*)
 	FROM folders f JOIN message_locations l ON l.folder_id = f.id AND l.shown = 1
-	WHERE f.account_id = ? AND NOT ` + locPurgeWaits + ` GROUP BY l.folder_id`
+	WHERE f.account_id = ?1 AND NOT ` + locPurgeWaits + ` AND NOT ` + locDeleted + ` GROUP BY l.folder_id`
 
 // folderUnread counts, per folder, the shown locations of account ?'s
 // unread messages that notPurgedCond keeps. A location's message is in its

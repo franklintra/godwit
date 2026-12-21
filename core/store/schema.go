@@ -1156,6 +1156,79 @@ var Migrations = [][]string{{
 		alias TEXT NOT NULL DEFAULT '')`,
 }, {
 	`ALTER TABLE accounts ADD COLUMN imap_poll_minutes INTEGER NOT NULL DEFAULT 0 CHECK (imap_poll_minutes IN (0, 1, 5, 15))`,
+}, {
+	// 1: the next sync of this folder must run a full snapshot instead of
+	// skipping via CONDSTORE/STATUS or CHANGEDSINCE (after a flags op is given
+	// up or a lost Gmail message is re-located in All Mail). Bumping
+	// user_version also stops an older release from misreading extended IMAP
+	// CONDSTORE folder cursors.
+	`ALTER TABLE folders ADD COLUMN snapshot_needed INTEGER NOT NULL DEFAULT 0`,
+	// A cursor commit checks for flags hidden by pending writes. Keep this
+	// proportional to the queue still to push, independent of op history.
+	`CREATE INDEX ops_pending_flags ON ops(account_id, message_id) WHERE kind = 'flags' AND state = 'pending'`,
+}, {
+	// An attached account (ADR 0066): the account it is shown under in the
+	// sidebar, one level deep. NULL: a top-level account; removing the parent
+	// makes its children top-level again.
+	`ALTER TABLE accounts ADD COLUMN parent_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL`,
+}, {
+	// messages.date, which every list sorts by, is when the message arrived;
+	// sent_at is its Date header. NULL for mail stored before: its date is the
+	// Date header's.
+	`ALTER TABLE messages ADD COLUMN sent_at INTEGER`,
+}, {
+	// A draft's format: 'html' (multipart/alternative) or 'plain' (text/plain,
+	// format=flowed). An account's compose_format is what its new drafts
+	// start in: '' follows Settings.ComposeFormat.
+	`ALTER TABLE drafts ADD COLUMN format TEXT NOT NULL DEFAULT 'html'`,
+	`ALTER TABLE accounts ADD COLUMN compose_format TEXT NOT NULL DEFAULT ''`,
+}, {
+	// Unexpunged \Deleted mail (marked by another IMAP client without EXPUNGE):
+	// folderTotals checks this partial index so counting a folder still reads
+	// no message row when no mail is marked \Deleted.
+	`CREATE INDEX IF NOT EXISTS messages_deleted ON messages(account_id, id) WHERE instr(flags, '\Deleted') > 0`,
+}, {
+	// Server drafts (ADR 0050): 1 keeps the account's drafts in its Drafts
+	// folder as well as here.
+	`ALTER TABLE accounts ADD COLUMN server_drafts INTEGER NOT NULL DEFAULT 0`,
+	// One row per copy of a draft in a Drafts folder that Godwit stored or
+	// took over. draft_id NULL: its draft was sent or deleted, so the copy
+	// goes. token is the draft's X-Godwit-Draft-ID, message_id_hdr the copy's
+	// own Message-ID ('' if it has none) and message_id the local message of a
+	// copy taken over from another app; either hides the copy from the mail
+	// lists. state: appending (the APPEND may have gone through), stored,
+	// failed (refused; tried again at the next revision), gone (another app
+	// removed it; pushed again at the next revision) or removed (Godwit
+	// deleted it; the row goes once the sync drops the local message). seen:
+	// a sync stored the copy here once, so its absence means another app
+	// removed it.
+	`CREATE TABLE server_drafts (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		draft_id INTEGER REFERENCES drafts(id) ON DELETE SET NULL,
+		token TEXT NOT NULL,
+		message_id_hdr TEXT NOT NULL DEFAULT '',
+		message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+		revision INTEGER NOT NULL,
+		folder TEXT NOT NULL,
+		server_ref TEXT,
+		state TEXT NOT NULL,
+		seen INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL)`,
+	`CREATE INDEX server_drafts_draft ON server_drafts(draft_id)`,
+	`CREATE INDEX server_drafts_account ON server_drafts(account_id, message_id_hdr)`,
+}, {
+	// OpenPGP through the user's GnuPG (ADR 0046): the secret key an account
+	// signs with (its fingerprint; '' none) and its defaults for new drafts,
+	// and a draft's own choices, NULL while it follows its account's.
+	// openpgp_encrypt is off, auto or on.
+	`CREATE TABLE account_openpgp (
+		account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+		key_fpr TEXT NOT NULL DEFAULT '',
+		sign INTEGER NOT NULL DEFAULT 0,
+		encrypt INTEGER NOT NULL DEFAULT 0)`,
+	`ALTER TABLE drafts ADD COLUMN openpgp_sign INTEGER`,
+	`ALTER TABLE drafts ADD COLUMN openpgp_encrypt TEXT`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's
