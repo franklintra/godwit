@@ -482,7 +482,7 @@ func (c *changes) addEvent(ev events.Event) {
 	case events.ModelsChanged, events.SkillsChanged, events.PluginsChanged, events.MCPChanged:
 		d.Models = true
 	case events.ApprovalsChanged, events.RunsChanged, events.MCPSendsChanged, events.SyncStarted, events.SyncFailed,
-		events.ImportProgress, events.Dropped:
+		events.ImportProgress, events.Dropped, events.DraftConflict, events.MCPHTTPChanged:
 		// Nothing the load, the list or the reader shows; a loss is in the
 		// journal, which each reader asks.
 	default:
