@@ -18,6 +18,7 @@ func TestBindingsFollowBump(t *testing.T) {
 			field = Sig(&draft)
 		})
 	}, 200, 200)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if _, ok := tt.Find("off"); !ok {
 		t.Fatal("binding did not show the state")
@@ -60,6 +61,7 @@ func TestPageRemakesButNotWhenTyping(t *testing.T) {
 			ui.Button("toggle").OnClick(func() { on = !on; Bump() })
 		})
 	}, 200, 200)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if made != 1 {
 		t.Fatalf("made %d times, want 1", made)
@@ -91,6 +93,7 @@ func TestPageOnReadsItsKeyOnlyAsAPageIsMade(t *testing.T) {
 			ui.Button("next").OnClick(func() { key++; Bump() })
 		})
 	}, 200, 200)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	r := reads
 	field.Set("x")
@@ -156,6 +159,7 @@ func TestSyncInHandlerStillBumps(t *testing.T) {
 			Sync() // as a handler reading the field does
 		})
 	}, 200, 200)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	if err := tt.Click("close"); err != nil {
 		t.Fatal(err)
@@ -200,59 +204,107 @@ func TestPostsInTheWindowBumpOncePerFrame(t *testing.T) {
 	if made != 3 || Rev() != before {
 		t.Fatalf("an unchanged post made the page (%d) or bumped (%d → %d)", made, before, Rev())
 	}
-	// No frames come while the window is hidden: a post Bumps at once.
-	tt.SetWindowHidden(true)
-	tt.Frame()
-	post(func() { text = "hidden" })
-	tt.Frame()
-	if made != 4 {
-		t.Fatalf("a post in a hidden window made the page %d times, want 4", made)
-	}
 }
 
-// A Topic's Bump runs its readers and makes no Page anew.
-func TestTopicWakesOnlyItsReaders(t *testing.T) {
-	made, status := 0, "idle"
+// No frame comes while the window is hidden, and MyGo frees what a remake
+// drops only in one: posts then make nothing, however many run, and the
+// frame drawn as the window shows makes the Page once, and what reads a
+// Topic with it. (A Tester draws frames while hidden, so all run in one.)
+func TestPostsInAHiddenWindowMakeNothingUntilItsFrame(t *testing.T) {
+	made, status, n := 0, 0, 0
 	topic := NewTopic()
+	var c *ui.Context
 	tt := ui.NewTester(func() {
-		Page(func() { made++ })
-		ui.Text(F(func() string { topic.Get(); return status }))
+		c = ui.Current()
+		Page(func() { made++; ui.Text(fmt.Sprint("n", n)) })
+		ui.Dynamic(func() { topic.Get(); status++; ui.Text(fmt.Sprint("s", n)) })
 	}, 200, 200)
 	t.Cleanup(tt.Close)
 	tt.Frame()
-	status = "syncing"
-	topic.Bump() // outside the window, as a test's own code: it runs in it
+	tt.SetWindowHidden(true)
 	tt.Frame()
-	if made != 1 || !tt.HasText("syncing") {
-		t.Fatalf("made %d, texts %q", made, tt.Texts())
+	made, status = 0, 0
+	post := Post(func(f func()) { c.Post(f) })
+	for range 500 {
+		post(func() { n++ })
+		post(func() { n++; topic.Bump(); Unchanged() })
+	}
+	c.Post(func() {
+		if made != 0 || status != 0 {
+			t.Errorf("hidden, 1000 posts made the page %d times and the topic's text %d times, want none", made, status)
+		}
+	})
+	tt.Frame()
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if made != 1 || status != 1 || !tt.HasText("n1000") || !tt.HasText("s1000") {
+		t.Errorf("made the page %d times and the topic's text %d times, want once each; texts %q", made, status, tt.Texts())
+	}
+}
+
+// Posts while every window is hidden reach whichever shows first; while
+// another shows, a post in the hidden one reaches it at once.
+func TestPostInAHiddenWindowReachesTheOneThatShows(t *testing.T) {
+	text := ""
+	var cs [2]*ui.Context
+	var tts [2]*ui.Tester
+	for i := range tts {
+		tts[i] = ui.NewTester(func() {
+			cs[i] = ui.Current()
+			Page(func() { ui.Text(text) })
+		}, 200, 200)
+		t.Cleanup(tts[i].Close)
+		tts[i].Frame()
+	}
+	post := Post(func(f func()) { cs[0].Post(f) })
+	tts[0].SetWindowHidden(true)
+	post(func() { text = "one hidden" })
+	tts[0].Frame()
+	tts[1].Frame()
+	if !tts[1].HasText("one hidden") {
+		t.Fatalf("the window that shows is stale: %q", tts[1].Texts())
+	}
+	tts[1].SetWindowHidden(true)
+	before := Rev()
+	post(func() { text = "both hidden" })
+	cs[0].Post(func() { // before the frame a Tester draws all the same
+		if Rev() != before {
+			t.Error("a post Bumped while both windows were hidden")
+		}
+		tts[1].SetWindowHidden(false)
+		tts[1].Frame()
+		if Rev() != before+1 {
+			t.Errorf("rev %d→%d in the frame of the window shown first, want one Bump", before, Rev())
+		}
+	})
+	tts[0].Frame()
+	tts[0].SetWindowHidden(false)
+	tts[1].Frame()
+	if Rev() != before+1 || !tts[0].HasText("both hidden") || !tts[1].HasText("both hidden") {
+		t.Errorf("rev %d→%d, want one Bump; texts %q, %q", before, Rev(), tts[0].Texts(), tts[1].Texts())
 	}
 }
 
 // A window hidden after a post asked for its frame, before that frame came,
-// draws no frames (the host holds them; a Tester draws them anyway): the
-// posts that run while it is hidden still Bump.
+// has it held until it shows: the posts that run meanwhile Bump with it.
 func TestPostBumpsInAWindowHiddenBeforeItsFrame(t *testing.T) {
 	var c *ui.Context
+	text := ""
 	tt := ui.NewTester(func() {
 		c = ui.Current()
-		Page(func() {})
+		Page(func() { ui.Text(text) })
 	}, 200, 200)
 	t.Cleanup(tt.Close)
 	tt.Frame()
 	tt.SetWindowHidden(true)
 	tt.Frame()
-	st := &soonState{pending: true}
-	soons[c] = st // asked for the frame the host now holds
-	t.Cleanup(func() { delete(soons, c) })
+	soons[c] = &soonState{pending: true} // asked for a frame that never came
 	before := Rev()
-	ran := false
-	c.Post(func() {
-		Post(func(f func()) { f() })(func() {})
-		ran = Rev() != before
-	})
+	Post(func(f func()) { c.Post(f) })(func() { text = "late" })
+	tt.SetWindowHidden(false)
 	tt.Frame()
-	if !ran {
-		t.Fatal("a post in the window hidden before its frame did not Bump")
+	if Rev() != before+1 || !tt.HasText("late") {
+		t.Fatalf("rev %d→%d, want one Bump; texts %q", before, Rev(), tt.Texts())
 	}
 }
 
