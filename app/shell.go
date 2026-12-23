@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/heap"
 	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/icons"
 	"github.com/godwit-email/godwit/internal/kit"
@@ -445,6 +446,7 @@ func (a *App) View() {
 	c := ui.Current()
 	kit.ToastClock(a.clock.Now)
 	a.minute = minuteTick() // before the sync status reads it
+	releaseHidden()
 	type look struct {
 		theme, darkTheme, density, lang string
 		font, body                      int
@@ -1229,6 +1231,19 @@ func (a *App) syncChanged() {
 	if a.route.Page != PageSettings {
 		live.Unchanged()
 	}
+}
+
+// releaseHeap is a var for tests.
+var releaseHeap = heap.Release
+
+// releaseHidden gives the memory the window's use took back to the system as
+// the window hides, where Godwit may then stay for days.
+func releaseHidden() {
+	ui.Watch(ui.Current().WindowHidden().Get, func(hidden, _ bool) {
+		if hidden {
+			releaseHeap()
+		}
+	})
 }
 
 // minuteTick is a signal that moves on every minute while the component
