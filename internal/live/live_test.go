@@ -376,3 +376,41 @@ func TestMultiWindowBumpSoonDoesNotStall(t *testing.T) {
 		t.Fatalf("unhiding window 1 double-bumped or missed update: rev %d→%d, texts %q", beforeRev, Rev(), tt1.Texts())
 	}
 }
+
+// A function that Bumps itself makes nothing in a hidden window either: only
+// a frame frees what a remake drops. Input in a covered window still shows
+// what it changed, as a frame follows it.
+func TestBumpInAHiddenWindowWaitsForAFrame(t *testing.T) {
+	made, n := 0, 0
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		Page(func() { made++ })
+		ui.Button("add").OnClick(func() { defer Bump(); n++ })
+		ui.Text(F(func() string { return fmt.Sprint("n", n) }))
+	}, 200, 200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	before, seen := made, 0
+	for range 50 {
+		c.Post(func() { n++; Bump(); seen = made })
+	}
+	tt.Frame()
+	if seen != before {
+		t.Errorf("50 Bumps in a hidden window made the page %d times before its frame, want 0", seen-before)
+	}
+	if err := tt.Click("add"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("n51") {
+		t.Errorf("after input in a covered window, texts %q, want n51", tt.Texts())
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if made > before+3 || !tt.HasText("n51") {
+		t.Errorf("shown again, made the page %d times, texts %q", made-before, tt.Texts())
+	}
+}

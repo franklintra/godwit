@@ -6,6 +6,7 @@ import (
 
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // Mail that changes and syncs that run while the window is hidden make no
@@ -38,4 +39,32 @@ func TestHiddenWindowMakesNoElements(t *testing.T) {
 		}
 	})
 	h.tt.Frame()
+}
+
+// So do the calls that Bump themselves, as the platform's, with a mail open
+// that has attachments: a covered window kept each round's pills.
+func TestHiddenWindowMakesNoElementsForDirectBumps(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Report", "see attached",
+		coretest.Attachment("report.pdf", "application/pdf", []byte("%PDF-1.4 report body"))))
+	h.openThread(m.ThreadID)
+	h.see("report.pdf")
+	h.inWindow = true
+	h.tt.SetWindowHidden(true)
+	h.tt.Frame()
+	before := h.tt.Stats().Made
+	const rounds = 200
+	for i := range rounds {
+		h.win.Post(func() { h.app.SetForeground(i%2 == 0) })
+		h.win.Post(live.Bump)
+	}
+	h.win.Post(func() {
+		if made := h.tt.Stats().Made - before; made != 0 {
+			t.Errorf("hidden, %d rounds made %d elements, want none", rounds, made)
+		}
+	})
+	h.tt.Frame()
+	h.tt.SetWindowHidden(false)
+	h.tt.Frame()
+	h.see("report.pdf")
 }
