@@ -607,6 +607,8 @@
   "reader_reply_wit": "Vraag Wit om {arg1} te antwoorden…",
   "reader_program_reply": "Een programma heeft een antwoord opgesteld: {arg1}",
   "reader_program_reply_open": "Bekijken",
+  "reader_rest_failed": "Dit bericht kon niet volledig worden geladen",
+  "reader_rest_loading": "De rest van het bericht wordt geladen…",
   "reader_save": "E-mail opslaan",
   "reader_save_as": "Opslaan als…",
   "reader_save_too_large": "De oorspronkelijke e-mail is groter dan de limiet, dus er is niets opgeslagen.",

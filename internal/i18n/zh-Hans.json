@@ -607,6 +607,8 @@
   "reader_reply_wit": "让 Wit 帮你回复 {arg1}…",
   "reader_program_reply": "程序写好了一封回复：{arg1}",
   "reader_program_reply_open": "查看",
+  "reader_rest_failed": "未能加载完整正文",
+  "reader_rest_loading": "正在加载其余正文…",
   "reader_save": "保存邮件",
   "reader_save_as": "另存为…",
   "reader_save_too_large": "邮件原件超过大小上限，未保存。",

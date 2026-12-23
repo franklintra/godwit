@@ -940,6 +940,57 @@ func TestRawMessageFileLargeOriginal(t *testing.T) {
 	require.NoError(t, err, "the connection survived")
 }
 
+// A body LoadFullBody completed crosses the Local API as any other, and the
+// whole of one past the reader's limit comes as a file.
+func TestLongBodyOverLocalAPI(t *testing.T) {
+	env := coretest.New(t, coretest.WithoutAutoSync())
+	_, cl, _ := startUIServer(t, env.Svc)
+	ctx := t.Context()
+	acc, err := env.Svc.AddLocalArchive(ctx, "old")
+	require.NoError(t, err)
+	folders, err := env.Svc.ListFolders(ctx, acc.ID)
+	require.NoError(t, err)
+	inbox := folders[slices.IndexFunc(folders, func(f core.Folder) bool { return f.Role == "inbox" })].ID
+	open := func(name, unit string, size int) int64 {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name+".eml")
+		require.NoError(t, os.WriteFile(p, []byte("From: bob@example.com\r\nSubject: Big\r\nMessage-ID: <"+name+"@example.com>\r\n"+
+			"Date: Thu, 12 Nov 2026 10:00:00 +0000\r\nContent-Type: text/html\r\n\r\n"+strings.Repeat(unit, size/len(unit))+"<p>the end</p>"), 0o600))
+		_, err := env.Svc.ImportEML(ctx, acc.ID, inbox, []string{p})
+		require.NoError(t, err)
+		refs, err := env.Svc.FindMessagesByMessageID(ctx, name+"@example.com")
+		require.NoError(t, err)
+		require.Len(t, refs, 1)
+		m, err := cl.GetMessageLazyImages(ctx, refs[0].ID, false)
+		require.NoError(t, err)
+		require.True(t, m.Truncated)
+		return m.ID
+	}
+
+	id := open("long", "<p>"+strings.Repeat("a line of a long newsletter ", 5)+"</p>\r\n", 4<<20)
+	got, err := cl.LoadFullBody(ctx, id)
+	require.NoError(t, err)
+	assert.True(t, got.Whole)
+	m, err := cl.GetMessageLazyImages(ctx, id, false)
+	require.NoError(t, err)
+	assert.False(t, m.Truncated)
+	assert.Contains(t, m.HTML, "the end")
+
+	id = open("longer", "<b>x</b>\r\n", 4<<20) // JSON writes it past one response
+	got, err = cl.LoadFullBody(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, got.Whole)
+	m, err = cl.GetMessageLazyImages(ctx, id, false)
+	require.NoError(t, err, "its start still opens")
+	assert.True(t, m.Truncated)
+	path, err := cl.FullBodyFile(ctx, id)
+	require.NoError(t, err)
+	defer os.Remove(path)
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "the end")
+}
+
 // An export too big for one Local API response (signatures repeat per account)
 // reaches the interface as a file, and the connection survives.
 func TestExportAccountsFileLarge(t *testing.T) {

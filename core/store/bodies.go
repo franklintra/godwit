@@ -50,6 +50,11 @@ const InsertBodyFirst = `INSERT INTO message_bodies(message_id, body_text, body_
 		COALESCE((SELECT max(id) FROM messages), 0),
 		COALESCE((SELECT max(message_id) FROM message_bodies), 0)) + 1, ?, ?)`
 
+// SetBody replaces a stored message's body (args: text, HTML or NULL,
+// message id), wherever it is: the messages triggers move it to the body table
+// and index its text. A NULL HTML keeps the one stored.
+const SetBody = "UPDATE messages SET body_text = ?, body_html = ? WHERE id = ?"
+
 // NewMessageID is the SQL expression of the id for the message whose body
 // InsertBodyFirst stored last in this transaction.
 const NewMessageID = "(SELECT max(message_id) FROM message_bodies)"

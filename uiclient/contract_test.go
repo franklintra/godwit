@@ -334,7 +334,6 @@ func TestContractMailReadAttachmentsAndInline(t *testing.T) {
 		out["page2"] = page2
 
 		m1ID := page2.Items[0].ID
-		out["message"] = resVal(svc.GetMessage(ctx, m1ID, false))
 		out["lazy"] = resVal(svc.GetMessageLazyImages(ctx, m1ID, false))
 		out["search"] = resVal(svc.SearchWith(ctx, core.SearchQuery{AccountID: acc.ID, Text: "Friday"}, 0))
 

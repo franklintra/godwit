@@ -54,6 +54,9 @@ type Parsed struct {
 	// was sent to, by its X-SimpleLogin-Envelope-To; "" for other mail.
 	// SimpleLoginOriginalFrom is its X-SimpleLogin-Original-From, if any.
 	SimpleLoginAlias, SimpleLoginOriginalFrom string
+
+	bodyLimit int  // the most bytes kept of each of Text and HTML
+	bodyOnly  bool // ParseBody: attachments are skipped unread
 }
 
 // MaxListHeaderBytes is the longest List-* header kept; a longer one counts as absent.
@@ -185,7 +188,7 @@ func Parse(raw []byte) (*Parsed, error) {
 		return nil, err
 	}
 	h := gomail.Header{Header: e.Header}
-	p := &Parsed{}
+	p := &Parsed{bodyLimit: MaxBodyBytes}
 	p.Subject = headerText(&h, "Subject")
 	p.Subject = strings.ToValidUTF8(p.Subject, "\uFFFD") // a utf-8 encoded word is not validated when decoded
 	if l := msgIDs(&h, "Message-Id"); len(l) > 0 {
@@ -315,7 +318,7 @@ func (p *Parsed) walk(e *message.Entity, path string, depth int) {
 	cid := cleanID(e.Header.Get("Content-ID"))
 	if body, inline := classify(ct, disp, filename, cid); body {
 		p.addBody(ct == "text/html", e.Body, path)
-	} else {
+	} else if !p.bodyOnly {
 		data, err := io.ReadAll(io.LimitReader(e.Body, maxAttachmentBytes))
 		if err != nil {
 			p.warn("part %s: %v", path, err)
@@ -333,7 +336,7 @@ func (p *Parsed) addBody(isHTML bool, r io.Reader, path string) {
 	if isHTML {
 		dst = &p.HTML
 	}
-	room := MaxBodyBytes - len(*dst)
+	room := p.bodyLimit - len(*dst)
 	if room <= 0 {
 		p.Truncated = true
 		return
@@ -351,6 +354,26 @@ func (p *Parsed) addBody(isHTML bool, r io.Reader, path string) {
 		p.Truncated = true
 	}
 	*dst += string(b)
+}
+
+// ParseBody reads only the body of the RFC 5322 message r, as a sync stores
+// it but up to limit bytes of each of Text and HTML, where a sync stops at
+// MaxBodyBytes. It holds no more than that in memory: attachments are skipped
+// unread, so r can be a file of any size.
+func ParseBody(r io.Reader, limit int) (*Parsed, error) {
+	e, err := message.Read(r)
+	if err != nil && !recoverable(err) {
+		return nil, err
+	}
+	p := &Parsed{bodyLimit: limit, bodyOnly: true}
+	p.walk(e, "", 0)
+	// As in sync: a mislabeled charset must not reach SQLite, and no text, or
+	// the HTML again as the text, is made from the HTML.
+	p.Text, p.HTML = string(ValidText([]byte(p.Text), "", false)), string(ValidText([]byte(p.HTML), "", true))
+	if p.HTML != "" && (p.Text == "" || LooksLikeHTML(p.Text)) {
+		p.Text = HTMLToText(p.HTML)
+	}
+	return p, nil
 }
 
 // CutUTF8 keeps at most n bytes of s, at a rune boundary, and reports whether it cut.

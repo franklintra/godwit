@@ -75,8 +75,8 @@ type Service interface {
 	Find(ctx context.Context, q core.FindQuery) (core.FindResult, error)
 	FindMessagesByMessageID(ctx context.Context, messageID string) ([]core.MessageRef, error)
 	FirstTimeRecipients(ctx context.Context, addrs []string) ([]string, error)
+	FullBodyFile(ctx context.Context, messageID int64) (string, error)
 	GetDraft(ctx context.Context, id int64) (core.Draft, error)
-	GetMessage(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error)
 	GetMessageLazyImages(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error)
 	GetMessageText(ctx context.Context, id int64) (core.MessageText, error)
 	GetPluginConfig(ctx context.Context, name string) ([]core.ConfigValue, error)
@@ -113,6 +113,7 @@ type Service interface {
 	ListSkills(ctx context.Context) ([]core.SkillInfo, error)
 	ListThreads(ctx context.Context, v core.View, cursor string, limit int) (core.ThreadPage, error)
 	ListTranslators(ctx context.Context) ([]core.TranslatorInfo, error)
+	LoadFullBody(ctx context.Context, messageID int64) (core.FullBody, error)
 	LoadOlder(ctx context.Context, folderID int64) (more bool, err error)
 	MailboxUnread(ctx context.Context) (map[int64]int, error)
 	// SimpleLogin (ADR 0053).
