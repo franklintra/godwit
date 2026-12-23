@@ -23,7 +23,11 @@ jobs:
     # arm64 macOS pool (macos-15, macos-26, macos-latest) kept failing to
     # acquire a runner ("not acquired by Runner of type hosted", 15 minutes,
     # several runs in a row), while macos-15-intel starts at once.
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -33,9 +37,9 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ steps.go-cache.outputs.dir }}
-          key: fork-macos-gocache-intel-${{ hashFiles('go.sum') }}
+          key: fork-macos-gocache-${{ matrix.runner }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            fork-macos-gocache-intel-
+            fork-macos-gocache-${{ matrix.runner }}-
       # The same steps as ci.yml's package job, for one architecture and
       # without the DMG: MyGo signs ad hoc when MACOS_SIGNING_IDENTITY is unset.
       # The native helpers need the macOS 26 SDK (Translation, Foundation
@@ -68,7 +72,7 @@ jobs:
           echo "zip=$RUNNER_TEMP/Godwit-macOS-arm64.zip" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: Godwit-macOS-arm64-${{ github.sha }}
+          name: Godwit-macOS-arm64-${{ matrix.runner }}
           path: ${{ steps.zip.outputs.zip }}
           if-no-files-found: error
           retention-days: 14

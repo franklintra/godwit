@@ -70,6 +70,7 @@ func Bump() {
 	}
 	if win != nil && !typed && !framing && allHidden() {
 		bumped++
+		noteHiddenBump()
 		bumpShown(ui.Current())
 		return
 	}

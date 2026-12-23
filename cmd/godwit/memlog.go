@@ -8,6 +8,8 @@ import (
 	"runtime/debug"
 	"runtime/pprof"
 	"time"
+
+	"github.com/godwit-email/godwit/internal/live"
 )
 
 // memLog, for a diagnostic build only, appends the Go runtime's memory
@@ -33,7 +35,7 @@ func memLog(dataDir, role string) {
 		held := m.HeapSys - m.HeapReleased
 		fmt.Fprintf(f, "%s\talloc=%d\tinuse=%d\tidle=%d\treleased=%d\theld=%d\tnext=%d\ttotal=%d\tstacks=%d\tothersys=%d\tgc=%d\tforced=%d\tgoroutines=%d\t%s\n",
 			time.Now().Format(time.RFC3339), m.HeapAlloc/mb, m.HeapInuse/mb, m.HeapIdle/mb, m.HeapReleased/mb, held/mb, m.NextGC/mb,
-			m.TotalAlloc/mb, m.StackInuse/mb, (m.GCSys+m.OtherSys+m.MSpanSys+m.MCacheSys+m.BuckHashSys)/mb, m.NumGC, m.NumForcedGC, runtime.NumGoroutine(), note)
+			m.TotalAlloc/mb, m.StackInuse/mb, (m.GCSys+m.OtherSys+m.MSpanSys+m.MCacheSys+m.BuckHashSys)/mb, m.NumGC, m.NumForcedGC, runtime.NumGoroutine(), note+" "+live.HiddenBumps())
 		return m
 	}
 	profile := func(why string) {
