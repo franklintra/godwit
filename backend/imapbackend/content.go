@@ -186,16 +186,26 @@ func fetchTexts(c *imapclient.Client, msgs []fetched, limit int64) (map[imap.UID
 		for _, p := range layout[k] {
 			secs = append(secs, &imap.FetchItemBodySection{Part: partPath(p), Peek: true, Partial: &imap.SectionPartial{Size: limit}})
 		}
-		bufs, err := c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, BodySection: secs}).Collect()
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range bufs {
-			got := map[backend.PartRef][]byte{}
-			for i, s := range secs {
-				got[layout[k][i]] = b.FindBodySection(s)
+		// A FETCH can complete without a message its server failed to read:
+		// some gateways to Exchange skip it and still answer OK. Ask once more
+		// for those left out. One still missing has no text in out: it is
+		// imported as cut, and core loads its body when it is opened.
+		for range 2 {
+			bufs, err := c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, BodySection: secs}).Collect()
+			if err != nil {
+				return nil, err
 			}
-			out[b.UID] = got
+			for _, b := range bufs {
+				got := map[backend.PartRef][]byte{}
+				for i, s := range secs {
+					got[layout[k][i]] = b.FindBodySection(s)
+				}
+				out[b.UID] = got
+			}
+			uids = slices.DeleteFunc(uids, func(u imap.UID) bool { _, ok := out[u]; return ok })
+			if len(uids) == 0 {
+				break
+			}
 		}
 	}
 	return out, nil

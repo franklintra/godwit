@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -205,5 +206,60 @@ func TestFetchTextsLiteralStall(t *testing.T) {
 	case <-injected:
 		t.Fatal("the mail's text was read as a server response")
 	default:
+	}
+}
+
+// A gateway that fails to read a message can leave it out of a FETCH and still
+// answer OK: its text is asked for once more, and only its.
+func TestFetchTextsAsksAgainForOmitted(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		again string // the second FETCH's data
+		want  map[backend.PartRef][]byte
+	}{
+		{"read the second time", "* 2 FETCH (UID 8 BODY[1]<0> {5}\r\nlater)\r\n", map[backend.PartRef][]byte{"1": []byte("later")}},
+		{"omitted again", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc, sc := net.Pipe()
+			defer sc.Close()
+			lines := make(chan string, 4)
+			go func() {
+				defer close(lines)
+				r := bufio.NewReader(sc)
+				fmt.Fprint(sc, "* OK hi\r\n")
+				data := []string{"* 1 FETCH (UID 7 BODY[1]<0> {5}\r\nfirst)\r\n", tc.again}
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					reply := ""
+					if strings.Contains(line, "UID FETCH") {
+						lines <- line
+						reply, data = data[0], data[1:]
+					}
+					fmt.Fprintf(sc, "%s%s OK done\r\n", reply, strings.Fields(line)[0])
+				}
+			}()
+			c := imapclient.New(cc, nil)
+			defer c.Close()
+			var msgs []fetched
+			for _, uid := range []imap.UID{7, 8} {
+				msgs = append(msgs, fetched{m: &imapclient.FetchMessageBuffer{UID: uid}, texts: []backend.PartRef{"1"}})
+			}
+			got, err := fetchTexts(c, msgs, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got[7]["1"]) != "first" || !reflect.DeepEqual(got[8], tc.want) {
+				t.Fatalf("got %v", got)
+			}
+			c.Close() // ends lines
+			<-lines
+			if second := <-lines; !strings.Contains(second, "UID FETCH 8 ") {
+				t.Fatalf("asked again with %q", second)
+			}
+		})
 	}
 }

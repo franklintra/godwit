@@ -345,16 +345,16 @@ func (cl *Client) ForgetImageFailure(urls []string) {
 	callVoid(cl, context.Background(), "ForgetImageFailure", urls)
 }
 
+func (cl *Client) FullBodyFile(ctx context.Context, messageID int64) (string, error) {
+	return call[string](cl, ctx, "FullBodyFile", messageID)
+}
+
 func (cl *Client) GetConversation(ctx context.Context, id int64) (core.Conversation, error) {
 	return call[core.Conversation](cl, ctx, "GetConversation", id)
 }
 
 func (cl *Client) GetDraft(ctx context.Context, id int64) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "GetDraft", id)
-}
-
-func (cl *Client) GetMessage(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error) {
-	return call[core.Message](cl, ctx, "GetMessage", id, loadRemoteImages)
 }
 
 func (cl *Client) GetMessageLazyImages(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error) {
@@ -507,6 +507,10 @@ func (cl *Client) ListThreads(ctx context.Context, v core.View, cursor string, l
 
 func (cl *Client) ListTranslators(ctx context.Context) ([]core.TranslatorInfo, error) {
 	return call[[]core.TranslatorInfo](cl, ctx, "ListTranslators")
+}
+
+func (cl *Client) LoadFullBody(ctx context.Context, messageID int64) (core.FullBody, error) {
+	return call[core.FullBody](cl, ctx, "LoadFullBody", messageID)
 }
 
 func (cl *Client) LoadOlder(ctx context.Context, folderID int64) (bool, error) {

@@ -60,7 +60,8 @@ type MessagePage struct {
 }
 
 // Message is a fully loaded message. HTML is always sanitized. Truncated means
-// HTML and Text hold only the start of the body; GetRawMessage has all of it.
+// HTML and Text hold only the start of the body, or none of it when the server
+// left it out of the sync; LoadFullBody gets the rest.
 type Message struct {
 	MessageSummary
 	ReplyTo             string

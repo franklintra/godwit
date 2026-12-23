@@ -7,14 +7,17 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
+	"github.com/godwit-email/godwit/internal/i18n"
 	"github.com/godwit-email/godwit/internal/live"
 	"github.com/godwit-email/godwit/internal/theme"
 )
@@ -465,25 +468,140 @@ func TestReaderRemoteImages(t *testing.T) {
 	}
 }
 
-// The truncated notice follows the body as the page's Reader built it
-// (OnBuilt → BodyBuilt): the structural limits included.
-func TestReaderTruncatedNotice(t *testing.T) {
+// restSvc answers LoadFullBody with what its test sends, and counts the calls.
+type restSvc struct {
+	Service
+	calls atomic.Int32
+	ans   chan restAnswer
+}
+
+type restAnswer struct {
+	body core.FullBody
+	err  error
+}
+
+func (s *restSvc) LoadFullBody(ctx context.Context, _ int64) (core.FullBody, error) {
+	s.calls.Add(1)
+	select {
+	case a := <-s.ans:
+		return a.body, a.err
+	case <-ctx.Done():
+		return core.FullBody{}, ctx.Err()
+	}
+}
+
+// FullBodyFile has more than the stored body, as for a message cut in sync.
+func (s *restSvc) FullBodyFile(ctx context.Context, id int64) (string, error) {
+	path, err := s.Service.FullBodyFile(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, append(b, "<p>and its end</p>"...), 0o600)
+}
+
+// cutBody opens a message whose page is told its body is only the start, with
+// LoadFullBody waiting for the test's answer.
+func cutBody(t *testing.T) (*harness, *restSvc, core.MessageSummary, *fakeBodyView) {
+	t.Helper()
+	i18n.SetLanguage("en")
+	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
 	h, accs := mailHarness(t, nil, "alice@example.com")
 	h.plat.tempDir = t.TempDir()
-	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Long", "text",
-		coretest.HTML(strings.Repeat("<p>line</p>", 5100))))
+	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Long", "text", coretest.HTML("<p>The whole body</p>")))
 	h.openThread(m.ThreadID)
 	v := h.seeBody(m.ID)
-	if h.tt.HasText("正文过长，只显示了开头") {
-		t.Fatal("the notice shows before the body was built")
+	svc := &restSvc{Service: h.app.svc, ans: make(chan restAnswer, 1)}
+	h.app.svc = svc
+	if h.tt.HasText(i18n.T("reader.rest_loading")) || h.tt.HasText(i18n.T("reader.truncated")) {
+		t.Fatal("a notice shows before the body was built")
 	}
 	h.app.BodyBuilt(v, m.ID, true, false)
 	live.Bump()
-	h.see("正文过长，只显示了开头")
-	h.scrollTo("在浏览器中查看")
-	h.click("在浏览器中查看")
+	h.see(i18n.T("reader.rest_loading"))
+	return h, svc, m, v
+}
+
+// A cut body's rest is loaded once, unasked, and the page then reloads; no
+// notice stays (OnBuilt → BodyBuilt).
+func TestReaderLoadsRestOfCutBody(t *testing.T) {
+	h, svc, m, v := cutBody(t)
+	h.app.BodyBuilt(v, m.ID, true, false) // a theme or translation rebuild meanwhile
+	svc.ans <- restAnswer{body: core.FullBody{Whole: true, RemoteImagesBlocked: 3}}
+	reload := fmt.Sprintf("ReloadImages %d false", m.ID)
+	h.until("the page reloads", func() bool { return h.countCalls(reload) == 1 })
+	if n := h.app.mail.reader.bodies[m.ID].msg.RemoteImagesBlocked; n != 3 {
+		t.Fatalf("%d remote images counted, want the whole body's 3", n)
+	}
+	h.see(i18n.T("reader.rest_loading")) // until the page has it
+	h.app.BodyBuilt(v, m.ID, false, false)
+	live.Bump()
+	h.until("no notice", func() bool {
+		return !h.tt.HasText(i18n.T("reader.rest_loading")) && !h.tt.HasText(i18n.T("reader.truncated"))
+	})
+	if n := svc.calls.Load(); n != 1 {
+		t.Fatalf("loaded %d times", n)
+	}
+}
+
+// Offline, the start stays with a retry.
+func TestReaderRestOfCutBodyFails(t *testing.T) {
+	h, svc, m, _ := cutBody(t)
+	svc.ans <- restAnswer{err: errors.New("dial tcp: connection refused")}
+	h.see(i18n.T("reader.rest_failed"))
+	h.scrollTo(i18n.T("common.retry"))
+	h.click(i18n.T("common.retry"))
+	h.see(i18n.T("reader.rest_loading"))
+	svc.ans <- restAnswer{body: core.FullBody{Whole: true}}
+	h.until("the page reloads", func() bool { return h.countCalls(fmt.Sprintf("ReloadImages %d false", m.ID)) == 1 })
+}
+
+// A body too long for the reader says so and opens whole in the browser.
+func TestReaderTruncatedNotice(t *testing.T) {
+	h, svc, m, v := cutBody(t)
+	svc.ans <- restAnswer{}
+	h.see(i18n.T("reader.truncated"))
+	h.app.BodyBuilt(v, m.ID, true, false)
+	live.Bump()
+	h.scrollTo(i18n.T("reader.open_in_browser"))
+	h.click(i18n.T("reader.open_in_browser"))
 	if u := h.callArg("OpenURL"); !strings.HasPrefix(u, "file://") {
 		t.Fatalf("opened %q", u)
+	}
+	if n := svc.calls.Load(); n != 1 {
+		t.Fatalf("loaded %d times", n)
+	}
+}
+
+// Closing the message ends the load of its rest.
+func TestReaderRestStopsWithTheBody(t *testing.T) {
+	h, _, m, _ := cutBody(t)
+	b := h.app.mail.reader.bodies[m.ID]
+	b.drop()
+	if b.rest.loading {
+		t.Fatal("still loading")
+	}
+}
+
+// A page clamps its height at webui's maxBodyHeight: what is past it is
+// clipped, so the notice offers the browser though the body is whole.
+func TestReaderNoticeAtTheTallestBody(t *testing.T) {
+	h, accs := mailHarness(t, nil, "alice@example.com")
+	m := h.deliverOne(accs[0], coretest.Msg("bob@example.com", accs[0].Email, "Tall", "text"))
+	h.openThread(m.ThreadID)
+	v := h.seeBody(m.ID)
+	h.app.BodyBuilt(v, m.ID, false, false)
+	h.app.BodyHeight(v, m.ID, maxBodyHeight-1)
+	b := h.app.mail.reader.bodies[m.ID]
+	if b.clipped() {
+		t.Fatal("clipped below the limit")
+	}
+	h.app.BodyHeight(v, m.ID, maxBodyHeight)
+	if !b.clipped() {
+		t.Fatal("not clipped at the limit")
 	}
 }
 

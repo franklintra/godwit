@@ -249,7 +249,7 @@ func TestReaderMoveBeforePaintMarksRead(t *testing.T) {
 	switchTo(h, b.ThreadID)
 	h.until("the second thread shown", func() bool { return h.app.mail.reader.key[0] == b.ThreadID && h.app.mail.reader.loaded })
 	h.until("the first mail seen on the server", func() bool {
-		m, err := h.app.svc.GetMessage(context.Background(), a.ID, false)
+		m, err := h.env.Svc.GetMessage(context.Background(), a.ID, false)
 		return err == nil && slices.Contains(m.Flags, `\Seen`)
 	})
 	if n := slices.Index(rec.seen(), "SetFlags"); n < 0 {
