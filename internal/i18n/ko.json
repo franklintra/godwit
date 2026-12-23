@@ -607,6 +607,8 @@
   "reader_reply_wit": "{arg1}에게 보낼 답장을 Wit에게 부탁하기…",
   "reader_program_reply": "프로그램이 답장을 작성했습니다: {arg1}",
   "reader_program_reply_open": "보기",
+  "reader_rest_failed": "메시지 전체를 불러오지 못했습니다",
+  "reader_rest_loading": "메시지의 나머지를 불러오는 중…",
   "reader_save": "이메일 저장",
   "reader_save_as": "다른 이름으로 저장…",
   "reader_save_too_large": "원본 메일이 크기 제한을 초과하여 저장하지 않았습니다.",

@@ -607,6 +607,8 @@
   "reader_reply_wit": "Chiedi a Wit di rispondere a {arg1}…",
   "reader_program_reply": "Un programma ha scritto una risposta: {arg1}",
   "reader_program_reply_open": "Vedi",
+  "reader_rest_failed": "Impossibile caricare il messaggio completo",
+  "reader_rest_loading": "Caricamento del resto del messaggio…",
   "reader_save": "Salva email",
   "reader_save_as": "Salva con nome…",
   "reader_save_too_large": "L’email originale supera il limite di dimensione, quindi non è stato salvato nulla.",

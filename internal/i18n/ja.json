@@ -607,6 +607,8 @@
   "reader_reply_wit": "{arg1} への返信を Wit に頼む…",
   "reader_program_reply": "プログラムが返信を下書きしました：{arg1}",
   "reader_program_reply_open": "表示",
+  "reader_rest_failed": "メッセージ全体を読み込めませんでした",
+  "reader_rest_loading": "メッセージの残りを読み込んでいます…",
   "reader_save": "メールを保存",
   "reader_save_as": "名前を付けて保存…",
   "reader_save_too_large": "元のメールがサイズ上限を超えているため、保存しませんでした。",

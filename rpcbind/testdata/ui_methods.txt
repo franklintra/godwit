@@ -19,11 +19,13 @@ ExportAccountsFile
 FetchAttachmentsStream
 FlushServerDraft
 ForgetImageFailure
+FullBodyFile
 GetMessageLazyImages
 ImportAccountsFile
 InboxOnly
 InlineImagesStream
 InstallPluginFromRegistryStream
+LoadFullBody
 MCPHTTPToken
 ModelServiceAvatar
 NewProgramDraft
