@@ -201,6 +201,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 		release, err = ownerlock.Acquire(dataDir)
 	}
 	lang := detect()
+	memLog(dataDir, "backend")
 	perftrace.Mark("lock_and_language")
 	if errors.Is(err, ownerlock.ErrAnotherOwner) {
 		i18n.SetLanguage(lang)
