@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/app"
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/internal/kit"
 	"github.com/godwit-email/godwit/internal/theme"
 	"github.com/godwit-email/godwit/webui"
 	"github.com/stretchr/testify/assert"
@@ -68,11 +69,11 @@ func (s *testReaderShell) signal(b webui.ReaderBinding) error {
 	s.events = append(s.events, b)
 	return s.sendErr
 }
-func (s *testReaderShell) CapturePage() ([]byte, error) {
+func (s *testReaderShell) CaptureVisible() ([]byte, kit.Rows, error) {
 	if s.capture != nil {
 		s.capture()
 	}
-	return []byte("page"), nil
+	return []byte("page"), kit.Rows{}, nil
 }
 
 type shellContextKey struct{}
@@ -177,7 +178,7 @@ func TestReaderQueuedCallbacksAndSnapshotsDoNotFollowReusedShell(t *testing.T) {
 		require.Same(t, old.shell.Page(), again.(*bodyView).shell.Page())
 		require.NotSame(t, old, again.(*bodyView), "modal screenshots are keyed by logical assignment")
 	}
-	shot, err := old.CapturePage()
+	shot, _, err := old.CaptureVisible()
 	assert.ErrorIs(t, err, webui.ErrWrongPage)
 	assert.Empty(t, shot)
 	assert.Nil(t, old.SurfaceWebView(nil), "an old node cannot place the recycled shell")

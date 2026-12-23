@@ -82,3 +82,26 @@ func TestHiddenWindowStopsTheMinuteSignal(t *testing.T) {
 		t.Errorf("shown again, the window has %d timers, want its minute's back", got)
 	}
 }
+
+// TestHiddenWindowReleasesMemory: the window gives its memory back as it
+// hides, once, and not as it shows.
+func TestHiddenWindowReleasesMemory(t *testing.T) {
+	was := releaseHeap
+	n := 0
+	releaseHeap = func() { n++ }
+	t.Cleanup(func() { releaseHeap = was })
+	h, _ := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	h.tt.Frame()
+	for want := range 2 {
+		if n != want {
+			t.Fatalf("shown, released %d times, want %d", n, want)
+		}
+		h.tt.SetWindowHidden(true)
+		h.tt.Frame()
+		if n != want+1 {
+			t.Fatalf("hidden, released %d times, want %d", n, want+1)
+		}
+		h.tt.SetWindowHidden(false)
+		h.tt.Frame()
+	}
+}
