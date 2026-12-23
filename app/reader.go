@@ -177,6 +177,7 @@ func (r *reader) has(s *session) bool { return r.session == s && !s.closed }
 type msgBody struct {
 	msg   core.Message
 	cut   bool   // the page's body is only the start (ReaderBody.Cut, told by BodyBuilt)
+	rest  latest // loading the rest of a cut body (loadRest)
 	read  latest // reading it; a read again (a same-message folder move) drops the one before
 	ready bool
 	err   error // the last read, or making the page, failed; a retry reads again
@@ -198,6 +199,7 @@ type msgBody struct {
 	remote        bool  // the page's last built body includes remote images
 	imagesLoading bool  // a reload has been requested for the bound page
 	imageErr      error // the requested reload failed; offer a retry with the same policy
+	restState     restState
 	// imgFailed counts failed image loads; offer a retry when no remote image is blocked.
 	imgFailed int
 
@@ -738,6 +740,7 @@ func (b *msgBody) drop() {
 		b.paintWait = nil
 	}
 	b.read.Stop()
+	b.rest.Stop() // the download too: nobody reads it any more
 	b.stopAvatar()
 	b.closeView(true)
 }
@@ -753,6 +756,9 @@ func (b *msgBody) closeView(reuse bool) {
 	b.printPending = false
 	b.painted, b.staged, b.glassSet = false, false, false
 	b.cut, b.imgFailed, b.height = false, 0, -1
+	if b.restState == restFailed {
+		b.restState = restNone // opening it again tries again
+	}
 	b.translation = nil
 }
 
@@ -1010,19 +1016,19 @@ func (a *App) openServerDraft(id int64) {
 const cspHead = `<!doctype html><html><head><meta charset="utf-8">` +
 	`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`
 
-// viewInBrowser writes the message's sanitized HTML (remote images blocked)
+// viewInBrowser writes the message's whole sanitized HTML (remote images blocked)
 // to a temporary file under a CSP and opens it in the browser. Close removes it.
 func (r *reader) viewInBrowser(id int64) {
 	a := r.p.a
 	plat := a.plat
 	a.do(func(ctx context.Context) error {
-		m, err := a.svc.GetMessage(ctx, id, false)
+		m, err := a.svc.GetMessageLazyImages(ctx, id, false)
 		if err != nil {
 			return err
 		}
-		body := m.HTML
-		if body == "" {
-			body = "<pre>" + html.EscapeString(m.Text) + "</pre>"
+		body, err := tempFile(a.svc.FullBodyFile(ctx, id))
+		if err != nil {
+			return err
 		}
 		dir, err := a.tempDir(plat.TempDir())
 		if err != nil {
@@ -1032,7 +1038,7 @@ func (r *reader) viewInBrowser(id int64) {
 		if err != nil {
 			return err
 		}
-		_, err = io.WriteString(f, cspHead+"<title>"+html.EscapeString(m.Subject)+"</title></head><body>"+body+"</body></html>")
+		_, err = fmt.Fprintf(f, "%s<title>%s</title></head><body>%s</body></html>", cspHead, html.EscapeString(m.Subject), body)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -2911,23 +2917,87 @@ func (r *reader) messageBody(m core.MessageSummary) {
 	})
 }
 
-// messageFoot is what follows an open message's body: a note that it was cut,
-// and its attachments.
-func (r *reader) messageFoot(m core.MessageSummary) {
+// maxBodyHeight is the tallest a body's page reports itself (webui's
+// maxBodyHeight), in CSS px: at that height its end is clipped.
+const maxBodyHeight = 1 << 20
+
+// clipped reports whether the body is taller than its page can be.
+func (b *msgBody) clipped() bool { return b.height >= maxBodyHeight }
+
+// restState is where the rest of a cut body is.
+type restState int
+
+const (
+	restNone    restState = iota // not asked for yet
+	restLoading                  // being read, or the page is being given it
+	restFailed                   // the original could not be read: a retry may
+	restTooLong                  // the body is longer than the reader shows
+)
+
+// loadRest completes a body the sync stored only the start of, or nothing of,
+// from its original. The page shows the start meanwhile, and reloads once the
+// whole body is stored.
+func (r *reader) loadRest(id int64) {
+	a, b := r.p.a, r.bodies[id]
+	b.restState = restLoading
+	var got core.FullBody
+	b.rest.Run(a, func(ctx context.Context) (err error) {
+		got, err = a.svc.LoadFullBody(ctx, id)
+		return err
+	}, func(err error) { // dropped with b, which may have moved to a new session
+		switch {
+		case err != nil:
+			b.restState = restFailed
+		case !got.Whole:
+			b.restState = restTooLong
+		default: // loading until BodyBuilt tells the whole body is in
+			b.msg.RemoteImagesBlocked, b.msg.TrackersBlocked = got.RemoteImagesBlocked, got.TrackersBlocked
+			if b.view != nil {
+				a.plat.ReloadImages(id, b.manualImages)
+			}
+		}
+	})
+}
+
+// restNote says that the rest of a body is loading, or could not be shown;
+// a body shown whole has none.
+func (r *reader) restNote(id int64, b *msgBody) {
+	if !b.cut && !b.clipped() {
+		return
+	}
 	c := ui.Current()
 	t, th := theme.Of(), ui.Untrack(c.Theme)
+	ui.Row().Style(style.Wrap(true), style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+		if b.cut && b.restState == restLoading {
+			kit.Spinner()
+			kit.Text(i18n.T("reader.rest_loading"), t.Text.Xs).Style(style.TextColor(t.Muted))
+			return
+		}
+		failed := b.cut && b.restState == restFailed
+		note := i18n.T("reader.truncated")
+		if failed {
+			note = i18n.T("reader.rest_failed")
+		}
+		kit.Text(note, t.Text.Xs).Style(style.TextColor(t.Muted))
+		if failed {
+			kit.Button(i18n.T("common.retry"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
+				OnClick(func() { defer live.Bump(); r.loadRest(id) })
+		}
+		kit.Button(i18n.T("reader.open_in_browser"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
+			OnClick(func() { defer live.Bump(); r.viewInBrowser(id) })
+	})
+}
+
+// messageFoot is what follows an open message's body: a note on its rest,
+// and its attachments.
+func (r *reader) messageFoot(m core.MessageSummary) {
+	th := ui.Untrack(ui.Current().Theme)
 	b := r.bodies[m.ID]
 	if b == nil || !b.ready || b.err != nil {
 		return
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(th.Space(3.5))).Children(func() {
-		if b.cut {
-			ui.Row().Style(style.Wrap(true), style.Gap(th.Space(3))).Children(func() {
-				kit.Text(i18n.T("reader.truncated"), t.Text.Xs).Style(style.TextColor(t.Muted))
-				kit.Button(i18n.T("reader.open_in_browser"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).
-					OnClick(func() { defer live.Bump(); r.viewInBrowser(m.ID) })
-			})
-		}
+		r.restNote(m.ID, b)
 		r.attachments(b)
 	})
 }
@@ -3318,6 +3388,12 @@ func (a *App) BodyPrint(view ui.NativeWebView) {
 func (a *App) BodyBuilt(view ui.NativeWebView, message int64, cut, remote bool) {
 	if b := a.readerOf(view).shown(view, message); b != nil {
 		b.cut, b.remote = cut, remote
+		switch {
+		case !cut:
+			b.restState = restNone
+		case b.restState == restNone:
+			a.readerOf(view).loadRest(message)
+		}
 		b.timing.builtDone()
 		if !b.manualImages {
 			b.trusted = remote // this build followed core's automatic policy
@@ -3341,6 +3417,9 @@ func (a *App) BodyImagesFailed(view ui.NativeWebView, message int64, n int) {
 func (a *App) BodyFailed(view ui.NativeWebView, message int64, err error) {
 	if b := a.readerOf(view).shown(view, message); b != nil {
 		b.imagesLoading, b.imageErr = false, err
+		if b.restState == restLoading && !b.rest.loading {
+			b.restState = restFailed
+		}
 	}
 }
 
@@ -3778,7 +3857,12 @@ func secVisual(t theme.Tokens, sec gomail.SecurityReport) (iconName string, labe
 // it to (RawMessageFile) and removed: a large original does not cross the
 // Local API whole.
 func rawMessage(ctx context.Context, svc Service, id int64) ([]byte, error) {
-	path, err := svc.RawMessageFile(ctx, id)
+	return tempFile(svc.RawMessageFile(ctx, id))
+}
+
+// tempFile reads the file at path, which the backend wrote for this one
+// read, and removes it.
+func tempFile(path string, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}

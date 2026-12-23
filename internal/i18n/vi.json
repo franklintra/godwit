@@ -622,6 +622,8 @@
   "reader_reply_wit": "Nhờ Wit trả lời {arg1}…",
   "reader_program_reply": "Một chương trình đã soạn thư trả lời: {arg1}",
   "reader_program_reply_open": "Xem",
+  "reader_rest_failed": "Không thể tải toàn bộ thư",
+  "reader_rest_loading": "Đang tải phần còn lại của thư…",
   "reader_save": "Lưu email",
   "reader_save_as": "Lưu thành…",
   "reader_save_too_large": "Email gốc vượt quá giới hạn kích thước nên chưa lưu gì.",

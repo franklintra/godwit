@@ -1172,6 +1172,8 @@
       }
     }
   },
+  "reader_rest_failed": "This message could not be loaded in full",
+  "reader_rest_loading": "Loading the rest of the message…",
   "reader_save": "Save email",
   "reader_save_as": "Save as…",
   "reader_save_too_large": "The original email is over the size limit, so nothing was saved.",

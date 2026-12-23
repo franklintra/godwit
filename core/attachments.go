@@ -631,8 +631,8 @@ func (s *Service) outFile(data []byte, pattern string) (string, error) {
 const rawMessageSQL = `SELECT m.account_id, f.server_ref, l.server_ref, m.size
 	` + messageWithServerLocation
 
-// GetRawMessage downloads the message's full original from the server, for a
-// Truncated message or for saving. Messages over MaxMessageBytes give ErrTooLarge.
+// GetRawMessage downloads the message's full original from the server, as for
+// saving. Messages over MaxMessageBytes give ErrTooLarge.
 // A local archive's message is read from its original file, offline.
 func (s *Service) GetRawMessage(ctx context.Context, messageID int64) ([]byte, error) {
 	ctx, end, err := s.begin(ctx, 0)
@@ -663,21 +663,14 @@ func (s *Service) GetRawMessage(ctx context.Context, messageID int64) ([]byte, e
 	}
 	defer unlock()
 	// Read under the lock: a sync may have moved or deleted it meanwhile.
-	rows, err = s.db.Query(ctx, rawMessageSQL, messageID)
+	at, size, err := s.serverOriginal(ctx, messageID)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows.Values) == 0 {
-		return nil, fmt.Errorf("message %d not found", messageID)
-	}
-	r := rows.Values[0]
-	if store.Int(r[3]) > attachLimit {
+	if size > attachLimit {
 		return nil, ErrTooLarge
 	}
-	if store.Str(r[1]) == "" || r[2] == nil {
-		return nil, ErrNotOnServerYet
-	}
-	return s.download(ctx, attRow{accountID: store.Int(r[0]), at: location(r[1], r[2])})
+	return s.download(ctx, attRow{accountID: store.Int(rows.Values[0][0]), at: at})
 }
 
 // location is the server location in a folder's and a message location's

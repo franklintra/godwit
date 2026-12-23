@@ -1079,8 +1079,12 @@ func TestViewInBrowserHasCSP(t *testing.T) {
 		coretest.HTML(`<p>Shown in a browser</p><script>alert(1)</script><img src="https://tracker.example/p.gif">`)))
 	h.openThread(m.ThreadID)
 	v := h.seeBody(m.ID)
+	svc := &restSvc{Service: h.app.svc, ans: make(chan restAnswer, 1)}
+	svc.ans <- restAnswer{} // too long for the reader
+	h.app.svc = svc
 	h.app.BodyBuilt(v, m.ID, true, false)
 	live.Bump()
+	h.see("正文过长，只显示了开头")
 	h.tt.Advance(2 * theme.MotionBase) // the message grows to hold the notice
 	h.click("在浏览器中查看")
 	u, err := url.Parse(h.callArg("OpenURL"))
@@ -1100,7 +1104,7 @@ func TestViewInBrowserHasCSP(t *testing.T) {
 	}
 	s := string(got)
 	csp := `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`
-	if !strings.Contains(s, csp) || strings.Contains(strings.ToLower(s), "<script") || !strings.Contains(s, "Shown in a browser") {
+	if !strings.Contains(s, csp) || strings.Contains(strings.ToLower(s), "<script") || !strings.Contains(s, "Shown in a browser") || !strings.Contains(s, "and its end") {
 		t.Fatalf("file:\n%s", s)
 	}
 	h.app.Close()

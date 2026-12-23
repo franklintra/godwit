@@ -622,6 +622,8 @@
   "reader_reply_wit": "Wit''ten {arg1} için yanıt iste…",
   "reader_program_reply": "Bir program yanıt taslağı yazdı: {arg1}",
   "reader_program_reply_open": "Görüntüle",
+  "reader_rest_failed": "İletinin tamamı yüklenemedi",
+  "reader_rest_loading": "İletinin devamı yükleniyor…",
   "reader_save": "E-postayı kaydet",
   "reader_save_as": "Farklı kaydet…",
   "reader_save_too_large": "Orijinal e-posta boyut sınırını aşıyor, bu yüzden hiçbir şey kaydedilmedi.",

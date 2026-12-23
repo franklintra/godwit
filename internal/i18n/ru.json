@@ -622,6 +622,8 @@
   "reader_reply_wit": "Попросить Wit ответить: {arg1}…",
   "reader_program_reply": "Программа подготовила ответ: {arg1}",
   "reader_program_reply_open": "Открыть",
+  "reader_rest_failed": "Не удалось загрузить письмо полностью",
+  "reader_rest_loading": "Загрузка остальной части письма…",
   "reader_save": "Сохранить письмо",
   "reader_save_as": "Сохранить как…",
   "reader_save_too_large": "Исходное письмо превышает ограничение размера, поэтому ничего не сохранено.",

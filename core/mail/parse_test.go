@@ -105,6 +105,30 @@ func TestParseAttachment(t *testing.T) {
 	assert.Equal(t, a.Data, got)
 }
 
+// ParseBody reads a body past what a sync stores, up to its own limit, and
+// leaves the attachments unread.
+func TestParseBody(t *testing.T) {
+	long := strings.Repeat("<p>line</p>", 300_000) + "<p>fin</p>" // ~3.3 MB
+	raw := "Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + long + "\r\n" +
+		"--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\n" + strings.Repeat("x", 1<<20) + "\r\n--b--\r\n"
+	p, err := mail.ParseBody(strings.NewReader(raw), 8<<20)
+	require.NoError(t, err)
+	assert.Equal(t, long, p.HTML)
+	assert.True(t, strings.HasSuffix(strings.TrimSpace(p.Text), "fin"), "the text is made from all of the HTML")
+	assert.False(t, p.Truncated)
+	assert.Empty(t, p.Attachments)
+
+	p, err = mail.ParseBody(strings.NewReader(raw), 3<<20)
+	require.NoError(t, err)
+	assert.True(t, p.Truncated)
+	assert.LessOrEqual(t, len(p.HTML), 3<<20)
+
+	p, err = mail.ParseBody(strings.NewReader("Content-Type: text/plain; charset=utf-8\r\n\r\nbad \xff byte"), 1<<20)
+	require.NoError(t, err)
+	assert.Equal(t, "bad \uFFFD byte", p.Text, "valid for SQLite")
+}
+
 func TestParseLimits(t *testing.T) {
 	big := strings.Repeat("a", 3<<20)
 	p, err := mail.Parse([]byte("Subject: x\r\nContent-Type: text/plain\r\n\r\n" + big))

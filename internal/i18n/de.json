@@ -627,6 +627,8 @@
   "reader_reply_wit": "Wit um eine Antwort an {arg1} bitten…",
   "reader_program_reply": "Ein Programm hat eine Antwort entworfen: {arg1}",
   "reader_program_reply_open": "Ansehen",
+  "reader_rest_failed": "Diese Nachricht konnte nicht vollständig geladen werden",
+  "reader_rest_loading": "Rest der Nachricht wird geladen…",
   "reader_save": "E-Mail speichern",
   "reader_save_as": "Speichern unter…",
   "reader_save_too_large": "Die Original-E-Mail überschreitet die Größenbegrenzung, daher wurde nichts gespeichert.",

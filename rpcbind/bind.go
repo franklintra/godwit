@@ -287,6 +287,9 @@ var uiOnly = map[string]bool{
 	// Results too large for one response, written as 0600 files in the data directory: a
 	// message's original (up to MaxMessageBytes) and the account export.
 	"RawMessageFile": true, "ExportAccountsFile": true,
+	// The reader's rest of a body a sync cut: stored for its own read, or, too long for that, a
+	// file for 在浏览器中查看.
+	"LoadFullBody": true, "FullBodyFile": true,
 	// Account import from the file the interface's user picked, read by the backend: an export
 	// can outgrow one request. The preview's digest binds the import to the bytes shown.
 	"PreviewAccountImportFile": true, "ImportAccountsFile": true,
