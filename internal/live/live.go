@@ -33,6 +33,8 @@ var (
 	// stale are the Topics bumped while no window showed, whose bindings
 	// run with the next Bump.
 	stale = map[*Topic]struct{}{}
+	// framing is set while a frame runs the Bump that waited for it.
+	framing bool
 	// winRefs counts live madeIn registrations per window so closed windows
 	// are removed from soons.
 	winRefs = map[*ui.Context]int{}
@@ -49,6 +51,9 @@ func Rev() uint64 { return rev.Get() }
 // Bump tells the bindings that state changed. Call it where state changes:
 // in handlers and in functions posted to the UI thread, never in a binding.
 // It runs the Prepare functions first.
+//
+// While every window is hidden it waits for a frame, as bumpSoon does: one
+// comes as a window shows, or at once after input in a covered window.
 func Bump() {
 	if preparing {
 		return // a Prepare function changed state: its Bump is this one
@@ -61,6 +66,11 @@ func Bump() {
 		} else {
 			win.Post(Bump)
 		}
+		return
+	}
+	if win != nil && !typed && !framing && allHidden() {
+		bumped++
+		bumpShown(ui.Current())
 		return
 	}
 	bumped++
@@ -106,6 +116,12 @@ func bumpSoon() {
 		Bump()
 		return
 	}
+	bumpShown(c)
+}
+
+// bumpShown Bumps in the next frame of any window, all hidden now; c is the
+// current one.
+func bumpShown(c *ui.Context) {
 	bumpInFrame(c)
 	for o := range winRefs { // whichever shows first
 		if o != c {
@@ -150,6 +166,8 @@ func bumpInFrame(c *ui.Context) {
 	// that made it.
 	st.loop = ui.OnFrame(func(ui.Frame) bool {
 		if st.pending {
+			framing = true
+			defer func() { framing = false }()
 			Bump()
 		}
 		return false
