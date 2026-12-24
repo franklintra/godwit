@@ -221,14 +221,19 @@ func madeIn(c *ui.Context) {
 	win = c
 	winRefs[c]++
 	ui.OnCleanup(func() {
+		if winRefs[c]--; winRefs[c] > 0 {
+			return // other bindings of c last: Bump still runs in it
+		}
+		delete(winRefs, c)
+		if st := soons[c]; st != nil {
+			st.pending = false
+			delete(soons, c)
+		}
 		if win == c {
 			win = nil
-		}
-		if winRefs[c]--; winRefs[c] <= 0 {
-			delete(winRefs, c)
-			if st := soons[c]; st != nil {
-				st.pending = false
-				delete(soons, c)
+			for o := range winRefs { // any window left
+				win = o
+				break
 			}
 		}
 	})

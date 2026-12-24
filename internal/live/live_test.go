@@ -414,3 +414,41 @@ func TestBumpInAHiddenWindowWaitsForAFrame(t *testing.T) {
 		t.Errorf("shown again, made the page %d times, texts %q", made-before, tt.Texts())
 	}
 }
+
+// A part of the page that went (a banner, a dialog) must not make Bump
+// forget the window, whose other bindings last.
+func TestBumpInAHiddenWindowWaitsAfterAPartWent(t *testing.T) {
+	made, n, part := 0, 0, true
+	var c *ui.Context
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		Page(func() { made++ })
+		Show(func() bool { return part }, func() { Page(func() { ui.Text("part") }) })
+		ui.Text(F(func() string { return fmt.Sprint("n", n) }))
+	}, 200, 200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	c.Post(func() { part = false; Bump() })
+	tt.Frame()
+	if tt.HasText("part") {
+		t.Fatal("the part still shows")
+	}
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	before, seen := made, 0
+	post := Post(c.Post)
+	for range 50 {
+		c.Post(func() { n++; Bump(); seen = made })
+		post(func() { n++ })
+	}
+	c.Post(func() { seen = made })
+	tt.Frame()
+	if seen != before {
+		t.Errorf("100 Bumps in a hidden window made the page %d times before its frame, want 0", seen-before)
+	}
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if !tt.HasText("n100") {
+		t.Errorf("shown again, texts %q, want n100", tt.Texts())
+	}
+}
