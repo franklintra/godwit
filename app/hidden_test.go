@@ -68,3 +68,34 @@ func TestHiddenWindowMakesNoElementsForDirectBumps(t *testing.T) {
 	h.tt.Frame()
 	h.see("report.pdf")
 }
+
+// Nor once parts of the window went: the attachments of the mail read
+// before, whose bindings went with them.
+func TestHiddenWindowMakesNoElementsAfterAnotherMail(t *testing.T) {
+	h, accs := mailHarness(t, []coretest.Option{coretest.WithoutAutoSync()}, "alice@example.com")
+	acc := accs[0]
+	first := h.deliverOne(acc, coretest.Msg("bob@example.com", acc.Email, "Report", "see attached",
+		coretest.Attachment("report.pdf", "application/pdf", []byte("%PDF-1.4 report body"))))
+	h.openThread(first.ThreadID)
+	h.see("report.pdf")
+	second := h.deliverOne(acc, coretest.Msg("carol@example.com", acc.Email, "Lunch", "noon at the usual place"))
+	h.openThread(second.ThreadID)
+	h.inWindow = true
+	h.tt.Frame()
+	h.tt.SetWindowHidden(true)
+	h.tt.Frame()
+	before := h.tt.Stats().Made
+	const rounds = 200
+	for i := range rounds {
+		h.win.Post(func() { h.app.SetForeground(i%2 == 0) })
+		h.win.Post(live.Bump)
+		h.app.onUI(func() { h.app.onEvent(events.Event{Type: events.MessagesChanged, AccountID: acc.ID}) })
+	}
+	h.drain()
+	h.win.Post(func() {
+		if made := h.tt.Stats().Made - before; made != 0 {
+			t.Errorf("hidden, %d rounds made %d elements, want none", rounds, made)
+		}
+	})
+	h.tt.Frame()
+}
