@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/mail"
@@ -534,7 +535,7 @@ func listDrafts(ctx context.Context, c *rpc.Client, args json.RawMessage) (strin
 			return "", err
 		}
 		for _, d := range page.Drafts {
-			draft(&b, d, false)
+			draft(&b, d, draftListed)
 			b.WriteByte('\n')
 		}
 		if cursor = page.NextCursor; cursor == "" {
@@ -556,7 +557,7 @@ func getDraft(ctx context.Context, c *rpc.Client, args json.RawMessage) (string,
 		return "", err
 	}
 	var b strings.Builder
-	draft(&b, d, true)
+	draft(&b, d, draftWhole)
 	return b.String(), nil
 }
 
@@ -973,7 +974,7 @@ func addDraftImage(ctx context.Context, c *rpc.Client, args json.RawMessage) (st
 		}
 		var b strings.Builder
 		b.WriteString("the draft is plain text, so the image is attached as a file; it is not sent\n")
-		draft(&b, d, true)
+		draft(&b, d, draftSaved)
 		return b.String(), nil
 	}
 	if d.Revision != rev { // changed since: the image is stored but not shown, so never sent
@@ -989,7 +990,7 @@ func addDraftImage(ctx context.Context, c *rpc.Client, args json.RawMessage) (st
 	}
 	var b strings.Builder
 	b.WriteString("image added to the body; it is not sent\n")
-	draft(&b, d, true)
+	draft(&b, d, draftSaved)
 	return b.String(), nil
 }
 
@@ -1069,7 +1070,7 @@ func save(ctx context.Context, c *rpc.Client, id, revision int64, e edit) (strin
 	}
 	var b strings.Builder
 	b.WriteString("saved; it is not sent\n")
-	draft(&b, d, true)
+	draft(&b, d, draftSaved)
 	return b.String(), nil
 }
 
@@ -1114,10 +1115,20 @@ func summary(b *strings.Builder, m core.MessageSummary) {
 	untrusted(b, id, "keywords", strings.Join(keywords, " "))
 }
 
-// draft writes d; full adds its body, quote, signature and attachments. All
-// of a draft's text is marked: replies take addresses, subject and quote
-// from mail.
-func draft(b *strings.Builder, d core.Draft, full bool) {
+// draftForm is how much of a draft a tool returns.
+type draftForm int
+
+const (
+	draftListed draftForm = iota // addresses and subject
+	draftSaved                   // with signature and attachments; the body and quote only counted
+	draftWhole                   // everything
+)
+
+// draft writes d in form. A tool that changed a draft returns it as
+// draftSaved: the agent wrote the body or has read it, and a result stays in
+// its context for the rest of the conversation. All of a draft's text is
+// marked: replies take addresses, subject and quote from mail.
+func draft(b *strings.Builder, d core.Draft, form draftForm) {
 	fmt.Fprintf(b, "draft %d · account %d · %s", d.ID, d.AccountID, d.Mode)
 	if d.SourceMessageID != 0 {
 		fmt.Fprintf(b, " to message %d", d.SourceMessageID)
@@ -1134,7 +1145,7 @@ func draft(b *strings.Builder, d core.Draft, full bool) {
 	untrusted(b, id, "cc", strings.Join(d.Cc, ", "))
 	untrusted(b, id, "bcc", strings.Join(d.Bcc, ", "))
 	untrusted(b, id, "subject", d.Subject)
-	if !full {
+	if form == draftListed {
 		return
 	}
 	ed, quote, sig := mail.SplitDraft(d.HTML)
@@ -1142,8 +1153,17 @@ func draft(b *strings.Builder, d core.Draft, full bool) {
 	if d.Format == core.FormatPlain { // the text as it is sent
 		text = mail.PlainText
 	}
-	untrusted(b, id, "body", text(ed))
-	untrusted(b, id, "quote", text(quote))
+	body, quoted := text(ed), text(quote)
+	if form == draftWhole {
+		untrusted(b, id, "body", body)
+		untrusted(b, id, "quote", quoted)
+	} else {
+		fmt.Fprintf(b, "body saved, %d characters", utf8.RuneCountInString(body))
+		if quoted != "" {
+			fmt.Fprintf(b, "; quoted mail kept, %d characters", utf8.RuneCountInString(quoted))
+		}
+		b.WriteString("; get_draft returns the text\n")
+	}
 	untrusted(b, id, "signature", text(sig))
 	for _, at := range d.Attachments {
 		fmt.Fprintf(b, "attachment %d · %d bytes", at.ID, at.Size)

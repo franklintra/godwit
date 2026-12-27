@@ -570,13 +570,18 @@ func TestMCPUpdateDraftPartial(t *testing.T) {
 	page, err := e.Svc.ListMessages(ctx, core.View{Unified: "inbox"}, "", 0)
 	require.NoError(t, err)
 	cs, _ := bridge(t, e)
-	ok(t, cs, "create_draft", map[string]any{"reply_to_message_id": page.Items[0].ID, "cc": []string{"erin@example.com"}, "body": "Yes"})
+	created := ok(t, cs, "create_draft", map[string]any{"reply_to_message_id": page.Items[0].ID, "cc": []string{"erin@example.com"}, "body": "Yes"})
+	assert.Contains(t, created, "body saved, 3 characters; quoted mail kept, ")
+	assert.Contains(t, created, "erin@example.com")
+	assert.NotContains(t, created, `field="body"`)
+	assert.NotContains(t, created, "Lunch on Tuesday?", "get_draft returns the quote")
 	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
 	require.NoError(t, err)
 	before := ds[0]
 
 	got := ok(t, cs, "get_draft", map[string]any{"draft_id": before.ID})
 	assert.Contains(t, got, fmt.Sprintf("revision %d", before.Revision))
+	assert.Contains(t, got, `field="body">Yes</untrusted_email>`)
 	assert.Contains(t, got, `field="quote">`)
 
 	ok(t, cs, "update_draft", map[string]any{"draft_id": before.ID, "revision": before.Revision, "subject": "Re: Lunch, Tuesday"})
@@ -588,7 +593,9 @@ func TestMCPUpdateDraftPartial(t *testing.T) {
 	assert.Equal(t, before.HTML, after.HTML)
 	assert.Equal(t, before.Revision+1, after.Revision)
 
-	ok(t, cs, "update_draft", map[string]any{"draft_id": before.ID, "revision": after.Revision, "body": "No, sorry", "cc": []string{}})
+	updated := ok(t, cs, "update_draft", map[string]any{"draft_id": before.ID, "revision": after.Revision, "body": "No, sorry", "cc": []string{}})
+	assert.Contains(t, updated, "body saved, 9 characters; quoted mail kept, ")
+	assert.Contains(t, updated, fmt.Sprintf("revision %d", after.Revision+1))
 	last, err := e.Svc.GetDraft(ctx, before.ID)
 	require.NoError(t, err)
 	ed, quote, _ := mail.SplitDraft(last.HTML)
