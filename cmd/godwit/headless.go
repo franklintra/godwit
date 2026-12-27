@@ -669,7 +669,6 @@ type trayService interface {
 	SyncNow(ctx context.Context, accountID int64) error
 	Publish(ev events.Event)
 	UIConnected() bool
-	UIForeground() bool
 }
 
 type backendTray struct {
@@ -1149,7 +1148,6 @@ func (t *backendTray) recheckCode(id int64) {
 }
 
 func (t *backendTray) applyCodes(codes []core.SignInCode) {
-	fg := t.svc.UIForeground()
 	var candidate *core.SignInCode
 	for i := range codes {
 		if !t.settings.NotifyNewMailDisabledAccounts[codes[i].AccountID] {
@@ -1158,7 +1156,9 @@ func (t *backendTray) applyCodes(codes []core.SignInCode) {
 		}
 	}
 	// A code is offered once, when first seen: turning alerts back on must not replay it.
-	if candidate != nil && (t.codesReady || !candidate.ReceivedAt.Before(t.codesStarted)) && !fg &&
+	// It shows with Godwit's window in front too: the window may be on another mail, and
+	// the code is wanted in the app the user goes back to.
+	if candidate != nil && (t.codesReady || !candidate.ReceivedAt.Before(t.codesStarted)) &&
 		t.settings.NotifyNewMail && t.settings.NotifyPreview && t.plat.SignInCodeBannerSupported() &&
 		!slices.ContainsFunc(t.codes, func(old core.SignInCode) bool { return old.MessageID == candidate.MessageID }) &&
 		(t.claimAlert == nil || t.claimAlert(candidate.MessageID)) {
@@ -1167,7 +1167,7 @@ func (t *backendTray) applyCodes(codes []core.SignInCode) {
 	}
 	t.codes, t.codesReady = codes, true
 	t.plat.SetSignInCodes(codes)
-	if !t.settings.NotifyNewMail || !t.settings.NotifyPreview || candidate == nil || fg || t.settings.NotifyNewMailDisabledAccounts[t.bannerAccount] {
+	if !t.settings.NotifyNewMail || !t.settings.NotifyPreview || candidate == nil || t.settings.NotifyNewMailDisabledAccounts[t.bannerAccount] {
 		t.plat.ShowSignInCode(nil)
 		t.bannerAccount = 0
 	}

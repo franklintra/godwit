@@ -1251,7 +1251,7 @@ func TestHeadlessTraySignInCodesAndBanner(t *testing.T) {
 		t.Fatalf("duplicate notification sent when banner shown: %+v", notes)
 	}
 
-	// 2. UI in foreground suppresses banner (and notifications) while still updating tray submenu.
+	// 2. The UI in foreground suppresses notifications, not the banner.
 	uiClient, err := rpc.Dial(dir, rpc.RoleUI, "ui-test", rpcbind.NewCodec())
 	if err != nil {
 		t.Fatalf("Dial RoleUI: %v", err)
@@ -1266,15 +1266,16 @@ func TestHeadlessTraySignInCodesAndBanner(t *testing.T) {
 		codes, ok := sink.LastCodes()
 		return ok && len(codes) == 2 && codes[0].Code == "739104"
 	})
-	for _, b := range sink.Banners()[bannersBefore:] {
-		if b != nil {
-			t.Fatalf("banner shown while UIForeground()=true: %+v", b)
-		}
-	}
+	waitCond(t, "banner shown for 739104 while UIForeground()=true", func() bool {
+		return slices.ContainsFunc(sink.Banners()[bannersBefore:], func(b *core.SignInCode) bool { return b != nil && b.Code == "739104" })
+	})
 	clk.Advance(app.NotifyWait)
 	time.Sleep(80 * time.Millisecond)
 	if notes := sink.Notes(); len(notes) != 0 {
 		t.Fatalf("notification sent while UIForeground()=true: %+v", notes)
+	}
+	if bs := sink.Banners(); bs[len(bs)-1] == nil {
+		t.Fatal("banner dismissed while UIForeground()=true")
 	}
 
 	// 3. With NotifyPreview=false (and !UIForeground()), recent codes still populate tray submenu,
