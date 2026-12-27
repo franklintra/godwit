@@ -24,21 +24,21 @@ import (
 const maxBody = 64 << 10
 
 var tools = []tool{
-	{"list_accounts", "List the mail accounts these tools can reach: ID, address, name and which one is the default, the other addresses (identities) each can send as, and the SimpleLogin aliases each can send from, those used last first.", true,
-		`{"type":"object","additionalProperties":false}`, listAccounts},
+	{"list_accounts", "List the mail accounts these tools can reach: ID, address, name and which one is the default, the other addresses (identities) each can send as, and the SimpleLogin aliases each sent from last (all_aliases: true lists every alias).", true,
+		`{"type":"object","properties":{"all_aliases":{"type":"boolean"}},"additionalProperties":false}`, listAccounts},
 	{"list_folders", "List an account's folders with their IDs, roles and unread counts.", true,
 		`{"type":"object","properties":{"account_id":{"type":"integer","minimum":1}},"required":["account_id"],"additionalProperties":false}`, listFolders},
-	{"list_threads", "List conversations, newest first, in one folder (folder_id) or across every account's inbox or starred mail (unified); give exactly one. Pass next_cursor back as cursor for the next page.", true,
+	{"list_threads", "List conversations, newest first, in one folder (folder_id) or across every account's inbox or starred mail (unified); give exactly one. Pass next_cursor back as cursor for the next page (limit: 20 if left out).", true,
 		`{"type":"object","properties":{"folder_id":{"type":"integer","minimum":1},"unified":{"type":"string","enum":["inbox","starred"]},"cursor":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`, listThreads},
 	{"list_views", "List the user's views (saved lists of the conversations that meet a view's conditions, such as the built-in To handle): each view's ID and name, its groups, and how many of its conversations have unread mail. Read one with list_view_threads.", true,
 		`{"type":"object","additionalProperties":false}`, listViews},
-	{"list_view_threads", "List the conversations in a view (view: its ID or name from list_views), group by group in the view's order, then Other (those in no group). In each, conversations with a reply date come first, soonest first (so overdue ones at the top), then the rest newest first; a reply date more than 7 days overdue is no longer lifted or listed. Each conversation says why it is there as Godwit's reader does: its group, and unreplied, new reply, waiting N days for a reply, or added by hand; and its reply date if it has one: the date (and time) by which the sender wants a reply, who set it, whether it is overdue, and the sender's words. It only reads; nothing is marked read or changed. For more of a group, pass its group ID and next_cursor back as group and cursor.", true,
+	{"list_view_threads", "List the conversations in a view (view: its ID or name from list_views), group by group in the view's order, then Other (those in no group). In each, conversations with a reply date come first, soonest first (so overdue ones at the top), then the rest newest first; a reply date more than 7 days overdue is no longer lifted or listed. Each conversation says why it is there as Godwit's reader does: its group, and unreplied, new reply, waiting N days for a reply, or added by hand; and its reply date if it has one: the date (and time) by which the sender wants a reply, who set it, whether it is overdue, and the sender's words. It only reads; nothing is marked read or changed. For more of a group (limit: 20 each if left out), pass its group ID and next_cursor back as group and cursor.", true,
 		`{"type":"object","properties":{"view":{"type":"string","minLength":1},"group":{"type":"string","minLength":1},"cursor":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["view"],"additionalProperties":false}`, listViewThreads},
 	{"get_thread", "Get a conversation's messages, oldest first, without their bodies (use get_message).", true,
 		`{"type":"object","properties":{"thread_id":{"type":"integer","minimum":1}},"required":["thread_id"],"additionalProperties":false}`, getThread},
-	{"get_message", "Get a message's plain-text body (up to 64 KB) and metadata; attachments are listed by name, type and size, never fetched.", true,
-		`{"type":"object","properties":{"message_id":{"type":"integer","minimum":1}},"required":["message_id"],"additionalProperties":false}`, getMessage},
-	{"search", "Search synced mail, in one account or (without account_id) in all of them.", true,
+	{"get_message", "Get a message's plain-text body (up to 64 KB) and metadata; attachments are listed by name, type and size, never fetched. A long quote of earlier mail is cut, and the result says so; full: true returns all of it.", true,
+		`{"type":"object","properties":{"message_id":{"type":"integer","minimum":1},"full":{"type":"boolean"}},"required":["message_id"],"additionalProperties":false}`, getMessage},
+	{"search", "Search synced mail, newest first, in one account or (without account_id) in all of them (limit: 20 if left out). Messages come without their bodies (use get_message).", true,
 		`{"type":"object","properties":{"query":{"type":"string","minLength":1},"account_id":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"],"additionalProperties":false}`, search},
 	{"search_contacts", "Search contacts from synced mail and enabled address books by name, organization, title or email address.", true,
 		`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"],"additionalProperties":false}`, searchContacts},
@@ -48,7 +48,7 @@ var tools = []tool{
 		draftArgs, getDraft},
 	{"find_message_by_message_id", "Find a message by its RFC 5322 Message-ID header (with or without the angle brackets), in every account these tools reach: each match's message, thread, folder and account ID. The same message is listed once per account that has it.", true,
 		`{"type":"object","properties":{"rfc822_message_id":{"type":"string","minLength":1}},"required":["rfc822_message_id"],"additionalProperties":false}`, findByMessageID},
-	{"create_draft", "Create a draft for the user to review and send; it is not sent. For a reply give reply_to_message_id, or the replied message's Message-ID header as reply_to_rfc822_message_id (and reply_all to answer everyone): the draft is in that message's account, addressed and quoted for you, and to, cc and subject override only if given. A new draft needs to and subject and uses account_id or the default account. from picks the address the draft is sent as: the account's own, one of its identities, or one of its SimpleLogin aliases from list_accounts (a name and address, or just the address; from an alias, a new draft goes from an account the alias can send from, and its recipients get reverse aliases when it is sent); left out, a reply goes from the address the message was sent to (for mail SimpleLogin forwarded, the alias it came through) and a new draft from the account's default. body is plain text. bcc adds blind-copy recipients and reply_to sets the address replies go to; request_read_receipt asks the recipients for a read receipt, sent back to the draft's From address. headers adds header fields the sent message carries (to tag it, so a reply can be matched to it later). format is how it is sent: html (HTML with a text version) or plain (text only); left out, the user's default for the account. The user sees all of these before sending. open: true also opens the draft in a Godwit compose window on the user's screen, for the user to review and send.", false,
+	{"create_draft", "Create a draft for the user to review and send; it is not sent. A new draft needs to and subject and uses account_id or the default account. For a reply give reply_to_message_id, or the replied message's Message-ID header as reply_to_rfc822_message_id (and reply_all to answer everyone): the draft is in that message's account, addressed and quoted for you, and to, cc and subject override only if given. body is plain text. from picks the address the draft is sent as: the account's own, one of its identities, or one of its SimpleLogin aliases from list_accounts (a name and address, or just the address); left out, a reply goes from the address or alias the message was sent to and a new draft from the account's default. reply_to sets the address replies go to; request_read_receipt asks the recipients for a read receipt; headers adds header fields the sent message carries. format is how it is sent: html (HTML with a text version) or plain (text only); left out, the user's default for the account. The user sees all of these before sending. open: true also opens the draft in a Godwit compose window on the user's screen. The result does not repeat the body or the quote (get_draft returns them).", false,
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body":{"type":"string"},"account_id":{"type":"integer","minimum":1},"from":{"type":"string","minLength":1},"reply_to_message_id":{"type":"integer","minimum":1},"reply_to_rfc822_message_id":{"type":"string","minLength":1},"reply_all":{"type":"boolean"},"open":{"type":"boolean"},"format":` + formatArg + `,` + extraArgs + `},"required":["body"],"additionalProperties":false}`, createDraft},
 	{"update_draft", updateDraftDesc, false, updateDraftSchema, updateDraft},
 	{"add_draft_image", "Read an image file on this computer and put it in a draft's body, after the text and before the quote and signature, for the user to review; it is not sent. path is the file's path. Only a png, jpeg, gif or webp (by its content) is taken, stored without its metadata (location, camera, text); nothing is fetched from a URL. The image counts toward the message's size limit and is sent inline with the message; a plain-text draft gets it as an attached file instead. revision is the draft's from get_draft: if the draft changed since, nothing is added; read it again.", false,
@@ -79,7 +79,13 @@ const draftArgs = `{"type":"object","properties":{"draft_id":{"type":"integer","
 // formatArg is a draft's format (core.Draft.Format) as a tool argument.
 const formatArg = `{"type":"string","enum":["` + core.FormatHTML + `","` + core.FormatPlain + `"]}`
 
-func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string, error) {
+func listAccounts(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
+	var o struct {
+		AllAliases bool `json:"all_aliases"`
+	}
+	if err := decode(args, &o); err != nil {
+		return "", err
+	}
 	var accs []core.Account
 	if err := c.Call(ctx, "ListAccounts", &accs); err != nil {
 		return "", err
@@ -111,8 +117,12 @@ func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string
 				b.WriteByte('\n')
 			}
 		}
+		n := 0
 		for _, al := range aliases {
 			if slices.Contains(al.AccountIDs, a.ID) {
+				if n++; n > aliasLimit && !o.AllAliases {
+					continue
+				}
 				fmt.Fprintf(&b, "  sends from SimpleLogin alias %s", al.Email)
 				if !al.LastSentAt.IsZero() {
 					fmt.Fprintf(&b, " · last sent %s", al.LastSentAt.UTC().Format("2006-01-02"))
@@ -122,6 +132,9 @@ func listAccounts(ctx context.Context, c *rpc.Client, _ json.RawMessage) (string
 				}
 				b.WriteByte('\n')
 			}
+		}
+		if n > aliasLimit && !o.AllAliases {
+			fmt.Fprintf(&b, "  and %d more SimpleLogin aliases (all_aliases: true lists them)\n", n-aliasLimit)
 		}
 	}
 	agentAccounts(ctx, c, &b)
@@ -164,7 +177,7 @@ func listThreads(ctx context.Context, c *rpc.Client, args json.RawMessage) (stri
 		return "", errors.New("give exactly one of folder_id and unified")
 	}
 	if a.Limit == 0 {
-		a.Limit = 50
+		a.Limit = defaultLimit
 	}
 	var page core.ThreadPage
 	if err := c.Call(ctx, "ListThreads", &page, core.View{FolderID: a.FolderID, Unified: a.Unified}, a.Cursor, a.Limit); err != nil {
@@ -177,11 +190,8 @@ func listThreads(ctx context.Context, c *rpc.Client, args json.RawMessage) (stri
 			b.WriteString(" · has attachments")
 		}
 		b.WriteByte('\n')
-		id := fmt.Sprintf("thread-%d", t.ID)
-		untrusted(&b, id, "subject", t.Subject)
-		untrusted(&b, id, "participants", strings.Join(t.Participants, ", "))
-		untrusted(&b, id, "snippet", t.Snippet)
-		b.WriteByte('\n')
+		block(&b, fmt.Sprintf("thread-%d", t.ID), field{"subject", t.Subject},
+			field{"participants", strings.Join(t.Participants, ", ")}, field{"snippet", t.Snippet})
 	}
 	if page.NextCursor != "" {
 		fmt.Fprintf(&b, "next_cursor: %s\n", page.NextCursor)
@@ -218,7 +228,7 @@ func listViewThreads(ctx context.Context, c *rpc.Client, args json.RawMessage) (
 		return "", errors.New("give group with cursor")
 	}
 	if a.Limit == 0 {
-		a.Limit = 50
+		a.Limit = defaultLimit
 	}
 	var views []core.SavedView
 	if err := c.Call(ctx, "SavedViews", &views); err != nil {
@@ -260,13 +270,11 @@ func listViewThreads(ctx context.Context, c *rpc.Client, args json.RawMessage) (
 				b.WriteString(" · " + w)
 			}
 			b.WriteByte('\n')
-			id := fmt.Sprintf("thread-%d", r.ID)
-			untrusted(&b, id, "subject", r.Subject)
-			untrusted(&b, id, "participants", strings.Join(r.Participants, ", "))
-			untrusted(&b, id, "snippet", r.Snippet)
+			ls := []field{{"subject", r.Subject}, {"participants", strings.Join(r.Participants, ", ")}, {"snippet", r.Snippet}}
 			if r.Deadline != nil {
-				untrusted(&b, id, "reply_quote", r.Deadline.Quote)
+				ls = append(ls, field{"reply_quote", r.Deadline.Quote})
 			}
+			block(&b, fmt.Sprintf("thread-%d", r.ID), ls...)
 		}
 		if g.NextCursor != "" {
 			fmt.Fprintf(&b, "next_cursor: %s (pass with group %s)\n", g.NextCursor, g.ID)
@@ -327,6 +335,11 @@ func setReplyDeadline(ctx context.Context, c *rpc.Client, args json.RawMessage) 
 }
 
 func getThread(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
+	return threadText(ctx, c, args, brief)
+}
+
+// threadText is the conversation args name, each message written by write.
+func threadText(ctx context.Context, c *rpc.Client, args json.RawMessage, write func(*strings.Builder, core.MessageSummary)) (string, error) {
 	var a struct {
 		ThreadID int64 `json:"thread_id"`
 	}
@@ -341,8 +354,7 @@ func getThread(ctx context.Context, c *rpc.Client, args json.RawMessage) (string
 	fmt.Fprintf(&b, "thread %d · %d messages\n", t.ID, len(t.Messages))
 	untrusted(&b, fmt.Sprintf("thread-%d", t.ID), "subject", t.Subject)
 	for _, m := range t.Messages {
-		b.WriteByte('\n')
-		summary(&b, m)
+		write(&b, m)
 	}
 	return b.String(), nil
 }
@@ -350,13 +362,22 @@ func getThread(ctx context.Context, c *rpc.Client, args json.RawMessage) (string
 func getMessage(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
 	var a struct {
 		MessageID int64 `json:"message_id"`
+		Full      bool  `json:"full"`
 	}
 	if err := decode(args, &a); err != nil {
 		return "", err
 	}
+	return messageText(ctx, c, a.MessageID, a.Full)
+}
+
+// messageText is a message with its body, whose long quote is cut unless full.
+func messageText(ctx context.Context, c *rpc.Client, messageID int64, full bool) (string, error) {
 	var m core.MessageText
-	if err := c.Call(ctx, "GetMessageText", &m, a.MessageID); err != nil {
-		return "", err
+	if err := c.Call(ctx, "GetMessageText", &m, messageID); err != nil {
+		return "", unreadable(err, "message", messageID)
+	}
+	if m.Text != "" {
+		m.Snippet = "" // the body's own beginning
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "account %d\n", m.AccountID)
@@ -372,15 +393,23 @@ func getMessage(ctx context.Context, c *rpc.Client, args json.RawMessage) (strin
 		untrusted(&b, id, "attachment_name", at.Filename)
 		untrusted(&b, id, "attachment_type", at.ContentType)
 	}
-	body, cut := mail.CutUTF8(m.Text, maxBody)
+	text, left := m.Text, 0
+	if !full {
+		text, left = cutQuote(m.Subject, m.Text)
+	}
+	body, cut := mail.CutUTF8(text, maxBody)
 	untrusted(&b, id, "body", body)
+	if left > 0 {
+		fmt.Fprintf(&b, "(%d characters of quoted earlier mail left out; full: true returns them)\n", left)
+	}
 	if cut || m.Truncated {
 		b.WriteString("(body truncated)\n")
 	}
 	return b.String(), nil
 }
 
-// showMail is get_message or get_thread, whichever ID is given.
+// showMail is get_message in full or get_thread, whichever ID is given, with
+// a marker for each field, as the mail view reads them.
 func showMail(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
 	var a struct {
 		MessageID int64 `json:"message_id"`
@@ -393,9 +422,9 @@ func showMail(ctx context.Context, c *rpc.Client, args json.RawMessage) (string,
 		return "", errors.New("give exactly one of message_id and thread_id")
 	}
 	if a.MessageID != 0 {
-		return getMessage(ctx, c, args)
+		return messageText(ctx, c, a.MessageID, true)
 	}
-	return getThread(ctx, c, args)
+	return threadText(ctx, c, args, summary)
 }
 
 func search(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, error) {
@@ -408,7 +437,7 @@ func search(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, e
 		return "", err
 	}
 	if a.Limit == 0 {
-		a.Limit = 50
+		a.Limit = defaultLimit
 	}
 	var ms []core.MessageSummary
 	if err := c.Call(ctx, "Search", &ms, a.AccountID, a.Query, a.Limit); err != nil {
@@ -416,8 +445,10 @@ func search(ctx context.Context, c *rpc.Client, args json.RawMessage) (string, e
 	}
 	var b strings.Builder
 	for _, m := range ms {
-		summary(&b, m)
-		b.WriteByte('\n')
+		brief(&b, m)
+	}
+	if len(ms) == a.Limit {
+		fmt.Fprintf(&b, "these are the %d newest matches; there may be older ones (a higher limit, at most 50, or a narrower query finds them)\n", a.Limit)
 	}
 	return orNone(b.String(), "no messages found"), nil
 }
@@ -468,8 +499,7 @@ func listDrafts(ctx context.Context, c *rpc.Client, args json.RawMessage) (strin
 			return "", err
 		}
 		for _, d := range page.Drafts {
-			draft(&b, d, false)
-			b.WriteByte('\n')
+			briefDraft(&b, d)
 		}
 		if cursor = page.NextCursor; cursor == "" {
 			break
@@ -487,10 +517,10 @@ func getDraft(ctx context.Context, c *rpc.Client, args json.RawMessage) (string,
 	}
 	var d core.Draft
 	if err := c.Call(ctx, "GetDraft", &d, a.DraftID); err != nil {
-		return "", err
+		return "", unreadable(err, "draft", a.DraftID)
 	}
 	var b strings.Builder
-	draft(&b, d, true)
+	draft(&b, d)
 	return b.String(), nil
 }
 
@@ -663,7 +693,7 @@ func createDraft(ctx context.Context, c *rpc.Client, args json.RawMessage) (stri
 		}
 		var src core.MessageText
 		if err := c.Call(ctx, "GetMessageText", &src, a.ReplyTo); err != nil {
-			return "", err
+			return "", unreadable(err, "message", a.ReplyTo)
 		}
 		if account != 0 && account != src.AccountID {
 			return "", fmt.Errorf("message %d is in account %d, not account %d; leave account_id out to reply from the message's account", a.ReplyTo, src.AccountID, account)
@@ -786,8 +816,7 @@ func findByMessageID(ctx context.Context, c *rpc.Client, args json.RawMessage) (
 	var b strings.Builder
 	for _, r := range refs {
 		fmt.Fprintf(&b, "account %d\n", r.AccountID)
-		summary(&b, r.MessageSummary)
-		b.WriteByte('\n')
+		brief(&b, r.MessageSummary)
 	}
 	return orNone(b.String(), "no message with that Message-ID"), nil
 }
@@ -852,7 +881,7 @@ func addDraftImage(ctx context.Context, c *rpc.Client, args json.RawMessage) (st
 		}
 		var b strings.Builder
 		b.WriteString("the draft is plain text, so the image is attached as a file; it is not sent\n")
-		draft(&b, d, true)
+		savedDraft(&b, d)
 		return b.String(), nil
 	}
 	if d.Revision != rev { // changed since: the image is stored but not shown, so never sent
@@ -868,7 +897,7 @@ func addDraftImage(ctx context.Context, c *rpc.Client, args json.RawMessage) (st
 	}
 	var b strings.Builder
 	b.WriteString("image added to the body; it is not sent\n")
-	draft(&b, d, true)
+	savedDraft(&b, d)
 	return b.String(), nil
 }
 
@@ -937,7 +966,7 @@ func addDraftAttachment(ctx context.Context, c *rpc.Client, args json.RawMessage
 	}
 	var b strings.Builder
 	b.WriteString("file attached; it is not sent\n")
-	draft(&b, d, true)
+	savedDraft(&b, d)
 	return b.String(), nil
 }
 
@@ -976,7 +1005,7 @@ func save(ctx context.Context, c *rpc.Client, id, revision int64, e edit) (strin
 	}
 	var b strings.Builder
 	b.WriteString("saved; it is not sent\n")
-	draft(&b, d, true)
+	savedDraft(&b, d)
 	return b.String(), nil
 }
 
@@ -994,8 +1023,8 @@ func decode(args json.RawMessage, v any) error {
 var systemFlags = map[string]string{`\seen`: `\Seen`, `\answered`: `\Answered`, `\flagged`: `\Flagged`,
 	`\draft`: `\Draft`, `\deleted`: `\Deleted`}
 
-// summary writes a message as listed.
-func summary(b *strings.Builder, m core.MessageSummary) {
+// summaryLine writes a message's first line and returns its keywords.
+func summaryLine(b *strings.Builder, m core.MessageSummary) string {
 	fmt.Fprintf(b, "message %d · thread %d · folder %d · %s", m.ID, m.ThreadID, m.FolderID, stamp(m.Date))
 	var flags, keywords []string
 	for _, f := range m.Flags {
@@ -1012,19 +1041,23 @@ func summary(b *strings.Builder, m core.MessageSummary) {
 		b.WriteString(" · has attachments")
 	}
 	b.WriteByte('\n')
+	return strings.Join(keywords, " ")
+}
+
+// summary writes a message as get_message does, a marker for each field.
+func summary(b *strings.Builder, m core.MessageSummary) {
+	keywords := summaryLine(b, m)
 	id := fmt.Sprintf("message-%d", m.ID)
 	untrusted(b, id, "from", m.From)
 	untrusted(b, id, "to", strings.Join(m.To, ", "))
 	untrusted(b, id, "cc", strings.Join(m.Cc, ", "))
 	untrusted(b, id, "subject", m.Subject)
 	untrusted(b, id, "snippet", m.Snippet)
-	untrusted(b, id, "keywords", strings.Join(keywords, " "))
+	untrusted(b, id, "keywords", keywords)
 }
 
-// draft writes d; full adds its body, quote, signature and attachments. All
-// of a draft's text is marked: replies take addresses, subject and quote
-// from mail.
-func draft(b *strings.Builder, d core.Draft, full bool) {
+// draftHead writes the lines about d that are the user's own or Godwit's.
+func draftHead(b *strings.Builder, d core.Draft) {
 	fmt.Fprintf(b, "draft %d · account %d · %s", d.ID, d.AccountID, d.Mode)
 	if d.SourceMessageID != 0 {
 		fmt.Fprintf(b, " to message %d", d.SourceMessageID)
@@ -1039,6 +1072,23 @@ func draft(b *strings.Builder, d core.Draft, full bool) {
 	if d.OpenPGP.Sign || (d.OpenPGP.Encrypt != "" && d.OpenPGP.Encrypt != core.OpenPGPEncryptOff) {
 		b.WriteString(openpgpLine(d.OpenPGP) + "\n")
 	}
+}
+
+// draftTexts are the text of d's body, quote and signature.
+func draftTexts(d core.Draft) (body, quote, signature string) {
+	text := mail.HTMLToText
+	if d.Format == core.FormatPlain { // the text as it is sent
+		text = mail.PlainText
+	}
+	body, quote, signature = mail.SplitDraft(d.HTML)
+	return text(body), text(quote), text(signature)
+}
+
+// draft writes d with its body, quote, signature and attachments. All of a
+// draft's text is marked: replies take addresses, subject and quote from
+// mail.
+func draft(b *strings.Builder, d core.Draft) {
+	draftHead(b, d)
 	id := fmt.Sprintf("draft-%d", d.ID)
 	untrusted(b, id, "to", strings.Join(d.To, ", "))
 	untrusted(b, id, "cc", strings.Join(d.Cc, ", "))
@@ -1048,17 +1098,10 @@ func draft(b *strings.Builder, d core.Draft, full bool) {
 	for _, h := range d.Headers { // a mailto: link's may come from mail
 		untrusted(b, id, "header", h.Name+": "+h.Value)
 	}
-	if !full {
-		return
-	}
-	ed, quote, sig := mail.SplitDraft(d.HTML)
-	text := mail.HTMLToText
-	if d.Format == core.FormatPlain { // the text as it is sent
-		text = mail.PlainText
-	}
-	untrusted(b, id, "body", text(ed))
-	untrusted(b, id, "quote", text(quote))
-	untrusted(b, id, "signature", text(sig))
+	body, quote, sig := draftTexts(d)
+	untrusted(b, id, "body", body)
+	untrusted(b, id, "quote", quote)
+	untrusted(b, id, "signature", sig)
 	for _, at := range d.Attachments {
 		fmt.Fprintf(b, "attachment %d · %d bytes", at.ID, at.Size)
 		if at.ContentID != "" {

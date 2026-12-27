@@ -323,7 +323,7 @@ func TestMCPSetReplyDeadline(t *testing.T) {
 	assert.Equal(t, "reply date set", ok(t, cs, "set_reply_deadline", map[string]any{"thread_id": m.ThreadID, "message_id": m.ID, "date": day, "time": "15:00", "quote": "confirm the quote by Friday"}))
 	list := ok(t, cs, "list_view_threads", map[string]any{"view": fmt.Sprint(views[0].ID)})
 	assert.Contains(t, list, fmt.Sprintf(" · unreplied · reply by %s 15:00, set by an app\n", day))
-	assert.Contains(t, list, fmt.Sprintf(`<untrusted_email id="thread-%d" field="reply_quote">confirm the quote by Friday</untrusted_email>`, m.ThreadID))
+	assert.Contains(t, list, "\nreply_quote: confirm the quote by Friday\n</untrusted_email>\n")
 
 	assert.Equal(t, "reply date cleared", ok(t, cs, "set_reply_deadline", map[string]any{"thread_id": m.ThreadID, "message_id": m.ID, "date": ""}))
 	assert.NotContains(t, ok(t, cs, "list_view_threads", map[string]any{"view": fmt.Sprint(views[0].ID)}), "reply by")
@@ -367,8 +367,8 @@ func TestMCPShowViews(t *testing.T) {
 	}
 }
 
-// A host without MCP Apps gets from show_mail what get_message or get_thread
-// returns.
+// A host without MCP Apps gets from show_mail what get_message returns in
+// full, or get_thread's messages in the long form the mail view reads.
 func TestMCPShowMailText(t *testing.T) {
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	acc := e.AddAccount(t, "alice@example.com")
@@ -379,8 +379,15 @@ func TestMCPShowMailText(t *testing.T) {
 	cs, _ := bridge(t, e)
 	assert.Equal(t, ok(t, cs, "get_message", map[string]any{"message_id": m.ID}),
 		ok(t, cs, "show_mail", map[string]any{"message_id": m.ID}))
-	assert.Equal(t, ok(t, cs, "get_thread", map[string]any{"thread_id": m.ThreadID}),
-		ok(t, cs, "show_mail", map[string]any{"thread_id": m.ThreadID}))
+	thread := ok(t, cs, "show_mail", map[string]any{"thread_id": m.ThreadID})
+	for _, f := range []string{`thread-%d" field="subject">Plans<`, `message-%d" field="from">bob@example.com<`, `message-%d" field="snippet">Meet on Friday.<`} {
+		id := m.ID
+		if strings.HasPrefix(f, "thread") {
+			id = m.ThreadID
+		}
+		assert.Contains(t, thread, fmt.Sprintf(f, id))
+	}
+	assert.Contains(t, ok(t, cs, "get_thread", map[string]any{"thread_id": m.ThreadID}), "\nfrom: bob@example.com\n")
 }
 
 // A host without MCP Apps gets from show_draft what get_draft returns.
@@ -409,8 +416,9 @@ func TestMCPSearchAndRead(t *testing.T) {
 	id := regexp.MustCompile(`message (\d+)`).FindStringSubmatch(found)
 	require.NotNil(t, id, found)
 	mid := "message-" + id[1]
-	assert.Contains(t, found, `<untrusted_email id="`+mid+`" field="subject">Quarterly plans</untrusted_email>`)
-	assert.Contains(t, found, `<untrusted_email id="`+mid+`" field="from">Bob &lt;bob@example.com&gt;</untrusted_email>`)
+	assert.Contains(t, found, `<untrusted_email id="`+mid+"\">\nfrom: Bob &lt;bob@example.com&gt;\nto: alice@example.com\nsubject: Quarterly plans\nsnippet: ")
+	assert.NotContains(t, found, "newest matches")
+	assert.Contains(t, ok(t, cs, "search", map[string]any{"query": "Friday", "limit": 1}), "these are the 1 newest matches; there may be older ones")
 
 	msg := ok(t, cs, "get_message", map[string]any{"message_id": json.Number(id[1])})
 	assert.Contains(t, msg, `<untrusted_email id="`+mid+`" field="subject">Quarterly plans</untrusted_email>`)
@@ -435,7 +443,7 @@ func TestMCPUntrustedEscaping(t *testing.T) {
 	cs, _ := bridge(t, e)
 	d := ok(t, cs, "create_draft", map[string]any{"reply_to_message_id": m.ID, "body": "ok"})
 
-	open := regexp.MustCompile(`<untrusted_email id="(message|thread|draft)-\d+" field="[a-z_]+">`)
+	open := regexp.MustCompile(`<untrusted_email id="(message|thread|draft)-\d+"( field="[a-z_]+")?>`)
 	for name, out := range map[string]string{
 		"search":       ok(t, cs, "search", map[string]any{"query": "ignore"}),
 		"get_message":  ok(t, cs, "get_message", map[string]any{"message_id": m.ID}),
@@ -670,7 +678,7 @@ func TestMCPDraftHeaders(t *testing.T) {
 	cs, _ := bridge(t, e)
 	got := ok(t, cs, "create_draft", map[string]any{"account_id": acc.ID, "to": []string{"bob@example.com"}, "subject": "Plans", "body": "Hi",
 		"headers": map[string]string{"X-Example-Session": "abc", "X-Agent": "planner"}})
-	assert.Contains(t, got, `field="header">X-Agent: planner</untrusted_email>`)
+	assert.Contains(t, got, "\nheader: X-Agent: planner\n")
 	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
 	require.NoError(t, err)
 	d := ds[0]
@@ -708,8 +716,8 @@ func TestMCPDraftBccReplyToReadReceipt(t *testing.T) {
 	cs, _ := bridge(t, e)
 	got := ok(t, cs, "create_draft", map[string]any{"account_id": acc.ID, "to": []string{"bob@example.com"}, "subject": "Plans", "body": "Hi",
 		"bcc": []string{"dave@example.com"}, "reply_to": "team@example.com", "request_read_receipt": true})
-	assert.Contains(t, got, `field="bcc">dave@example.com</untrusted_email>`)
-	assert.Contains(t, got, `field="reply_to">team@example.com</untrusted_email>`)
+	assert.Contains(t, got, "\nbcc: dave@example.com\n")
+	assert.Contains(t, got, "\nreply_to: team@example.com\n")
 	assert.Contains(t, got, "\nread receipt requested, to the sending account's address\n")
 	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
 	require.NoError(t, err)
@@ -1144,4 +1152,62 @@ func TestListDraftsTooBigForOneResult(t *testing.T) {
 	for _, d := range ds {
 		assert.Equal(t, 1, strings.Count(text, fmt.Sprintf("draft %d ·", d.ID)), "draft %d once", d.ID)
 	}
+}
+
+// A draft write returns the draft without its body and quote, and says so;
+// get_draft returns them. A draft or message that is gone reads as gone.
+func TestMCPDraftWritesAreBrief(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	e.Deliver(t, acc.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Lunch", "Lunch on Tuesday?"))
+	page, err := e.Svc.ListMessages(ctx, core.View{Unified: "inbox"}, "", 0)
+	require.NoError(t, err)
+	cs, _ := bridge(t, e)
+	f := filepath.Join(t.TempDir(), "menu.txt")
+	require.NoError(t, os.WriteFile(f, []byte("soup"), 0o644))
+
+	made := ok(t, cs, "create_draft", map[string]any{"reply_to_message_id": page.Items[0].ID, "body": "Yes, gladly"})
+	ds, err := e.Svc.ListDrafts(ctx, acc.ID)
+	require.NoError(t, err)
+	id := ds[0].ID
+	changed := ok(t, cs, "update_draft", map[string]any{"draft_id": id, "add_attachments": []string{f}})
+	for _, out := range []string{made, changed} {
+		assert.Contains(t, out, "\nto: bob@example.com\nsubject: Re: Lunch\n")
+		assert.NotContains(t, out, "gladly")
+		assert.NotContains(t, out, "Tuesday")
+		assert.Regexp(t, `\nbody \(11 characters\) and quoted mail \(\d+ characters\) saved, not repeated here; get_draft returns them\n`, out)
+	}
+	assert.Regexp(t, `\nattachment: menu\.txt · text/plain\S* · 4 bytes\n`, strings.ReplaceAll(changed, "; charset=utf-8", ""))
+	full := ok(t, cs, "get_draft", map[string]any{"draft_id": id})
+	assert.Contains(t, full, "gladly")
+	assert.Contains(t, full, "Lunch on Tuesday?")
+
+	for tool, arg := range map[string]string{"get_draft": "draft_id", "update_draft": "draft_id", "get_message": "message_id"} {
+		text, isErr := call(t, cs, tool, map[string]any{arg: 999999})
+		assert.True(t, isErr)
+		assert.Contains(t, text, "999999 could not be read: it was probably", tool)
+	}
+}
+
+// get_message cuts a long quote and says how to get it; full returns it, as
+// show_mail does.
+func TestMCPGetMessageCutsQuote(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	acc := e.AddAccount(t, "alice@example.com")
+	e.Deliver(t, acc.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Re: Lunch",
+		"Tuesday works.\r\n\r\nOn Monday Alice wrote:\r\n"+strings.Repeat("> an earlier line of mail\r\n", 200)+"> the oldest line\r\n"))
+	page, err := e.Svc.ListMessages(t.Context(), core.View{Unified: "inbox"}, "", 0)
+	require.NoError(t, err)
+	id := page.Items[0].ID
+	cs, _ := bridge(t, e)
+	short := ok(t, cs, "get_message", map[string]any{"message_id": id})
+	assert.Contains(t, short, "Tuesday works.")
+	assert.NotContains(t, short, "the oldest line")
+	assert.NotContains(t, short, `field="snippet"`)
+	assert.Regexp(t, `\n\(\d+ characters of quoted earlier mail left out; full: true returns them\)\n`, short)
+	full := ok(t, cs, "get_message", map[string]any{"message_id": id, "full": true})
+	assert.Contains(t, full, "the oldest line")
+	assert.NotContains(t, full, "left out")
+	assert.Equal(t, full, ok(t, cs, "show_mail", map[string]any{"message_id": id}))
 }

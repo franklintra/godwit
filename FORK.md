@@ -24,6 +24,12 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   fork keeps on top of them: the Apple relay's OpenPGP refusal and read-receipt clearing, the CONDSTORE
   variant of the UID fill (`fillGapsOf`), and the attachment line above the body.
 
+- Fork only: short MCP results (`mcpserver/compact.go`), so that an agent's context holds less. Lists mark
+  each item once and return 20 items by default, a draft write does not repeat the body and the quote,
+  `get_message` cuts a long quote (`full` returns it) and `list_accounts` gives the last used aliases
+  (`all_aliases` lists them all). `get_message`, `get_draft` and the show tools keep a marker for each field,
+  because the views in `web/src/mcp` parse it. When upstream adds a listing tool, use `block` there too.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,8 +59,7 @@ func TestMCPSendEmail(t *testing.T) {
 	assert.Equal(t, "draft_saved", h.Status)
 	assert.Equal(t, acc.ID, h.AccountID)
 	assert.Contains(t, h.From, "alice@example.com")
-	assert.Contains(t, text, `field="to">bob@example.com</untrusted_email>`)
-	assert.Contains(t, text, `field="subject">Plan</untrusted_email>`)
+	assert.Contains(t, text, fmt.Sprintf("<untrusted_email id=\"draft-%d\">\nto: bob@example.com\nsubject: Plan\n", h.DraftID))
 	d, err := e.Svc.GetDraft(t.Context(), h.DraftID)
 	require.NoError(t, err)
 	assert.True(t, d.FromProgram)
@@ -102,7 +102,7 @@ func TestMCPReplyToEmail(t *testing.T) {
 	h := head(t, text)
 	assert.True(t, h.Threaded)
 	assert.Equal(t, "godwit-reply", h.FromSource)
-	assert.Contains(t, text, `field="subject">Re: Lunch</untrusted_email>`)
+	assert.Contains(t, text, "\nsubject: Re: Lunch\n")
 	d, err := e.Svc.GetDraft(t.Context(), h.DraftID)
 	require.NoError(t, err)
 	assert.Equal(t, "reply", d.Mode)
