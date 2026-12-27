@@ -29,6 +29,7 @@ func TestSignInLink(t *testing.T) {
 		{"square brackets", "Log in to Acme", "Log in here: [https://acme.example/auth/abc]\nThis link expires in 10 minutes.", "", "https://acme.example/auth/abc"},
 		{"Chinese sentence end", "登录 Acme", "登录链接：https://acme.example/auth/abc。", "", "https://acme.example/auth/abc"},
 		{"secure link", "Your secure link to Claude.ai is here", "", `<p>Sign in to Claude.ai</p><a href="https://claude.ai/magic-link#abc">Sign in to Claude.ai</a>`, "https://claude.ai/magic-link#abc"},
+		{"French secure link", "Votre lien sécurisé vers Claude est ici", "", `<p>Connectez-vous à Claude</p><p>Ce lien expire dans 10 minutes.</p><a href="https://claude.ai/magic-link#abc">Se connecter</a>`, "https://claude.ai/magic-link#abc"},
 		{"caveat next line", "Sign in to Acme", "If you did not sign in\nhttps://acme.example/security", "", ""},
 		{"quoted next line", "Sign in to Acme", "Log in:\n> https://acme.example/old", "", ""},
 		{"two links", "Sign in", "", `<a href="https://a.example/1">Sign in</a><a href="https://a.example/2">Log in</a>`, ""},

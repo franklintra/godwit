@@ -222,7 +222,7 @@ var lexicons = []lexicon{
 		replyHeader:    `-{2,}\s*(?:Message d'origine|Message transféré)\s*-{2,}|Le .+ a écrit\s*:`,
 		replyFrom:      `de`,
 		replySent:      `envoyé|date`,
-		signInSubject:  `\bconnexion\b|\bse connecter\b|\blien magique\b`,
+		signInSubject:  `\bconnexion\b|\bse connecter\b|\blien magique\b|\blien sécurisé`,
 		signInLabel:    `(?:cliquez ici pour )?(?:se connecter|connectez-vous|connexion)(?:\s+à\s+\S.*)?`,
 		signInLead:     `(?:se connecter|connectez-vous|connexion)(?: ici)?|lien de connexion`,
 		delivery:       `\blien (?:de connexion|magique)\b|\bce lien\b|\blien\b[^\n]{0,60}\b(?:expire|valable)`,
