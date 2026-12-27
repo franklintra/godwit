@@ -347,12 +347,20 @@ type readerShell interface {
 	Destroy()
 }
 
-type nativeReaderShell struct{ *mygo.WebView }
+type nativeReaderShell struct {
+	*mygo.WebView
+	engineDark bool // enableEngineDark
+}
 
 func (s nativeReaderShell) CaptureVisible() ([]byte, kit.Rows, error) {
 	return captureVisible(s.WebView)
 }
-func (s nativeReaderShell) load() error { return s.Page().LoadURL("/reader.html") }
+func (s nativeReaderShell) load() error {
+	if s.engineDark {
+		return s.Page().LoadURL("/reader.html?enginedark")
+	}
+	return s.Page().LoadURL("/reader.html")
+}
 func (s nativeReaderShell) signal(b webui.ReaderBinding) error {
 	return webui.ReaderBound.EmitPage(s.Page(), b)
 }
@@ -364,7 +372,7 @@ func (p *platform) newReaderShell() (readerShell, error) {
 		return nil, err
 	}
 	lockPage(v.Page())
-	return nativeReaderShell{v}, nil
+	return nativeReaderShell{v, enableEngineDark(v.Page())}, nil
 }
 
 // bodyView is one assignment, also the native layout and screenshot cache key.

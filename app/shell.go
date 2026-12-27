@@ -525,6 +525,11 @@ func (a *App) view() {
 				defer live.Bump()
 				a.openPalette()
 			})
+			ui.Shortcut(ui.Cmd, ui.KeyB, func() {
+				if !ui.Current().ShortcutRepeated() {
+					a.ToggleSidebar()
+				}
+			})
 			a.titleBar(barH)
 			if splitChrome() {
 				a.contextBar()
@@ -1312,6 +1317,12 @@ func (a *App) updateCard() {
 			ui.Icon(icons.Get("arrow-right")).Style(s.Width(theme.Icon), s.Height(theme.Icon), s.TextColor(t.Muted), s.GroupHover(s.TextColor(t.Foreground)))
 		})
 	})
+}
+
+// closeSettings leaves settings for the page before them (Escape there).
+func (a *App) closeSettings() {
+	defer live.Bump()
+	a.navigate(a.leaveSettings())
 }
 
 // leaveSettings is where settings' way back goes: the last page before

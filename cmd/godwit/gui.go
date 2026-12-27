@@ -272,6 +272,7 @@ func gui(ctx context.Context, dataDir, open string) int {
 		OpenModels:      func() { onApp((*app.App).OpenModels) },
 		Navigate:        func(dir int) { onApp(func(a *app.App) { a.Navigate(dir) }) },
 		Search:          func() { onApp((*app.App).Search) },
+		Sidebar:         func() { onApp((*app.App).ToggleSidebar) },
 		NewConversation: func() { onApp((*app.App).NewConversation) },
 		PopupMenu: func(entries []webui.MenuEntry, x, y int) string {
 			if witView == nil || witOrigin == nil {
@@ -766,6 +767,10 @@ func readerDeps(roles *webui.Pages, onApp func(func(*app.App)), current func(int
 		OnSearch: func(id int) { onBody(id, func(a *app.App, v ui.NativeWebView) { a.BodySearch(v) }) },
 		OnSave:   func(id int) { onBody(id, func(a *app.App, v ui.NativeWebView) { a.BodySave(v) }) },
 		OnPrint:  func(id int) { onBody(id, func(a *app.App, v ui.NativeWebView) { a.BodyPrint(v) }) },
+		OnAct: func(id int, act string) {
+			onBody(id, func(a *app.App, v ui.NativeWebView) { a.BodyAct(v, act) })
+		},
+		OnSidebar: func(id int) { onBody(id, func(a *app.App, v ui.NativeWebView) { a.BodySidebar(v) }) },
 		OnBuilt: func(id int, b webui.ReaderBody) {
 			onBody(id, func(a *app.App, v ui.NativeWebView) { a.BodyBuilt(v, b.Message, b.Cut, b.Remote) })
 		},

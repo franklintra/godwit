@@ -1954,6 +1954,20 @@ func (p *mailPage) titleActions() {
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyR, reply("reply"))
 	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyR, reply("reply_all"))
+	// The list's single keys act wherever the focus is on the page, as on the
+	// open message: the list takes them first while it has the focus, and a
+	// field taking text keeps them. ⌫ stays the list's alone. A held key acts once.
+	for _, k := range []struct {
+		mods ui.Modifiers
+		key  ui.Key
+		cmd  MenuCommand
+	}{{0, ui.KeyE, MenuArchive}, {ui.Shift, ui.Key3, MenuDelete}, {0, ui.KeyDelete, MenuDelete}, {0, ui.KeyU, MenuToggleRead}, {0, ui.KeyS, MenuToggleStar}} {
+		ui.Shortcut(k.mods, k.key, func() {
+			if p.viewEdit == nil && !ui.Current().ShortcutRepeated() {
+				p.a.RunMenuCommand(k.cmd)
+			}
+		})
+	}
 	// Keep the pressed button through unrelated refreshes. A different
 	// session or a changed action must still cancel the press.
 	type buttons struct {
@@ -3309,6 +3323,25 @@ func (a *App) BodySave(view ui.NativeWebView) {
 func (a *App) BodyPrint(view ui.NativeWebView) {
 	if r := a.readerOf(view); r.focusView(view) {
 		r.printMail()
+	}
+}
+
+// BodyAct does a list action (archive, delete, toggle_read, toggle_star) for
+// a body's page, as its key does in the list (E, #, U, S).
+func (a *App) BodyAct(view ui.NativeWebView, act string) {
+	if !a.readerOf(view).current(view) || a.mail.viewEdit != nil {
+		return
+	}
+	switch cmd := MenuCommand(act); cmd {
+	case MenuArchive, MenuDelete, MenuToggleRead, MenuToggleStar:
+		a.RunMenuCommand(cmd)
+	}
+}
+
+// BodySidebar folds or expands the sidebar for a body's page (⌘B).
+func (a *App) BodySidebar(view ui.NativeWebView) {
+	if a.readerOf(view).current(view) {
+		a.ToggleSidebar()
 	}
 }
 

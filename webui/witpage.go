@@ -77,6 +77,7 @@ type WitPageDeps struct {
 	OpenModels  func()
 	Navigate    func(dir int)
 	Search      func()
+	Sidebar     func() // folds or expands the sidebar, as ⌘B
 	// NewConversation shows a new conversation, as the sidebar's 新对话 does.
 	NewConversation func()
 	// PopupMenu shows entries as a native menu at x, y of the page and
@@ -767,6 +768,9 @@ func (p *WitPage) OpenModels(ctx context.Context) error {
 // ErrBadDirection is returned for a Navigate that is not -1 or 1.
 var ErrBadDirection = errors.New("navigate goes back (-1) or forward (1)")
 
+// ErrBadAct is returned for an Act that is none of readerActs.
+var ErrBadAct = errors.New("not an action of the mail list's keys")
+
 // Navigate goes back (-1) or forward (1), as ⌘[ and ⌘] do natively.
 // NewConversation shows a new conversation (the input's /new).
 func (p *WitPage) NewConversation(ctx context.Context) error {
@@ -821,6 +825,16 @@ func (p *WitPage) Search(ctx context.Context) error {
 		return keyed(err)
 	}
 	p.w.d.Search()
+	return nil
+}
+
+// Sidebar folds or expands the sidebar, as ⌘B does natively: a page that
+// has the keyboard misses the native shortcut.
+func (p *WitPage) Sidebar(ctx context.Context) error {
+	if _, _, err := p.w.caller(ctx); err != nil {
+		return keyed(err)
+	}
+	p.w.d.Sidebar()
 	return nil
 }
 

@@ -40,6 +40,7 @@ status: proposed
 | `ListMessages(View)` | （白名单里有，工具未用） | 同 `ListThreads`，按 `scope.messages` |
 | `GetThread` | `get_thread`、`show_mail` | 会话不在范围内时和不存在一样；`Messages` 只含范围内的邮件；`Drafts` 按 `scope.drafts` 过滤 |
 | `GetMessageText` | `get_message`、`show_mail` | 邮件不在范围内时和不存在一样；附件仍只列名字、类型和大小 |
+| `AttachmentText`、`SaveAttachmentCopy` | `read_attachment`、`save_attachment` | 附件所在的邮件要在范围内，否则和不存在的附件一样；不写文件、不下载、不记审计 |
 | `Search(accountID, …)` | `search` | `accountID` 在范围外时返回空结果，和不存在的账户一样；全文检索加 `scope.messages` |
 | `SearchContacts` | `search_contacts` | 只从范围内的邮件整理联系人；只读通讯录（[0040](0040-readonly-carddav-address-books.md)）只取绑在「整个账户」都在范围内的账户上的那些，不绑账户的通讯录在设了范围时不给 |
 | `ListDrafts(accountID)`、`ListDraftsPage(accountID, cursor, limit)` | `list_drafts`（逐页调 `ListDraftsPage`） | 按 `scope.drafts`，见下 |

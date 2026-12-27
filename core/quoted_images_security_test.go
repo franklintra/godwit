@@ -129,8 +129,8 @@ func TestQuoteInvalidAndOverBudgetImagesAreDropped(t *testing.T) {
 	})
 }
 
-// The mcp role may reply but not download attachments: its reply copies only
-// quoted images already on this device, where the user's own reply fetches them.
+// A reply by the mcp role downloads nothing: it copies only quoted images
+// already on this device, where the user's own reply fetches them.
 func TestQuoteMCPReplyDownloadsNothing(t *testing.T) {
 	e, id := quotedFixture(t, `<img src="cid:x">`, map[string][]byte{"x": logo(t, 1)})
 	assert.Zero(t, e.count(t, "SELECT count(*) FROM attachments WHERE cache_path IS NOT NULL AND cache_path != ''"), "the fixture's image is not cached")

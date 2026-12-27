@@ -18,11 +18,20 @@ const (
 // and RequestMCPSend, whose outcome core decides by the user's 通过 MCP 发送 setting. Nothing else
 // sends, and besides DeleteMail and UndoCleanup below nothing here deletes or
 // moves mail, changes accounts, address books, settings, extensions or model
-// services, decides approvals or downloads attachments.
+// services, or decides approvals.
+// AttachmentText and SaveAttachmentCopy read one attachment of a message in
+// the scope, downloading it from the user's own mail server if it is not on
+// this device; that is their only network traffic, and what it brings goes into
+// the attachment cache like the user's own downloads. The first returns its
+// text, read by a process of its own; the second writes a copy into Godwit's
+// own folder, under a name and path core picks, never one the program names,
+// refuses the known kinds of programs, scripts and installers, and writes an
+// audit row. Making a copy may delete the oldest ones, never anything else.
 // AddAttachmentAt only with inline: it reads the file at a path the program
 // names into a draft as an image for its body, and only a png, jpeg, gif or
 // webp (sniffed, stored without its metadata); never any other file, and
-// nothing is fetched from a URL.
+// nothing is fetched from a URL or, on Windows, opened from a network path,
+// which would connect to the host it names (core.ErrNetworkPath).
 // SetThreadDeadline sets or clears one conversation's 期限 on this device
 // only, as the program source: it sends nothing, changes no mail, and cannot
 // replace or clear one the user set (core checks the message it cites).
@@ -74,6 +83,7 @@ var mcpMethods = map[string]bool{
 	"SetDraftOpenPGP": true, "ListSimpleLoginAliases": true, "SetDraftSimpleLoginAlias": true,
 	"StorageUsage": true, "DeleteMail": true, "ProposeCleanup": true, "GetCleanupList": true, "OpenCleanup": true,
 	"UndoCleanup": true, "CleanupBatches": true, "CleanupRecord": true,
+	"AttachmentText": true, "SaveAttachmentCopy": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not

@@ -311,11 +311,15 @@ func (p *ComposePage) Load(ctx context.Context) (ComposeState, error) {
 	if err != nil {
 		return ComposeState{}, err
 	}
+	sigID, err := signatureIDOf(ctx, svc, d, s.signature)
+	if err != nil {
+		return ComposeState{}, err
+	}
 	pgp, err := openpgpOf(ctx, svc, d)
 	if err != nil {
 		return ComposeState{}, err
 	}
-	out := ComposeState{SignatureHTML: sig, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
+	out := ComposeState{SignatureHTML: sig, SignatureID: sigID, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
 		FromAddress: s.fromAddress, FromError: s.fromError, ReplyTo: d.ReplyTo, Subject: d.Subject, Body: pageBody(d, editable), Quote: quoteOf(d, s.quote),
 		Attachments: attachments(d), Revision: d.Revision, Format: d.Format,
 		UpdatedAt: d.UpdatedAt.UnixMilli(), Theme: ThemeOf(st), Locale: i18n.Language(), FromProgram: d.FromProgram, OpenPGP: pgp}
@@ -454,6 +458,41 @@ func signatureChoices(ctx context.Context, svc Service) ([]SignatureChoice, erro
 		out = append(out, SignatureChoice{ID: s.ID, Name: s.Name})
 	}
 	return out, nil
+}
+
+// signatureIDOf is the signature d's signature block is, 0 for none of them
+// (core.SignedWith). Of several that read the same, it is the sender's own
+// (its identity's, else its account's), else the oldest.
+func signatureIDOf(ctx context.Context, svc Service, d core.Draft, block string) (int64, error) {
+	if block == "" {
+		return 0, nil
+	}
+	sigs, err := svc.ListSignatures(ctx)
+	if err != nil {
+		return 0, err
+	}
+	sigs = slices.DeleteFunc(sigs, func(s core.Signature) bool { return !core.SignedWith(block, s.HTML) })
+	if len(sigs) == 0 {
+		return 0, nil
+	}
+	if len(sigs) > 1 {
+		var own int64
+		if d.IdentityID != 0 {
+			ids, err := svc.ListIdentities(ctx, d.AccountID)
+			if err != nil {
+				return 0, err
+			}
+			if i := slices.IndexFunc(ids, func(i core.Identity) bool { return i.ID == d.IdentityID }); i >= 0 {
+				own = ids[i].SignatureID
+			}
+		}
+		for _, s := range sigs {
+			if s.ID == own || own == 0 && slices.Contains(s.Accounts, d.AccountID) {
+				return s.ID, nil
+			}
+		}
+	}
+	return sigs[0].ID, nil
 }
 
 // aliasOfCore is a as the page lists it.
@@ -629,7 +668,11 @@ func (p *ComposePage) SetSignature(ctx context.Context, id, revision int64) (Cha
 		return Change{}, err
 	}
 	s.adopt(d)
-	return changeOf(ctx, svc, d)
+	ch, err := changeOf(ctx, svc, d)
+	if ch.SignatureID != 0 { // the one picked, also when another reads the same
+		ch.SignatureID = id
+	}
+	return ch, err
 }
 
 // SetFormat saves the calling window's draft in format, core.FormatHTML or
@@ -1069,8 +1112,12 @@ func changeOf(ctx context.Context, svc Service, d core.Draft) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
+	id, err := signatureIDOf(ctx, svc, d, sig)
+	if err != nil {
+		return Change{}, err
+	}
 	pgp, err := openpgpOf(ctx, svc, d)
-	return Change{Revision: d.Revision, Attachments: attachments(d), SignatureHTML: shown,
+	return Change{Revision: d.Revision, Attachments: attachments(d), SignatureHTML: shown, SignatureID: id,
 		UpdatedAt: d.UpdatedAt.UnixMilli(), OpenPGP: pgp}, err
 }
 

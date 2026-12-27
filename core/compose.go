@@ -13,6 +13,7 @@ import (
 	netmail "net/mail"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -321,6 +322,22 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 func withSignature(body, sig string, cids map[string]bool, delim bool) string {
 	ed, quote, _ := mail.SplitDraft(body)
 	return mail.JoinDraft(ed, quote, signatureHTML(sig, cids, delim))
+}
+
+// SignedWith reports whether block, a draft's signature block (mail.SplitDraft's),
+// is the stored signature sig (Signature.HTML), with or without the "-- "
+// line: false once sig was edited after the draft was signed.
+func SignedWith(block, sig string) bool {
+	cids := map[string]bool{}
+	for _, cid := range mail.CIDs(sig) {
+		cids[cid] = true
+	}
+	stored := func(h string) string { // as a draft keeps it
+		_, _, h = mail.SplitDraft(mail.SanitizeDraft(h, cids))
+		return h
+	}
+	block = stored(block)
+	return block != "" && (block == stored(signatureHTML(sig, cids, false)) || block == stored(signatureHTML(sig, cids, true)))
 }
 
 // SignatureHTMLPrefix marks a stored signature as the settings editor's HTML;
@@ -833,9 +850,25 @@ func (s *Service) AddAttachment(ctx context.Context, draftID int64, srcPath stri
 	return a, err
 }
 
+// ErrNetworkPath refuses the mcp role a file on another computer.
+var ErrNetworkPath = errors.New("a network path is refused: opening it connects to that computer; give the full path of a file on this one")
+
+// networkPath reports whether opening path reaches the host it names, before
+// anyone approved it: Windows connects, and may sign in, to the host of
+// \\host\share, however it is spelled, so only a full path on a drive letter,
+// one the user mapped at most, is not one. It looks at path as os.Open gets
+// it: filepath.Abs makes \??\UNC\host\share a path on the current drive.
+func networkPath(path string) bool {
+	return runtime.GOOS == "windows" && !(filepath.IsAbs(path) && len(filepath.VolumeName(path)) == len("C:"))
+}
+
 // addAttachmentFile is AddAttachment; a rev >= 0 adds only to that revision
-// (else ErrStaleDraft). It returns the draft's revision after it.
+// (else ErrStaleDraft). It returns the draft's revision after it. For the mcp
+// role a networkPath is ErrNetworkPath, before anything opens it.
 func (s *Service) addAttachmentFile(ctx context.Context, draftID, rev int64, srcPath string, inline bool) (DraftAttachment, int64, error) {
+	if e, _ := apiAudit(ctx, "", 0); e.Source == AuditMCP && networkPath(srcPath) {
+		return DraftAttachment{}, 0, ErrNetworkPath
+	}
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return DraftAttachment{}, 0, err

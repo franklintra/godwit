@@ -2191,7 +2191,11 @@ func (p *mailPage) mailList(ls *listSel) {
 	}{{0, ui.KeyE, "archive"}, {ui.Shift, ui.Key3, "delete"}, {0, ui.KeyBackspace, "delete"}, {0, ui.KeyDelete, "delete"}, {0, ui.KeyU, "toggle_read"}, {0, ui.KeyS, "toggle_star"}} {
 		l.OnShortcut(k.mods, k.key, func() {
 			defer live.Bump()
-			doAct(k.act, p.chosen(data.Peek().rows))
+			on := p.chosen(data.Peek().rows)
+			if len(on) == 0 && !p.searched { // a mail opened from elsewhere (a link, a notification) has no row chosen
+				on = p.menuTargets()
+			}
+			doAct(k.act, on)
 		})
 	}
 	p.listKeys(l.Element)

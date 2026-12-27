@@ -173,3 +173,85 @@ func TestSettingsSearchFindsFormerTabs(t *testing.T) {
 	}
 	h.see("允许外部应用和脚本接入")
 }
+
+// ⌘F goes to the settings' search field, unfolding the sidebar it is in.
+func TestSettingsFindKey(t *testing.T) {
+	h, _ := withAccount(t)
+	h.openSettings("general")
+	for _, hidden := range []bool{false, true} {
+		h.app.sidebarHidden = hidden
+		live.Bump()
+		h.tt.Frame()
+		h.click(pageName("general")) // the focus elsewhere
+		if hidden {
+			h.app.sidebarHidden = true
+			live.Bump()
+			h.tt.Frame()
+		}
+		h.tt.Key(ui.Cmd, ui.KeyF)
+		h.until("the search field focused", func() bool { return h.tt.Focused("搜索设置") })
+		if h.app.sidebarHidden || h.app.palette.open {
+			t.Fatalf("hidden %t: sidebar hidden %t, palette open %t", hidden, h.app.sidebarHidden, h.app.palette.open)
+		}
+	}
+}
+
+// Escape closes settings to the page before them, wherever in settings: a
+// field's text and the search are left first, a dialog takes its own, and a
+// rule being written stays.
+func TestSettingsEscape(t *testing.T) {
+	h, _ := withAccount(t)
+	from := h.app.route
+	closed := func(want bool) {
+		t.Helper()
+		h.tt.Key(0, ui.KeyEscape)
+		h.drain()
+		h.tt.Frame()
+		if got := h.app.route == from; got != want {
+			t.Fatalf("at %+v after Escape, want settings closed: %t", h.app.route, want)
+		}
+	}
+	h.openSettings("general")
+	h.click(pageName("signatures")) // a second settings page: not back to the first
+	closed(true)
+
+	p := h.openSettings("general")
+	h.click("搜索设置")
+	h.tt.Type("本机")
+	h.tt.Frame()
+	closed(false)
+	if p.query != "" {
+		t.Fatalf("the search is still %q", p.query)
+	}
+	closed(true)
+
+	h.openSettings("labels")
+	h.click(i18n.T("settings.labels.new"))
+	h.until("the dialog", func() bool { return h.tt.HasText(i18n.T("settings.labels.dialog.new")) })
+	closed(false)
+	closed(true)
+
+	p = h.openSettings("rules")
+	h.click(i18n.T("settings.rules.new"))
+	h.until("the editor", func() bool { return p.rules.editing })
+	i := slices.IndexFunc(h.tt.AccessAll(), func(a ui.AccessInfo) bool {
+		return a.Role == ui.RoleTextField && a.Name == i18n.T("settings.rules.name")
+	})
+	if i < 0 {
+		t.Fatal("no name field")
+	}
+	r := h.tt.AccessAll()[i].Bounds
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	h.tt.MoveTo(at)
+	h.tt.Press(at, 0)
+	h.tt.Release(at)
+	h.tt.Type("Bills")
+	h.tt.Frame()
+	closed(false) // out of the field
+	closed(false) // and no further: the rule being written would be lost
+	if !p.rules.editing || p.rules.edit.Doc.Name != "Bills" {
+		t.Fatalf("editing %t, name %q: the rule being written is lost", p.rules.editing, p.rules.edit.Doc.Name)
+	}
+	h.click(i18n.T("common.cancel"))
+	closed(true)
+}

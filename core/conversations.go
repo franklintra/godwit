@@ -1002,6 +1002,10 @@ type runJob struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
+
+	// told: the event that ends its drive is out; resumeWaits: a resume waits
+	// for that. The ledger's lock guards both (runLedger.told).
+	told, resumeWaits bool
 }
 
 // snapshot is runs.snapshot: what a resume needs besides the conversation state.
@@ -1380,14 +1384,15 @@ func (s *Service) drive(job *runJob, end func(), run runFunc, req ai.Request, ou
 		fin = WitEvent{Event: ai.Event{Kind: "error", Err: &ai.Error{Code: ai.CodeInternal, Msg: "could not save the run: " + err.Error()}}}
 	}
 	fin.Ends = !applied
+	if s.ledger.beforeTell != nil {
+		s.ledger.beforeTell(job.id)
+	}
 	emit(fin)
 	if out != nil {
 		out.close()
 	}
-	if applied { // after the interrupt is out, so the resume's events follow it
-		if err := s.ledger.resume(ctx, job.id); err != nil {
-			slog.Default().Warn("could not resume after a first generation", "run", job.id, "err", err)
-		}
+	if err := s.ledger.told(ctx, job, applied); err != nil {
+		slog.Default().Warn("could not resume a run decided before its interrupt was sent", "run", job.id, "err", err)
 	}
 }
 

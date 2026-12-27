@@ -162,11 +162,13 @@ func TestReaderQueuedCallbacksAndSnapshotsDoNotFollowReusedShell(t *testing.T) {
 	d.OnSearch(old.id)
 	d.OnSave(old.id)
 	d.OnPrint(old.id)
+	d.OnAct(old.id, "archive")
+	d.OnSidebar(old.id)
 	d.OnBuilt(old.id, webui.ReaderBody{Binding: old.id, Message: 1})
 	d.OnFailed(old.id, 1, errors.New("retry"))
 	d.OnImagesFailed(old.id, 1, 1)
 	require.Empty(t, lookedUp, "do not resolve the shell on the IPC goroutine")
-	require.Len(t, queue, 10)
+	require.Len(t, queue, 12)
 
 	(*shells)[0].capture = func() {
 		release(true)

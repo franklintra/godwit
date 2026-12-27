@@ -30,6 +30,9 @@ var (
 	// soons tracks a pending bumpSoon per window, so one window hiding
 	// before its frame runs cannot block another window from bumping.
 	soons = map[*ui.Context]*soonState{}
+	// stale are the Topics bumped while no window showed, whose bindings
+	// run with the next Bump.
+	stale = map[*Topic]struct{}{}
 	// winRefs counts live madeIn registrations per window so closed windows
 	// are removed from soons.
 	winRefs = map[*ui.Context]int{}
@@ -71,36 +74,78 @@ func Bump() {
 		for _, st := range soons {
 			st.pending = false
 		}
+		for t := range stale {
+			delete(stale, t)
+			t.rev.Set(t.rev.Peek() + 1)
+		}
 		shape.Set(shape.Peek() + 1)
 	}
 }
 
 // bumpSoon is Bump in the window's next frame, before it lays out: the
 // results of a burst of reads (a mail opened, a refresh) that land in one
-// frame make the Pages anew once, not once each. Outside the window, or
-// while it is hidden and draws no frames, it is Bump.
+// frame make the Pages anew once, not once each. Outside the window it is
+// Bump.
+//
+// While every window is hidden, the frame comes as one shows again. MyGo
+// frees the elements and styles a remake drops only in a frame, and its
+// tables never shrink: a Bump per post would keep some 100 KB per sync
+// round for as long as the window lives.
 func bumpSoon() {
-	// Checked before pending: a window hidden since it asked for the frame
-	// draws none until it shows, which would leave pending set till then.
-	if win == nil || !inWindow() || ui.Current().WindowHidden().Peek() {
+	if win == nil || !inWindow() {
 		Bump()
 		return
 	}
 	c := ui.Current()
-	st := soons[c]
-	if st != nil && st.pending {
+	if !c.WindowHidden().Peek() {
+		bumpInFrame(c)
 		return
 	}
+	if !allHidden() {
+		// This window draws no frame, and one that shows reads the state too.
+		Bump()
+		return
+	}
+	bumpInFrame(c)
+	for o := range winRefs { // whichever shows first
+		if o != c {
+			o.Post(func() {
+				if st := soons[c]; st != nil && st.pending {
+					bumpInFrame(o)
+				}
+			})
+		}
+	}
+}
+
+// allHidden reports whether nothing of any window with bindings shows.
+func allHidden() bool {
+	for c := range winRefs {
+		if !c.WindowHidden().Peek() {
+			return false
+		}
+	}
+	return true
+}
+
+// bumpInFrame Bumps in the next frame of c, the current window, once
+// however often it is called before it.
+func bumpInFrame(c *ui.Context) {
+	st := soons[c]
 	if st == nil {
 		st = &soonState{}
 		soons[c] = st
 	}
-	st.pending = true
 	if st.loop != nil {
+		if st.pending && st.loop.Running() {
+			return
+		}
+		st.pending = true
 		if st.loop.Start(); st.loop.Running() {
 			return
 		}
 	}
+	st.pending = true
 	// The first time in this window, or its loop went with the component
 	// that made it.
 	st.loop = ui.OnFrame(func(ui.Frame) bool {
@@ -365,10 +410,16 @@ func NewTopic() *Topic { return &Topic{rev: ui.NewSignal(uint64(0))} }
 func (t *Topic) Get() uint64 { return t.rev.Get() }
 
 // Bump tells the topic's bindings that its state changed. Outside the
-// window it runs in the window, as Bump does.
+// window it runs in the window, as Bump does; while every window is hidden
+// it waits until one shows (bumpSoon).
 func (t *Topic) Bump() {
 	if win != nil && !inWindow() {
 		win.Post(t.Bump)
+		return
+	}
+	if win != nil && allHidden() {
+		stale[t] = struct{}{}
+		bumpSoon()
 		return
 	}
 	t.rev.Set(t.rev.Peek() + 1)

@@ -66,7 +66,7 @@ func (s *Service) copyQuoteImages(ctx context.Context, d Draft, sourceAccount in
 		}
 		sources[id] = source{store.Int(r[0]), store.Int(r[2])}
 	}
-	// The mcp role may reply but not download attachments (rpc/roles.go): for
+	// A reply by the mcp role downloads nothing (rpc/roles.go): for
 	// it, only images already on this device are copied.
 	src, _ := ctx.Value(externalSourceKey{}).(string)
 	cacheOnly := src == AuditMCP && uiSessionFromContext(ctx) == nil

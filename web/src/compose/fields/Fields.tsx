@@ -161,6 +161,7 @@ export function Fields({
   onKeepFrom,
   onFrom,
   signatures,
+  signature,
   onSignature,
   alias = 0,
   relay,
@@ -188,6 +189,8 @@ export function Fields({
   onFrom(account: number, identity: number): void;
   /** The signatures a draft can take, and the one chosen (0 for none) to put in it. */
   signatures: SignatureChoice[];
+  /** The one in the draft, 0 for none; unset when it is not one of them (edited since). */
+  signature?: number;
   onSignature(id: number): void;
   /** The SimpleLogin alias the draft is sent from, 0 for none (ADR 0053). */
   alias?: number;
@@ -218,6 +221,10 @@ export function Fields({
   const id = useId();
   const frozenNow = useRef(frozen); // as the menu returns: the fields may have frozen while it was open
   frozenNow.current = frozen;
+  const signatureName =
+    signature === 0
+      ? t("compose.signature.none")
+      : (signatures.find((s) => s.id === signature)?.name ?? t("compose.signature.select"));
   const [pending, setPending] = useState(none);
   const [ccOpen, setCcOpen] = useState(false);
   // The recipients changed elsewhere while an address was being typed: both kept, the clash shown
@@ -408,24 +415,35 @@ export function Fields({
         row(
           "signature",
           t("compose.signature"),
-          // The signature to put in this mail, whatever the account's default is: the system's menu
-          // lists them, then none. The body shows the one in place.
+          // The signature in this mail, whatever the account's default is: the pill names it, the
+          // system's menu lists them, then none.
           <button
             type="button"
             id={`${id}signature`}
             aria-label={t("compose.signature.select")}
+            title={signatureName}
             disabled={frozen}
             className="flex h-6 min-w-0 items-center gap-1 rounded-md bg-(--hover-tint) px-2 font-medium text-xs transition-colors hover:bg-(--tint-2) focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
             onClick={async (e) => {
               const chosen = await popupUnder(menu, e.currentTarget, [
-                ...signatures.map((s) => ({ id: String(s.id), label: s.name })),
+                ...signatures.map((s) => ({
+                  id: String(s.id),
+                  label: s.name,
+                  radio: true,
+                  checked: s.id === signature,
+                })),
                 separator,
-                { id: "0", label: t("compose.signature.none") },
+                {
+                  id: "0",
+                  label: t("compose.signature.none"),
+                  radio: true,
+                  checked: signature === 0,
+                },
               ]);
               if (chosen && !frozenNow.current) onSignature(Number(chosen)); // "0" is none
             }}
           >
-            <span className="min-w-0 truncate">{t("compose.signature.select")}</span>
+            <span className="min-w-0 truncate">{signatureName}</span>
             <RiArrowDownSLine className="size-3.5 shrink-0" />
           </button>,
         )}

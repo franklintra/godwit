@@ -13,9 +13,17 @@ func (s *Service) cacheDir(accountID int64) string {
 	return filepath.Join(s.dataDir, "cache", strconv.FormatInt(accountID, 10))
 }
 
-// AttachmentCacheUsage is the bytes the account's downloaded attachments take on disk.
+// AttachmentCacheUsage is the bytes the account's downloaded attachments take
+// on disk, with the copies programs made of them (SaveAttachmentCopy).
 func (s *Service) AttachmentCacheUsage(ctx context.Context, accountID int64) (int64, error) {
-	return dirUsage(ctx, s.cacheDir(accountID))
+	cache, err := dirUsage(ctx, s.cacheDir(accountID))
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range s.copyDirs(accountID) {
+		cache += filesUnder(c.path)
+	}
+	return cache, nil
 }
 
 // ArchiveUsage is the bytes a local archive's or an inbox-only (POP3)
@@ -47,8 +55,9 @@ func dirUsage(ctx context.Context, dir string) (int64, error) {
 	return n, err
 }
 
-// ClearAttachmentCache deletes the account's downloaded attachments; opening
-// one downloads it again. Other accounts' caches stay.
+// ClearAttachmentCache deletes the account's downloaded attachments and the
+// copies programs made of them; opening one downloads it again. Other
+// accounts' stay.
 func (s *Service) ClearAttachmentCache(ctx context.Context, accountID int64) error {
 	ctx, end, err := s.begin(ctx, accountID)
 	if err != nil {
@@ -65,5 +74,5 @@ func (s *Service) ClearAttachmentCache(ctx context.Context, accountID int64) err
 		WHERE cache_path IS NOT NULL AND message_id IN (SELECT id FROM messages WHERE account_id = ?)`, accountID); err != nil {
 		return err
 	}
-	return os.RemoveAll(s.cacheDir(accountID))
+	return errors.Join(os.RemoveAll(s.cacheDir(accountID)), s.removeAccountCopies(accountID))
 }

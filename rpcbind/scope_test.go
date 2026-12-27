@@ -48,6 +48,7 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 		return core.MessageSummary{}
 	}
 	aMsg, bMsg := inbox(a.ID), inbox(b.ID)
+	bAtt := must(t)(e.Svc.GetMessageText(ctx, bMsg.ID)).(core.MessageText).Attachments[0].ID
 	bDraft := must(t)(e.Svc.NewDraft(ctx, b.ID, "new", 0)).(core.Draft)
 	bDraft.To, bDraft.Subject = []string{"zq7@leak.example"}, "Zq7 draft"
 	bDraft = must(t)(e.Svc.SaveDraft(ctx, bDraft)).(core.Draft)
@@ -73,7 +74,8 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 	c := e.AddAccount(t, "cora@example.com")
 	e.Deliver(t, c.ID, "INBOX", coretest.Msg("dave@example.com", "cora@example.com", "Cora plan", "Shown.", coretest.MessageID("cora-plan@x")))
 	e.Deliver(t, c.ID, "Archive", coretest.Msg("Zq7 Reply <zq7r@leak.example>", "cora@example.com", "Re: Cora plan", "Zq7 reply body.", coretest.InReplyTo("cora-plan@x")))
-	e.Deliver(t, c.ID, "Archive", coretest.Msg("Zq7 Archived <zq7a@leak.example>", "cora@example.com", "Zq7 archived", "Zq7 archived body, please reply by Friday."))
+	e.Deliver(t, c.ID, "Archive", coretest.Msg("Zq7 Archived <zq7a@leak.example>", "cora@example.com", "Zq7 archived", "Zq7 archived body, please reply by Friday.",
+		coretest.Attachment("zq7c.txt", "text/plain", []byte("zq7"))))
 	var cInbox, cArchive int64
 	for _, f := range must(t)(e.Svc.ListFolders(ctx, c.ID)).([]core.Folder) {
 		switch f.Name {
@@ -86,6 +88,7 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 	archived := must(t)(e.Svc.ListMessages(ctx, core.View{FolderID: cArchive}, "", 0)).(core.MessagePage).Items
 	require.Len(t, archived, 2)
 	cReply, cArchived := archived[1], archived[0] // newest first
+	cAtt := must(t)(e.Svc.GetMessageText(ctx, cArchived.ID)).(core.MessageText).Attachments[0].ID
 	// A conversation C's INBOX holds one message of: begun (so named) and last
 	// answered in Projects, which C does not give, the answer asking for a reply date.
 	require.NoError(t, e.IMAP(c.ID).User.Create("Projects", nil))
@@ -195,6 +198,14 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 			func(w bool) []any { return []any{pick(w, bMsg.ID)} },
 			func(w bool) []any { return []any{pick(w, cArchived.ID)} },
 			func(w bool) []any { return []any{pick(w, cReply.ID)} },
+		},
+		"AttachmentText": {
+			func(w bool) []any { return []any{pick(w, bAtt), 0} },
+			func(w bool) []any { return []any{pick(w, cAtt), 0} },
+		},
+		"SaveAttachmentCopy": {
+			func(w bool) []any { return []any{pick(w, bAtt)} },
+			func(w bool) []any { return []any{pick(w, cAtt)} },
 		},
 		"Search": {
 			func(w bool) []any { return []any{pick(w, b.ID), "zq7", 50} },
@@ -370,6 +381,8 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 	assert.True(t, same(withB, without), "sent at once, C's own draft is missing all the same:\n%s\n%s", withB, without)
 	settings.MCPSend = core.MCPSendConfirm
 	must(t)(e.Svc.SetSettings(ctx, settings))
+	assert.NoDirExists(t, filepath.Join(e.DataDir, "mcp-files"), "no attachment outside the scope copied")
+	assert.Zero(t, cacheFiles(e.DataDir), "nor downloaded")
 	assert.Equal(t, before, drafts(), "nothing written to B's and C's drafts")
 	assert.Empty(t, e.Sent(b.ID))
 	assert.Empty(t, e.Sent(c.ID))

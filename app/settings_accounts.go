@@ -1231,7 +1231,12 @@ func (p *settingsPage) dialogShell() {
 		})
 	}, func() {
 		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(live.H(p.closeDialog))
-		kit.Button(d.label, d.opts).Disabled(live.F(func() bool {
+		kit.ButtonFrame(d.opts).Label(d.label).Children(func() {
+			live.Show(func() bool { return p.busy }, func() { // removing a large account takes a while
+				kit.Spinner().Style(style.Width(theme.Icon), style.Height(theme.Icon))
+			})
+			ui.Text(d.label)
+		}).Disabled(live.F(func() bool {
 			d, ok := p.dialogParts()
 			return !ok || p.busy || d.incomplete // the fields as they are typed
 		})).OnClick(func() {

@@ -1186,3 +1186,69 @@ func TestComposeSetFormat(t *testing.T) {
 	assert.Contains(t, ch.SignatureHTML, "Godwit")
 	assert.Contains(t, ch.QuoteHTML, "the plan", "an HTML draft's quote renders again")
 }
+
+// The page names the signature in the draft (#1226): the sender's own from the
+// start, then the one picked, as long as it still reads as stored.
+func TestComposeSignatureID(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	newSig := func(name, html string) int64 {
+		t.Helper()
+		s, err := f.e.Svc.CreateSignature(ctx, name)
+		require.NoError(t, err)
+		_, err = f.e.Svc.UpdateSignature(ctx, s.ID, core.SignaturePatch{HTML: &html})
+		require.NoError(t, err)
+		return s.ID
+	}
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	rich := core.SignatureHTMLPrefix + `<p style="color: red !important; margin:0">A &amp; B&nbsp;<a href="https://acme.example">Acme</a></p>` +
+		`<table width="200"><tr><td>x</td></tr></table>`
+	logo := newSig("Logo", rich+`<p><img src="data:image/png;base64,`+png+`" width="10"></p>`)
+	bare := newSig("Bare", rich)
+	twin := newSig("Twin", rich)
+	text := newSig("Text", "Alice <a>\n\"Godwit\"")
+	for _, delim := range []bool{false, true} {
+		cfg, err := f.e.Svc.GetSettings(ctx)
+		require.NoError(t, err)
+		cfg.SignatureDelimiter = delim
+		_, err = f.e.Svc.SetSettings(ctx, cfg)
+		require.NoError(t, err)
+		for _, own := range []int64{logo, bare, twin, text} {
+			_, err := f.e.Svc.UpdateAccount(ctx, f.acc.ID, core.AccountPatch{SignatureID: &own})
+			require.NoError(t, err)
+			d, err := f.e.Svc.NewDraft(ctx, f.acc.ID, "new", 0)
+			require.NoError(t, err)
+			f.c.Attach(1, d.ID)
+			st, err := f.page.Load(f.ctx(1))
+			require.NoError(t, err)
+			assert.Equal(t, own, st.SignatureID, "the account's own, delimiter %v", delim)
+			_, err = f.page.Save(f.ctx(1), ComposeEdit{Body: "<p>B</p>", Revision: st.Revision})
+			require.NoError(t, err)
+			st, err = f.page.Load(f.ctx(1))
+			require.NoError(t, err)
+			assert.Equal(t, own, st.SignatureID, "kept by a save, delimiter %v", delim)
+			rev := st.Revision
+			for _, id := range []int64{logo, bare, twin, text, 0} {
+				ch, err := f.page.SetSignature(f.ctx(1), id, rev)
+				require.NoError(t, err)
+				assert.Equal(t, id, ch.SignatureID, "the one picked, delimiter %v", delim)
+				rev = ch.Revision
+			}
+			f.c.Detach(1)
+		}
+	}
+
+	// A plain draft's is found too; one edited since is none of them.
+	d, err := f.e.Svc.NewDraft(ctx, f.acc.ID, "new", 0)
+	require.NoError(t, err)
+	f.c.Attach(1, d.ID)
+	bc, err := f.page.SetFormat(f.ctx(1), core.FormatPlain, d.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, text, bc.SignatureID)
+	_, err = f.e.Svc.UpdateSignature(ctx, text, core.SignaturePatch{HTML: ptr("Alice, retired")})
+	require.NoError(t, err)
+	st, err := f.page.Load(f.ctx(1))
+	require.NoError(t, err)
+	assert.Zero(t, st.SignatureID)
+	assert.Contains(t, st.SignatureHTML, "Godwit")
+}

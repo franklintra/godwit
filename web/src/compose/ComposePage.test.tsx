@@ -1066,12 +1066,20 @@ test("removing a confirmed identity before send requires a new address confirmat
 });
 
 test("picking a signature saves the body first and shows the new one", async () => {
-  vi.mocked(api.load).mockResolvedValue({ ...state, signatures: [{ id: 5, name: "Work" }] });
+  vi.mocked(api.load).mockResolvedValue({
+    ...state,
+    signatures: [
+      { id: 4, name: "Personal" },
+      { id: 5, name: "Work" },
+    ],
+    signatureId: 4,
+  });
   vi.mocked(api.setSignature).mockResolvedValue({
     revision: 9,
     attachments: [],
     conflict: false,
     signatureHtml: "<p>-- work sig</p>",
+    signatureId: 5,
     updatedAt: new Date(2026, 9, 10, 11, 42).getTime(),
     openpgp: { available: false, sign: false, encrypt: "off" },
   });
@@ -1081,10 +1089,13 @@ test("picking a signature saves the body first and shows the new one", async () 
   vi.mocked(api.popupMenu).mockImplementationOnce(
     async (entries) => entries.find((e) => e.label === "Work")?.id ?? "",
   );
-  await userEvent.click(screen.getByRole("button", { name: "要使用的签名" }));
+  const picker = screen.getByRole("button", { name: "要使用的签名" });
+  expect(picker).toHaveTextContent("Personal"); // the one in the mail (#1226)
+  await userEvent.click(picker);
   await waitFor(() => expect(api.setSignature).toHaveBeenCalledWith(5, 8));
   expect(order(vi.mocked(api.save))).toBeLessThan(order(vi.mocked(api.setSignature)));
   expect(await screen.findByText("-- work sig")).toBeInTheDocument();
+  expect(picker).toHaveTextContent("Work");
   expect(screen.queryByText("-- me")).not.toBeInTheDocument();
   expect(el).toHaveValue("正文!");
 });

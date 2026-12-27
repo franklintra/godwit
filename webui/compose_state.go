@@ -108,6 +108,9 @@ type ComposeState struct {
 	// fallback, and all a plain draft has ("").
 	QuoteHTML     string `json:"quoteHtml,omitempty"`
 	SignatureHTML string `json:"signatureHtml"`
+	// SignatureID is which of Signatures it is, 0 for none of them: no
+	// signature, or one since edited or deleted.
+	SignatureID int64 `json:"signatureId,omitempty"`
 	// Format is core.Draft.Format: "plain" edits the body as text.
 	Format string `json:"format"`
 	// Attachments are the draft's files, its images in the body not among
@@ -172,8 +175,10 @@ type Change struct {
 	Attachments []Attachment `json:"attachments"`
 	// Conflict means the draft changed elsewhere: nothing was done.
 	Conflict bool `json:"conflict"`
-	// SignatureHTML is the draft's signature as ComposeState has it.
+	// SignatureHTML and SignatureID are the draft's signature as ComposeState
+	// has it.
 	SignatureHTML string `json:"signatureHtml"`
+	SignatureID   int64  `json:"signatureId,omitempty"`
 	// UpdatedAt is when the draft was last stored, in Unix milliseconds.
 	UpdatedAt int64 `json:"updatedAt"`
 	// OpenPGP is the draft's after the change: another account may have

@@ -75,8 +75,8 @@ func cacheFiles(dataDir string) int {
 
 // The mcp role's whole surface, compared with every method of *core.Service.
 func TestMCPAllowlistContents(t *testing.T) {
-	want := []string{"CleanupBatches", "CleanupRecord", "DeleteMail", "FindMessagesByMessageID", "GetCleanupList", "GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListDraftsPage", "ListFolders",
-		"ListIdentities", "ListMessages", "ListSimpleLoginAliases", "ListThreads", "NewDraft", "OpenCleanup", "OpenDraft", "OpenMessage", "ProposeCleanup", "RequestMCPSend", "SaveDraft", "SavedViews", "Search", "SearchContacts",
+	want := []string{"AttachmentText", "CleanupBatches", "CleanupRecord", "DeleteMail", "FindMessagesByMessageID", "GetCleanupList", "GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListDraftsPage", "ListFolders",
+		"ListIdentities", "ListMessages", "ListSimpleLoginAliases", "ListThreads", "NewDraft", "OpenCleanup", "OpenDraft", "OpenMessage", "ProposeCleanup", "RequestMCPSend", "SaveAttachmentCopy", "SaveDraft", "SavedViews", "Search", "SearchContacts",
 		"SetDraftFrom", "SetDraftOpenPGP", "SetDraftSimpleLoginAlias", "SetThreadDeadline", "StorageUsage", "UndoCleanup", "ViewContents", "ViewGroupPage"}
 	newMode := []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`"new"`), json.RawMessage(`0`)}
 	var got []string
@@ -419,6 +419,37 @@ func TestAuditDeleteMail(t *testing.T) {
 	assert.Equal(t, 1, r.Messages)
 	require.NotZero(t, r.BatchID)
 	assert.Equal(t, [][]any{{"local_api", "DeleteMail", r.BatchID, ""}}, auditRows(t, e.DataDir))
+}
+
+// Each copy godwit mcp makes of an attachment is in the audit log; a refused
+// one, one that is not there and reading the text are not.
+func TestAuditSaveAttachmentCopy(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	ctx := t.Context()
+	acc := e.AddAccount(t, "alice@example.com")
+	e.Deliver(t, acc.ID, "INBOX", coretest.Msg("bob@example.com", "alice@example.com", "Files", "See attached.",
+		coretest.Attachment("q.csv", "text/csv", []byte("part,qty\nbolt,2\n")),
+		coretest.Attachment("run.bat", "text/plain", []byte("echo hi"))))
+	page, err := e.Svc.ListMessages(ctx, core.View{Unified: "inbox"}, "", 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	m, err := e.Svc.GetMessageText(ctx, page.Items[0].ID)
+	require.NoError(t, err)
+	require.Len(t, m.Attachments, 2)
+	csv, bat := m.Attachments[0].ID, m.Attachments[1].ID
+	mcp := dial(t, listen(t, e.Svc), rpc.RoleMCP)
+	var f core.AttachmentCopy
+	require.NoError(t, mcp.Call(ctx, "SaveAttachmentCopy", &f, csv))
+	assert.FileExists(t, f.Path)
+	var p core.AttachmentPage
+	require.NoError(t, mcp.Call(ctx, "AttachmentText", &p, csv, 0))
+	assert.Contains(t, p.Text, "bolt")
+	for id, code := range map[int64]string{bat: "attachment_blocked", 987654: "attachment_not_found"} {
+		var we *rpc.WireError
+		require.ErrorAs(t, mcp.Call(ctx, "SaveAttachmentCopy", nil, id), &we)
+		assert.Equal(t, code, we.Data.Code)
+	}
+	assert.Equal(t, [][]any{{"local_mcp", "SaveAttachmentCopy", csv, ""}}, auditRows(t, e.DataDir))
 }
 
 // 批准并发送 (ADR 0043) sends from the interface alone, audited as the ui's

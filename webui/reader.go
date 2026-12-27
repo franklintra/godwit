@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +128,11 @@ type ReaderDeps struct {
 	OnSave func(id int)
 	// OnPrint prints the current message, as ⌘P does natively.
 	OnPrint func(id int)
+	// OnAct does a list action (readerActs) to the mail open, as its single
+	// key does in the list.
+	OnAct func(id int, act string)
+	// OnSidebar folds or expands the sidebar, as ⌘B does natively.
+	OnSidebar func(id int)
 	// OnBuilt is told, for each page bound to b.Message, each body built
 	// as the message's current version: native shows the truncated notice
 	// by b.Cut and hides the remote-image notice once b.Remote. It runs
@@ -672,6 +678,39 @@ func (p *ReaderPage) Print(ctx context.Context, id int) error {
 	}
 	if p.r.d.OnPrint != nil {
 		p.r.d.OnPrint(id)
+	}
+	return nil
+}
+
+// readerActs are the actions Act takes: those of the list's single keys,
+// which only change mail as the user's own key does there.
+var readerActs = []string{"archive", "delete", "toggle_read", "toggle_star"}
+
+// Act does a list action to the mail open, as E, #, U and S do natively: a
+// page that has the keyboard misses the native shortcut.
+func (p *ReaderPage) Act(ctx context.Context, id int, act string) error {
+	_, err := p.r.caller(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(readerActs, act) {
+		return ErrBadAct
+	}
+	if p.r.d.OnAct != nil {
+		p.r.d.OnAct(id, act)
+	}
+	return nil
+}
+
+// Sidebar folds or expands the sidebar, as ⌘B does natively: a page that
+// has the keyboard misses the native shortcut.
+func (p *ReaderPage) Sidebar(ctx context.Context, id int) error {
+	_, err := p.r.caller(ctx, id)
+	if err != nil {
+		return err
+	}
+	if p.r.d.OnSidebar != nil {
+		p.r.d.OnSidebar(id)
 	}
 	return nil
 }

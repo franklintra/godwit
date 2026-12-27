@@ -239,7 +239,7 @@ type attachmentFetcher struct {
 	dialErr   error
 
 	// cacheOnly serves only parts already on this device: get never dials
-	// the account's server (an mcp caller may not download attachments) and
+	// the account's server (an mcp caller's reply downloads no images) and
 	// never waits on the account lock.
 	cacheOnly bool
 
