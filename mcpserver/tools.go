@@ -393,14 +393,18 @@ func messageText(ctx context.Context, c *rpc.Client, messageID int64, full bool)
 		untrusted(&b, id, "attachment_name", at.Filename)
 		untrusted(&b, id, "attachment_type", at.ContentType)
 	}
-	text, left := m.Text, 0
+	text, left, unmarked := m.Text, 0, false
 	if !full {
-		text, left = cutQuote(m.Subject, m.Text)
+		text, left, unmarked = cutQuote(m.Subject, m.Text)
 	}
 	body, cut := mail.CutUTF8(text, maxBody)
 	untrusted(&b, id, "body", body)
 	if left > 0 {
-		fmt.Fprintf(&b, "(%d characters of quoted earlier mail left out; full: true returns them)\n", left)
+		inside := ""
+		if unmarked {
+			inside = ", and any answer written inside it,"
+		}
+		fmt.Fprintf(&b, "(%d characters of quoted earlier mail%s left out; full: true returns them)\n", left, inside)
 	}
 	if cut || m.Truncated {
 		b.WriteString("(body truncated)\n")

@@ -26,17 +26,21 @@ const (
 	quoteWorth   = 500  // the fewest bytes worth cutting
 )
 
+// lineBreak is every character that some reader may show as a new line.
+var lineBreak = regexp.MustCompile(`\s*[\n\r\v\f\x{85}\x{2028}\x{2029}]\s*`)
+
 // field is one short mail-derived field of a block.
 type field struct{ name, value string }
 
 // block writes an item's short mail-derived fields in one marker, one
-// "name: value" line each, escaped as untrusted does. White space in a value
-// becomes single spaces, so a value cannot start a line that reads as another
-// field. Empty values are left out, and so is a block with none.
+// "name: value" line each, escaped as untrusted does. A line break in a value
+// becomes a space, so a value cannot start a line that reads as another
+// field; other white space stays, because update_draft removes an attachment
+// by its exact name. Empty values are left out, and so is a block with none.
 func block(b *strings.Builder, id string, lines ...field) {
 	open := false
 	for _, l := range lines {
-		v := strings.Join(strings.Fields(l.value), " ")
+		v := strings.TrimSpace(lineBreak.ReplaceAllString(l.value, " "))
 		if v == "" {
 			continue
 		}
@@ -109,20 +113,22 @@ var (
 
 // cutQuote cuts the earlier mail a reply quotes to its first quoteKeep bytes
 // (the latest mail it answers) and returns how many characters it left out.
-// What the sender wrote stays, below or between "> " lines too. A forward,
-// or a text that starts with the quoted headers, stays whole.
-func cutQuote(subject, text string) (string, int) {
+// What the sender wrote stays, below or between "> " lines too. A quote that
+// only headers start marks no line, so the cut can hold an answer written
+// inside it: unmarked is then true. A forward, or a text that starts with the
+// quoted headers, stays whole.
+func cutQuote(subject, text string) (short string, left int, unmarked bool) {
 	if len(text) < quoteKeep+quoteWorth || forwardSubject.MatchString(subject) || forwardMark.MatchString(text) {
-		return text, 0
+		return text, 0, false
 	}
 	lines := strings.Split(text, "\n")
 	var out []string
-	kept, left := 0, 0
+	kept := 0
 	rest, cutting := false, false // the rest is quoted; the last line was left out
 	for i, l := range lines {
 		if !rest && quotesFrom(lines, i) {
 			if strings.TrimSpace(strings.Join(lines[:i], "")) == "" {
-				return text, 0
+				return text, 0, false
 			}
 			rest = true
 		}
@@ -145,9 +151,9 @@ func cutQuote(subject, text string) (string, int) {
 		cutting = true
 	}
 	if left < quoteWorth {
-		return text, 0
+		return text, 0, false
 	}
-	return strings.Join(out, "\n"), left
+	return strings.Join(out, "\n"), left, rest
 }
 
 // quotesFrom reports whether all of lines from i on is quoted mail.
