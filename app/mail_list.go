@@ -2191,6 +2191,7 @@ func (p *mailPage) mailList(ls *listSel) {
 		first, _ := l.Visible()
 		return topGroup(p.a.clock.Now(), d.rows, d.es, first)
 	}
+	p.quotaAlert()
 	p.listHeader(head)
 	doAct := p.doAct
 	padR := th.Space(2)

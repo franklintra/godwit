@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -694,7 +695,7 @@ func (s *Service) inlineImageRefs(ctx context.Context, id int64) ([]inlineImageR
 		return nil, fmt.Errorf("message %d not found", id)
 	}
 	raw := store.BodyString(rows.Values[0][0])
-	ar, err := s.db.Query(ctx, "SELECT id, content_type, content_id FROM attachments WHERE message_id = ? ORDER BY id", id)
+	ar, err := s.db.Query(ctx, "SELECT id, content_type, content_id, filename FROM attachments WHERE message_id = ? ORDER BY id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -705,7 +706,7 @@ func (s *Service) inlineImageRefs(ctx context.Context, id int64) ([]inlineImageR
 	refs := sync.OnceValue(func() []string { return gomail.CIDs(raw) })
 	var out []inlineImageRef
 	for _, a := range ar.Values {
-		contentType := store.Str(a[1])
+		contentType := inlineImageType(store.Str(a[1]), store.Str(a[3]))
 		if cid := inlineCID(raw, store.Str(a[2]), contentType, refs, ids); cid != "" {
 			out = append(out, inlineImageRef{attID: store.Int(a[0]), cid: cid, contentType: contentType})
 		}
@@ -773,6 +774,28 @@ func (s *Service) InlineImagesStream(ctx context.Context, id int64) (<-chan Inli
 	return ch, nil
 }
 
+// inlineImageType is the image type an attachment of contentType and filename
+// shows as inline: contentType itself, or for application/octet-stream with a
+// raster image filename the type the name gives. Alibaba Mail's web client sends
+// pasted screenshots that way (#1194). The bytes are checked when the image
+// shows (imagefetch.Config), so a misnamed file still shows nothing.
+func inlineImageType(contentType, filename string) string {
+	if !strings.EqualFold(contentType, "application/octet-stream") {
+		return contentType
+	}
+	switch strings.ToLower(path.Ext(filename)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	}
+	return contentType
+}
+
 // inlineCID returns cid as the body raw spells it when raw shows that attachment
 // as an inline image, else "". Case is ignored: DavMail upper-cases the
 // Content-ID in BODYSTRUCTURE, so only the body keeps its real spelling. The
@@ -825,7 +848,7 @@ func (s *Service) readMessage(ctx context.Context, id int64, loadRemoteImages, l
 			Size: int(store.Int(a[3])), Inline: store.Int(a[4]) != 0}
 		msg.Attachments = append(msg.Attachments, info)
 		// nil ids: this only notes which cids show, so a case match landing on another's is harmless
-		if cid := inlineCID(raw, store.Str(a[5]), info.ContentType, refs, nil); lazy && cid != "" {
+		if cid := inlineCID(raw, store.Str(a[5]), inlineImageType(info.ContentType, info.Filename), refs, nil); lazy && cid != "" {
 			inline[cid] = gomail.Attachment{}
 		}
 	}
@@ -1145,8 +1168,42 @@ var ErrPurgeTooLate = errors.New("cannot undo: messages already permanently dele
 // the push waits UndoPurgeWindow for an UndoPurge. A move out of Trash/Junk
 // before the push cancels it, and the fetch after the push drops the rows.
 // In a local archive they and their originals are deleted at once, with no
-// undo (ADR 0036).
+// undo (ADR 0036). Called by a program (the full role) on other accounts, it
+// is DeleteMail: held, protected mail kept (ADR 0071).
 func (s *Service) DeleteForever(ctx context.Context, ids []int64) error {
+	holds := false
+	if byProgram(ctx) && len(ids) > 0 {
+		var err error
+		if ids, err = s.resolve(ctx, ids); err != nil { // a merged message's old ID
+			return err
+		}
+		r, err := s.db.Query(ctx, "SELECT DISTINCT account_id FROM messages WHERE id IN ("+sqlList(ids)+")")
+		if err != nil {
+			return err
+		}
+		if len(r.Values) > 1 { // as targets refuses them, before choosing the hold by one of them
+			return errors.New("the messages belong to different accounts")
+		}
+		if len(r.Values) > 0 {
+			if holds, err = s.programHolds(ctx, store.Int(r.Values[0][0])); err != nil {
+				return err
+			}
+		}
+	}
+	if holds { // as for the user, only mail in Trash or Junk
+		r, err := s.db.Query(ctx, "SELECT DISTINCT l.message_id FROM message_locations l JOIN folders f ON f.id = l.folder_id WHERE l.shown = 1 AND f.role IN ('trash', 'junk') AND l.message_id IN ("+sqlList(ids)+")")
+		if err != nil {
+			return err
+		}
+		binned := make([]int64, len(r.Values))
+		for i, v := range r.Values {
+			binned[i] = store.Int(v[0])
+		}
+		if len(binned) == 0 {
+			return nil
+		}
+		return s.programDelete(ctx, binned, "DeleteForever")
+	}
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	acc, ts, err := s.targets(ctx, ids)
@@ -1192,8 +1249,37 @@ func (s *Service) DeleteForever(ctx context.Context, ids []int64) error {
 // DeleteForever, and returns the IDs it queued for an UndoPurge; mail already
 // being deleted is left to its own purge. On an error it returns those queued
 // before it. A local archive's Trash is emptied at once, as DeleteForever
-// does there, and the IDs are nil: nothing is left to undo.
+// does there, and the IDs are nil: nothing is left to undo. Called by a
+// program on another account, its mail is held as DeleteMail holds it, and
+// the IDs are nil: UndoCleanup takes it back.
 func (s *Service) EmptyFolder(ctx context.Context, folderID int64) ([]int64, error) {
+	if byProgram(ctx) {
+		r, err := s.db.Query(ctx, "SELECT role, account_id FROM folders WHERE id = ?", folderID)
+		if err != nil {
+			return nil, err
+		}
+		if len(r.Values) == 0 {
+			return nil, fmt.Errorf("folder %d not found", folderID)
+		}
+		if role := store.Str(r.Values[0][0]); role != "trash" && role != "junk" {
+			return nil, fmt.Errorf("cannot empty folder with role %q", role)
+		}
+		holds, err := s.programHolds(ctx, store.Int(r.Values[0][1]))
+		if err != nil {
+			return nil, err
+		}
+		if holds { // mail held there keeps its date: shortening it would let a program skip the hold
+			cs, err := s.pickMail(ctx, nil, &MailFilter{FolderID: folderID})
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]int64, len(cs))
+			for i, c := range cs {
+				ids[i] = c.id
+			}
+			return nil, s.programDelete(ctx, ids, "EmptyFolder")
+		}
+	}
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	rows, err := s.db.Query(ctx, "SELECT account_id, role FROM folders WHERE id = ?", folderID)
@@ -1208,12 +1294,21 @@ func (s *Service) EmptyFolder(ctx context.Context, folderID int64) ([]int64, err
 	if role != "trash" && role != "junk" {
 		return nil, fmt.Errorf("cannot empty folder with role %q", role)
 	}
+	now := s.clk().Now()
+	due := now.Add(UndoPurgeWindow)
+	// Mail held there (待删除, ADR 0071) goes with it, as soon as the rest.
+	held, err := s.db.Execute(ctx, `UPDATE ops SET payload = json_set(payload, '$.due_at', ?) WHERE kind = 'purge' AND state = 'pending'
+		AND account_id = ? AND src_folder_id = ? AND json_extract(payload, '$.due_at') > ?`, due.UnixMilli(), acc, folderID, due.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	if held.Changes > 0 {
+		defer s.wakeForOps(ctx, acc, now)
+	}
 	msgRows, err := s.db.Query(ctx, "SELECT m.id, m.thread_id FROM messages m WHERE "+shownIn("(?)")+" AND "+notPurgedCond, folderID)
 	if err != nil || len(msgRows.Values) == 0 {
 		return nil, err
 	}
-	now := s.clk().Now()
-	due := now.Add(UndoPurgeWindow)
 	ids := make([]int64, len(msgRows.Values))
 	ts := make([]target, len(msgRows.Values))
 	stmts := make([]sqlite.Statement, len(msgRows.Values))

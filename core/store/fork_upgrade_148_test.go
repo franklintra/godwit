@@ -44,8 +44,8 @@ func forkDB94(t *testing.T) string {
 // plain text, server drafts and OpenPGP objects the fork steps made, 95, 97,
 // 98, 100 and 102 run, and every fork column, table and row is kept.
 func TestForkUpgrade94To148(t *testing.T) {
-	require.Len(t, store.Migrations, 104)
 	path := forkDB94(t)
+	cutMigrations(t, 104)
 	db, err := store.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer db.Close()
