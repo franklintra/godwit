@@ -860,6 +860,46 @@ func TestWorkerClosesWatchWhenParkingOnExternalReauth(t *testing.T) {
 	workerResumed(t, e, "after-external-reauth@x")
 }
 
+// TestRefusedPasswordOnThisComputerRetries: a bridge on this computer refuses
+// every login until it has loaded its accounts; the worker signs in again on
+// its own once it takes the password.
+func TestRefusedPasswordOnThisComputerRetries(t *testing.T) {
+	setFor(t, &localRefusedRetry, 100*time.Millisecond) // set before any worker starts
+	e, _ := newWorkerEnv(t)
+	user := e.s.keyringUser(e.acc.ID)
+	require.NoError(t, keyring.Set(keyringService, user, "wrong"))
+	require.ErrorIs(t, e.s.SyncNow(bg, e.acc.ID), backend.ErrAuthFailed)
+	e.s.wakeWorker(e.acc.ID)
+	waitSignal(t, e.parked, "worker parking", 5*time.Second)
+	waitSignal(t, e.parked, "worker parking again after a refused retry", 5*time.Second)
+	a, err := e.s.account(bg, e.acc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"reauth_required", "auth_rejected"}, []string{a.Status, a.StatusDetail})
+
+	require.NoError(t, keyring.Set(keyringService, user, "secret"))
+	e.put(t, "INBOX", msg("bridge-ready@x"))
+	require.Eventually(t, func() bool {
+		return e.count(t, "SELECT count(*) FROM messages WHERE message_id = 'bridge-ready@x'") == 1
+	}, 10*time.Second, 20*time.Millisecond, "the worker signs in again with no SyncNow")
+	a, err = e.s.account(bg, e.acc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", a.Status)
+}
+
+func TestRefusedRetry(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "localhost", "::1"} {
+		var waits []time.Duration
+		var d time.Duration
+		for range 5 {
+			d = refusedRetry(d, AuthPassword, host)
+			waits = append(waits, d)
+		}
+		assert.Equal(t, []time.Duration{15 * time.Second, time.Minute, 4 * time.Minute, 15 * time.Minute, 15 * time.Minute}, waits, host)
+	}
+	assert.Zero(t, refusedRetry(0, AuthPassword, "imap.example.com"), "a provider may lock the account")
+	assert.Equal(t, oauthRefusedRetry, refusedRetry(0, AuthOAuth, "imap.example.com"))
+}
+
 // Changing proxy settings via SetSettings redials running workers so active
 // Watch connections pick up the new proxy right away; unrelated settings do not.
 func TestSetSettingsProxyChangeRedialsWorkers(t *testing.T) {
