@@ -14,6 +14,7 @@ import (
 	"github.com/godwit-email/godwit/core/auth"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/store"
+	"github.com/godwit-email/godwit/internal/sysproxy"
 )
 
 // Background sync timing; tests lower the backoff.
@@ -33,6 +34,10 @@ var (
 	chatterWithin = 10 * time.Second
 	// oauthRefusedRetry: how long a worker parked on a refused OAuth token waits before signing in again.
 	oauthRefusedRetry = 15 * time.Minute
+	// localRefusedRetry: the same wait after a mail server on this computer
+	// refused the password, four times longer per refusal in a row, up to
+	// oauthRefusedRetry.
+	localRefusedRetry = 15 * time.Second
 	// focusCatchUp: the window coming to the front syncs every folder of an
 	// account whose last full sync is at least this old; one that synced them
 	// since goes on with its rounds as they come.
@@ -286,10 +291,11 @@ func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 	var aw accountWatch
 	defer aw.close()
 	var delay, pace time.Duration
+	var refused time.Duration    // the last wait before a refused login was tried again; 0 since a round went well
 	var only []backend.FolderRef // what the last server change touched; nil for a full round
 	var fullBy time.Time         // the next full round is due; rounds of only some folders keep it
 	for {
-		if !s.awaitCredentials(ctx, id, &aw, wake) {
+		if !s.awaitCredentials(ctx, id, &aw, &refused, wake) {
 			return
 		}
 		// Consume any wake queued alongside an IDLE update before reading
@@ -340,7 +346,7 @@ func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 			return
 		}
 		if err == nil {
-			delay = 0
+			delay, refused = 0, 0
 			if poll > 0 && !waitOrWake(ctx, poll, wake) {
 				return
 			}
@@ -435,9 +441,10 @@ func waitOrWake(ctx context.Context, d time.Duration, wake <-chan struct{}) bool
 // status and wakes it; so does any local change, which only re-reads the status.
 // An IMAP server refusing an OAuth token the provider just issued (auth_rejected) is
 // often passing, as Outlook's "User is authenticated but not connected" (#981),
-// so that parking ends after oauthRefusedRetry and the worker tries again. It
-// reports false when ctx ends.
-func (s *Service) awaitCredentials(ctx context.Context, id int64, aw *accountWatch, wake chan struct{}) bool {
+// so that parking ends after oauthRefusedRetry and the worker tries again. So is
+// a server on this computer refusing a password (refusedRetry). refused is the
+// wait before the last such retry, 0 for none. It reports false when ctx ends.
+func (s *Service) awaitCredentials(ctx context.Context, id int64, aw *accountWatch, refused *time.Duration, wake chan struct{}) bool {
 	var t *time.Timer // set once, so local changes do not push the retry back
 	defer func() {
 		if t != nil {
@@ -445,7 +452,7 @@ func (s *Service) awaitCredentials(ctx context.Context, id int64, aw *accountWat
 		}
 	}()
 	for {
-		r, err := s.db.Query(ctx, "SELECT status, status_detail = 'auth_rejected' AND recv_auth = ? AND recv_protocol = ? FROM accounts WHERE id = ?", AuthOAuth, auth.IMAP, id) // IMAP's; SMTP's never parks
+		r, err := s.db.Query(ctx, "SELECT status, status_detail = 'auth_rejected' AND recv_protocol = ?, recv_auth, recv_host FROM accounts WHERE id = ?", auth.IMAP, id) // IMAP's; SMTP's never parks
 		if err != nil || len(r.Values) == 0 || store.Str(r.Values[0][0]) != "reauth_required" {
 			return ctx.Err() == nil // on a read error the round reports it
 		}
@@ -454,9 +461,14 @@ func (s *Service) awaitCredentials(ctx context.Context, id int64, aw *accountWat
 		var retry <-chan time.Time // nil once the reason is another, as a revoked grant; Graph's is a missing consent
 		if store.Int(r.Values[0][1]) != 0 {
 			if t == nil {
-				t = time.NewTimer(oauthRefusedRetry)
+				if d := refusedRetry(*refused, store.Str(r.Values[0][2]), store.Str(r.Values[0][3])); d > 0 {
+					*refused = d
+					t = time.NewTimer(d)
+				}
 			}
-			retry = t.C
+			if t != nil {
+				retry = t.C
+			}
 		}
 		if onParked != nil {
 			onParked(id)
@@ -469,6 +481,23 @@ func (s *Service) awaitCredentials(ctx context.Context, id int64, aw *accountWat
 			return false
 		}
 	}
+}
+
+// refusedRetry is how long after host refused a login to try it again, 0 for
+// not until the user does; previous is the wait before the last retry. A
+// provider may lock an account after a few wrong passwords, so a refused
+// password is not tried again, except on this computer: a bridge there listens
+// before it has loaded its accounts, and refuses them until then with the reply
+// it gives a wrong password (Proton Mail Bridge's "no such user"). It may pass
+// logins on to a provider, so the waits grow.
+func refusedRetry(previous time.Duration, authType, host string) time.Duration {
+	switch {
+	case authType == AuthOAuth:
+		return oauthRefusedRetry
+	case sysproxy.OnThisComputer(host):
+		return min(max(4*previous, localRefusedRetry), oauthRefusedRetry)
+	}
+	return 0
 }
 
 // accountWatch holds a worker's persistent Watch session across sync rounds so
