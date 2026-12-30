@@ -42,6 +42,47 @@ func TestRecentSignInCodes(t *testing.T) {
 	require.NotZero(t, e.idOf(t, "new@x"))
 }
 
+// A server's filter may file a code as it arrives: Proton's calls any mail
+// with an unsubscribe header a newsletter. Moving a mail there is no arrival.
+func TestRecentSignInCodesInFolders(t *testing.T) {
+	e := newSyncEnv(t)
+	now := time.Now().Truncate(time.Second)
+	for _, folder := range []string{"Everything", "Labels", "Newsletters"} {
+		require.NoError(t, e.im.User.Create(folder, nil))
+	}
+	put := func(id, folder, code string) {
+		e.put(t, folder, eml(id, "Login <login@example.com>", e.acc.Email, "Verification code: "+code, now.Format(time.RFC1123Z), "Do not share this code."))
+	}
+	codes := func() (out []string) {
+		got, err := e.s.RecentSignInCodes(bg, now)
+		require.NoError(t, err)
+		for _, c := range got {
+			out = append(out, c.Code)
+		}
+		slices.Sort(out)
+		return out
+	}
+	put("old@x", "Newsletters", "111111")
+	e.sync(t) // the first import is no arrival
+	require.Empty(t, codes())
+	_, err := e.s.db.Execute(bg, "UPDATE folders SET role = 'all' WHERE name = 'Everything'") // as Proton's All Mail
+	require.NoError(t, err)
+
+	put("filed@x", "Everything", "222222")
+	put("filed@x", "Newsletters", "222222")
+	put("inbox@x", "Everything", "666666")
+	put("trash@x", "Trash", "444444")
+	put("archive@x", "Archive", "555555")
+	put("inbox@x", "INBOX", "666666")
+	e.sync(t)
+	require.Equal(t, []string{"222222", "666666"}, codes())
+
+	put("inbox@x", "Newsletters", "666666") // the same mail again, in a folder
+	put("filed@x", "Labels", "222222")
+	e.sync(t)
+	require.Equal(t, []string{"222222", "666666"}, codes(), "a second copy is not a second code")
+}
+
 // On mail under the Codes label, how a mail looks finds what no lexicon
 // reads: a code set apart, a lone button. Elsewhere it does not.
 func TestSignInCodesByLook(t *testing.T) {
