@@ -148,3 +148,11 @@ func TestLinkHostLookAlike(t *testing.T) {
 		}
 	}
 }
+
+// German addresses the reader as "du" too: "Bitte bestätige deine E-Mail-Adresse".
+func TestActionLinkGermanDu(t *testing.T) {
+	html := `<p>Bitte bestätige deine E-Mail-Adresse, um loszulegen.</p><a href="https://acme.example/c/1">Bestätige deine E-Mail-Adresse</a>`
+	if link, kind := mail.ActionLink("Willkommen bei Acme", "", html); link != "https://acme.example/c/1" || kind != mail.LinkConfirm {
+		t.Fatalf("link %q, kind %q", link, kind)
+	}
+}
