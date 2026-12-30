@@ -40,6 +40,9 @@ func (s *Service) RecentSignInCodes(ctx context.Context, now time.Time) ([]SignI
 	for _, row := range rows.Values {
 		subject, text, html := store.Str(row[1]), store.BodyString(row[3]), store.BodyString(row[4])
 		code, link, kind := signInFinds(subject, text, html, store.Int(row[6]) != 0)
+		if mail.MeetingPasscode(text, html, code) { // every invitation and update would raise the banner
+			code = ""
+		}
 		if code != "" || link != "" {
 			out = append(out, SignInCode{MessageID: store.Int(row[0]), AccountID: store.Int(row[7]), Code: code, Link: link, LinkKind: kind, From: store.Str(row[2]), ReceivedAt: time.Unix(store.Int(row[5]), 0)})
 		}

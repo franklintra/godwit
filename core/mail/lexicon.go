@@ -11,7 +11,8 @@ import (
 // words — and take their words from every lexicon at once, so mail in any
 // listed language is read without first guessing its language. Each field
 // is a regular-expression alternative, matched case-insensitively; Latin
-// words carry their own \b (RE2's \b knows only ASCII letters). Text and
+// words carry their own \b, but never after an accented letter: RE2's \b
+// knows only ASCII letters, so "sécurité\b" matches nothing. Text and
 // words alike are read with Traditional characters made Simplified
 // (simplified), so zh lists Simplified only and ja may write its kanji as is.
 // Adding a language is adding a lexicon and sample mails to its tests.
@@ -27,6 +28,8 @@ type lexicon struct {
 	signIn     string // words that make a mail about signing in, near an ambiguous hint
 	enter      string // telling to enter a code: "enter", "输入"
 	codeWords  string // a line speaking of a code, above a code alone on its line
+	otherCode  string // words that make a code one for something else: "promo", "booking", "tracking"
+	meeting    string // what a meeting's invitation says beside its passcode: "meeting ID", "join by phone"
 
 	// Replies and forwards: their quoted part, and a subject that repeats the old mail's.
 	replyPrefix string // "re", "回复"
@@ -59,14 +62,16 @@ const byLink = ` (?:by clicking|by tapping|using|with|via)(?: on)? (?:this|the)(
 var lexicons = []lexicon{
 	{
 		lang:           "en",
-		codeHints:      `\b(?:verification|authentication|login|sign[ -]?in|one[ -]time|single[ -]use)\s+(?:verification\s+)?code\b|\bOTP\b|\bpasscode\b`,
+		codeHints:      `\b(?:verification|authentication|log[ -]?in|sign[ -]?in|one[ -]time|single[ -]use|two[ -](?:factor|step)|2fa|mfa|tfa)\s+(?:(?:verification|authentication|security|sign[ -]?in|log[ -]?in)\s+)?code\b|\bOTP\b|\bpasscode\b|\b(?:one[ -]time|temporary)\s+password\b`,
 		ambiguous:      `\b(?:your|confirmation|security|activation)\s+code\b`,
 		receipt:        `\bauthorization\s+code\b`,
 		copulas:        `\bis\b`,
-		codeBefore:     `\bis (?:your|the)\b`,
-		signIn:         `\b(?:verif(?:y|ying|ication)|sign[ -]?in|log[ -]?in|authenticat\w*|two[ -]factor|2fa|password|passcode)\b|\bconfirm (?:your )?(?:email|account|identity)\b|\baccount needs activation\b|\bactivate (?:your )?account\b`,
-		enter:          `\b(?:enter|type|paste|input)\b`,
-		codeWords:      `\b(?:code|passcode|OTP)\b`,
+		codeBefore:     `\b(?:is|as) (?:your|the)\b`,
+		signIn:         `\b(?:verif(?:y|ying|ication)|sign[ -]?in|log[ -]?in|authenticat\w*|two[ -](?:factor|step)|2fa|password|passcode)\b|\bconfirm (?:your |this )?(?:e-?mail|account|identity|log[ -]?in)\b|\baccount (?:needs )?activation\b|\bactivate (?:your )?(?:[\w-]+ ){0,3}account\b|\bcreation of your account\b`,
+		enter:          `\b(?:enter(?:ing)?|typ(?:e|ing)|past(?:e|ing)|input)\b`,
+		codeWords:      `\b(?:code|passcode|OTP|PIN)\b|\b(?:one[ -]time|temporary)\s+password\b`,
+		otherCode:      `\b(?:promo\w*|save \$?\d+|wi-?fi|redeem|your (?:trip|stay)|registered (?:office|address)|discounts?|coupons?|vouchers?|referral|gift|sale|checkout|bookings?|reservation|itinerary|flight|tracking|shipment|parcel|invoice|receipt|purchase|giveaway|licen[cs]e|bar ?code|(?:qr|zip|area|postal|dress|source|error|sort|swift|product|item|order|invitation|membership)[ -](?:code|key)|your order)\b|% off\b`,
+		meeting:        `\bmeeting ID\b|\bzoom (?:meeting|webinar|link)\b|\bteams meeting\b|\b(?:join|dial[ -]in) by phone\b`,
 		replyPrefix:    `re|fwd?`,
 		replyHeader:    `-{2,}\s*(?:original message|forwarded message)\s*-{2,}|on .+ wrote:`,
 		replyFrom:      `from`,
@@ -98,6 +103,7 @@ var lexicons = []lexicon{
 		signIn:        `登录|登入|验证|激活(?:您|你)?的?(?:账户|帐户|账号)`,
 		enter:         `输入|填写|粘贴`,
 		codeWords:     `代码|验证码|校验码|确认码|授权码|动态码|动态密码`,
+		otherCode:     `优惠|折扣|兑换|促销|订单|预订|取件|快递|发票|消费|邀请码`,
 		replyPrefix:   `回复|答复|转发`,
 		replyHeader:   `在.+写道[:：]`,
 		replyFrom:     `发件人`,
@@ -125,6 +131,7 @@ var lexicons = []lexicon{
 		signIn:        `登入|驗證|認證|(?:啟用|開通)(?:您|你)?的?(?:帳戶|帳號)`,
 		enter:         `輸入|填寫|貼上`,
 		codeWords:     `代碼|驗證碼|認證碼|確認碼`,
+		otherCode:     `優惠|折扣|兌換|促銷|訂單|預訂|取件|包裹|發票|邀請碼`,
 		replyPrefix:   `回覆|轉寄|轉發`,
 		replyHeader:   `(?:於|在).+寫道[:：]`,
 		replyFrom:     `寄件者|寄件人`,
@@ -149,6 +156,7 @@ var lexicons = []lexicon{
 		signIn:        `ログイン|サインイン|認証|本人確認|パスワード`,
 		enter:         `入力|貼り付け`,
 		codeWords:     `コード|認証番号|確認番号`,
+		otherCode:     `クーポン|割引|注文|予約|配送|領収|招待`,
 		replyHeader:   `.+(?:さん)?は書きました[:：]`,
 		replyFrom:     `差出人|送信者`,
 		replySent:     `送信日時|日付`,
@@ -170,6 +178,7 @@ var lexicons = []lexicon{
 		signIn:        `로그인|인증|본인\s*확인|비밀번호`,
 		enter:         `입력|붙여넣`,
 		codeWords:     `코드|인증\s*번호`,
+		otherCode:     `쿠폰|할인|주문|예약|배송|영수증|초대`,
 		replyPrefix:   `답장|전달`,
 		replyFrom:     `보낸\s*사람`,
 		replySent:     `보낸\s*날짜|날짜`,
@@ -185,13 +194,15 @@ var lexicons = []lexicon{
 	},
 	{
 		lang:          "de",
-		codeHints:     `\b(?:Bestätigungs|Verifizierungs|Anmelde|Einmal|Login|Authentifizierungs)code\b|\bEinmalpasswort\b`,
+		codeHints:     `\b(?:Bestätigungs|Verifizierungs|Anmelde|Einmal|Login|Authentifizierungs)-?code\b|\bEinmalpasswort\b`,
 		ambiguous:     `\b(?:Sicherheits|Aktivierungs)code\b|\b(?:Ihr|dein)\s+Code\b`,
 		copulas:       `\blautet\b|\bist\b`,
 		codeBefore:    `\bist (?:Ihr|dein)\b`,
-		signIn:        `\b(?:anmeld\w*|einlogg\w*|verifizier\w*|authentifizier\w*|passwort)\b`,
+		signIn:        `\b(?:anmeld\w*|einlogg\w*|verifizier\w*|authentifizier\w*|passwort)\b|\bbestätig\w* (?:Sie )?(?:Ihre|deine) (?:E-Mail|Identität)|\bE-Mail(?:-Adresse)? (?:zu )?bestätigen\b`,
 		enter:         `\beingeben\b|\bgeben Sie\b|\bgib\b|\beinfügen\b`,
-		codeWords:     `\bCode\b|\bPIN\b`,
+		codeWords:     `\b\w*Code\b|\bPIN\b`,
+		otherCode:     `\b(?:Gutschein|Rabatt|Angebot|Aktionscode|Bestell|Buchung|Reservierung|Sendung|Lieferung|Rechnung|Quittung|Lizenz|Strichcode)`,
+		meeting:       `\b(?:Besprechungs|Meeting)-ID\b`,
 		replyPrefix:   `aw|wg`,
 		replyHeader:   `-{2,}\s*(?:Ursprüngliche Nachricht|Weitergeleitete Nachricht)\s*-{2,}|Am .+ schrieb .+:`,
 		replyFrom:     `von`,
@@ -201,7 +212,7 @@ var lexicons = []lexicon{
 		signInLead:    `(?:anmelden|einloggen|Anmeldelink)(?:\s+hier)?`,
 		delivery:      `\b(?:Anmelde|Login)-?link\b|\bdies(?:en|er) Link\b|\bLink\b[^\n]{0,60}(?:läuft|gültig)`,
 		alert:         `\bneue (?:Anmeldung|Gerät)|\bAnmeldeversuch|\bungewöhnlich`,
-		confirm:       `(?:E-Mail(?:-Adresse)?|Konto)\s+(?:bestätigen|verifizieren|aktivieren)|(?:bestätigen|verifizieren|aktivieren)\s+Sie\s+(?:Ihre\s+|Ihr\s+)?(?:E-Mail(?:-Adresse)?|Konto)`,
+		confirm:       `(?:E-Mail(?:-Adresse)?|Konto)\s+(?:bestätigen|verifizieren|aktivieren)|(?:(?:bestätigen|verifizieren|aktivieren)\s+Sie|bestätige|verifiziere|aktiviere)\s+(?:Ihre?\s+|deine?\s+)?(?:E-Mail(?:-Adresse)?|Konto)`,
 		reset:         `Passwort\s+(?:zurücksetzen|ändern)`,
 		clickTo:       `hier klicken,? um `,
 		fallback:      `(?:Schaltfläche|Button|Link)\s+funktioniert\s+nicht`,
@@ -211,13 +222,15 @@ var lexicons = []lexicon{
 	},
 	{
 		lang:           "fr",
-		codeHints:      `\bcode de (?:vérification|connexion|validation)\b|\bcode à usage unique\b|\bmot de passe à usage unique\b`,
-		ambiguous:      `\bcode de (?:confirmation|sécurité|activation)\b|\bvotre code\b`,
+		codeHints:      `\bcode (?:unique )?de (?:vérification|connexion|validation)\b|\bcode d['’]authentification\b|\bcode (?:PIN )?à usage unique\b|\bjeton de connexion\b|\bmot de passe à usage unique\b`,
+		ambiguous:      `\bcode (?:unique )?(?:de (?:confirmation\b|sécurité)|d['’](?:activation|accès)\b)(?: unique\b)?|\bcode confidentiel\b|\b(?:votre|ton) code\b`,
 		copulas:        `\best\b`,
-		codeBefore:     `\best votre\b`,
-		signIn:         `\b(?:connexion|connecter|vérifi\w*|authentifi\w*)\b|\bmot de passe\b`,
-		enter:          `\b(?:saisi\w*|entre[rz]|tape[rz]|colle[rz])\b`,
-		codeWords:      `\bcode\b`,
+		codeBefore:     `\best (?:votre|ton)\b|\bcomme\b`,
+		signIn:         `\b(?:connexion|connecter|vérifi\w*|authentifi\w*|identifiants?)\b|\bmot de passe\b|\bidentité|\b(?:confirme[rz]?|valide[rz]?|confirmation de|validation de)\s+(?:votre|ton|cette|l['’])\s*(?:adresse|e-?mail|compte|connexion|inscription)|\b(?:active[rz]|activation|création|vérification) (?:[^\s.]+ ){0,2}(?:de )?(?:votre |ton |du )?compte\b`,
+		enter:          `\b(?:saisi\w*|entre[rz]?|tape[rz]?|(?:copiez-)?colle[rz]?)\b`,
+		codeWords:      `\bcode\b|\bjeton\b`,
+		otherCode:      `\b(?:promo\w*|wi-?fi|lors du paiement|votre (?:reçu|voyage|séjour)|ACPR|CIB|établissement|siège social|réductions?|remise|soldes|offerte?s?|offre|bon d['’]achat|code du bon|coupon|parrainage|cadeau|panier|commandes?|réservation|colis|livraison|facture|billets?|avantage|jeu-concours|licence|code[ -](?:postal|source|barres?))\b`,
+		meeting:        `\bID de (?:la )?réunion\b|\bréunion (?:Teams|Zoom|Microsoft)\b`,
 		replyPrefix:    `tr`,
 		replyHeader:    `-{2,}\s*(?:Message d'origine|Message transféré)\s*-{2,}|Le .+ a écrit\s*:`,
 		replyFrom:      `de`,
@@ -245,6 +258,8 @@ var lexicons = []lexicon{
 		signIn:        `\b(?:iniciar sesión|inicio de sesión|verifica\w*|autentica\w*|contraseña)\b`,
 		enter:         `\b(?:introduce|introduzca|ingresa|ingrese|escribe|pega)\b`,
 		codeWords:     `\bcódigo\b`,
+		otherCode:     `\b(?:promo\w*|descuento|cupón|oferta|regalo|pedido|reserva|envío|factura|compra|licencia|código postal)`,
+		meeting:       `\bID de (?:la )?reunión`,
 		replyPrefix:   `rv`,
 		replyHeader:   `-{2,}\s*(?:Mensaje original|Mensaje reenviado)\s*-{2,}|El .+ escribió\s*:`,
 		replyFrom:     `de`,
@@ -268,6 +283,8 @@ var lexicons = []lexicon{
 		signIn:        `\b(?:entrar|login|fazer login|iniciar sessão|verifica\w*|autentica\w*|senha)\b`,
 		enter:         `\b(?:insira|digite|cole|introduza)\b`,
 		codeWords:     `\bcódigo\b`,
+		otherCode:     `\b(?:promo\w*|desconto|cupom|cupão|oferta|presente|pedido|reserva|encomenda|fatura|compra|licença|código postal)`,
+		meeting:       `\bID da reunião`,
 		replyPrefix:   `res|enc`,
 		replyHeader:   `Em .+ escreveu\s*:`,
 		replyFrom:     `de`,
@@ -291,6 +308,8 @@ var lexicons = []lexicon{
 		signIn:        `\b(?:accedi|accesso|login|verifica\w*|autentica\w*|password)\b`,
 		enter:         `\b(?:inserisci|digita|incolla|immetti)\b`,
 		codeWords:     `\bcodice\b`,
+		otherCode:     `\b(?:promo\w*|sconto|coupon|offerta|regalo|ordine|prenotazione|spedizione|fattura|acquisto|licenza|codice postale)`,
+		meeting:       `\bID riunione\b`,
 		replyHeader:   `Il .+ ha scritto\s*:`,
 		replyFrom:     `da`,
 		replySent:     `inviato|data`,
@@ -313,6 +332,7 @@ var lexicons = []lexicon{
 		signIn:        `вход|войти|подтвер\S*|верифика\S*|парол\S*|авториза\S*`,
 		enter:         `введите|вставьте|укажите`,
 		codeWords:     `код`,
+		otherCode:     `скидк|промо|купон|заказ|бронирован|посылк|накладн|чек|лиценз`,
 		replyHeader:   `-{2,}\s*(?:Исходное сообщение|Пересылаемое сообщение)\s*-{2,}|.+ пишет\s*:`,
 		replyFrom:     `от`,
 		replySent:     `отправлено|дата`,
@@ -333,6 +353,8 @@ var lexicons = []lexicon{
 		codeBefore:    `\bis (?:je|uw)\b`,
 		signIn:        `\b(?:inloggen|aanmelden|verifi(?:catie|eer|eren)|wachtwoord)\b`,
 		enter:         `\b(?:voer|vul|plak)\b`,
+		otherCode:     `\b(?:korting|actiecode|cadeau|bestelling|boeking|reservering|bezorg|factuur|licentie|postcode)`,
+		meeting:       `\bVergadering-?s?-?ID\b`,
 		replyPrefix:   `antw|dr`,
 		replyHeader:   `Op .+ schreef .+:`,
 		replyFrom:     `van`,
@@ -356,6 +378,7 @@ var lexicons = []lexicon{
 		signIn:        `\blogowani\S*|\bzaloguj|\bweryfikac\S*|\bzweryfikuj|\bhasł`,
 		enter:         `\bwprowadź|\bwpisz\b|\bwklej|\bpodaj\b`,
 		codeWords:     `\bkod`,
+		otherCode:     `\b(?:rabat|promo|kupon|prezent|zamówieni|rezerwacj|przesył|faktur|licencj|kod pocztowy)`,
 		replyPrefix:   `odp|pd`,
 		replyHeader:   `-{2,}\s*(?:Wiadomość oryginalna|Oryginalna wiadomość|Przekazana wiadomość)\s*-{2,}|.+ (?:napisał(?:a|\(a\))?|pisze)\s*:`,
 		replyFrom:     `od`,
@@ -377,6 +400,7 @@ var lexicons = []lexicon{
 		signIn:        `\bgiriş|\boturum aç|\bdoğrula|\bşifre`,
 		enter:         `\bgir(?:in|iniz)\b|\byapıştır`,
 		codeWords:     `\bkod`,
+		otherCode:     `\b(?:indirim|kampanya|kupon|hediye|sipariş|rezervasyon|kargo|fatura|lisans|posta kodu)`,
 		replyPrefix:   `ynt|ilt`,
 		replyFrom:     `kimden`,
 		replySent:     `gönderildi|tarih`,
@@ -398,6 +422,7 @@ var lexicons = []lexicon{
 		signIn:        `đăng nhập|xác minh|xác thực|mật khẩu`,
 		enter:         `nhập|dán`,
 		codeWords:     `mã`,
+		otherCode:     `giảm giá|khuyến mãi|quà tặng|đơn hàng|đặt chỗ|vận đơn|hóa đơn|giấy phép`,
 		replyFrom:     `từ`,
 		replySent:     `ngày gửi`,
 		signInSubject: `đăng nhập`,

@@ -88,3 +88,21 @@ func TestSignInCodesByLook(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, tags, "taken off by hand: no longer a code mail")
 }
+
+// An invitation, and each update of it, carries the meeting's passcode: it
+// opens the meeting and must not take the banner a sign-in code has.
+func TestRecentSignInCodesLeavesMeetingPasscodes(t *testing.T) {
+	e := newSyncEnv(t)
+	now := time.Now().Truncate(time.Second)
+	e.sync(t)
+	put := func(id, subject, body string) {
+		e.put(t, "INBOX", eml(id, "Bob <bob@example.com>", e.acc.Email, subject, now.Format(time.RFC1123Z), body))
+	}
+	put("meeting@x", "Weekly catch up", "Microsoft Teams meeting\r\nMeeting ID: 335 460 074\r\nPasscode: 482913")
+	put("code@x", "Sign in to Acme", "Your passcode is 731904")
+	e.sync(t)
+	got, err := e.s.RecentSignInCodes(bg, now)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "731904", got[0].Code)
+}
