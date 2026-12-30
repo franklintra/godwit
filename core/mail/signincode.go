@@ -16,7 +16,7 @@ var (
 	codeHint       = "(?:" + strongHints + "|" + ambiguousHints + "|" + receiptHints + ")"
 )
 
-const codeToken = `([0-9]{3}[ \t-][0-9]{3}|[A-Za-z0-9]{4,10})`
+const codeToken = `([0-9]{3}[ \t-][0-9]{3}|[A-Z0-9]{2,5}-[A-Z0-9]{3,6}|[A-Za-z0-9]{4,10})`
 
 var codeHints = ci(codeHint)
 
@@ -102,6 +102,7 @@ func signInCode(subject, text, htmlBody string) string {
 		}
 	}
 	s := simplified(strings.Join(lines, "\n")) // 驗證碼 reads as 验证码; candidates are offsets into s itself
+	s = urlRest.ReplaceAllString(s, "$1")      // no code stands in a URL, and a newsletter's are most of its text
 	code := ""
 	var candidates [][2]int
 	for _, hint := range allHints(s) {
@@ -144,16 +145,8 @@ func signInCode(subject, text, htmlBody string) string {
 		candidates = append(candidates, [2]int{m[2], m[3]})
 	}
 	for _, candidate := range candidates {
-		start, end := candidate[0], candidate[1]
-		// A token embedded in an address, URL or longer identifier is not a code.
-		if start > 0 && (asciiCodeByte(s[start-1]) || strings.ContainsRune("/@_.-", rune(s[start-1]))) {
-			continue
-		}
-		if end < len(s) && (asciiCodeByte(s[end]) || strings.ContainsRune("/@_-", rune(s[end])) || s[end] == '.' && end+1 < len(s) && asciiCodeByte(s[end+1])) {
-			continue
-		}
-		v := strings.NewReplacer(" ", "", "\t", "", "-", "").Replace(s[start:end])
-		if !strings.ContainsFunc(v, unicode.IsDigit) && (len(v) < 6 || v != strings.ToUpper(v)) {
+		v := codeAt(s, candidate[0], candidate[1])
+		if v == "" {
 			continue
 		}
 		if code != "" && code != v {
@@ -161,14 +154,80 @@ func signInCode(subject, text, htmlBody string) string {
 		}
 		code = v
 	}
+	if code == "" {
+		code = looseCode(s)
+	}
 	return code
 }
 
-// allHints are where every strong and every ambiguous hint stands in s.
+var meetingWords = ci(words(func(l lexicon) string { return l.meeting }))
+
+// MeetingPasscode: code, which SignInCode found in this mail, is the passcode
+// of a meeting the mail invites to. It opens the meeting and signs nobody in.
+func MeetingPasscode(text, htmlBody, code string) bool {
+	text, _ = unquoted(text, htmlBody)
+	text = simplified(text)
+	if code == "" || !meetingWords.MatchString(text) {
+		return false
+	}
+	for rest := text; ; {
+		before, after, ok := strings.Cut(rest, code)
+		if !ok {
+			return false
+		}
+		before = strings.TrimRight(before, " \t\r\n:：*")
+		if n := len(before) - len("passcode"); n >= 0 && strings.EqualFold(before[n:], "passcode") {
+			return true
+		}
+		rest = after
+	}
+}
+
+// codeAt is the code that s[start:end] writes, "" when it is none: part of
+// an address, a URL or a longer identifier, or an ordinary word. Digits lose
+// their spacing ("482 913"); letters keep their dash, which is part of the
+// code as people type it ("G7H-E6E").
+func codeAt(s string, start, end int) string {
+	if start > 0 && (asciiCodeByte(s[start-1]) || strings.ContainsRune("/@_.-", rune(s[start-1]))) {
+		return ""
+	}
+	if end < len(s) && (asciiCodeByte(s[end]) || strings.ContainsRune("/@_-", rune(s[end])) || s[end] == '.' && end+1 < len(s) && asciiCodeByte(s[end+1])) {
+		return ""
+	}
+	v := s[start:end]
+	upper := v == strings.ToUpper(v)
+	if !strings.ContainsFunc(v, unicode.IsLetter) {
+		return strings.NewReplacer(" ", "", "\t", "", "-", "").Replace(v)
+	}
+	if strings.Contains(v, "-") && !upper { // "e-mail", "24-hour"
+		return ""
+	}
+	if !strings.ContainsFunc(v, unicode.IsDigit) && (len(v) < 6 || !upper) {
+		return ""
+	}
+	return v
+}
+
+var urlRest = regexp.MustCompile(`(https?://)\S+`)
+
+// allHints are where every strong and every ambiguous hint stands in s, one
+// inside another too: "votre code de confirmation : 482913" holds "votre
+// code", and the code stands after "code de confirmation".
 func allHints(s string) [][]int {
 	var out [][]int
 	for _, re := range hintSearches {
-		out = append(out, re.FindAllStringIndex(s, -1)...)
+		for from := 0; from < len(s); {
+			hint := re.FindStringIndex(s[from:])
+			if hint == nil {
+				break
+			}
+			start, end := from+hint[0], from+hint[1]
+			out = append(out, []int{start, end})
+			from = end
+			if next := strings.IndexByte(s[start:end], ' '); next >= 0 {
+				from = start + next + 1
+			}
+		}
 	}
 	return out
 }
@@ -241,11 +300,14 @@ func beforeReply(text string) string {
 
 // simplified writes the Traditional characters these rules look for in their
 // Simplified form, so "驗證碼" and "重置密碼" read as "验证码" and "重置密码",
-// and folds Turkish İ/ı to i. Offsets are taken in its result, never mapped
+// folds Turkish İ/ı to i, and reads a no-break space, which French puts
+// before a colon, as a space. Offsets are taken in its result, never mapped
 // back to the input.
 func simplified(s string) string { return traditional.Replace(s) }
 
 var traditional = strings.NewReplacer(
+	"\u00a0", " ", "\u202f", " ", "\u2007", " ", // RE2's \s knows only ASCII spaces
+	"\u200b", "", "\u200c", "", "\u2060", "", "\ufeff", "", "\u00ad", "", // seen by nobody
 	"連結", "链接", // a word whose characters map apart (連 alone is 连); first, as keys match in order
 	// Turkish İ and ı, which case-insensitive matching keeps apart from i:
 	// "GİRİŞ YAP" reads as "giriş yap".
