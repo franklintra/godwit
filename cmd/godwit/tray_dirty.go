@@ -51,7 +51,7 @@ func (d trayDirty) reads() bool { return d.settings || d.codes || d.all || len(d
 // saved view's marks (thread ids only). It reads nothing. Where the bus
 // dropped events it sends events.Dropped, which reads everything again.
 //
-// The sign-in codes are recent inbox mail, found in it or by its Codes
+// The sign-in codes are in mail that just arrived, found in it or by its Codes
 // label (RecentSignInCodes): new mail reads them; a label change or a
 // change of an account's mail may show or take one away (codesMaybe).
 func trayEventDirty(ev events.Event) trayDirty {
