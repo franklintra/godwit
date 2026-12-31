@@ -290,7 +290,15 @@ func (s *Service) armWorker(id int64, w *worker) {
 func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 	wake := w.wake
 	var aw accountWatch
-	defer aw.close()
+	aw.live.init()
+	defer aw.reset()
+	pushCtx, stopPush := context.WithCancel(ctx)
+	pushDone := make(chan struct{})
+	go func() {
+		defer close(pushDone)
+		s.followGmailPush(pushCtx, id, &aw.live)
+	}()
+	defer func() { stopPush(); <-pushDone }()
 	var delay, pace time.Duration
 	var refused time.Duration    // the last wait before a refused login was tried again; 0 since a round went well
 	var only []backend.FolderRef // what the last server change touched; nil for a full round
@@ -321,6 +329,7 @@ func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 			fullBy = time.Now().Add(idleMax)
 		}
 		if s.inboxRounds.Load() && !full {
+			aw.live.close() // the next full round follows them again
 			if refs := s.inboxOnly(ctx, id); len(refs) > 0 {
 				only = refs
 				fullBy = time.Now().Add(idleMax) // a full round waits for the window
@@ -517,9 +526,11 @@ type accountWatch struct {
 	active   bool
 	poll     time.Duration
 	expires  time.Time
+	live     liveFolders // the other folders mail lands in; unlike Watch, kept past watchMaxAge
 }
 
 func (aw *accountWatch) reset() {
+	aw.live.close()
 	aw.close()
 	aw.poll = 0
 	aw.expires = time.Time{}
@@ -693,6 +704,14 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 			}
 		default:
 		}
+		// Every live folder is in a full round already.
+		if extra := aw.live.take(); only != nil {
+			for _, f := range extra {
+				if !slices.Contains(only, f) {
+					only = append(slices.Clip(only), f)
+				}
+			}
+		}
 	}
 	// midRound hands the round the folders changed since it began (the
 	// backend syncs them again between two folders); a change anywhere waits
@@ -704,7 +723,7 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 		if aw.anywhere {
 			return nil
 		}
-		out := aw.seen
+		out := append(aw.seen, aw.live.take()...)
 		aw.seen = nil
 		for _, f := range out {
 			if !slices.Contains(taken, f) {
@@ -717,7 +736,22 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 	pending := func() bool {
 		aw.mu.Lock()
 		defer aw.mu.Unlock()
-		return aw.anywhere || len(aw.seen) > 0
+		return aw.anywhere || len(aw.seen) > 0 || aw.live.pending()
+	}
+	// landed is where the pending changes are, nil for anywhere.
+	landed := func() []backend.FolderRef {
+		aw.mu.Lock()
+		inbox := !aw.anywhere && len(aw.seen) == 0
+		aw.mu.Unlock()
+		live := aw.live.take()
+		if inbox { // only live folders changed: touched would say anywhere
+			return live
+		}
+		out := aw.touched()
+		if out == nil {
+			return nil
+		}
+		return append(out, live...)
 	}
 	if err := s.syncNow(mailsync.WithChanged(ctx, midRound), id, false, only); err != nil {
 		return false, nil, err // syncNow announced it
@@ -726,6 +760,9 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 		afterWorkerSync(id, only)
 	}
 	if poll == 0 {
+		if only == nil && !s.inboxRounds.Load() {
+			aw.live.follow(ctx, s, id)
+		}
 		start := time.Now()
 		waitUntil := fullBy
 		if aw.active && !aw.expires.IsZero() && aw.expires.Before(waitUntil) {
@@ -733,7 +770,17 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 		}
 		t := time.NewTimer(time.Until(waitUntil))
 		defer t.Stop()
+	wait:
 		select {
+		case <-aw.live.updates:
+			chatter := time.Since(start) < chatterWithin && !aw.live.signaled()
+			switch {
+			case pending():
+				return chatter, landed(), nil
+			case len(taken) > 0: // as below
+				return chatter, slices.Clone(taken), nil
+			}
+			goto wait // a round took what this wake was for before it began
 		case <-aw.updates:
 			if !pending() {
 				// The round took these mid-round: the next round is of
@@ -746,7 +793,7 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 				// a busy server drive back-to-back rounds.
 				return time.Since(start) < chatterWithin, slices.Clone(taken), nil
 			}
-			return time.Since(start) < chatterWithin, aw.touched(), nil
+			return time.Since(start) < chatterWithin, landed(), nil
 		case err := <-aw.watched:
 			aw.detach()
 			return false, nil, s.workerFailed(ctx, id, err)

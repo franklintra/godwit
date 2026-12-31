@@ -23,6 +23,7 @@ import (
 )
 
 type config struct {
+	silentIdle                                       bool
 	move, uidplus, copyuid, noIdle, requireID, gmail bool
 	xoauth2                                          func(token string) bool // accepts an XOAUTH2 token; nil = not offered
 	sent                                             *IMAP                   // SMTP only: SaveToSent target
@@ -67,6 +68,9 @@ func WithoutCOPYUID() Option { return func(c *config) { c.copyuid = false } }
 // WithoutIdle removes IDLE from the advertised capabilities (the server adds it
 // on its own, so the connection strips it from CAPABILITY lines).
 func WithoutIdle() Option { return func(c *config) { c.noIdle = true } }
+
+// WithSilentIdle accepts IDLE and never reports a change in it.
+func WithSilentIdle() Option { return func(c *config) { c.silentIdle = true } }
 
 // IMAP is a running in-memory IMAP server with one user, alice/secret.
 type IMAP struct {
@@ -531,6 +535,10 @@ func (s session) Select(mb string, o *imap.SelectOptions) (*imap.SelectData, err
 // Idle polls for updates instead of using the memory backend's tracker, which
 // ignores updates queued before IDLE began; real servers report those at once.
 func (s session) Idle(w *imapserver.UpdateWriter, stop <-chan struct{}) error {
+	if s.s.cfg.silentIdle {
+		<-stop
+		return nil
+	}
 	t := time.NewTicker(10 * time.Millisecond)
 	defer t.Stop()
 	for {

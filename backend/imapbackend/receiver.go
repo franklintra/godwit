@@ -23,6 +23,10 @@ const (
 	// idleRestart ends and restarts a Watch's IDLE before servers drop it
 	// (RFC 2177 asks for at least every 29 minutes).
 	idleRestart = 25 * time.Minute
+	// folderIdleRestart is WatchFolder's: its session is not dialed again
+	// every few minutes as the inbox's is, so the commands between two IDLEs
+	// are what finds a connection lost without a reset (after a sleep).
+	folderIdleRestart = 5 * time.Minute
 )
 
 // Config is how to reach an account's IMAP server.
@@ -48,7 +52,10 @@ type Receiver struct {
 	updates atomic.Pointer[chan struct{}]
 }
 
-var _ backend.Receiver = (*Receiver)(nil)
+var (
+	_ backend.Receiver      = (*Receiver)(nil)
+	_ backend.FolderWatcher = (*Receiver)(nil)
+)
 
 // New is a Receiver on the account cfg reaches.
 func New(cfg Config) *Receiver { return &Receiver{cfg: cfg} }
@@ -289,7 +296,20 @@ func (l *literal) Close() error {
 // as INBOX is selected: a sync after that wake misses nothing. When ctx ends
 // it returns with IDLE still running; Close ends it. Its commands are
 // guarded as any verb's (StallTimeout); the wait in IDLE is not.
-func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.FolderRef)) (err error) {
+func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.FolderRef)) error {
+	var on []backend.FolderRef // nil at the first wake
+	return r.watch(ctx, "INBOX", nil, idleRestart, func() {
+		wake(on)
+		on = []backend.FolderRef{"INBOX"}
+	})
+}
+
+// WatchFolder is Watch for folder instead of INBOX.
+func (r *Receiver) WatchFolder(ctx context.Context, folder backend.FolderRef, wake func()) error {
+	return r.watch(ctx, string(folder), &imap.SelectOptions{ReadOnly: true}, folderIdleRestart, wake)
+}
+
+func (r *Receiver) watch(ctx context.Context, folder string, opts *imap.SelectOptions, restart time.Duration, wake func()) (err error) {
 	defer r.trace(&err)
 	c, wd, err := r.guarded(ctx)
 	if err != nil {
@@ -302,11 +322,10 @@ func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.Folder
 	updates := make(chan struct{}, 1)
 	r.updates.Store(&updates)
 	defer r.updates.Store(nil)
-	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+	if _, err := c.Select(folder, opts).Wait(); err != nil {
 		return err
 	}
-	wake(nil)
-	inbox := []backend.FolderRef{"INBOX"}
+	wake()
 	for {
 		// A NOOP first collects what the server queued meanwhile.
 		if err := c.Noop().Wait(); err != nil {
@@ -317,11 +336,11 @@ func (r *Receiver) Watch(ctx context.Context, wake func(folders []backend.Folder
 			return err
 		}
 		idling := wd.hold() // the server owes nothing until a change
-		t := time.NewTimer(idleRestart)
+		t := time.NewTimer(restart)
 		select {
 		case <-updates:
 			idling()
-			wake(inbox)
+			wake()
 		case <-t.C:
 			idling()
 		case <-c.Closed():
