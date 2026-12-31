@@ -27,9 +27,9 @@ jobs:
 
   simulator:
     if: github.repository != 'godwit-email/godwit'
-    # The repo variable MAC_RUNNER picks the Mac, as in fork-macos.yml: Avrea's
-    # when it is set, else GitHub's own.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    # MAC_RUNNER set: an Avrea Mac, as in fork-macos.yml. The one with macOS 27, for
+    # Xcode 27: the SDK that Tools/typecheck.sh checks against and the devices run.
+    runs-on: ${{ vars.MAC_RUNNER && 'avrea-macos-27-8-vcpu' || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -39,8 +39,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ steps.go-cache.outputs.dir }}
-          key: fork-ios-gocache-${{ vars.MAC_RUNNER }}-${{ github.sha }}
-          restore-keys: fork-ios-gocache-${{ vars.MAC_RUNNER }}-
+          key: fork-ios-gocache-27-${{ github.sha }}
+          restore-keys: fork-ios-gocache-27-
       - name: Select the newest Xcode
         run: |
           latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
@@ -58,7 +58,7 @@ jobs:
           xcodebuild -project Godwit.xcodeproj -scheme Godwit -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build \
-            2>&1 | tee build/xcodebuild.log | grep -E 'error:|warning: unre|BUILD|ld:' || true
+            > build/xcodebuild.log 2>&1 || { grep -E 'error:|ld:|BUILD' build/xcodebuild.log | sort -u; exit 1; }
           test -d build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
           ls -R build/dd/Build/Products/Debug-iphonesimulator/Godwit.app | head -40
       - name: Run in the simulator
@@ -79,7 +79,7 @@ jobs:
 
   device:
     if: github.repository != 'godwit-email/godwit'
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    runs-on: ${{ vars.MAC_RUNNER && 'avrea-macos-27-8-vcpu' || 'macos-26' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -105,7 +105,7 @@ jobs:
           xcodegen generate
           xcodebuild -project Godwit.xcodeproj -scheme Godwit -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath build/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build \
-            2>&1 | tee build/xcodebuild-device.log | grep -E 'error:|warning: unre|BUILD|ld:' || true
+            > build/xcodebuild-device.log 2>&1 || { grep -E 'error:|ld:|BUILD' build/xcodebuild-device.log | sort -u; exit 1; }
           app=build/dd/Build/Products/Release-iphoneos/Godwit.app
           for x in Widgets Share Notify; do test -x "$app/PlugIns/$x.appex/$x"; done
           test -f "$app/Assets.car" -a -f "$app/PrivacyInfo.xcprivacy" -a -d "$app/Metadata.appintents"
