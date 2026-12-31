@@ -11,7 +11,6 @@ bundle=org.tranie.godwit
 screens="inbox sidebar thread bill reply compose settings masked search inbox:dark thread:dark"
 mkdir -p build/shots
 rm -f build/shots/*
-codesign -s - --force --deep "$app" 2>/dev/null
 # A debug app also looks for its frameworks where it was built, and would load
 # SQLite twice on this machine: leave it only the copy inside the app.
 rm -rf "$(dirname "$app")/PackageFrameworks"
@@ -63,6 +62,7 @@ print([x["udid"] for k in newest for x in d[k] if sys.argv[1] in x["name"]][0])'
       echo "$screen: $(grep '^GODWIT' "$out.$screen" | tr '\n' ' ')"
     fi
     xcrun simctl io "$id" screenshot "build/shots/$kind-${screen/:/-}.png" 2>/dev/null
+    grep -q 'keychain_unavailable' "$out.$screen" && break # every other screen fails the same way
   done
   kill $server
   xcrun simctl shutdown "$id"

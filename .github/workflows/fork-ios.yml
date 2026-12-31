@@ -53,8 +53,10 @@ jobs:
         working-directory: ios
         run: |
           xcodegen generate
+          # Signed ad hoc: the simulator gives the keychain only to an app with entitlements.
           xcodebuild -project Godwit.xcodeproj -scheme Godwit -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build \
+            -derivedDataPath build/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build \
             2>&1 | tee build/xcodebuild.log | grep -E 'error:|warning: unre|BUILD|ld:' || true
           test -d build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
           ls -R build/dd/Build/Products/Debug-iphonesimulator/Godwit.app | head -40
