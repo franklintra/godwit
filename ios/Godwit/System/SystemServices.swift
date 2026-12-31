@@ -148,7 +148,7 @@ final class SystemServices {
         guard model.state == .ready else { return }
         let found = (try? await find(mail, for: .seconds(25))) ?? []
         // The user went elsewhere meanwhile: stay there.
-        guard opening == turn, router.mailbox == .inbox, router.thread == nil else { return }
+        guard opening == turn, router.mailbox == .inbox, router.thread == nil, router.archived == nil else { return }
         if let ref = found.first {
             router.show(thread: ref.threadID)
         } else {

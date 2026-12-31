@@ -71,7 +71,9 @@ struct MailView: View {
         } content: {
             ThreadListView(mailbox: router.mailbox).id(router.mailbox)
         } detail: {
-            if let thread = router.thread {
+            if let hit = router.archived {
+                ArchivedMailView(hit: hit).id(hit.id)
+            } else if let thread = router.thread {
                 ReaderView(threadID: thread, messageID: router.message).id(router.place)
             } else {
                 ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")
