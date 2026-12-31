@@ -206,7 +206,12 @@ func (p *maskedPage) Title() (string, string) { return i18n.T("masked.title"), "
 func (p *maskedPage) Sidebar() { p.a.mail.Sidebar() }
 
 func (p *maskedPage) refresh(dirty []events.Event) {
-	p.a.mail.refresh(dirty) // the sidebar's counts
+	if len(dirty) > 0 || p.a.mail.missed { // else the sidebar beside it is as it was
+		p.a.mail.refresh(dirty)
+	}
+	if p.a.masked.known {
+		p.sitesRead() // what is known at once; load brings what changed
+	}
 	p.load()
 }
 
