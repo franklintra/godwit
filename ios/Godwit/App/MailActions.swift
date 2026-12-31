@@ -243,9 +243,8 @@ final class MailActions {
             let known = targets.filter { $0.threadID != 0 }
             do {
                 let undo = try await engine.snooze(threadIDs: Array(Set(known.map(\.threadID))), until: GoTime(until))
-                if undo.messageIDs.isEmpty, !known.contains(where: { Snoozes.shared.until($0.threadID) != nil }) { continue }
                 out.changed.formUnion(known.map(\.id))
-                if !undo.messageIDs.isEmpty { out.snoozes.append(undo) }
+                out.snoozes.append(undo)
             } catch {
                 out.failed.formUnion(targets.map(\.id))
                 note(error, account, &out)
@@ -448,7 +447,6 @@ final class MailActions {
     private func done(_ op: MailOperation, _ out: Outcome, _ targets: [MailTarget]) -> Done? {
         let n = targets.filter { out.changed.contains($0.id) && !out.failed.contains($0.id) }.count
         guard n > 0 else {
-            if case .snooze = op, out.failed.isEmpty { return Done(text: "Rien à mettre en attente : ce n'est plus dans la boîte de réception") }
             guard out.failed.isEmpty, op.moves else { return nil }
             if out.wasThere { return Done(text: op == .trash ? "Déjà dans la corbeille" : "Déjà archivé") }
             return Done(text: "Rien à déplacer : le message n'est plus ici")
@@ -456,7 +454,7 @@ final class MailActions {
         let rows = Set(targets.map(\.id))
         switch op {
         case .read, .star, .label: return nil
-        case .snooze(let until): return Done(text: LocalizedStringKey(SnoozeProposals.returns(until)), undo: out.snoozes.isEmpty ? nil : back(rows, out))
+        case .snooze(let until): return Done(text: "\(SnoozeProposals.returns(until))", undo: back(rows, out))
         case .purge: return Done(text: n > 1 ? "\(n) supprimés définitivement" : "Supprimé définitivement", undo: out.purged.isEmpty ? nil : back(rows, out))
         case .archive:
             // The engine moves nothing that is out of the inbox already.

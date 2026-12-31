@@ -42,6 +42,10 @@ final class Snoozes {
     // MARK: Following the engine
 
     func take(_ event: Core.Event) {
+        // The server can refuse after the row has left: the mail is back already.
+        if event.type == "snoozed.changed", !event.error.isEmpty {
+            model.actions.failure = "Le serveur a refusé de mettre un message en attente. Il est de retour dans la boîte de réception."
+        }
         switch event.type {
         // The words of a row can change too, and a conversation that waits can be deleted.
         case "snoozed.changed", "messages.changed", "message.received", "events.dropped":
