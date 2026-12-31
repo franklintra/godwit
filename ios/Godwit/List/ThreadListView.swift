@@ -5,8 +5,23 @@ import SwiftUI
 struct ThreadListView: View {
     let mailbox: Mailbox
     @Environment(AppModel.self) private var model
+    @Environment(Router.self) private var router
 
     var body: some View {
+        content.onChange(of: isGone, initial: true) { if isGone { router.mailbox = .inbox } }
+    }
+
+    /// A view, a label, a folder or an account that was removed meanwhile.
+    private var isGone: Bool {
+        switch mailbox {
+        case .view(let id): !model.views.contains { $0.id == id }
+        case .label(let id): !model.labels.contains { $0.id == id }
+        case .folder(let account, let id): model.account(account) == nil || model.folders[account].map { !$0.contains { $0.id == id } } ?? false
+        case .unified, .masked: false
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch mailbox {
         case .unified("outbox"): OutboxListView()
         case .masked: MaskedListView()
@@ -26,6 +41,7 @@ struct MailListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var phase
     @State private var list: MailList
     @State private var search = MailSearch()
     @State private var selection: Set<MailRowID> = []
@@ -89,8 +105,9 @@ struct MailListView: View {
         .task(id: model.changes) { await list.refresh(model) }
         .task(id: search.request(model.changes)) { await search.run(search.request(model.changes), in: mailbox, model) }
         .task { await newDays() }
+        .onChange(of: phase) { if phase == .active { Task { await list.refresh(model) } } }
         .onChange(of: model.sync.synced) { list.synced() }
-        .onChange(of: router.searching) { _, on in if !on { search.clear() } }
+        .onChange(of: router.searching) { _, on in if !on { search.clear(); follow(router.thread) } }
         .onChange(of: place, initial: true) { model.actions.mailbox = place }
         .onChange(of: selection) { _, now in if !editing.isEditing { open(now) } }
         .onChange(of: editing.isEditing) { selection = []; follow(router.thread) }
@@ -462,7 +479,7 @@ struct MailListView: View {
     // MARK: Time
 
     private func sync() async {
-        if case .folder(let account, _) = mailbox { await model.sync([account]) } else { await model.syncAll() }
+        if case .folder(let account, _) = mailbox { await model.syncNow([account]) } else { await model.syncAll() }
     }
 
     /// « hier » and « lundi » are other days after midnight.

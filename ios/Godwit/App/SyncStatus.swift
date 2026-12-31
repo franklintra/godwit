@@ -78,7 +78,7 @@ extension AppModel {
     /// Asks these accounts' servers for new mail, all at once as the desktop
     /// does. It waits for them, but no more than 15 seconds for one that is
     /// slow: its sync goes on, and the lists follow the events.
-    func sync(_ accounts: [Int]) async {
+    func syncNow(_ accounts: [Int]) async {
         let engine = engine
         let syncs = Task {
             await withTaskGroup { group in

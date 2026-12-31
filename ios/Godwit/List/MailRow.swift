@@ -84,7 +84,7 @@ struct MailRowMaker: Sendable {
     private func note(_ v: Core.ViewRow) -> MailRow.Note? {
         if let d = v.deadline, !d.date.isEmpty {
             if d.overdue { return .init(symbol: "calendar.badge.exclamationmark", text: "Réponse en retard", urgent: true) }
-            let day = (try? Date(d.date, strategy: .iso8601.year().month().day())).map { $0.formatted(.dateTime.day().month(.wide)) } ?? d.date
+            let day = (try? Date(d.date, strategy: .iso8601.year().month().day())).map { $0.formatted(.dateTime.day().month(.wide).locale(ListText.french)) } ?? d.date
             return .init(symbol: "calendar", text: "Répondre avant le \(day)\(d.time.isEmpty ? "" : " à \(d.time)")")
         }
         switch v.status {

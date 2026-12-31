@@ -95,7 +95,7 @@ final class AppModel {
 
     /// Asks every account for new mail; the lists follow the events.
     func syncAll() async {
-        await sync(accounts.filter { $0.kind != "local_archive" }.map(\.id))
+        await syncNow(accounts.filter { $0.kind != "local_archive" }.map(\.id))
     }
 
     func account(_ id: Int) -> Core.Account? { accounts.first { $0.id == id } }
@@ -120,7 +120,7 @@ final class AppModel {
             syncing.remove(event.accountID)
             mark([.accounts, .folders, .mail, .codes])
         case "message.received": mark([.mail, .codes, .folders, .views])
-        case "messages.changed": mark([.mail, .folders, .views])
+        case "messages.changed": mark(codes.isEmpty ? [.mail, .folders, .views] : [.mail, .folders, .views, .codes]) // a code's mail can leave the inbox
         case "accounts.changed", "identities.changed", "signatures.changed": mark([.accounts])
         case "folders.changed": mark([.folders])
         case "labels.changed": mark([.labels, .mail])

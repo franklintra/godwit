@@ -6,7 +6,10 @@ public struct ListText: Sendable {
     private let locale: Locale
     private let today: Date
 
-    public init(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) {
+    /// The interface is in French, whatever the device speaks.
+    public static let french = Locale.current.language.languageCode == "fr" ? Locale.current : Locale(identifier: "fr_FR")
+
+    public init(now: Date = .now, calendar: Calendar = .current, locale: Locale = french) {
         (self.calendar, self.locale, today) = (calendar, locale, calendar.startOfDay(for: now))
     }
 

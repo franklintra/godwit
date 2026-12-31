@@ -185,7 +185,8 @@ final class MailActions {
             await change(op, targets, mailbox, &out)
         }
         withAnimation {
-            for t in targets where leaving[t.id] != nil {
+            // Another action on the same row has its own say on whether it leaves.
+            for t in targets where leaves(op, mailbox) {
                 leaving[t.id] = out.changed.contains(t.id) && !out.failed.contains(t.id) ? true : nil
             }
             if let problem = out.problems.first {
@@ -307,7 +308,8 @@ final class MailActions {
             try await engine.deleteForever(ids: ids)
             // A local archive's are gone at once.
             if model.account(account)?.kind != "local_archive" { out.purged += ids }
-        case .read(let on): try await flag(#"\Seen"#, on, pieces)
+        // Sent mail reads as read whatever its flags (core.Thread): there is nothing to mark.
+        case .read(let on): try await flag(#"\Seen"#, on, pieces.filter { role(of: $0.message.folderID, in: account) != "sent" })
         case .star(let on): try await flag(#"\Flagged"#, on, pieces)
         case .label: break
         }
@@ -383,8 +385,10 @@ final class MailActions {
         switch op {
         case .read, .star, .label: return nil
         case .purge: return Done(text: n > 1 ? "\(n) supprimés définitivement" : "Supprimé définitivement", undo: out.purged.isEmpty ? nil : back(rows, out))
-        case .archive: return Done(text: n > 1 ? "\(n) archivés" : "Archivé", undo: out.archives.isEmpty ? nil : back(rows, out))
-        case .trash: return Done(text: n > 1 ? "\(n) supprimés" : "Supprimé", undo: out.returns.isEmpty ? nil : back(rows, out))
+        case .archive:
+            return out.archives.isEmpty ? Done(text: "Déjà archivé") : Done(text: n > 1 ? "\(n) archivés" : "Archivé", undo: back(rows, out))
+        case .trash:
+            return out.returns.isEmpty ? Done(text: "Déjà dans la corbeille") : Done(text: n > 1 ? "\(n) supprimés" : "Supprimé", undo: back(rows, out))
         case .junk: return Done(text: "Déplacé dans les indésirables", undo: out.returns.isEmpty ? nil : back(rows, out))
         case .inbox: return Done(text: "Déplacé dans la boîte de réception", undo: out.returns.isEmpty ? nil : back(rows, out))
         case .move(let to): return Done(text: "Déplacé dans « \(to.shownName) »", undo: out.returns.isEmpty ? nil : back(rows, out))
