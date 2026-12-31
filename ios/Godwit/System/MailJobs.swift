@@ -36,7 +36,7 @@ final class MailJobs {
     // MARK: From a notification
 
     func sort(_ mail: PushedMail?, _ kind: Job.Kind) async {
-        guard let mail, !mail.messageID.isEmpty else {
+        guard let mail, !mail.messageID.isEmpty, !mail.from.isEmpty else {
             await tell("Message introuvable", "Ouvrez Godwit pour \(kind == .archive ? "archiver ce message" : "marquer ce message comme lu").")
             return
         }
@@ -103,7 +103,7 @@ final class MailJobs {
         guard let found = try? await system.find(job.mail, for: .seconds(15)), !found.isEmpty else { return }
         do {
             switch job.kind {
-            case .archive: _ = try await engine.archiveThreads(threadIDs: Array(Set(found.map(\.threadID))))
+            case .archive: try await archive(found)
             default: try await markRead(found)
             }
         } catch let error as EngineError where error.code != EngineError.closed.code {
@@ -116,6 +116,20 @@ final class MailJobs {
         // The engine has it; this hands it to the server before iOS suspends the app.
         await within(.seconds(min(15, timeLeft - 3))) { await self.system.sync(self.system.accounts(job.mail.account)) }
         await system.publish()
+    }
+
+    /// The job may run hours after the tap: mail that came since in the conversation stays in the inbox.
+    private func archive(_ mail: [Core.MessageRef]) async throws {
+        for (account, mine) in Dictionary(grouping: mail, by: \.accountID) {
+            let inboxes = Set(try await engine.listFolders(accountID: account).filter { $0.role == "inbox" }.map(\.id))
+            var ids: [Int] = []
+            for (thread, copies) in Dictionary(grouping: mine, by: \.threadID) {
+                let conversation = thread == 0 ? [] : try await engine.getThread(id: thread).messages
+                ids += PushMatch.toArchive(copies, in: conversation, inboxes: inboxes)
+            }
+            // None: it left the inbox already.
+            if !ids.isEmpty { _ = try await engine.archiveMessages(ids: ids, folderID: 0) }
+        }
     }
 
     /// The engine takes the flags of one account at a time.
@@ -134,6 +148,8 @@ final class MailJobs {
             keep(job)
             // Taken up later, or without the mail it answers: the user looks at it before it goes.
             guard !again, !found.isEmpty else { return await leave(job) }
+            // The lock screen showed a sender, not where the reply goes: in doubt, the user looks too.
+            guard PushMatch.maySend(draft, answering: found, to: job.mail.from) else { return await leave(job, inDoubt: true) }
             do { try await engine.sendRevision(draftID: draft.id, revision: draft.revision) } catch { return await leave(job) }
             try? await markRead(found)
         }
@@ -213,12 +229,14 @@ final class MailJobs {
     }
 
     /// The reply stays as a draft, and the user knows it.
-    private func leave(_ job: Job) async {
+    private func leave(_ job: Job, inDoubt: Bool = false) async {
         var job = job
         job.isDraft = true
         keep(job)
         silence(job)
-        await tell("Réponse non envoyée", "Votre réponse\(who(job)) est dans les brouillons. Touchez pour la relire et l'envoyer.", id: name(job), job: job.id)
+        await tell("Réponse non envoyée", inDoubt
+            ? "Votre réponse\(who(job)) est dans les brouillons. Vérifiez le destinataire avant de l'envoyer."
+            : "Votre réponse\(who(job)) est dans les brouillons. Touchez pour la relire et l'envoyer.", id: name(job), job: job.id)
     }
 
     private func finish(_ job: Job) {
