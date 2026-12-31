@@ -51,8 +51,8 @@ final class DraftSession {
     @ObservationIgnored let engine: Engine
     @ObservationIgnored private let model: AppModel
     @ObservationIgnored private var replyTo = ""
-    /// The body as last stored, to tell whether it changed.
-    @ObservationIgnored private var storedHTML = ""
+    /// The body as last stored, to tell whether it changed; nil when it must be stored anyway.
+    @ObservationIgnored private var storedHTML: String?
     @ObservationIgnored private var openedHTML = ""
     @ObservationIgnored private var filling = false
     @ObservationIgnored private var isNew = false
@@ -202,7 +202,12 @@ final class DraftSession {
             try await saver?.adopt { [self] in
                 let now = try await engine.getDraft(id: draft.id)
                 checkMask(now)
-                if keepMine { adoptSender(now) } else { take(now) }
+                if keepMine {
+                    adoptSender(now)
+                    storedHTML = nil
+                } else {
+                    take(now)
+                }
                 return (now.revision, keepMine)
             }
         } catch { show("Le brouillon n'a pas pu être relu", error) }
@@ -230,8 +235,11 @@ final class DraftSession {
 
     /// The sheet went without asking (another one took its place). What the user wrote here wins.
     func vanish() async {
-        if saver?.status == .conflict { await resolve(keepMine: true) }
-        await leave()
+        for _ in 0..<3 {
+            if saver?.status == .conflict { await resolve(keepMine: true) }
+            if await leave() { return }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     func discard() async -> Bool {
@@ -287,10 +295,21 @@ final class DraftSession {
         }
     }
 
-    /// The user looked at the sender shown and keeps it.
+    /// The user looked at the sender shown and keeps it, if it is the one stored.
     func confirmSender() async {
-        await rereadSender()
-        if saver?.status != .conflict { senderProblem = nil }
+        guard let saver, let now = try? await engine.getDraft(id: draft.id), now.revision == saver.revision, isShown(now) else {
+            senderProblem = SenderChanged().localizedDescription
+            await rereadSender()
+            return
+        }
+        senderProblem = nil
+    }
+
+    /// Whether d is from the sender the sheet shows. The alias of a masked draft
+    /// is the engine's to choose, up to the send.
+    private func isShown(_ d: Core.Draft) -> Bool {
+        if d.masked || draft.masked { return d.masked && draft.masked }
+        return d.simpleLoginAlias == draft.simpleLoginAlias && d.appleRelay == draft.appleRelay && Addresses.key(d.from) == Addresses.key(draft.from)
     }
 
     /// Another version of the draft that no longer hides the address does not leave without a look.
@@ -462,8 +481,7 @@ final class DraftSession {
     private func checkSender(_ revision: Int) async throws {
         let now = try await engine.getDraft(id: draft.id)
         guard now.revision == revision else { throw EngineError(code: ErrorCode.staleDraft, message: "stale") }
-        let same = now.simpleLoginAlias == draft.simpleLoginAlias && now.appleRelay == draft.appleRelay && Addresses.key(now.from) == Addresses.key(draft.from)
-        guard now.masked == draft.masked, now.masked || same else {
+        guard isShown(now) else {
             senderProblem = SenderChanged().localizedDescription
             throw SenderChanged()
         }
