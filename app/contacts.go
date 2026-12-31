@@ -828,11 +828,11 @@ func (p *contactsPage) mailRow(ct core.Contact, m core.MessageSummary) {
 				ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(1.25)), style.Top(-th.Space(1.25)), style.Radius(th.Space(1.5)), style.Background(t.Unread), style.BorderWidth(th.Space(0.5)), style.BorderColor(t.Background)).Style(style.Width(th.Space(3)), style.Height(th.Space(3)))
 			}
 		})
-		subject := ui.Text(cmp.Or(m.Subject, i18n.T("mail.no_subject"))).Style(style.FontWeight(500), style.SingleLine(true), style.NoShrink(true))
+		subject := ui.Text(cmp.Or(m.Subject, i18n.T("mail.no_subject"))).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1))
 		if !unread {
 			subject.Style(style.TextColor(t.Muted))
 		}
-		ui.Text(m.Snippet).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+		ui.Text(m.Snippet).Style(style.TextColor(t.Muted), style.SingleLine(true), style.Grow(1), style.Shrink(100)) // gives way before the subject
 		if state != "" {
 			kit.Text(state, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.NoShrink(true))
 		}
