@@ -49,6 +49,8 @@ final class MailActions {
         var undo: (() async -> Void)?
         /// How long it shows.
         var seconds = 6.0
+        /// What undo is called: some lead somewhere instead.
+        var button: LocalizedStringKey = "Annuler"
     }
 
     /// The last action, shown by UndoToast until it is replaced or times out.
@@ -519,7 +521,7 @@ struct UndoToast: View {
                 HStack(spacing: 16) {
                     Text(done.text)
                     if done.undo != nil {
-                        Button("Annuler") { Task { await actions.undo() } }.fontWeight(.semibold).frame(minHeight: 44)
+                        Button(done.button) { Task { await actions.undo() } }.fontWeight(.semibold).frame(minHeight: 44)
                     }
                 }
                 .modifier(Toast())

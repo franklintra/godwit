@@ -60,6 +60,10 @@ final class DraftSession {
     /// Sent, deleted or left: nothing more is stored.
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var leftWhileLoading = false
+    /// The sheet went without asking: nobody sees what goes wrong from here on.
+    @ObservationIgnored private var hasVanished = false
+    /// The files that could not join the draft since.
+    @ObservationIgnored private var missing: [String] = []
 
     init(model: AppModel) { (self.model, engine) = (model, model.engine) }
 
@@ -92,6 +96,7 @@ final class DraftSession {
                     return
                 }
             }
+            if isNew, !fieldsTouched { Self.untouched[String(opened.id)] = opened.revision }
             take(opened)
             openedHTML = body.html
             saver = DraftSaver(revision: opened.revision) { [weak self] revision in
@@ -100,10 +105,35 @@ final class DraftSession {
             }
             add(request)
             phase = .ready
-            if leftWhileLoading { await leave() } else { for url in request.files { await attach(file: url) } }
+            for url in request.files { await attach(file: url) }
+            if leftWhileLoading { await vanish() }
         } catch {
             phase = .failed(ComposeError.text(error))
         }
+    }
+
+    /// The new drafts nobody wrote in, each with the revision it was made at:
+    /// iOS often ends the app while their sheet is open, and they would stay.
+    private static var untouched: [String: Int] {
+        get { UserDefaults.standard.dictionary(forKey: "untouchedDrafts") as? [String: Int] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "untouchedDrafts") }
+    }
+
+    /// Removes those an earlier run of the app left. Before any sheet opens.
+    static func sweep(_ engine: Engine) async {
+        guard !untouched.isEmpty else { return }
+        for (id, revision) in untouched {
+            guard let id = Int(id), let now = try? await engine.getDraft(id: id) else { continue }
+            if now.revision == revision { try? await engine.deleteDraft(id: id) } else { _ = try? await engine.deleteDraftIfEmpty(id: id, revision: now.revision) }
+        }
+        untouched = [:]
+    }
+
+    /// Nothing more is stored.
+    private func close() {
+        isClosed = true
+        saver?.stop()
+        Self.untouched[String(draft.id)] = nil
     }
 
     /// The default account that can send, as the engine chooses it for 0.
@@ -145,15 +175,20 @@ final class DraftSession {
 
     private func store(_ revision: Int) async throws -> Int {
         guard revision > 0 else { throw EngineError(message: "no revision") } // 0 would skip the conflict check
-        body.text = RichText(text, fonts: fonts)
-        let html = body.html
-        var d = draft // keeps the header fields and the read receipt, which SaveDraft writes too
-        (d.to, d.cc, d.bcc, d.subject, d.replyTo, d.html, d.revision) = (to, cc, bcc, subject, replyTo, html, revision)
-        if html == storedHTML, (d.to, d.cc, d.bcc) == (draft.to, draft.cc, draft.bcc), (d.subject, d.replyTo) == (draft.subject, draft.replyTo) { return revision }
+        let d = written(over: draft.id, revision)
+        if d.html == storedHTML, (d.to, d.cc, d.bcc) == (draft.to, draft.cc, draft.bcc), (d.subject, d.replyTo) == (draft.subject, draft.replyTo) { return revision }
         let saved = try await engine.saveDraft(d: d)
         draft = saved
-        storedHTML = html
+        storedHTML = d.html
         return saved.revision
+    }
+
+    /// The draft as it is here, to store in draft id over that revision.
+    private func written(over id: Int, _ revision: Int) -> Core.Draft {
+        body.text = RichText(text, fonts: fonts)
+        var d = draft // keeps the header fields and the read receipt, which SaveDraft writes too
+        (d.id, d.to, d.cc, d.bcc, d.subject, d.replyTo, d.html, d.revision) = (id, to, cc, bcc, subject, replyTo, body.html, revision)
+        return d
     }
 
     /// The user wrote something since the sheet opened.
@@ -189,8 +224,7 @@ final class DraftSession {
                 return (now.revision, false)
             } catch let e as EngineError where e.message.hasSuffix("not found") {
                 phase = .gone
-                isClosed = true
-                saver.stop()
+                close()
                 return nil
             }
         }
@@ -222,8 +256,7 @@ final class DraftSession {
         commitTyped()
         let keep = !isNew || isTouched
         if keep, saver.isDirty, await !saver.flush() { return false }
-        isClosed = true
-        saver.stop()
+        close()
         let id = draft.id
         if !keep {
             try? await engine.deleteDraft(id: id)
@@ -233,12 +266,105 @@ final class DraftSession {
         return true
     }
 
-    /// The sheet went without asking (another one took its place). What the user wrote here wins.
+    /// The sheet went without asking (another one took its place): nothing the
+    /// user wrote or added goes with it, and what could not be kept is said.
     func vanish() async {
+        hasVanished = true
+        guard phase == .ready, !isClosed else { await leave(); return }
+        let app = UIApplication.shared
+        var time = UIBackgroundTaskIdentifier.invalid
+        time = app.beginBackgroundTask { app.endBackgroundTask(time) }
+        defer { app.endBackgroundTask(time) }
+        var isDouble = false
         for _ in 0..<3 {
-            if saver?.status == .conflict { await resolve(keepMine: true) }
-            if await leave() { return }
+            if await keepBoth() { isDouble = true }
+            await filesArrive()
+            if await leave() {
+                var news: [String] = []
+                if isDouble { news.append("Il y a deux versions de \(title) dans les brouillons, car ce message a aussi été modifié ailleurs.") }
+                if !missing.isEmpty { news.append("Il manque une pièce jointe à \(title) : \(missing.formatted(.list(type: .and))).") }
+                if !news.isEmpty { tell(news.joined(separator: " ")) }
+                return
+            }
             try? await Task.sleep(for: .seconds(2))
+        }
+        tell("Vos derniers changements dans \(title) n'ont pas pu être enregistrés.")
+    }
+
+    private var title: String { subject.allSatisfy(\.isWhitespace) ? "votre brouillon" : "« \(subject) »" }
+
+    /// Several files come one after the other: a short pause between two is not the end.
+    private func filesArrive() async {
+        var quiet = incoming.isEmpty ? 2 : 0
+        while quiet < 2 {
+            try? await Task.sleep(for: .milliseconds(250))
+            quiet = incoming.isEmpty ? quiet + 1 : 0
+        }
+    }
+
+    /// Ends a conflict nobody is there to settle: the other version stays as it
+    /// is, and what was written here becomes a draft of its own. Whether it did.
+    private func keepBoth() async -> Bool {
+        guard let saver, saver.status == .conflict else { return false }
+        commitTyped()
+        fieldsTouched = true // someone wrote in the other version: it never goes as an empty draft
+        guard saver.isDirty else { await resolve(keepMine: false); return false }
+        return (try? await saver.adopt { [self] in
+            let copy = try await duplicate()
+            Self.untouched[String(draft.id)] = nil
+            draft = copy
+            storedHTML = body.html
+            return (copy.revision, false)
+        }) ?? false
+    }
+
+    /// What is here as a new draft, with its files and its sender: a copy that
+    /// would show an address this one hides is not made.
+    private func duplicate() async throws -> Core.Draft {
+        let answer = draft.sourceMessageID == 0 ? nil : try? await engine.newDraft(accountID: draft.accountID, mode: draft.mode, sourceMessageID: draft.sourceMessageID)
+        var copy = if let answer { answer } else { try await engine.newDraft(accountID: draft.accountID, mode: "new", sourceMessageID: 0) }
+        let id = copy.id
+        var lost: [String] = []
+        do {
+            if !isShown(copy) {
+                if draft.masked {
+                    copy = try await engine.setDraftMasked(draftID: id, on: true, revision: copy.revision)
+                } else if !draft.simpleLoginAlias.isEmpty {
+                    let alias = try await engine.listSimpleLoginAliases(accountID: 0).first { $0.email.lowercased() == draft.simpleLoginAlias }
+                    copy = try await engine.setDraftFromSimpleLoginAlias(draftID: id, accountID: draft.accountID, aliasID: alias?.id ?? 0, revision: copy.revision)
+                } else {
+                    copy = try await engine.setDraftFrom(id: id, accountID: draft.accountID, identityID: draft.identityID, revision: copy.revision)
+                }
+            }
+            guard isShown(copy), copy.openPGP == draft.openPGP else { throw SenderChanged() }
+            // A forward starts with the original's files; the draft may have others by now.
+            for file in copy.attachments where file.contentID.isEmpty { try await engine.removeAttachment(draftID: id, attachmentID: file.id) }
+            let stored = try await engine.draftAttachmentFiles(draftID: draft.id, attachmentIDs: draft.attachments.map(\.id))
+            for file in draft.attachments {
+                guard let source = stored.first(where: { $0.id == file.id }),
+                      let picked = try? await PickedFile.copy(of: URL(filePath: source.path), name: file.filename) else { lost.append(file.filename); continue }
+                defer { picked.remove() }
+                // An image of the body keeps its Content-ID: the engine makes it from the content.
+                _ = try await engine.addAttachment(draftID: id, srcPath: picked.url.path, inline: !file.contentID.isEmpty)
+            }
+            let saved = try await engine.saveDraft(d: written(over: id, try await engine.getDraft(id: id).revision))
+            missing += lost
+            return saved
+        } catch {
+            try? await engine.deleteDraft(id: id)
+            throw error
+        }
+    }
+
+    /// Says what became of a draft whose sheet is gone, with a way back to it:
+    /// once no sheet hides the toast, and after the « Annuler » of a send.
+    private func tell(_ text: String) {
+        let (actions, engine, id) = (model.actions, engine, draft.id)
+        Task {
+            let router = Router.shared
+            for await isFree in Observations({ !router.isCovered && actions.last == nil && actions.failure == nil }) where isFree { break }
+            let isThere = (try? await engine.getDraft(id: id)) != nil
+            actions.show(.init(text: "\(text)", undo: isThere ? { router.sheet = .compose(ComposeRequest(start: .draft(id))) } : nil, seconds: 10, button: "Ouvrir"))
         }
     }
 
@@ -248,8 +374,7 @@ final class DraftSession {
                 try await engine.deleteDraft(id: draft.id)
                 return nil
             }
-            isClosed = true
-            saver?.stop()
+            close()
             return true
         } catch {
             show("Le brouillon n'a pas été supprimé", error)
@@ -353,11 +478,15 @@ final class DraftSession {
                 draft.attachments.append(attachment)
                 return (now, true)
             }
-            if added == nil { attachmentProblem = "« \(file.name) » n'est pas joint : le brouillon n'est pas enregistré." }
+            if added == nil {
+                attachmentProblem = "« \(file.name) » n'est pas joint : le brouillon n'est pas enregistré."
+                if hasVanished { missing.append(file.name) }
+            }
             fieldsTouched = true
         } catch is CancellationError {
         } catch {
             attachmentProblem = "« \(name) » n'est pas joint. \(ComposeError.text(error))"
+            if hasVanished { missing.append(name) }
         }
     }
 
@@ -429,14 +558,13 @@ final class DraftSession {
                 } else {
                     try await engine.sendAcknowledgedRevision(draftID: draft.id, revision: revision, digest: digest)
                 }
-                isClosed = true
+                close()
                 return (revision, true)
             }
             guard done == true else {
                 sayUnsaved("Rien n'a été envoyé")
                 return
             }
-            saver.stop()
             sent()
         } catch let e as EngineError where e.code == "send_warnings" {
             let check = (try? e.detail.decode(Core.SendCheck.self)) ?? Core.SendCheck()
