@@ -1,7 +1,8 @@
 import GodwitKit
 import SwiftUI
 
-/// Sets this device up from another Godwit. `link` is one opened from outside the app.
+/// Sets this device up from another Godwit, by the code scanned or pasted here.
+/// `link` is one opened from outside the app: refused.
 struct PairingView: View {
     let link: URL?
 
@@ -30,8 +31,9 @@ struct PairingView: View {
 
     @ViewBuilder private var content: some View {
         switch flow.step {
+        case .scan where link != nil: Color.clear // about to be refused: no camera for it
         case .scan:
-            CodeScanner { flow.open($0, fromOutside: false, model: model) }
+            CodeScanner { flow.open($0, model: model) }
         case .receiving:
             VStack(spacing: 16) {
                 ProgressView().controlSize(.large)
@@ -57,7 +59,7 @@ struct PairingView: View {
                 PairingButton(title: "Réessayer") { flow.receive(model) }
                 Button("Scanner un autre code") { flow.scanAgain() }.frame(minHeight: 44)
             } else {
-                PairingButton(title: "Scanner un autre code") { flow.scanAgain() }
+                PairingButton(title: why == .fromOutside ? "Scanner le code" : "Scanner un autre code") { flow.scanAgain() }
             }
             if why == .unreachable {
                 Button("Ouvrir les réglages de l'\(PairingUI.device)") { PairingUI.openSystemSettings() }.frame(minHeight: 44)
@@ -74,19 +76,18 @@ struct PairingView: View {
             Dans Réglages › Apps › Godwit, autorisez l'accès au réseau local.
             Le code ne sert que trois minutes : s'il n'est plus affiché, affichez-en un nouveau.
             """
-        case .expired: "Affichez un nouveau code sur l'autre appareil, puis scannez-le."
-        case .wrongCode: "Il a peut-être déjà servi. Affichez un nouveau code sur l'autre appareil, puis scannez-le."
+        case .fromOutside: "Pour votre sécurité, Godwit n'ouvre pas un code venu d'une autre app ou d'une page web. Affichez le code sur votre Mac, puis scannez-le ici."
+        case .wrongCode: "Il a peut-être expiré, ou déjà servi. Affichez un nouveau code sur l'autre appareil, puis scannez-le."
         case .version: "Mettez Godwit à jour sur les deux appareils, puis affichez un nouveau code."
         case .other(let text): text
         }
     }
 
     private func takeLink() {
-        guard let link else { return }
+        guard link != nil else { return }
         // The router forgets the key at once; the sheet stays, as its id is the same.
         router.sheet = .pairing(link: nil)
-        guard let setup = SetupLink(link.absoluteString) else { flow.refuse(); return }
-        flow.open(setup, fromOutside: true, model: model)
+        flow.refuse()
     }
 
     /// Notifications need the user's relay: without one there is nothing to offer.
@@ -112,15 +113,6 @@ private struct TransferPreview: View {
                 .multilineTextAlignment(.center).frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             }
-            if flow.fromOutside {
-                Section {
-                    Label {
-                        Text("Ce code vient d'une autre app ou d'une page web. Continuez seulement si vous reconnaissez cet appareil et ces comptes.")
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                }
-            }
             Section("Comptes") {
                 if preview.accounts.isEmpty { Text("Aucun compte").foregroundStyle(.secondary) }
                 ForEach(preview.accounts, id: \.email) { account in
@@ -132,6 +124,18 @@ private struct TransferPreview: View {
             if !extras.isEmpty {
                 Section("Avec les comptes") {
                     ForEach(extras, id: \.text) { Label($0.text, systemImage: $0.icon) }
+                }
+            }
+            if !servers.isEmpty {
+                Section {
+                    ForEach(servers, id: \.name) { ServerRow(name: $0.name, host: $0.host, note: $0.note) }
+                } header: { Text("Autres serveurs") } footer: { Text("Cet \(PairingUI.device) les utilisera dès que vous aurez accepté. Continuez seulement si vous les reconnaissez.") }
+            }
+            if !preview.lowered.isEmpty {
+                Section("Protection réduite") {
+                    ForEach(preview.lowered, id: \.self) { setting in
+                        Label { Text(weaker(setting)) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    }
                 }
             }
         }
@@ -152,9 +156,47 @@ private struct TransferPreview: View {
         if preview.signatures > 0 { out.append(("signature", PairingUI.count(preview.signatures, "signature"))) }
         if preview.views > 0 { out.append(("rectangle.stack", PairingUI.count(preview.views, "vue"))) }
         if preview.labels > 0 { out.append(("tag", PairingUI.count(preview.labels, "étiquette"))) }
-        if preview.simpleLogin { out.append(("theatermasks", "Adresses masquées de SimpleLogin")) }
-        if preview.push { out.append(("bell.badge", "Notifications")) }
         return out
+    }
+
+    private var servers: [(name: String, host: String, note: String)] {
+        var out: [(name: String, host: String, note: String)] = []
+        if !preview.proxyHost.isEmpty { out.append(("Proxy", preview.proxyHost, "Toutes les connexions passeront par ce serveur.")) }
+        if !preview.simpleLoginHost.isEmpty { out.append(("Adresses masquées", preview.simpleLoginHost, "")) }
+        if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replaced)) }
+        return out
+    }
+
+    private var replaced: String {
+        switch preview.pushReplaces {
+        case "": ""
+        case preview.pushHost: "La clé enregistrée sera remplacée."
+        default: "Remplace \(preview.pushReplaces)."
+        }
+    }
+
+    private func weaker(_ setting: String) -> String {
+        switch setting {
+        case "SecurityWarnings": "Godwit n'avertira plus des expéditeurs suspects."
+        case "RemoteImages": "Les images des messages se chargeront plus souvent sans demander."
+        default: "Un réglage de sécurité sera moins strict."
+        }
+    }
+}
+
+/// A server this device would use, by its address.
+private struct ServerRow: View {
+    let name: String
+    let host: String
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+            Text(verbatim: host).font(.footnote.monospaced()).foregroundStyle(.secondary)
+            if !note.isEmpty { Text(verbatim: note).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -169,6 +211,7 @@ private struct TransferAccountRow: View {
                 AccountMark(name: account.name, email: account.email)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: account.email).foregroundStyle(.primary)
+                    if account.canBeAdded { Text(verbatim: hosts).font(.footnote).foregroundStyle(.secondary) }
                     if let note { Text(note).font(.footnote).foregroundStyle(account.problem.isEmpty ? Color.secondary : .orange) }
                 }
                 Spacer(minLength: 0)
@@ -184,6 +227,9 @@ private struct TransferAccountRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
+
+    /// Where its mail comes from, then where it is sent from.
+    private var hosts: String { account.sendHost.isEmpty ? account.host : "\(account.host), \(account.sendHost)" }
 
     private var note: String? {
         if account.exists { return "Déjà sur cet \(PairingUI.device)" }
@@ -215,7 +261,7 @@ private struct TransferResult: View {
             Section {
                 ForEach(result.added, id: \.id) { row($0.email, "Ajouté", "checkmark.circle.fill", .green) }
                 ForEach(result.skipped, id: \.self) { row($0, "Déjà sur cet \(PairingUI.device)", "checkmark.circle", .secondary) }
-                ForEach(result.failed, id: \.email) { row($0.email, EngineMessage.plain($0.error), "xmark.circle.fill", .red) }
+                ForEach(result.failed, id: \.email) { row($0.email, $0.reason, "xmark.circle.fill", .red) }
             } footer: {
                 if !result.failed.isEmpty { Text("Vous pouvez ajouter ces comptes à la main dans Réglages › Comptes.") }
             }

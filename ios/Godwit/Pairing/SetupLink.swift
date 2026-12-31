@@ -31,29 +31,25 @@ struct SetupLink: Sendable, Equatable, CustomStringConvertible, CustomDebugStrin
 
 /// Why a transfer did not come through, in the user's words.
 enum TransferFailure: Equatable {
-    case unreachable, expired, wrongCode, version, other(String)
+    case unreachable, wrongCode, version, fromOutside, other(String)
 
-    /// The engine's codes and messages are English, and some errors are the
-    /// system's own: both are read for what they say.
     init(_ error: any Error) {
         let engine = error as? EngineError
-        let text = [engine?.code, engine?.cause, engine?.message ?? error.localizedDescription].compactMap(\.self).joined(separator: " ").lowercased()
-        func says(_ words: String...) -> Bool { words.contains(where: text.contains) }
-        if engine?.is(ErrorCode.keychainUnavailable) == true { self = .other(EngineMessage.text(error)) }
-        else if says("version") { self = .version }
-        else if says("expired", "already used", "already taken", "no longer valid") { self = .expired }
-        else if says("reach", "refused", "timeout", "timed out", "deadline", "no route", "network is", "host is down", "dial", "connection") { self = .unreachable }
-        else if says("wrong", "invalid", "decrypt", "authenticat", "key") { self = .wrongCode }
-        // A text that quotes the link would show its key.
-        else { self = .other(says("godwit:", "k=") ? "Affichez un nouveau code sur l'autre appareil, puis réessayez." : EngineMessage.text(error)) }
+        func isOne(_ code: String) -> Bool { engine?.is(code) == true }
+        if isOne(ErrorCode.deviceTransferUnreachable) { self = .unreachable }
+        else if isOne(ErrorCode.deviceTransferCode) { self = .wrongCode }
+        else if isOne(ErrorCode.deviceTransferVersion) { self = .version }
+        else if isOne(ErrorCode.keychainUnavailable) || isOne(ErrorCode.closed) { self = .other(EngineMessage.text(error)) }
+        // The engine's other texts are English.
+        else { self = .other("Affichez un nouveau code sur l'autre appareil, puis scannez-le.") }
     }
 
     var title: String {
         switch self {
         case .unreachable: "Appareil introuvable"
-        case .expired: "Ce code a expiré"
-        case .wrongCode: "Ce code n'est pas valable"
+        case .wrongCode: "Ce code ne marche pas"
         case .version: "Versions différentes"
+        case .fromOutside: "Scannez le code depuis Godwit"
         case .other: "La configuration a échoué"
         }
     }
@@ -61,18 +57,25 @@ enum TransferFailure: Equatable {
     var icon: String {
         switch self {
         case .unreachable: "wifi.exclamationmark"
-        case .expired: "clock.badge.exclamationmark"
-        case .wrongCode: "qrcode"
+        case .wrongCode, .fromOutside: "qrcode"
         case .version: "arrow.triangle.2.circlepath"
         case .other: "exclamationmark.triangle"
         }
     }
 
     /// Whether the same code can still work.
-    var canRetry: Bool {
-        switch self {
-        case .unreachable, .other: true
-        case .expired, .wrongCode, .version: false
+    var canRetry: Bool { self == .unreachable }
+}
+
+extension Core.DeviceTransferFailure {
+    /// Why this device did not add the account.
+    var reason: String {
+        switch code {
+        case "loopback": "Ce compte passe par un programme du Mac."
+        case "credentials": "Le Mac n'a pas pu lire son mot de passe."
+        case "settings": "Ses serveurs ne conviennent pas à cet appareil."
+        case "keychain": "Son mot de passe n'a pas pu être enregistré ici."
+        default: "Ce compte n'a pas pu être ajouté."
         }
     }
 }

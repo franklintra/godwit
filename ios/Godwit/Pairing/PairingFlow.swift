@@ -13,8 +13,6 @@ final class PairingFlow {
     }
 
     private(set) var step = Step.scan
-    /// Another app or a web page opened the link: the user may not have asked for it.
-    private(set) var fromOutside = false
     /// The addresses to add.
     var chosen: Set<String> = []
     var canRetry: Bool { link != nil }
@@ -24,16 +22,22 @@ final class PairingFlow {
     @ObservationIgnored private var link: SetupLink?
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    func open(_ link: SetupLink, fromOutside: Bool, model: AppModel) {
+    /// A code that the user scanned or pasted here.
+    func open(_ link: SetupLink, model: AppModel) {
         guard !isApplying else { return }
         self.link = link
-        self.fromOutside = fromOutside
         guard link.isSupported else { fail(.version); return }
         receive(model)
     }
 
-    /// A link that is not a set-up link of Godwit.
-    func refuse() { if !isApplying { stop(); fail(.wrongCode) } }
+    /// A link from another app or a web page, which can name a stranger's
+    /// device: it is never followed, and does not disturb a set-up under way.
+    func refuse() {
+        switch step {
+        case .scan, .failed: stop(); fail(.fromOutside)
+        default: break
+        }
+    }
 
     /// Fetches what the other device offers. Nothing is saved before `apply`.
     func receive(_ model: AppModel) {
@@ -61,11 +65,15 @@ final class PairingFlow {
         let emails = preview.accounts.map(\.email).filter(chosen.contains)
         // Not `work`: once started, it ends whatever happens to the sheet.
         Task {
-            do { step = .done(try await model.engine.applyDeviceTransfer(id: preview.id, emails: emails)) } catch { fail(TransferFailure(error)) }
+            do {
+                step = .done(try await model.engine.applyDeviceTransfer(id: preview.id, emails: emails))
+                // Another server took the place of the one that knows this device.
+                if !preview.pushHost.isEmpty { await PushRegistration.shared.refresh(model: model) }
+            } catch { fail(TransferFailure(error)) }
         }
     }
 
-    func scanAgain() { stop(); step = .scan; fromOutside = false }
+    func scanAgain() { stop(); step = .scan }
 
     /// Drops the key and any transfer on its way.
     func stop() { work?.cancel(); work = nil; link = nil }
