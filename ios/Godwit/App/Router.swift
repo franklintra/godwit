@@ -60,6 +60,8 @@ final class Router {
     var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { thread = nil; compactColumn = .content } } }
     /// The open conversation.
     var thread: Int? { didSet { if thread != nil { compactColumn = .detail } } }
+    /// The conversations the list shows, in its order: the reader's next and previous.
+    var listed: [Int] = []
     var sheet: AppSheet?
     var searching = false
     var columns = NavigationSplitViewVisibility.automatic
