@@ -281,6 +281,8 @@ SignatureShown
 SimpleLogin
 SimpleLoginAliasOptions
 SimpleLoginMailboxes
+Snooze
+Snoozed
 StarredCounts
 StartStorageAnalysis
 StopRescan
@@ -310,7 +312,9 @@ UndoCleanup
 UndoLastAssist
 UndoPurge
 UndoRuleRun
+UndoSnooze
 UninstallPlugin
+Unsnooze
 Unsubscribe
 UnsubscribeMethod
 UntrustImageSender

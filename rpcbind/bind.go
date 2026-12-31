@@ -299,6 +299,9 @@ var uiOnly = map[string]bool{
 	"StartDeviceTransfer": true, "StopDeviceTransfer": true, "DeviceTransferStatus": true,
 	"ReceiveDeviceTransfer": true, "ApplyDeviceTransfer": true,
 	"DeviceRoutes": true, "SetDeviceRoute": true, "PushRelay": true, "SetPushRelay": true,
+	// The user's archive (ADR 0075): a search leaves this device for their own server.
+	"GetArchiveServer": true, "SetArchiveServer": true, "SearchArchive": true, "GetArchivedMail": true,
+	"ArchivedAttachment": true, "AnswerArchived": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.

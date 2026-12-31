@@ -43,6 +43,10 @@ extension Engine {
     /// AllAccountLabels returns labels with their counts and unread counts grouped by account ID.
     public nonisolated func allAccountLabels() async throws -> [Int: [Core.Label]] { try await call("AllAccountLabels", [], zero: [:]) }
 
+    /// AnswerArchived makes a draft that answers an archived mail: mode is
+    /// "reply", "reply_all" or "forward", as NewDraft's.
+    public nonisolated func answerArchived(id: Int, mode: String) async throws -> Core.Draft { try await call("AnswerArchived", [id, mode], zero: Core.Draft()) }
+
     /// AppleRelay is how Godwit shows the mail Apple's relay forwarded.
     public nonisolated func appleRelay() async throws -> Core.AppleRelayState { try await call("AppleRelay", [], zero: Core.AppleRelayState()) }
 
@@ -83,6 +87,9 @@ extension Engine {
     /// with mail to move and no archive folder is ErrNoRoleFolder, and nothing of it
     /// is recorded.
     public nonisolated func archiveThreads(threadIDs: [Int]) async throws -> Core.ArchiveUndo { try await call("ArchiveThreads", [threadIDs], zero: Core.ArchiveUndo()) }
+
+    /// ArchivedAttachment downloads an attachment into the cache and returns its path.
+    public nonisolated func archivedAttachment(id: Int, file: String) async throws -> String { try await call("ArchivedAttachment", [id, file], zero: "") }
 
     /// AttachmentCacheUsage is the bytes the account's downloaded attachments take
     /// on disk, with the copies programs made of them (SaveAttachmentCopy).
@@ -379,6 +386,12 @@ extension Engine {
     /// Apple's relay forwarded; Relay is "" for other mail. It reads only stored
     /// data.
     public nonisolated func getAppleRelayForward(messageID: Int) async throws -> Core.AppleRelayForward { try await call("GetAppleRelayForward", [messageID], zero: Core.AppleRelayForward()) }
+
+    /// GetArchiveServer is the archive this device knows, zero for none.
+    public nonisolated func getArchiveServer() async throws -> Core.ArchiveServer { try await call("GetArchiveServer", [], zero: Core.ArchiveServer()) }
+
+    /// GetArchivedMail reads one mail of the archive. Nothing of it is stored here.
+    public nonisolated func getArchivedMail(id: Int) async throws -> Core.ArchivedMail { try await call("GetArchivedMail", [id], zero: Core.ArchivedMail()) }
 
     /// GetAttachment returns the attachment's cached file, downloading it first if needed.
     public nonisolated func getAttachment(attachmentID: Int) async throws -> (String, Core.AttachmentInfo) {
@@ -875,6 +888,9 @@ extension Engine {
     /// Search finds synced messages; accountID 0 searches every account.
     public nonisolated func search(accountID: Int, query: String, limit: Int) async throws -> [Core.MessageSummary] { try await call("Search", [accountID, query, limit], zero: []) }
 
+    /// SearchArchive asks the archive.
+    public nonisolated func searchArchive(q: Core.ArchiveQuery) async throws -> Core.ArchivePage { try await call("SearchArchive", [q], zero: Core.ArchivePage()) }
+
     /// SearchContacts searches local mail-derived and cached address-book contacts
     /// without touching the network or returning binary avatars.
     public nonisolated func searchContacts(query: String, limit: Int) async throws -> [Core.ContactMatch] { try await call("SearchContacts", [query, limit], zero: []) }
@@ -937,6 +953,9 @@ extension Engine {
     /// (the default, "" too), MailboxOnly (as for an identity's mailbox) or
     /// MailboxOff. It reaches no server.
     public nonisolated func setAppleRelayMailbox(mode: String) async throws -> Core.AppleRelayState { try await call("SetAppleRelayMailbox", [mode], zero: Core.AppleRelayState()) }
+
+    /// SetArchiveServer checks and saves the archive; a zero one forgets it.
+    public nonisolated func setArchiveServer(a: Core.ArchiveServer) async throws { try await send("SetArchiveServer", [a]) }
 
     /// SetComposeOpen records the draft IDs with open compose windows in the calling
     /// UI session, replacing that session's previous list. Called without a UI
@@ -1119,6 +1138,13 @@ extension Engine {
     /// believed forward in their inbox have rows; none while the mailbox is off.
     public nonisolated func simpleLoginMailboxes() async throws -> [Core.SimpleLoginBox] { try await call("SimpleLoginMailboxes", [], zero: []) }
 
+    /// Snooze puts the inbox mail of the conversations away until a time. A
+    /// conversation that waits already gets the new time.
+    public nonisolated func snooze(threadIDs: [Int], until: GoTime) async throws -> Core.SnoozeUndo { try await call("Snooze", [threadIDs, until], zero: Core.SnoozeUndo()) }
+
+    /// Snoozed are the conversations that wait, the next to return first.
+    public nonisolated func snoozed() async throws -> [Core.SnoozedThread] { try await call("Snoozed", [], zero: []) }
+
     /// StarredCounts returns the unread count of starred messages by account ID, and total unread across all accounts.
     public nonisolated func starredCounts() async throws -> ([Int: Int], Int) {
         let r = try await results("StarredCounts", [])
@@ -1255,6 +1281,12 @@ extension Engine {
     /// was (Source "": none), over whatever is there now: 撤销 on the toast after
     /// the user sets, changes or removes a 回复日期.
     public nonisolated func undoSetThreadDeadline(before: Core.RemovedDeadline) async throws { try await send("UndoSetThreadDeadline", [before]) }
+
+    /// UndoSnooze takes a Snooze back: the mail is where and as it was.
+    public nonisolated func undoSnooze(u: Core.SnoozeUndo) async throws { try await send("UndoSnooze", [u]) }
+
+    /// Unsnooze brings conversations back now, unread.
+    public nonisolated func unsnooze(threadIDs: [Int]) async throws { try await send("Unsnooze", [threadIDs]) }
 
     /// Unsubscribe unsubscribes from message by its headers, read again (no
     /// address is taken from the caller): a one-click one is audited (its host

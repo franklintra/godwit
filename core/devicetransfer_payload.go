@@ -30,7 +30,7 @@ import (
 const deviceIconMax = 1 << 20
 
 // phoneMonths is the most mail a phone keeps of each account.
-const phoneMonths = 3
+const phoneMonths = 6
 
 // Tests replace them.
 var (

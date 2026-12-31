@@ -85,3 +85,28 @@ The relay (`vps/godwit-push` in the user's chezmoi repo) sees new mail on the se
 No App Group: only the account holder can create one. The app and its extensions share a keychain access group,
 `$(AppIdentifierPrefix)org.tranie.godwit.shared`, for small values (unread count, the newest mail for the widget,
 the push key), and a named pasteboard of the team for shared files. The engine's secrets stay in the app's own group.
+
+## Second round (the user's choices, 2026-12-31, after a first use on his iPhone)
+
+- **Archive.** Only mail, only on demand: a button « Chercher dans l'archive » under the results, on the Mac and the phone.
+  Nothing goes to the server without that tap. `core/archivesearch.go` holds the API, ADR 0075 the reasons.
+- **Snooze** (« Mettre en attente »), on the Mac and the phone. `core/snooze.go`, ADR 0076.
+- **Mailboxes screen.** He loves the top. The accounts below stay sections that open in place, but well made: a real
+  logo that shows on black and on white, a clear name (not a grey header that looks off), the unread count, and an
+  account's trouble in plain words.
+- **Swipes** he can choose, as in Mail's settings.
+- **6 months of mail** on the phone, not 3, with one setting for all accounts. 3 months took 240 MB for his 8 accounts.
+- **Search filters** on the phone: person, account, date, unread, starred, attachment, label.
+
+### godwit-archive (contract)
+
+`vps/godwit-archive` in the user's chezmoi repo: a read-only door to msgvault, mail sources only, on the tailnet at
+`https://personal-vps.tail2293cd.ts.net:18451`. All calls are GET with `Authorization: Bearer <key>`, answers are JSON.
+
+- `/v1/health` → `{"ok":true}`
+- `/v1/search?q=&from=&account=&after=&before=&attachments=1&offset=` → `{"hits":[{"id":1,"messageID":"<id@host>","account":"a@b.c",
+  "subject":"","from":"a@b.c","fromName":"","snippet":"","date":"RFC 3339","attachments":true}],"next":25,"meaning":true}`.
+  25 hits a page; `next` 0 for no more; `after` and `before` are `YYYY-MM-DD`.
+- `/v1/mail/<id>` → the hit's fields, and `"to":[],"cc":[],"html":"","text":"","files":[{"id":"","name":"","type":"","size":0}]`
+- `/v1/mail/<id>/files/<file id>` → the bytes. A file of another mail is 404.
+- Errors: `{"error":"<code>"}` with 400 `bad_request`, 401 `unauthorized`, 404 `not_found`, 503 `unavailable`.
