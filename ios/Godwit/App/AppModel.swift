@@ -8,6 +8,10 @@ import SwiftUI
 final class AppModel {
     enum State: Equatable { case starting, ready, failed(String) }
 
+    /// One per process, as the engine is: iOS starts the app without a window
+    /// for a notification's action, a refresh or a shortcut (System/).
+    static let shared = AppModel()
+
     private(set) var state = State.starting
     /// Calls before `ready` fail with EngineError.closed.
     let engine: Engine
@@ -30,12 +34,12 @@ final class AppModel {
     /// Every event, after the model took it.
     @ObservationIgnored var observers: [(Core.Event) -> Void] = []
 
-    private var started = false
+    private var starting: Task<Void, Never>?
     private var dirty: Set<Part> = []
     private var refreshing: Task<Void, Never>?
     private enum Part { case accounts, folders, views, labels, codes, settings, mail, drafts }
 
-    init() {
+    private init() {
         let engine = Engine { EngineBridge.shared.send($0) }
         self.engine = engine
         // One queue keeps the bytes in order on their way into the actor.
@@ -44,9 +48,17 @@ final class AppModel {
         Task.detached { for await chunk in bytes { await engine.receive(chunk) } }
     }
 
+    /// Starts the engine once: every caller waits for the same start. One that
+    /// failed (before the first unlock, no file can be read) is tried again.
     func start() async {
-        guard !started else { return }
-        started = true
+        let task = starting ?? Task { await open() }
+        starting = task
+        await task.value
+        if case .failed = state, starting == task { starting = nil }
+    }
+
+    private func open() async {
+        state = .starting
         do {
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
             let language = Locale.preferredLanguages.first ?? "fr"
@@ -59,7 +71,8 @@ final class AppModel {
             await reload([.accounts, .folders, .views, .labels, .codes, .settings, .mail])
             state = .ready
             try? await engine.setUIReady(on: true)
-            try? await engine.setUIForeground(on: true)
+            // iOS may have started the app without showing it.
+            try? await engine.setUIForeground(on: UIApplication.shared.applicationState != .background)
         } catch {
             state = .failed(error.localizedDescription)
         }

@@ -57,11 +57,16 @@ enum AppSheet: Identifiable, Hashable {
 final class Router {
     enum Answer: Hashable { case reply, replyAll, forward }
 
+    /// One per process: notifications and shortcuts lead somewhere without a view.
+    static let shared = Router()
+
     var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { thread = nil; compactColumn = .content } } }
     /// The open conversation.
     var thread: Int? { didSet { if thread != nil { compactColumn = .detail } } }
     var sheet: AppSheet?
     var searching = false
+    /// What a shortcut searches for; the list takes it with `searching` and clears it.
+    var pendingSearch: String?
     var columns = NavigationSplitViewVisibility.automatic
     var compactColumn = NavigationSplitViewColumn.content
     /// Set by a menu or a shortcut; ReaderView answers the open message and clears it.
@@ -69,9 +74,23 @@ final class Router {
     /// A message to open, by its Message-ID header (a notification, a link); resolved by AppModel users in System/.
     var pendingMessageID: String?
 
+    /// Leads to a list from outside the app, over whatever was open.
+    func show(_ mailbox: Mailbox) {
+        if sheet == .settings { sheet = nil }
+        self.mailbox = mailbox
+        thread = nil
+        compactColumn = .content
+    }
+
+    /// Leads to a conversation of the inbox.
+    func show(thread id: Int) {
+        show(.inbox)
+        thread = id
+    }
+
     func reply(_ how: Answer) { if thread != nil { pendingAnswer = how } }
 
-    /// godwit://setup?…, godwit://compose, godwit://share, godwit://message?id=<Message-ID>, godwit://inbox, and mailto:.
+    /// godwit://setup?…, godwit://compose, godwit://share, godwit://message?id=<Message-ID>, godwit://thread?id=<engine's id>, godwit://inbox, and mailto:.
     func open(_ url: URL) {
         if url.scheme == "mailto" { sheet = .compose(.init(start: .mailto(url))); return }
         guard url.scheme == "godwit" else { return }
@@ -79,9 +98,10 @@ final class Router {
         switch url.host() {
         case "setup": sheet = .pairing(link: url)
         case "compose": sheet = .compose(.new())
-        case "share": sheet = SharedInbox.take().map(AppSheet.compose)
+        case "share": Task { await SystemServices.shared.takeShare() }
         case "message": pendingMessageID = query.first { $0.name == "id" }?.value
-        case "inbox": mailbox = .inbox
+        case "thread": if let id = query.first(where: { $0.name == "id" })?.value.flatMap({ Int($0) }) { show(thread: id) }
+        case "inbox": show(.inbox)
         default: break
         }
     }

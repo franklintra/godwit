@@ -65,7 +65,9 @@ final class EngineBridge: @unchecked Sendable {
 }
 
 /// The engine's secrets, readable after the first unlock so that a background
-/// refresh can sign in, and never moved to another device by a backup.
+/// refresh can sign in, and never moved to another device by a backup. A new
+/// item goes to the first group of the entitlements, the app's own
+/// (Entitlements/Godwit.entitlements): the extensions cannot read it.
 enum Keychain {
     private static func query(_ service: String, _ user: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: user]
@@ -87,9 +89,11 @@ enum Keychain {
             kSecValueData: Data(secret.utf8),
             kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        let s = SecItemUpdate(query(service, user) as CFDictionary, value as CFDictionary)
+        func update() -> OSStatus { SecItemUpdate(query(service, user) as CFDictionary, value as CFDictionary) }
+        let s = update()
         guard s == errSecItemNotFound else { return s }
-        return SecItemAdd(query(service, user).merging(value) { $1 } as CFDictionary, nil)
+        let added = SecItemAdd(query(service, user).merging(value) { $1 } as CFDictionary, nil)
+        return added == errSecDuplicateItem ? update() : added
     }
 
     static func delete(_ service: String, _ user: String) -> Int32 {
