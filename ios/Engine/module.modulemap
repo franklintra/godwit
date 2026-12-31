@@ -1,0 +1,4 @@
+module GodwitEngine {
+    header "libgodwit.h"
+    export *
+}

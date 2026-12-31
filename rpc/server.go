@@ -158,11 +158,52 @@ func Listen(dataDir string, d *Dispatcher, opts ServerOptions) (*Server, error) 
 	return s, nil
 }
 
-// writeToken writes 32 random bytes as hex, atomically, 0600.
-func writeToken(path string) (string, error) {
+// NewLocal is a Server with no socket and no token file, for an interface in
+// the engine's own process (the iOS app, which can start no second process
+// and whose container path is longer than a socket's may be). It takes only
+// RoleUI, over connections given to ServeLocal.
+func NewLocal(d *Dispatcher, opts ServerOptions) *Server {
+	s := &Server{
+		d:         d,
+		opts:      opts,
+		uiToken:   newToken(),
+		extConns:  map[chan struct{}]*conn{},
+		closeDone: make(chan struct{}),
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	return s
+}
+
+// UIToken is the token hello takes for RoleUI.
+func (s *Server) UIToken() string { return s.uiToken }
+
+// ServeLocal serves one connection of NewLocal's Server until it ends or
+// Close. It returns ErrClosed when the Server is closed already.
+func (s *Server) ServeLocal(c net.Conn) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		c.Close()
+		return ErrClosed
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	defer s.wg.Done()
+	done := make(chan struct{})
+	defer close(done)
+	return ServeConn(s.ctx, c, s.d, s.connOptions(done))
+}
+
+// newToken is 32 random bytes as hex.
+func newToken() string {
 	b := make([]byte, 32)
 	rand.Read(b)
-	tok := hex.EncodeToString(b)
+	return hex.EncodeToString(b)
+}
+
+// writeToken writes a newToken atomically, 0600.
+func writeToken(path string) (string, error) {
+	tok := newToken()
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*") // 0600
 	if err != nil {
 		return "", err
@@ -282,10 +323,16 @@ func (s *Server) Close() error {
 		s.external = false
 		clear(s.extConns)
 		s.mu.Unlock()
-		err := s.ln.Close()
+		var err error
+		if s.ln != nil {
+			err = s.ln.Close()
+		}
 		s.cancel()
 		s.wg.Wait()
 		for _, p := range []string{s.path, s.uiTokenPath, s.tokenPath} {
+			if p == "" { // NewLocal has none
+				continue
+			}
 			if rerr := removeFile(p); rerr != nil {
 				err = errors.Join(err, rerr)
 			}

@@ -406,15 +406,33 @@ func Listen(dataDir string, svc *core.Service, version string) (*rpc.Server, err
 // or leave state that egresses later write their own audit rows from it (ADR
 // 0003), ui's with no external-source gating.
 func ListenWith(dataDir string, svc *core.Service, opts ListenOptions) (*rpc.Server, error) {
-	d, err := rpc.NewDispatcher(svc, Expose)
+	d, so, err := serverOptions(svc, opts)
 	if err != nil {
 		return nil, err
+	}
+	return rpc.Listen(dataDir, d, so)
+}
+
+// Local serves svc to an interface in this process (rpc.NewLocal), as
+// ListenWith does, with no socket and no external access.
+func Local(svc *core.Service, version string) (*rpc.Server, error) {
+	d, so, err := serverOptions(svc, ListenOptions{Version: version, UIStarted: true})
+	if err != nil {
+		return nil, err
+	}
+	return rpc.NewLocal(d, so), nil
+}
+
+func serverOptions(svc *core.Service, opts ListenOptions) (*rpc.Dispatcher, rpc.ServerOptions, error) {
+	d, err := rpc.NewDispatcher(svc, Expose)
+	if err != nil {
+		return nil, rpc.ServerOptions{}, err
 	}
 	ui, err := rpc.NewDispatcher(svc, ExposeUI)
 	if err != nil {
-		return nil, err
+		return nil, rpc.ServerOptions{}, err
 	}
-	return rpc.Listen(dataDir, d, rpc.ServerOptions{
+	return d, rpc.ServerOptions{
 		Version:         opts.Version,
 		DisableExternal: !opts.External,
 		UIStarted:       opts.UIStarted,
@@ -433,5 +451,5 @@ func ListenWith(dataDir string, svc *core.Service, opts ListenOptions) (*rpc.Ser
 			}
 			return ctx
 		},
-	})
+	}, nil
 }

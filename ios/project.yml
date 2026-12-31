@@ -1,0 +1,39 @@
+name: Godwit
+options:
+  bundleIdPrefix: org.tranie.godwit
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  Sqlitecore:
+    path: build/Sqlitecore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  Godwit:
+    type: application
+    platform: iOS
+    sources:
+      - path: Godwit
+    dependencies:
+      - package: Sqlitecore
+        product: Sqlitecore
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.tranie.godwit
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/build/engine/$(PLATFORM_NAME)
+        HEADER_SEARCH_PATHS: $(SRCROOT)/build/engine/$(PLATFORM_NAME)
+        LIBRARY_SEARCH_PATHS: $(inherited) $(SRCROOT)/build/engine/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: $(inherited) -lgodwit -lresolv -framework CoreFoundation -framework Security -framework UIKit -framework CoreText -framework CoreGraphics -framework Metal -framework QuartzCore
+    info:
+      path: Godwit/Info.plist
+      properties:
+        CFBundleDisplayName: Godwit
+        CFBundleDevelopmentRegion: fr
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}

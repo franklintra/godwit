@@ -1,0 +1,6 @@
+/build/
+/*.xcodeproj/
+/Engine/*.a
+/Engine/*.h
+/Engine/lib/
+/Tools/profiles/
