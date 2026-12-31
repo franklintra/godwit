@@ -5064,8 +5064,10 @@
   "masked_rename": "Rename",
   "masked_rename_help": "Only you see this name.",
   "masked_create_title": "New masked address",
-  "masked_create_help": "It forwards to your SimpleLogin default mailbox. Godwit copies it once it is made.",
+  "masked_create_help": "Godwit copies it once it is made.",
   "masked_create_site": "Site, such as shop.com",
+  "masked_create_address": "Address",
+  "masked_create_mailbox": "Forwards to",
   "masked_received": "received on {arg1}",
   "@masked_received": {
     "placeholders": {
@@ -5090,6 +5092,7 @@
   "compose_mask": "Hide my address",
   "compose_mask_address": "New masked address",
   "compose_mask_new": "It is made when you send.",
+  "compose_mask_choose": "Choose the address…",
   "compose_mask_known": "You already have a masked address for {arg1}.",
   "@compose_mask_known": {
     "placeholders": {

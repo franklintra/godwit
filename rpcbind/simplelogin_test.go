@@ -42,7 +42,7 @@ func TestAuditSimpleLogin(t *testing.T) {
 	require.NoError(t, full.Call(ctx, "CreateSimpleLoginAlias", nil, core.SimpleLoginAliasInput{Random: true}))
 	require.NoError(t, full.Call(ctx, "SimpleLoginAliasOptions", nil, ""))
 	require.NoError(t, full.Call(ctx, "RenameSimpleLoginAlias", nil, shop, "Invoices"))
-	require.NoError(t, full.Call(ctx, "CreateMaskedAddress", nil, "books.example"))
+	require.NoError(t, full.Call(ctx, "CreateMaskedAddress", nil, core.MaskedAddressInput{Site: "books.example"}))
 	var d core.Draft
 	require.NoError(t, mcp.Call(ctx, "NewDraft", &d, acc.ID, "new", 0))
 	require.NoError(t, mcp.Call(ctx, "SetDraftSimpleLoginAlias", &d, d.ID, shop, d.Revision))
@@ -59,7 +59,7 @@ func TestAuditSimpleLogin(t *testing.T) {
 		{"CreateSimpleLoginAlias", []any{core.SimpleLoginAliasInput{Random: true}}},
 		{"SimpleLoginAliasOptions", []any{""}},
 		{"RenameSimpleLoginAlias", []any{shop, "x"}},
-		{"CreateMaskedAddress", []any{"books.example"}},
+		{"CreateMaskedAddress", []any{core.MaskedAddressInput{Site: "books.example"}}},
 		{"MaskedSites", nil},
 		{"MaskedMail", []any{[]string{"shop.cat@sl.example"}, "", 10}},
 		{"MaskFor", []any{acc.ID, "help@books.example", true}},

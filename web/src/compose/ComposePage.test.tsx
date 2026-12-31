@@ -804,6 +804,32 @@ test("a cancelled alias creation cannot replace a later failed choice", async ()
   expect(api.send).not.toHaveBeenCalled();
 });
 
+test("a new masked address can be chosen: its prefix, from the site, and its domain", async () => {
+  vi.mocked(api.load).mockResolvedValue({
+    ...withShop,
+    masked: true,
+    accounts: [{ ...withShop.accounts[0], simpleLogin: true }, withShop.accounts[1]],
+  });
+  vi.mocked(api.maskFor).mockResolvedValue({ site: "Books", address: "" });
+  vi.mocked(api.aliasOptions).mockResolvedValue({
+    canCreate: true,
+    suffixes: [
+      { suffix: "@own.example", signedSuffix: "own.signed", custom: true },
+      { suffix: ".cat@sl.example", signedSuffix: "cat.signed", custom: false },
+    ],
+  });
+  vi.mocked(api.newAlias).mockResolvedValue({ ...shop, id: 99, email: "books@own.example" });
+  render(<ComposePage />);
+  await body();
+  await userEvent.click(await screen.findByRole("button", { name: "选择地址…" }));
+  const domain = await screen.findByRole("combobox", { name: "后缀" });
+  await waitFor(() => expect(domain).toHaveValue("cat.signed")); // not the user's own domain by itself
+  expect(screen.getByRole("textbox", { name: "前缀" })).toHaveValue("books");
+  await userEvent.selectOptions(domain, "@own.example");
+  await userEvent.click(screen.getByRole("button", { name: "创建" }));
+  expect(api.newAlias).toHaveBeenCalledWith(1, false, "books", "own.signed", "");
+});
+
 test("the menu confirms the identity address actually returned by the server", async () => {
   vi.mocked(api.load).mockResolvedValue(withShop);
   vi.mocked(api.setFrom).mockResolvedValue({ ...asShop, fromAddress: "updated@x.com" });

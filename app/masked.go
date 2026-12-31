@@ -35,11 +35,21 @@ type maskedUI struct {
 	read   latest
 	busy   bool // a change is on its way to SimpleLogin
 
-	// The dialog that renames an address (id) or makes one (id 0).
+	// The dialog that renames an address (id) or makes one (id 0): text is
+	// the name, or the site.
 	dlg  bool
 	id   int64
 	text string
 	err  error
+	// What a new address can be and what is chosen: it starts with prefix,
+	// which follows the site (auto) until it is typed over, ends with suffix
+	// (signed) and forwards to mailbox.
+	prefix, auto string
+	suffixes     []core.SimpleLoginSuffix // none until SimpleLogin told them
+	suffix       string
+	domain       string // of the suffix chosen last: a suffix's word changes each time they are asked for
+	mailbox      int64
+	options      latest
 }
 
 // loadMasked reads the masked addresses again; their page follows. Nothing
@@ -105,6 +115,48 @@ func (a *App) copyMasked(c *ui.Context, address string) {
 	a.toast(i18n.T("reader.address_copied"))
 }
 
+// newMasked opens the dialog that makes an address.
+func (a *App) newMasked() {
+	m := &a.masked
+	m.dlg, m.id, m.text, m.err, m.prefix, m.auto, m.suffixes, m.suffix, m.mailbox = true, 0, "", nil, "", "", nil, "", 0
+	for _, mb := range a.sl.state.Mailboxes { // the default comes first
+		if mb.Verified {
+			m.mailbox = mb.ID
+			break
+		}
+	}
+	a.loadSuffixes()
+}
+
+// loadSuffixes asks SimpleLogin what a new address can end with, and keeps
+// the domain chosen before: else the first that is not the user's own,
+// which would say whose address it is.
+func (a *App) loadSuffixes() {
+	m := &a.masked
+	var o core.SimpleLoginAliasOptions
+	m.options.Run(a, func(ctx context.Context) (err error) {
+		o, err = a.svc.SimpleLoginAliasOptions(ctx, "")
+		return err
+	}, func(err error) {
+		if err != nil {
+			m.err = err
+			return
+		}
+		m.suffixes, m.suffix = o.Suffixes, ""
+		if len(o.Suffixes) == 0 {
+			return
+		}
+		i := slices.IndexFunc(o.Suffixes, func(x core.SimpleLoginSuffix) bool { return suffixDomain(x.Suffix) == m.domain })
+		if i < 0 {
+			i = max(0, slices.IndexFunc(o.Suffixes, func(x core.SimpleLoginSuffix) bool { return !x.Custom }))
+		}
+		m.suffix = o.Suffixes[i].SignedSuffix
+	})
+}
+
+// suffixDomain is the domain of an alias suffix, as ".word@domain" or "@domain".
+func suffixDomain(suffix string) string { return suffix[strings.LastIndex(suffix, "@")+1:] }
+
 // maskedDialog renames an address or makes one for a site.
 func (a *App) maskedDialog() {
 	live.On(func() bool { return a.masked.dlg }, func(open bool) {
@@ -124,16 +176,27 @@ func (a *App) maskedDialog() {
 				return
 			}
 			id := m.id
+			if id == 0 && m.suffix == "" { // the suffixes are on their way, or could not be read
+				if m.err != nil {
+					m.err = nil
+					a.loadSuffixes()
+				}
+				return
+			}
+			in := core.MaskedAddressInput{Site: text, Prefix: m.prefix, SignedSuffix: m.suffix, MailboxID: m.mailbox}
 			var made core.SimpleLoginAlias
 			a.maskedDo(func(ctx context.Context) (err error) {
 				if id == 0 {
-					made, err = a.svc.CreateMaskedAddress(ctx, text)
+					made, err = a.svc.CreateMaskedAddress(ctx, in)
 				} else {
 					_, err = a.svc.RenameSimpleLoginAlias(ctx, id, text)
 				}
 				return err
 			}, func(err error) {
 				if m.err = err; err != nil {
+					if id == 0 {
+						a.loadSuffixes() // a signed suffix lasts some minutes: the next try has a new one
+					}
 					return
 				}
 				m.dlg = false
@@ -143,20 +206,82 @@ func (a *App) maskedDialog() {
 			})
 		}
 		kit.Dialog(live.Sig(&m.dlg), title, kit.DialogOpts{Desc: desc, Close: i18n.T("common.close")}, func() {
-			kit.Field("", "", live.F(func() string {
+			errText := live.F(func() string {
 				if m.err != nil {
 					return humanize(m.err)
 				}
 				return ""
-			}), func() {
-				in := kit.Input(live.Sig(&m.text), kit.InputOpts{Placeholder: field})
-				in.Label(field)
-				in.OnSubmit(submit)
 			})
+			if m.id != 0 {
+				kit.Field("", "", errText, func() {
+					in := kit.Input(live.Sig(&m.text), kit.InputOpts{Placeholder: field})
+					in.Label(field)
+					in.OnSubmit(submit)
+				})
+				return
+			}
+			a.newMaskedForm(field, errText, submit)
 		}, func() {
 			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); m.dlg = false })
-			live.On(func() bool { return m.busy }, func(busy bool) { kit.Button(action, kit.ButtonOpts{Disabled: busy}).OnClick(submit) })
+			live.On(func() bool { return m.busy || m.id == 0 && m.suffix == "" && m.err == nil }, func(wait bool) { // until its domain can be read
+				kit.Button(action, kit.ButtonOpts{Disabled: wait}).OnClick(submit)
+			})
 		})
+	})
+}
+
+// newMaskedForm is the dialog's form for a new address: the site, then the
+// address, which follows it but can be changed, and where it forwards.
+func (a *App) newMaskedForm(site string, errText func() string, submit func()) {
+	c, m := ui.Current(), &a.masked
+	th := ui.Untrack(c.Theme)
+	ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
+		in := kit.Input(live.Sig(&m.text), kit.InputOpts{Placeholder: site})
+		in.Label(site)
+		in.OnChange(func() {
+			live.Sync()
+			defer live.Bump()
+			follows := m.prefix == m.auto
+			if m.auto = core.MaskedPrefix(m.text); follows {
+				m.prefix = m.auto
+			}
+		})
+		in.OnSubmit(submit)
+		kit.Field(i18n.T("masked.create.address"), "", errText, func() {
+			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
+				p := kit.Input(live.Sig(&m.prefix), kit.InputOpts{Placeholder: i18n.T("compose.alias.prefix")})
+				p.Label(i18n.T("compose.alias.prefix"))
+				p.Style(style.Grow(1))
+				p.OnSubmit(submit)
+				live.On(func() string { return fmt.Sprint(m.suffixes) }, func(string) {
+					opts := make([]kit.Option[string], len(m.suffixes))
+					for i, x := range m.suffixes {
+						opts[i] = kit.Option[string]{Value: x.SignedSuffix, Label: x.Suffix}
+					}
+					choose := func() {
+						live.Sync()
+						for _, x := range m.suffixes {
+							if x.SignedSuffix == m.suffix {
+								m.domain = suffixDomain(x.Suffix)
+							}
+						}
+					}
+					kit.SelectWith(kit.SelectOpts{OnChoose: choose}, live.SigChoice(&m.suffix), opts).
+						Label(i18n.T("compose.alias.suffix")).Disabled(len(opts) == 0).Style(style.NoShrink(true))
+				})
+			})
+		})
+		var boxes []kit.Option[int64]
+		for _, mb := range a.sl.state.Mailboxes {
+			if mb.Verified {
+				boxes = append(boxes, kit.Option[int64]{Value: mb.ID, Label: mb.Email})
+			}
+		}
+		if len(boxes) > 1 {
+			kit.Field(i18n.T("masked.create.mailbox"), "", "", func() {
+				kit.Select(live.SigChoice(&m.mailbox), boxes).Label(i18n.T("masked.create.mailbox"))
+			})
+		}
 	})
 }
 
@@ -361,7 +486,7 @@ func (p *maskedPage) listView() {
 		live.Show(func() bool { return a.sl.state.Enabled }, func() {
 			kit.Button(i18n.T("compose.alias.create"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).OnClick(func() {
 				defer live.Bump()
-				a.masked.dlg, a.masked.id, a.masked.text, a.masked.err = true, 0, "", nil
+				a.newMasked()
 			})
 		})
 	})

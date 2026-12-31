@@ -360,17 +360,17 @@ func (s *Service) makeMask(ctx context.Context, d Draft, to string) (MaskChoice,
 	if prefix == "" { // a person: the free mail provider's name would say nothing
 		host, note, prefix = "", to, local
 	}
-	al, err := s.newMask(ctx, "CreateSimpleLoginAlias", d.ID, mailbox, prefix, host, note)
+	al, err := s.newMask(ctx, "CreateSimpleLoginAlias", d.ID, host, simplelogin.CustomAlias{Prefix: aliasPrefix(prefix), MailboxIDs: []int64{mailbox}, Note: note})
 	if err != nil {
 		return MaskChoice{}, err
 	}
 	return MaskChoice{AliasID: al.ID, Address: al.Email, AccountID: d.AccountID}, nil
 }
 
-// newMask makes an alias in SimpleLogin that starts with prefix, for host
-// ("" none), and caches it. Audited as method for draftID (0 none), with the
-// instance's host.
-func (s *Service) newMask(ctx context.Context, method string, draftID, mailbox int64, prefix, host, note string) (SimpleLoginAlias, error) {
+// newMask makes alias in SimpleLogin, for host ("" none), and caches it. With
+// no SignedSuffix it ends with one Godwit picks. Audited as method for
+// draftID (0 none), with the instance's host.
+func (s *Service) newMask(ctx context.Context, method string, draftID int64, host string, alias simplelogin.CustomAlias) (SimpleLoginAlias, error) {
 	c, r, err := s.simpleLoginOn(ctx)
 	if err != nil {
 		return SimpleLoginAlias{}, err
@@ -378,54 +378,92 @@ func (s *Service) newMask(ctx context.Context, method string, draftID, mailbox i
 	if err := s.auditAPI(ctx, method, draftID, simpleLoginHost(r.BaseURL)); err != nil {
 		return SimpleLoginAlias{}, err
 	}
-	o, err := c.Options(ctx, host)
-	if err != nil {
-		return SimpleLoginAlias{}, simpleLoginErr(err)
+	if alias.SignedSuffix == "" {
+		o, err := c.Options(ctx, host)
+		if err != nil {
+			return SimpleLoginAlias{}, simpleLoginErr(err)
+		}
+		if len(o.Suffixes) == 0 {
+			return SimpleLoginAlias{}, errors.New("SimpleLogin offers no suffix for a new alias")
+		}
+		// One of SimpleLogin's own domains: the user's own would say whose alias it is.
+		alias.SignedSuffix = o.Suffixes[max(0, slices.IndexFunc(o.Suffixes, func(x simplelogin.Suffix) bool { return !x.Custom }))].SignedSuffix
 	}
-	if len(o.Suffixes) == 0 {
-		return SimpleLoginAlias{}, errors.New("SimpleLogin offers no suffix for a new alias")
-	}
-	// One of SimpleLogin's own domains: the user's own would say whose alias it is.
-	suffix := o.Suffixes[max(0, slices.IndexFunc(o.Suffixes, func(x simplelogin.Suffix) bool { return !x.Custom }))]
-	a, err := c.CreateCustom(ctx, simplelogin.CustomAlias{Prefix: aliasPrefix(prefix), SignedSuffix: suffix.SignedSuffix,
-		MailboxIDs: []int64{mailbox}, Note: note}, host)
+	a, err := c.CreateCustom(ctx, alias, host)
 	if err != nil {
 		return SimpleLoginAlias{}, simpleLoginErr(err)
 	}
 	return s.cacheSimpleLoginAlias(ctx, a)
 }
 
-// CreateMaskedAddress makes an alias to give to site, a web address or a
-// name, forwarding to SimpleLogin's default mailbox, and caches it. Over the
-// Local API it is audited with the instance's host.
-func (s *Service) CreateMaskedAddress(ctx context.Context, site string) (SimpleLoginAlias, error) {
+// MaskedAddressInput is a new masked address. Site is the web address or the
+// name it is given to; the rest is what the user chose, each optional.
+type MaskedAddressInput struct {
+	Site string
+	// Prefix is what the address starts with ("": MaskedPrefix of Site), and
+	// SignedSuffix one of SimpleLoginAliasOptions' suffixes, its domain with
+	// it ("": one of SimpleLogin's own).
+	Prefix, SignedSuffix string
+	// MailboxID is the SimpleLogin mailbox it forwards to (0: the default).
+	MailboxID int64
+}
+
+// MaskedPrefix is what a masked address given to site starts with unless
+// the user says otherwise, "" while site names nothing.
+func MaskedPrefix(site string) string {
+	host, name := maskedHost(site)
+	if name = cmp.Or(name, host); name == "" {
+		return ""
+	}
+	return aliasPrefix(name)
+}
+
+// maskedHost is the host site names, as typed or in a web address, and the
+// name of its site, "" when it is a plain name.
+func maskedHost(site string) (host, name string) {
+	host = strings.ToLower(strings.TrimSpace(site))
+	if _, rest, ok := strings.Cut(host, "://"); ok {
+		host = rest
+	}
+	host, _, _ = strings.Cut(host, "/")
+	if strings.Contains(host, ".") {
+		name = siteOfDomain(host)
+	}
+	return host, name
+}
+
+// CreateMaskedAddress makes an alias to give to in.Site and caches it. Over
+// the Local API it is audited with the instance's host.
+func (s *Service) CreateMaskedAddress(ctx context.Context, in MaskedAddressInput) (SimpleLoginAlias, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return SimpleLoginAlias{}, err
 	}
 	defer end()
-	host := strings.ToLower(strings.TrimSpace(site))
-	if _, rest, ok := strings.Cut(host, "://"); ok {
-		host = rest
-	}
-	host, _, _ = strings.Cut(host, "/")
+	host, name := maskedHost(in.Site)
 	if host == "" {
 		return SimpleLoginAlias{}, errors.New("a masked address needs a site")
 	}
-	prefix, note := host, "Used on "+host
-	if name := siteOfDomain(host); name != "" && strings.Contains(host, ".") {
-		prefix = name
-	} else {
-		host, note = "", strings.TrimSpace(site)
+	note := "Used on " + host
+	if name == "" {
+		host, note = "", strings.TrimSpace(in.Site)
 	}
+	// The user's own prefix goes as typed: SimpleLogin refuses one it cannot
+	// take, where dropping letters would make an address they did not read.
+	prefix := cmp.Or(strings.ToLower(strings.TrimSpace(in.Prefix)), MaskedPrefix(in.Site))
 	mbs, err := s.simpleLoginMailboxes(ctx)
 	if err != nil {
 		return SimpleLoginAlias{}, err
 	}
-	if len(mbs) == 0 { // the default comes first
+	if len(mbs) == 0 {
 		return SimpleLoginAlias{}, ErrSimpleLoginOff
 	}
-	return s.newMask(ctx, "CreateMaskedAddress", 0, mbs[0].ID, prefix, host, note)
+	mailbox := cmp.Or(in.MailboxID, mbs[0].ID) // the default comes first
+	if !slices.ContainsFunc(mbs, func(m SimpleLoginMailbox) bool { return m.ID == mailbox }) {
+		return SimpleLoginAlias{}, ErrSimpleLoginMailbox
+	}
+	return s.newMask(ctx, "CreateMaskedAddress", 0, host, simplelogin.CustomAlias{Prefix: prefix, SignedSuffix: in.SignedSuffix,
+		MailboxIDs: []int64{mailbox}, Note: note})
 }
 
 // aliasPrefix is name with only what SimpleLogin takes in a prefix.

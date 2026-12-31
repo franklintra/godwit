@@ -61,10 +61,11 @@ type Mask struct {
 }
 
 // AliasSuffix is a suffix a custom alias can end with; SignedSuffix is what
-// NewAlias takes.
+// NewAlias takes. Custom is at a domain of the user's own.
 type AliasSuffix struct {
 	Suffix       string `json:"suffix"`
 	SignedSuffix string `json:"signedSuffix"`
+	Custom       bool   `json:"custom"`
 }
 
 // Attachment is a file attached to the draft.

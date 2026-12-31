@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/coretest"
 	"github.com/godwit-email/godwit/core/simplelogin/simplelogintest"
@@ -68,4 +69,44 @@ func TestMaskedAddressesPage(t *testing.T) {
 	h.until("its card", func() bool {
 		return h.tt.HasText(i18n.T("masked.off")) && h.tt.HasText(i18n.Tf("masked.see_site", "Shop"))
 	})
+}
+
+// The dialog that makes an address lets the user choose what it starts with,
+// its domain and its mailbox; the start follows the site until typed over.
+func TestNewMaskedAddress(t *testing.T) {
+	h, _ := mailHarness(t, nil, "alice@example.com")
+	sl := simplelogintest.Start(t, "sl-key-0123456789", "alice@example.com", "other@example.com")
+	_, err := h.env.Svc.SetSimpleLogin(context.Background(), core.SimpleLoginSetup{Enabled: true, BaseURL: sl.URL, APIKey: sl.Key})
+	require.NoError(t, err)
+	h.waitMail("SimpleLogin on", func() bool { return h.app.sl.state.Enabled && h.tt.HasText(i18n.T("masked.title")) })
+	h.click(i18n.T("masked.title"))
+	h.until("the page", func() bool { return h.app.route.Page == PageMasked && h.app.masked.known })
+	h.click(i18n.T("compose.alias.create"))
+	m := &h.app.masked
+	h.until("the suffixes, SimpleLogin's own domain chosen", func() bool { return h.tt.HasText(".cat@sl.example") })
+
+	h.click(i18n.T("masked.create.site"))
+	h.typeText("https://www.books.example/account")
+	h.until("the address follows the site", func() bool { return m.prefix == "books" })
+	h.click(".cat@sl.example")
+	require.NoError(t, h.tt.ChooseMenuItem("@own.example"))
+	h.until("the user's own domain", func() bool { return m.suffix == "@own.example.SIGNED" })
+	h.click("alice@example.com")
+	require.NoError(t, h.tt.ChooseMenuItem("other@example.com"))
+	h.until("the other mailbox", func() bool { return m.mailbox == 2 })
+	h.click(i18n.T("compose.alias.prefix"))
+	h.typeText("2")
+	h.until("typed over", func() bool { return m.prefix != m.auto })
+	want := m.prefix + "@own.example"
+	h.tt.Key(0, ui.KeyEnter)
+	h.until("made", func() bool { return !m.dlg && !m.busy })
+	l, err := h.env.Svc.ListSimpleLoginAliases(context.Background(), 0)
+	require.NoError(t, err)
+	require.Len(t, l, 1)
+	assert.Equal(t, want, l[0].Email)
+	assert.Equal(t, "Used on www.books.example", l[0].Note)
+	assert.Equal(t, "other@example.com", l[0].Mailboxes[0].Email)
+
+	h.click(i18n.T("compose.alias.create"))
+	h.until("the domain chosen last again", func() bool { return m.dlg && m.suffix == "@own.example.SIGNED" })
 }
