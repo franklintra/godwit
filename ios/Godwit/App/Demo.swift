@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import GodwitKit
+import UIKit
 
 /// The simulator's run on the build machine (Tools/run-simulator.sh). With
 /// GODWIT_DEMO naming the accounts file of core/internal/testmail/demo, it adds
@@ -25,6 +26,9 @@ enum Demo {
                 try await Task.sleep(for: .milliseconds(500))
             }
             guard threads.count > 40 else { return say("failed: \(threads.count) threads") }
+            if env["GODWIT_LOOK"] == "wide", let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            }
             let trip = threads.first { $0.subject.contains("Normandie") }?.id
             switch env["GODWIT_SCREEN"] ?? "inbox" {
             case "sidebar": router.compactColumn = .sidebar
@@ -40,7 +44,7 @@ enum Demo {
             case "search": router.searching = true
             default: break
             }
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(3))
             say("ready threads=\(threads.count) accounts=\(model.accounts.count)")
         } catch { say("failed: \(error)") }
     }

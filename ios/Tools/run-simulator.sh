@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 app=$1
 bundle=org.tranie.godwit
 screens="inbox sidebar thread bill reply compose settings masked search inbox:dark thread:dark"
+pad_screens="inbox thread bill reply settings thread:wide masked:wide thread:dark"
 mkdir -p build/shots
 rm -f build/shots/*
 # A debug app also looks for its frameworks where it was built, and would load
@@ -18,7 +19,7 @@ rm -rf "$(dirname "$app")/PackageFrameworks"
 start() { # simulator, output file; a simulator that has just booted refuses a launch now and then
   : > "$2"
   for _ in 1 2 3; do
-    xcrun simctl launch --terminate-running-process --stdout="$2" --stderr="$2" "$1" $bundle --self-test && return
+    xcrun simctl launch --terminate-running-process --stdout="$2" --stderr="$2" "$1" $bundle --self-test -AppleLanguages "(fr)" -AppleLocale fr_CH && return
     sleep 3
   done
 }
@@ -31,7 +32,12 @@ run() {
 import json, re, sys
 d = json.load(sys.stdin)["devices"]
 newest = sorted((k for k in d if ".iOS-" in k), key=lambda k: [int(n) for n in re.findall(r"\d+", k)], reverse=True)
-print([x["udid"] for k in newest for x in d[k] if sys.argv[1] in x["name"]][0])' $kind) || { echo "no $kind simulator"; return 1; }
+# The user's kinds first: a Pro iPhone and the 13-inch iPad Air.
+want = {"iPhone": r"iPhone \d+ Pro$", "iPad": r"iPad Air 13"}[sys.argv[1]]
+found = [x for k in newest for x in d[k] if sys.argv[1] in x["name"]]
+best = next((x for x in found if re.search(want, x["name"])), found[0])
+print(best["name"], file=sys.stderr)
+print(best["udid"])' $kind) || { echo "no $kind simulator"; return 1; }
   xcrun simctl boot "$id"
   xcrun simctl bootstatus "$id" -b | tail -1
   xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100
@@ -51,17 +57,18 @@ print([x["udid"] for k in newest for x in d[k] if sys.argv[1] in x["name"]][0])'
   build/demo "$demo" & local server=$!
   for _ in $(seq 50); do [ -s "$demo" ] && break; sleep 0.1; done
   export SIMCTL_CHILD_GODWIT_DEMO=$demo
+  [ $kind = iPad ] && screens=$pad_screens
   for screen in $screens; do
     look=light
     case $screen in *:dark) look=dark ;; esac
     xcrun simctl ui "$id" appearance $look
-    export SIMCTL_CHILD_GODWIT_SCREEN=${screen%:*}
+    export SIMCTL_CHILD_GODWIT_SCREEN=${screen%:*} SIMCTL_CHILD_GODWIT_LOOK=${screen#*:}
     start "$id" "$out.$screen"
     if ! waitfor '^GODWIT demo' "$out.$screen" 120 || ! grep -q '^GODWIT demo ready' "$out.$screen"; then
       status=1
       echo "$screen: $(grep '^GODWIT' "$out.$screen" | tr '\n' ' ')"
     fi
-    xcrun simctl io "$id" screenshot "build/shots/$kind-${screen/:/-}.png" 2>/dev/null
+    xcrun simctl io "$id" screenshot "build/shots/$kind-${screen/:/-}.png" 2>&1 | grep -v -i 'note:\|detected\|wrote'
     grep -q 'keychain_unavailable' "$out.$screen" && break # every other screen fails the same way
   done
   kill $server
