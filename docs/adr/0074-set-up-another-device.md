@@ -1,0 +1,114 @@
+---
+status: accepted (fork)
+---
+
+# Set up another device: one QR code, one transfer
+
+The iPhone and iPad app (docs/ios.md) runs its own engine, so it needs every account with its servers and its
+credentials. Typing ten accounts on a phone is not acceptable, and the user's own Google client cannot sign in
+there without its secret. ADR 0039 plans an encrypted sync between devices; it is not built, and a first set-up
+does not need it. The export file (`ExportAccounts`) leaves the credentials out on purpose.
+
+## Decision
+
+- **The computer shows a QR code, the phone scans it, once.** `StartDeviceTransfer` listens on a free TCP port of
+  the computer's private IPv4 addresses, and the code holds the addresses, the port and 32 random bytes:
+  `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key, base64url>`. Nothing goes through a server.
+- **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs. A new offer replaces
+  it, and closing the dialog takes it back. A transfer counts as done when the phone confirms that it has read the
+  payload, so a connection that breaks leaves the code usable.
+- **The phone previews, then the user picks** (`ReceiveDeviceTransfer`, `ApplyDeviceTransfer`). The payload stays in
+  memory for 10 minutes. Nothing is saved before the second call.
+- **An address the phone has is skipped, never overwritten.** An account is added without asking its server, which
+  may be out of reach at that moment (Tailscale off). Its row and its keychain entries are written together or not
+  at all, and one failure does not stop the others.
+
+## The connection
+
+- Listeners are bound to the private addresses themselves (RFC 1918, then Tailscale's 100.64.0.0/10), never to all
+  interfaces. A receiver refuses a code that names any other address, a name or IPv6.
+- Raw TCP, frames with a length. The sender speaks first with a fresh nonce; the receiver answers with its own
+  nonce, its name and an HMAC-SHA256. No byte of the payload leaves before that proof is checked.
+- HKDF-SHA256 makes two keys from the code's key, one to authenticate and one to encrypt, salted with both nonces.
+  So a recorded request fails on the next connection, and a recorded payload has a key of its own. The payload is
+  AES-256-GCM.
+- A connection that says nothing is not an attempt: the phone tries every address at once and drops all but one.
+- The code's key is added to what `Redact` hides as soon as it exists, on both sides. It is never in an audit row, a
+  log or an error.
+- The phone looks for the computer for 10 seconds, and retries a host that fails: iOS refuses the first connections
+  while it asks the user to allow the local network.
+
+## What is sent
+
+| Sent | Left on the computer |
+|---|---|
+| Each mail account: servers, user names, sync range, polling, server drafts, label keywords, AI instructions, format, icon (up to 1 MB), parent, order, muted or not | Local archives, automatic purges, OpenPGP keys, address books |
+| Its password or API token, its sending password, or its refresh token with the user's own client ID and secret | Access tokens |
+| Identities, signatures with their images, labels, saved views | **Rules**: both devices would run them |
+| Folders that a view names or to which the user gave a role | Every other folder: the first sync brings them |
+| Trusted and blocked senders | |
+| SimpleLogin's key and address, how its mailbox and Apple's show | Its cached aliases: read again |
+| The user's own proxy with its password | The system proxy's settings |
+| The push relay | |
+| Settings: language (interface, reading), conversations, folding, quotes, label and row display, notifications and their preview, remote images, avatars, security warnings, signature delimiter, compose format | Theme, sizes, sidebar, window, menu bar and start-up settings, background receiving, Local API, MCP, models, masking, plugins, updates, msgvault, experiments |
+
+A server on localhost, a proxy or a SimpleLogin on localhost is never sent as it is.
+
+**Ids differ between devices**, so the receiver maps each one: accounts by address, folders by the server's own
+reference, signatures by name and text, labels by slug. A label the user made has a slug built from its row's id
+(`u12`), so it gets a new one. A view whose account or folder did not come along is left out, because it would show
+nothing, or something else.
+
+**A device with no account takes over the other one's labels, views and settings. A device that has accounts keeps
+its own**, and only gets the labels, views, SimpleLogin and push relay it does not have. So a second code adds a
+forgotten account and changes nothing else.
+
+**A phone keeps at most 3 months.** A range of 1 to 3 months stays. Any other becomes 3 months, also a number of
+messages: the newest 2000 of a quiet folder go back years.
+
+## OAuth refresh tokens are copied
+
+The phone does not sign in again: it gets the computer's refresh token, and both devices use the same grant.
+
+- **Google does not rotate refresh tokens.** Both devices go on with the same one. Revoking the grant, or changing
+  the Google password, signs both out.
+- **Microsoft returns a new refresh token with each refresh**, and `saveRotated` keeps it. Microsoft documents that
+  the old one is not revoked by this, so each device goes on with a chain of its own. If a tenant's policy revokes it,
+  the device that comes second gets `token_revoked` and asks for a sign-in.
+- The other providers of the table sign in with a password.
+
+The user's OAuth accounts are both Google's, with his own client. A phone account that lost its grant is signed in on
+the phone, or removed there and sent again: a code never overwrites it.
+
+## Accounts behind a bridge: DeviceRoute
+
+Proton Bridge and DavMail listen on localhost, so their accounts do not work elsewhere. A `DeviceRoute` says how other
+devices reach one: host, ports, TLS or STARTTLS (never plaintext), user name and password. It replaces those of the
+payload; the account on the computer does not change. Without a password of its own, it uses the account's. Without a
+route, the account goes as a name with the problem `loopback`, so the phone can say why it is missing.
+
+Routes are in the table `device_routes` (`store.ForkMigrations`), and their passwords in the keychain under the
+installation's id. Both go with the account. The computer does not test a route: it may not reach that address itself.
+
+## Egress
+
+The transfer hands every credential to another machine, so it follows ADR 0003.
+
+- The methods are `uiOnly`: neither `full` nor `mcp` has them. The user clicks, sees what leaves and shows the code.
+- `HandOverDevice` is written before the first byte of the payload, with the phone's address and name. If the row
+  cannot be written, nothing leaves and the offer ends. `StartDeviceTransfer`, `ReceiveDeviceTransfer`,
+  `ApplyDeviceTransfer`, `SetDeviceRoute` and `SetPushRelay` write rows too, the last ones with the hosts that a
+  device will sign in to later.
+- What this does not stop: a program of the same user can present the interface's token (ADR 0002) and ask for a
+  code. The audit row is then the trace.
+- Whoever photographs the code within 3 minutes, and is on the same network before the phone, gets the mail. The
+  dialog says so.
+
+## Considered
+
+- **HTTPS with a self-signed certificate.** The code would have to carry the certificate's hash, for the same result
+  with more parts.
+- **SRP or a short code to type.** The camera reads 32 random bytes, so a key exchange made for weak passwords adds
+  nothing.
+- **Testing each account before it is added**, as `AddAccount` does. Every account behind Tailscale would fail when
+  the phone is off it.
