@@ -151,6 +151,10 @@ func (a *App) onEvent(ev events.Event) {
 		a.loadMCPHTTP()
 		return
 	}
+	if ev.Type == events.DeviceTransferChanged { // only its dialog shows it
+		a.pages[PageSettings].(*settingsPage).device.load()
+		return
+	}
 	a.events++
 	if ev.Type == events.DraftsChanged && ev.DraftID != 0 { // and the rest refreshes as for any drafts.changed
 		if ev.Kind == "deleted" { // a program deleted it: its window closes (ADR 0043)
@@ -496,7 +500,7 @@ func (c *changes) addEvent(ev events.Event) {
 	case events.ModelsChanged, events.SkillsChanged, events.PluginsChanged, events.MCPChanged:
 		d.Models = true
 	case events.ApprovalsChanged, events.RunsChanged, events.MCPSendsChanged, events.SyncStarted, events.SyncProgress, events.SyncFailed,
-		events.ImportProgress, events.Dropped, events.DraftConflict, events.MCPHTTPChanged:
+		events.ImportProgress, events.Dropped, events.DraftConflict, events.MCPHTTPChanged, events.DeviceTransferChanged:
 		// Nothing the load, the list or the reader shows; a loss is in the
 		// journal, which each reader asks.
 	default:
@@ -754,6 +758,7 @@ func (a *App) view() {
 	a.cleanupDialog()
 	live.Show(func() bool { return a.dateAsk.open }, a.replyDateDialog)
 	a.pages[PageSettings].(*settingsPage).importDialog()
+	a.pages[PageSettings].(*settingsPage).device.dialog()
 	a.pages[PageSettings].(*settingsPage).storage.dialogs()
 	kit.ToastHost(i18n.T("toast.close"))
 	// A window on a transparent material paints itself opaque under a dialog:

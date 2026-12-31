@@ -1,0 +1,110 @@
+package app
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/internal/i18n"
+)
+
+// deviceHarness is the settings page of an account whose server is on this
+// computer, as every test server is. The phone is the same engine: what it
+// receives is only held in memory.
+func deviceHarness(t *testing.T) (*harness, core.Account, *core.Service) {
+	t.Helper()
+	core.SetDeviceHostsForTest(t)
+	h, acc := quietAccount(t)
+	h.openSettings(accountRoute(acc.ID))
+	return h, acc, h.env.Svc
+}
+
+func (h *harness) device() *deviceDialog { return &h.app.pages[PageSettings].(*settingsPage).device }
+
+func (h *harness) deviceState() core.DeviceTransferState {
+	st, err := h.env.Svc.DeviceTransferStatus(context.Background())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return st
+}
+
+func TestSettingsDeviceTransfer(t *testing.T) {
+	h, acc, phone := deviceHarness(t)
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.warning"))
+	h.see(i18n.T("settings.device.scan"))
+	if _, ok := h.tt.Find(i18n.T("settings.device.code")); !ok {
+		t.Fatal("no QR code")
+	}
+	h.see(i18n.T("settings.device.loopback")) // the account's server is on this computer: it is not sent
+	h.see(i18n.T("settings.device.left_out"))
+
+	// Its address for the other devices is given in the dialog.
+	first := h.device().offer.URL
+	h.click(i18n.T("settings.device.route") + " " + acc.Email)
+	h.until("the form", func() bool { return h.device().form.account == acc.ID })
+	h.see(i18n.T("settings.device.route.password"))
+	h.post(func() {
+		f := &h.device().form
+		if f.recv != "993" || f.send != "465" || f.username != acc.Username {
+			t.Errorf("the form starts from %+v", *f)
+		}
+		f.host = "127.0.0.1"
+	})
+	h.drain()
+	h.clickEnabled(i18n.T("common.save"))
+	h.see(i18n.T("error.device_route")) // still this computer
+	h.post(func() { h.device().form.host, h.device().form.password = "mail.tail.example", "bridge-password" })
+	h.drain()
+	h.clickEnabled(i18n.T("common.save"))
+	h.see("mail.tail.example")
+	h.until("a new code", func() bool { u := h.device().offer.URL; return u != "" && u != first })
+	if h.tt.HasText(i18n.T("settings.device.left_out")) {
+		t.Error("the account is still left out")
+	}
+
+	p, err := phone.ReceiveDeviceTransfer(context.Background(), h.device().offer.URL, "iPhone de test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Accounts) != 1 || p.Accounts[0].Host != "mail.tail.example" || p.Accounts[0].Problem != "" {
+		t.Errorf("the phone got %+v", p.Accounts)
+	}
+	h.see(i18n.Tf("settings.device.taken", "iPhone de test"))
+	if h.tt.HasText(i18n.T("settings.device.warning")) {
+		t.Error("the code still shows")
+	}
+	h.click(i18n.T("common.done"))
+	h.until("the dialog closed", func() bool { return !h.device().open && h.deviceState() == core.DeviceTransferState{} })
+	if d := h.device(); d.offer.URL != "" || d.code != nil {
+		t.Error("the closed dialog keeps the code")
+	}
+}
+
+func TestSettingsDeviceTransferEnds(t *testing.T) {
+	h, _, phone := deviceHarness(t)
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.waiting"))
+	url := h.device().offer.URL
+	left := h.device().left()
+	h.advance(time.Second)
+	h.until("the countdown", func() bool {
+		return h.device().left() != left && h.tt.HasText(i18n.Tf("settings.device.left", h.device().left()))
+	})
+
+	// Closing takes the code back.
+	h.click(i18n.T("common.cancel"))
+	h.until("no offer", func() bool { return h.deviceState() == core.DeviceTransferState{} })
+	if _, err := phone.ReceiveDeviceTransfer(context.Background(), url, "late"); err == nil {
+		t.Error("a closed dialog still hands the accounts over")
+	}
+
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.waiting"))
+	h.post(func() { h.device().state = core.DeviceTransferState{Phase: core.DevicePhaseExpired} })
+	h.see(i18n.T("settings.device.expired"))
+	h.click(i18n.T("settings.device.new"))
+	h.see(i18n.T("settings.device.waiting"))
+}
