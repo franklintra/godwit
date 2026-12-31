@@ -1,5 +1,6 @@
-# Fork only (FORK.md): the iPhone and iPad app (ios/), built unsigned and
-# tested in the simulator. No secrets: the app is signed on Franklin's Mac.
+# Fork only (FORK.md): the iPhone and iPad app (ios/), built unsigned: once for
+# the simulator, which runs it, and once for the devices. No secrets: the
+# device build is signed and installed on Franklin's Mac (ios/Tools/sign-install.sh).
 name: Fork iOS build
 
 on:
@@ -74,4 +75,56 @@ jobs:
             ios/build/console.log
             ios/build/shots/
             ios/build/crash/
+          retention-days: 7
+
+  device:
+    if: github.repository != 'godwit-email/godwit'
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - id: go-cache
+        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.go-cache.outputs.dir }}
+          key: fork-ios-device-gocache-${{ vars.MAC_RUNNER }}-${{ github.sha }}
+          restore-keys: fork-ios-device-gocache-${{ vars.MAC_RUNNER }}-
+      - name: Select the newest Xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
+          xcodebuild -version
+      - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run: go tool mygo generate || true
+      - run: ios/Tools/build-engine.sh iphoneos arm64
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project Godwit.xcodeproj -scheme Godwit -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build \
+            2>&1 | tee build/xcodebuild-device.log | grep -E 'error:|warning: unre|BUILD|ld:' || true
+          app=build/dd/Build/Products/Release-iphoneos/Godwit.app
+          for x in Widgets Share Notify; do test -x "$app/PlugIns/$x.appex/$x"; done
+          test -f "$app/Assets.car" -a -f "$app/PrivacyInfo.xcprivacy" -a -d "$app/Metadata.appintents"
+          lipo -archs "$app/Godwit"
+          # The entitlements go along: the signature must fit this build.
+          mkdir build/package
+          ditto "$app" build/package/Godwit.app
+          ditto Entitlements build/package/Entitlements
+          ditto -c -k build/package build/Godwit-iOS.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Godwit-iOS-${{ github.sha }}
+          path: ios/build/Godwit-iOS.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ios-device-log-${{ github.sha }}
+          path: ios/build/xcodebuild-device.log
           retention-days: 7

@@ -67,3 +67,13 @@ final class Peer: @unchecked Sendable {
     let now = Date()
     #expect(abs(GoTime(now).seconds - now.timeIntervalSince1970) < 0.01)
 }
+
+/// Go reads an empty list or Data as "set it to nothing", so none must be sent.
+@Test func emptyValuesAreLeftOut() throws {
+    func json(_ v: some Encodable) throws -> String { String(decoding: try JSONEncoder().encode(v), as: UTF8.self) }
+    #expect(!(try json(Core.AccountPatch())).contains("IconImage"))
+    #expect(!(try json(Core.RuleCondition())).lowercased().contains("\"group\""))
+    var patch = Core.AccountPatch()
+    patch.iconImage = Data([1, 2, 3])
+    #expect(try json(patch).contains(#""IconImage":"AQID""#))
+}

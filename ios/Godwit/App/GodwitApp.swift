@@ -3,8 +3,9 @@ import SwiftUI
 
 @main
 struct GodwitApp: App {
-    @State private var model = AppModel()
-    @State private var router = Router()
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
+    @State private var model = AppModel.shared
+    @State private var router = Router.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -20,7 +21,11 @@ struct GodwitApp: App {
                 }
                 .onOpenURL { router.open($0) }
         }
-        .onChange(of: phase) { _, now in model.phaseChanged(now) }
+        .onChange(of: phase) { _, now in
+            model.phaseChanged(now)
+            SystemServices.shared.phaseChanged(now)
+        }
+        .backgroundTask(.appRefresh(BackgroundRefresh.id)) { await BackgroundRefresh.run() }
         .commands { MailCommands(model: model, router: router) }
     }
 }
@@ -30,7 +35,6 @@ struct RootView: View {
     @Environment(Router.self) private var router
 
     var body: some View {
-        @Bindable var router = router
         Group {
             switch model.state {
             case .starting: ProgressView("Ouverture du courrier…")
@@ -40,10 +44,8 @@ struct RootView: View {
             case .ready: MailView()
             }
         }
-        .alert("Action impossible", isPresented: Binding { model.actions.failure != nil } set: { if !$0 { model.actions.failure = nil } }) {
-            Button("OK") {}
-        } message: { Text(verbatim: model.actions.failure ?? "") }
-        .sheet(item: $router.sheet) { sheet in
+        // A link can start the app: its sheet waits for the engine.
+        .sheet(item: Binding { model.state == .ready ? router.sheet : nil } set: { router.sheet = $0 }) { sheet in
             switch sheet {
             case .compose(let request): ComposeView(request: request)
             case .settings: SettingsView()

@@ -340,6 +340,21 @@ func (g *gen) types() string {
 					}
 				}
 				b.WriteString("        }\n")
+				// Go tells an empty list from none (a patch's "leave as it is"): an
+				// empty value is left out. An optional one that is set is sent even empty.
+				b.WriteString("        public func encode(to encoder: any Encoder) throws {\n            var c = encoder.container(keyedBy: CodingKeys.self)\n")
+				for _, f := range fs {
+					n := ident(f.swift)
+					switch {
+					case strings.HasSuffix(f.typ, "?"):
+						fmt.Fprintf(&b, "            try c.encodeIfPresent(%s, forKey: .%s)\n", n, n)
+					case strings.HasPrefix(f.typ, "[") || f.typ == "Data":
+						fmt.Fprintf(&b, "            if !%s.isEmpty { try c.encode(%s, forKey: .%s) }\n", n, n, n)
+					default:
+						fmt.Fprintf(&b, "            try c.encode(%s, forKey: .%s)\n", n, n)
+					}
+				}
+				b.WriteString("        }\n")
 			}
 			b.WriteString("    }\n}\n\n")
 			continue

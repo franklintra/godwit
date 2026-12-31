@@ -5,3 +5,5 @@
 /Engine/lib/
 /Tools/profiles/
 /GodwitKit/.build/
+# Written by XcodeGen from project.yml.
+/*/Info.plist

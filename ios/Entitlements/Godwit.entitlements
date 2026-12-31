@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>development</string>
+	<!-- New keychain items go to the first group: the engine's secrets stay in the app's own. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)org.tranie.godwit</string>
+		<string>$(AppIdentifierPrefix)org.tranie.godwit.shared</string>
+	</array>
+</dict>
+</plist>

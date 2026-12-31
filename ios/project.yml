@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: org.tranie.godwit
   deploymentTarget:
     iOS: "26.0"
+  developmentLanguage: fr
   createIntermediateGroups: true
 packages:
   GodwitKit:
@@ -13,7 +14,11 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1,2"
+    # The device build is unsigned: Tools/sign-install.sh signs it on the Mac.
     CODE_SIGNING_ALLOWED: NO
+    # Upstream's release (FORK.md). GitHub gives its run number as the build number.
+    MARKETING_VERSION: "1.50.0"
+    CURRENT_PROJECT_VERSION: "1"
 targets:
   Godwit:
     type: application
@@ -27,9 +32,14 @@ targets:
       - package: Sqlitecore
         product: Sqlitecore
         embed: true
+      - target: Widgets
+      - target: Share
+      - target: Notify
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.tranie.godwit
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Godwit.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/build/engine/$(PLATFORM_NAME)
         HEADER_SEARCH_PATHS: $(SRCROOT)/build/engine/$(PLATFORM_NAME)
         LIBRARY_SEARCH_PATHS: $(inherited) $(SRCROOT)/build/engine/$(PLATFORM_NAME)
@@ -39,6 +49,124 @@ targets:
       properties:
         CFBundleDisplayName: Godwit
         CFBundleDevelopmentRegion: fr
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # One Router holds where the user is, so there is one window.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIBackgroundModes:
+          - fetch
+          - remote-notification
+        BGTaskSchedulerPermittedIdentifiers:
+          - org.tranie.godwit.refresh
+        # The same as aps-environment in Entitlements/Godwit.entitlements; the relay needs it.
+        GodwitAPNsEnvironment: development
+        CFBundleURLTypes:
+          - CFBundleURLName: org.tranie.godwit
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - godwit
+          - CFBundleURLName: org.tranie.godwit.mailto
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - mailto
+        NSCameraUsageDescription: "Godwit lit le code QR affiché par votre ordinateur, et joint à un message les photos que vous prenez."
+        NSLocalNetworkUsageDescription: "Godwit reçoit vos comptes de votre ordinateur, et joint les serveurs de courrier de votre réseau."
+        NSPhotoLibraryAddUsageDescription: "Godwit enregistre dans vos photos les images que vous choisissez."
+
+  Widgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.tranie.godwit.widgets
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Widgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Widgets/Info.plist
+      properties: &extension
+        CFBundleDisplayName: Godwit
+        CFBundleDevelopmentRegion: fr
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  Share:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.tranie.godwit.share
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Share.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Share/Info.plist
+      properties:
+        <<: *extension
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 10
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 5
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+
+  Notify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Notify
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.tranie.godwit.notify
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Notify.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Notify/Info.plist
+      properties:
+        <<: *extension
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+
+schemes:
+  Godwit:
+    build:
+      targets:
+        Godwit: all
+        Widgets: all
+        Share: all
+        Notify: all
+    run:
+      config: Debug
+    archive:
+      config: Release
