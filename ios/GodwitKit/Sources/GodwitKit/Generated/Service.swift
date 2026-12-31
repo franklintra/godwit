@@ -221,10 +221,9 @@ extension Engine {
     /// CreateLocalFolder adds a folder named name to the local archive accountID.
     public nonisolated func createLocalFolder(accountID: Int, name: String) async throws -> Core.Folder { try await call("CreateLocalFolder", [accountID, name], zero: Core.Folder()) }
 
-    /// CreateMaskedAddress makes an alias to give to site, a web address or a
-    /// name, forwarding to SimpleLogin's default mailbox, and caches it. Over the
-    /// Local API it is audited with the instance's host.
-    public nonisolated func createMaskedAddress(site: String) async throws -> Core.SimpleLoginAlias { try await call("CreateMaskedAddress", [site], zero: Core.SimpleLoginAlias()) }
+    /// CreateMaskedAddress makes an alias to give to in.Site and caches it. Over
+    /// the Local API it is audited with the instance's host.
+    public nonisolated func createMaskedAddress(`in`: Core.MaskedAddressInput) async throws -> Core.SimpleLoginAlias { try await call("CreateMaskedAddress", [`in`], zero: Core.SimpleLoginAlias()) }
 
     /// CreateSignature makes an empty signature named name, used by no account.
     public nonisolated func createSignature(name: String) async throws -> Core.Signature { try await call("CreateSignature", [name], zero: Core.Signature()) }

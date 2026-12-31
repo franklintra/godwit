@@ -117,7 +117,9 @@ struct MaskedListView: View {
         let site = newSite.trimmingCharacters(in: .whitespaces)
         Task {
             do {
-                let made = try await model.engine.createMaskedAddress(site: site)
+                var input = Core.MaskedAddressInput()
+                input.site = site
+                let made = try await model.engine.createMaskedAddress(in: input)
                 UIPasteboard.general.string = made.email
                 model.actions.show(.init(text: "Adresse créée et copiée"))
             } catch { model.actions.fail(error) }

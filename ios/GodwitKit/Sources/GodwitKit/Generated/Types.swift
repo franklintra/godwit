@@ -20,6 +20,11 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .contentType) { contentType = v }
             if let v = try c.decodeIfPresent(Data.self, forKey: .data) { data = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(contentType, forKey: .contentType)
+            if !data.isEmpty { try c.encode(data, forKey: .data) }
+        }
     }
 }
 
@@ -79,6 +84,25 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .oAuthFlowID) { oAuthFlowID = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .receiveOnly) { receiveOnly = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .confirmedHosts) { confirmedHosts = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(email, forKey: .email)
+            try c.encode(name, forKey: .name)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(signature, forKey: .signature)
+            try c.encode(username, forKey: .username)
+            try c.encode(password, forKey: .password)
+            try c.encode(sendUsername, forKey: .sendUsername)
+            try c.encode(sendPassword, forKey: .sendPassword)
+            try c.encode(isDefault, forKey: .isDefault)
+            try c.encodeIfPresent(sync, forKey: .sync)
+            try c.encode(receiving, forKey: .receiving)
+            try c.encode(sending, forKey: .sending)
+            try c.encode(provider, forKey: .provider)
+            try c.encode(oAuthFlowID, forKey: .oAuthFlowID)
+            try c.encode(receiveOnly, forKey: .receiveOnly)
+            if !confirmedHosts.isEmpty { try c.encode(confirmedHosts, forKey: .confirmedHosts) }
         }
     }
 }
@@ -188,6 +212,39 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .parentID) { parentID = v }
             if let v = try c.decodeIfPresent([String: Core.Support].self, forKey: .features) { features = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(email, forKey: .email)
+            try c.encode(name, forKey: .name)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(signature, forKey: .signature)
+            try c.encode(username, forKey: .username)
+            try c.encode(sendUsername, forKey: .sendUsername)
+            try c.encode(signatureID, forKey: .signatureID)
+            try c.encode(icon, forKey: .icon)
+            try c.encode(aiInstructions, forKey: .aiInstructions)
+            try c.encode(isDefault, forKey: .isDefault)
+            try c.encode(labelKeywords, forKey: .labelKeywords)
+            try c.encode(serverDrafts, forKey: .serverDrafts)
+            try c.encode(sync, forKey: .sync)
+            try c.encode(imapPollMinutes, forKey: .imapPollMinutes)
+            try c.encode(folders, forKey: .folders)
+            try c.encode(authType, forKey: .authType)
+            try c.encode(status, forKey: .status)
+            try c.encode(sendRefused, forKey: .sendRefused)
+            try c.encode(receiving, forKey: .receiving)
+            try c.encode(sending, forKey: .sending)
+            try c.encode(provider, forKey: .provider)
+            try c.encode(statusDetail, forKey: .statusDetail)
+            try c.encode(oAuthClientID, forKey: .oAuthClientID)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(receiveOnly, forKey: .receiveOnly)
+            try c.encode(position, forKey: .position)
+            try c.encode(composeFormat, forKey: .composeFormat)
+            try c.encode(parentID, forKey: .parentID)
+            if !features.isEmpty { try c.encode(features, forKey: .features) }
+        }
     }
 }
 
@@ -231,6 +288,18 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.OAuthClient.self, forKey: .client) { client = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .account) { account = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .syncLater) { syncLater = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(preset, forKey: .preset)
+            try c.encode(name, forKey: .name)
+            try c.encode(url, forKey: .url)
+            try c.encode(username, forKey: .username)
+            try c.encode(password, forKey: .password)
+            try c.encode(oAuthFlowID, forKey: .oAuthFlowID)
+            try c.encode(client, forKey: .client)
+            try c.encode(account, forKey: .account)
+            try c.encode(syncLater, forKey: .syncLater)
         }
     }
 }
@@ -282,6 +351,21 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.AddressBookCollection].self, forKey: .collections) { collections = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .account) { account = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(preset, forKey: .preset)
+            try c.encode(name, forKey: .name)
+            try c.encode(url, forKey: .url)
+            try c.encode(authType, forKey: .authType)
+            try c.encode(username, forKey: .username)
+            try c.encode(status, forKey: .status)
+            try c.encode(statusDetail, forKey: .statusDetail)
+            try c.encode(sortOrder, forKey: .sortOrder)
+            try c.encode(lastSyncedAt, forKey: .lastSyncedAt)
+            if !collections.isEmpty { try c.encode(collections, forKey: .collections) }
+            try c.encode(account, forKey: .account)
+        }
     }
 }
 
@@ -308,6 +392,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .contentType) { contentType = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .size) { size = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .contentID) { contentID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(filename, forKey: .filename)
+            try c.encode(contentType, forKey: .contentType)
+            try c.encode(size, forKey: .size)
+            try c.encode(contentID, forKey: .contentID)
         }
     }
 }
@@ -339,6 +431,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .signatureID) { signatureID = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .isDefault) { isDefault = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .mailbox) { mailbox = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(email, forKey: .email)
+            try c.encode(replyTo, forKey: .replyTo)
+            try c.encode(signatureID, forKey: .signatureID)
+            try c.encode(isDefault, forKey: .isDefault)
+            try c.encode(mailbox, forKey: .mailbox)
         }
     }
 }
@@ -378,6 +479,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .signatureID) { signatureID = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .isDefault) { isDefault = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .mailbox) { mailbox = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(name, forKey: .name)
+            try c.encode(email, forKey: .email)
+            try c.encode(replyTo, forKey: .replyTo)
+            try c.encode(signatureID, forKey: .signatureID)
+            try c.encode(isDefault, forKey: .isDefault)
+            try c.encode(mailbox, forKey: .mailbox)
         }
     }
 }
@@ -421,6 +533,19 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .count) { count = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(slug, forKey: .slug)
+            try c.encode(name, forKey: .name)
+            try c.encode(description, forKey: .description)
+            try c.encode(color, forKey: .color)
+            try c.encode(icon, forKey: .icon)
+            try c.encode(builtin, forKey: .builtin)
+            try c.encode(position, forKey: .position)
+            try c.encode(count, forKey: .count)
+            try c.encode(unread, forKey: .unread)
+        }
     }
 }
 
@@ -435,6 +560,10 @@ extension Core {
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .mailbox) { mailbox = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(mailbox, forKey: .mailbox)
         }
     }
 }
@@ -459,6 +588,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .alias) { alias = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(unread, forKey: .unread)
+        }
     }
 }
 
@@ -480,6 +615,12 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .skipped) { skipped = v }
             if let v = try c.decodeIfPresent([Core.DeviceTransferFailure].self, forKey: .failed) { failed = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !added.isEmpty { try c.encode(added, forKey: .added) }
+            if !skipped.isEmpty { try c.encode(skipped, forKey: .skipped) }
+            if !failed.isEmpty { try c.encode(failed, forKey: .failed) }
+        }
     }
 }
 
@@ -497,6 +638,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.ArchivedMessage].self, forKey: .moved) { moved = v }
             if let v = try c.decodeIfPresent([Core.ArchiveMarkBefore].self, forKey: .marks) { marks = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !moved.isEmpty { try c.encode(moved, forKey: .moved) }
+            if !marks.isEmpty { try c.encode(marks, forKey: .marks) }
         }
     }
 }
@@ -521,6 +667,12 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.ArchiveMarkBefore].self, forKey: .marks) { marks = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .skipped) { skipped = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !moved.isEmpty { try c.encode(moved, forKey: .moved) }
+            if !marks.isEmpty { try c.encode(marks, forKey: .marks) }
+            try c.encode(skipped, forKey: .skipped)
+        }
     }
 }
 
@@ -544,6 +696,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .nextOffset) { nextOffset = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .partial) { partial = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(info, forKey: .info)
+            try c.encode(text, forKey: .text)
+            try c.encode(nextOffset, forKey: .nextOffset)
+            try c.encode(partial, forKey: .partial)
         }
     }
 }
@@ -570,6 +729,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .account) { account = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .addressBook) { addressBook = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(secret, forKey: .secret)
+            try c.encode(account, forKey: .account)
+            try c.encode(addressBook, forKey: .addressBook)
+        }
     }
 }
 
@@ -594,6 +760,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .width) { width = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .height) { height = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(path, forKey: .path)
+            try c.encode(format, forKey: .format)
+            try c.encode(width, forKey: .width)
+            try c.encode(height, forKey: .height)
+        }
     }
 }
 
@@ -614,6 +787,12 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .width) { width = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .height) { height = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .ok) { ok = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(width, forKey: .width)
+            try c.encode(height, forKey: .height)
+            try c.encode(ok, forKey: .ok)
         }
     }
 }
@@ -703,6 +882,34 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .runs) { runs = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .mcpSends) { mcpSends = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(generation, forKey: .generation)
+            try c.encode(reset, forKey: .reset)
+            if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
+            try c.encode(allAccounts, forKey: .allAccounts)
+            if !mail.isEmpty { try c.encode(mail, forKey: .mail) }
+            try c.encode(allMail, forKey: .allMail)
+            if !folders.isEmpty { try c.encode(folders, forKey: .folders) }
+            if !threads.isEmpty { try c.encode(threads, forKey: .threads) }
+            try c.encode(allThreads, forKey: .allThreads)
+            if !messages.isEmpty { try c.encode(messages, forKey: .messages) }
+            try c.encode(settings, forKey: .settings)
+            try c.encode(senderLists, forKey: .senderLists)
+            try c.encode(labels, forKey: .labels)
+            try c.encode(views, forKey: .views)
+            try c.encode(signatures, forKey: .signatures)
+            try c.encode(addressBooks, forKey: .addressBooks)
+            try c.encode(outbox, forKey: .outbox)
+            try c.encode(drafts, forKey: .drafts)
+            try c.encode(models, forKey: .models)
+            try c.encode(skills, forKey: .skills)
+            try c.encode(plugins, forKey: .plugins)
+            try c.encode(mcp, forKey: .mcp)
+            try c.encode(approvals, forKey: .approvals)
+            try c.encode(runs, forKey: .runs)
+            try c.encode(mcpSends, forKey: .mcpSends)
+        }
     }
 }
 
@@ -736,6 +943,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .confirm) { confirm = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !steps.isEmpty { try c.encode(steps, forKey: .steps) }
+            try c.encode(folders, forKey: .folders)
+            try c.encode(host, forKey: .host)
+            try c.encode(url, forKey: .url)
+            try c.encode(confirm, forKey: .confirm)
+        }
     }
 }
 
@@ -764,6 +979,15 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .enabled) { enabled = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .cardCount) { cardCount = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(addressBookID, forKey: .addressBookID)
+            try c.encode(href, forKey: .href)
+            try c.encode(name, forKey: .name)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(cardCount, forKey: .cardCount)
         }
     }
 }
@@ -822,6 +1046,24 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .undone) { undone = v }
             if let v = try c.decodeIfPresent([Core.CleanupEntry].self, forKey: .items) { items = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(source, forKey: .source)
+            try c.encode(client, forKey: .client)
+            try c.encode(action, forKey: .action)
+            try c.encode(reason, forKey: .reason)
+            try c.encode(confirmed, forKey: .confirmed)
+            try c.encode(created, forKey: .created)
+            try c.encode(due, forKey: .due)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            if !senders.isEmpty { try c.encode(senders, forKey: .senders) }
+            try c.encode(held, forKey: .held)
+            try c.encode(deleted, forKey: .deleted)
+            try c.encode(undone, forKey: .undone)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+        }
     }
 }
 
@@ -842,6 +1084,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .subtitle) { subtitle = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .address) { address = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(subtitle, forKey: .subtitle)
+            try c.encode(address, forKey: .address)
         }
     }
 }
@@ -879,6 +1127,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .trashOnly) { trashOnly = v }
             list = try c.decodeIfPresent(Core.CleanupList.self, forKey: .list)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(batchID, forKey: .batchID)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            if !senders.isEmpty { try c.encode(senders, forKey: .senders) }
+            if !skipped.isEmpty { try c.encode(skipped, forKey: .skipped) }
+            try c.encode(due, forKey: .due)
+            try c.encode(trashOnly, forKey: .trashOnly)
+            try c.encodeIfPresent(list, forKey: .list)
+        }
     }
 }
 
@@ -906,6 +1165,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .width) { width = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .height) { height = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !data.isEmpty { try c.encode(data, forKey: .data) }
+            try c.encode(format, forKey: .format)
+            try c.encode(source, forKey: .source)
+            try c.encode(width, forKey: .width)
+            try c.encode(height, forKey: .height)
+        }
     }
 }
 
@@ -925,6 +1192,11 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .archivable) { archivable = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .kept) { kept = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(archivable, forKey: .archivable)
+            try c.encode(kept, forKey: .kept)
+        }
     }
 }
 
@@ -942,6 +1214,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.MessageSummary].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .nextCursor) { nextCursor = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(nextCursor, forKey: .nextCursor)
         }
     }
 }
@@ -1011,6 +1288,24 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .listMessage) { listMessage = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .blocked) { blocked = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(subtitle, forKey: .subtitle)
+            try c.encode(address, forKey: .address)
+            if !addresses.isEmpty { try c.encode(addresses, forKey: .addresses) }
+            if !searchTerms.isEmpty { try c.encode(searchTerms, forKey: .searchTerms) }
+            try c.encode(fromAddressBook, forKey: .fromAddressBook)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(last, forKey: .last)
+            try c.encode(received, forKey: .received)
+            try c.encode(sent, forKey: .sent)
+            try c.encode(unread, forKey: .unread)
+            try c.encode(inbox, forKey: .inbox)
+            try c.encode(latest, forKey: .latest)
+            try c.encode(listMessage, forKey: .listMessage)
+            try c.encode(blocked, forKey: .blocked)
+        }
     }
 }
 
@@ -1034,6 +1329,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .description) { description = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .color) { color = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .icon) { icon = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(description, forKey: .description)
+            try c.encode(color, forKey: .color)
+            try c.encode(icon, forKey: .icon)
         }
     }
 }
@@ -1071,6 +1373,49 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .total) { total = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .mailboxUnread) { mailboxUnread = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(name, forKey: .name)
+            try c.encode(role, forKey: .role)
+            try c.encode(delim, forKey: .delim)
+            try c.encode(unread, forKey: .unread)
+            try c.encode(total, forKey: .total)
+            try c.encode(mailboxUnread, forKey: .mailboxUnread)
+        }
+    }
+}
+
+extension Core {
+    /// MaskedAddressInput is a new masked address. Site is the web address or the
+    /// name it is given to; the rest is what the user chose, each optional.
+    public struct MaskedAddressInput: Codable, Hashable, Sendable {
+        public var site: String = ""
+        public var prefix: String = ""
+        public var signedSuffix: String = ""
+        public var mailboxID: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case site = "Site"
+            case prefix = "Prefix"
+            case signedSuffix = "SignedSuffix"
+            case mailboxID = "MailboxID"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .site) { site = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .prefix) { prefix = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .signedSuffix) { signedSuffix = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .mailboxID) { mailboxID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(site, forKey: .site)
+            try c.encode(prefix, forKey: .prefix)
+            try c.encode(signedSuffix, forKey: .signedSuffix)
+            try c.encode(mailboxID, forKey: .mailboxID)
         }
     }
 }
@@ -1123,6 +1468,22 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .blocks) { blocks = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .lastSentAt) { lastSentAt = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(email, forKey: .email)
+            try c.encode(name, forKey: .name)
+            try c.encode(note, forKey: .note)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(pinned, forKey: .pinned)
+            if !mailboxes.isEmpty { try c.encode(mailboxes, forKey: .mailboxes) }
+            if !accountIDs.isEmpty { try c.encode(accountIDs, forKey: .accountIDs) }
+            try c.encode(createdAt, forKey: .createdAt)
+            try c.encode(forwards, forKey: .forwards)
+            try c.encode(replies, forKey: .replies)
+            try c.encode(blocks, forKey: .blocks)
+            try c.encode(lastSentAt, forKey: .lastSentAt)
+        }
     }
 }
 
@@ -1149,6 +1510,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .html) { html = v }
             if let v = try c.decodeIfPresent([Int].self, forKey: .accounts) { accounts = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(html, forKey: .html)
+            if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
         }
     }
 }
@@ -1190,6 +1558,17 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .hostname) { hostname = v }
             if let v = try c.decodeIfPresent([Int].self, forKey: .mailboxIDs) { mailboxIDs = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(random, forKey: .random)
+            try c.encode(mode, forKey: .mode)
+            try c.encode(prefix, forKey: .prefix)
+            try c.encode(signedSuffix, forKey: .signedSuffix)
+            try c.encode(name, forKey: .name)
+            try c.encode(note, forKey: .note)
+            try c.encode(hostname, forKey: .hostname)
+            if !mailboxIDs.isEmpty { try c.encode(mailboxIDs, forKey: .mailboxIDs) }
+        }
     }
 }
 
@@ -1210,6 +1589,12 @@ extension Core {
             if let v = try c.decodeIfPresent([Int].self, forKey: .ids) { ids = v }
             filter = try c.decodeIfPresent(Core.MailFilter.self, forKey: .filter)
             if let v = try c.decodeIfPresent(String.self, forKey: .reason) { reason = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !ids.isEmpty { try c.encode(ids, forKey: .ids) }
+            try c.encodeIfPresent(filter, forKey: .filter)
+            try c.encode(reason, forKey: .reason)
         }
     }
 }
@@ -1244,6 +1629,16 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .helpURL) { helpURL = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .username) { username = v }
             oAuth = try c.decodeIfPresent(Core.OAuthConfig.self, forKey: .oAuth)
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            if !domains.isEmpty { try c.encode(domains, forKey: .domains) }
+            if !entries.isEmpty { try c.encode(entries, forKey: .entries) }
+            try c.encode(helpURL, forKey: .helpURL)
+            try c.encode(username, forKey: .username)
+            try c.encodeIfPresent(oAuth, forKey: .oAuth)
         }
     }
 }
@@ -1297,6 +1692,16 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .password) { password = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .passwordSet) { passwordSet = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(receiving, forKey: .receiving)
+            try c.encode(sending, forKey: .sending)
+            try c.encode(username, forKey: .username)
+            try c.encode(sendUsername, forKey: .sendUsername)
+            try c.encode(password, forKey: .password)
+            try c.encode(passwordSet, forKey: .passwordSet)
+        }
     }
 }
 
@@ -1317,6 +1722,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .phase) { phase = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .device) { device = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(phase, forKey: .phase)
+            try c.encode(device, forKey: .device)
+            try c.encode(error, forKey: .error)
         }
     }
 }
@@ -1342,6 +1753,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .contentType) { contentType = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .path) { path = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(filename, forKey: .filename)
+            try c.encode(contentType, forKey: .contentType)
+            try c.encode(path, forKey: .path)
+        }
     }
 }
 
@@ -1363,6 +1781,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .path) { path = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .contentType) { contentType = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(path, forKey: .path)
+            try c.encode(contentType, forKey: .contentType)
+        }
     }
 }
 
@@ -1380,6 +1804,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .path) { path = v }
             if let v = try c.decodeIfPresent(Core.AttachmentInfo.self, forKey: .info) { info = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(path, forKey: .path)
+            try c.encode(info, forKey: .info)
         }
     }
 }
@@ -1435,6 +1864,22 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .limit) { limit = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(text, forKey: .text)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromAddr, forKey: .fromAddr)
+            try c.encode(since, forKey: .since)
+            try c.encode(until, forKey: .until)
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(labelID, forKey: .labelID)
+            try c.encodeIfPresent(unread, forKey: .unread)
+            try c.encodeIfPresent(starred, forKey: .starred)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(limit, forKey: .limit)
+        }
     }
 }
 
@@ -1458,6 +1903,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.FindGroupConversation.self, forKey: .conversations) { conversations = v }
             if let v = try c.decodeIfPresent(Core.FindGroupContact.self, forKey: .contacts) { contacts = v }
             if let v = try c.decodeIfPresent(Core.FindGroupFoundAttachment.self, forKey: .attachments) { attachments = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(mail, forKey: .mail)
+            try c.encode(conversations, forKey: .conversations)
+            try c.encode(contacts, forKey: .contacts)
+            try c.encode(attachments, forKey: .attachments)
         }
     }
 }
@@ -1536,6 +1988,30 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .messageID) { messageID = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(folderID, forKey: .folderID)
+            if !folderIDs.isEmpty { try c.encode(folderIDs, forKey: .folderIDs) }
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromName, forKey: .fromName)
+            try c.encode(snippet, forKey: .snippet)
+            if !to.isEmpty { try c.encode(to, forKey: .to) }
+            if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
+            try c.encode(date, forKey: .date)
+            try c.encode(sentAt, forKey: .sentAt)
+            if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(authResults, forKey: .authResults)
+            try c.encode(security, forKey: .security)
+            try c.encode(listMail, forKey: .listMail)
+            try c.encodeIfPresent(via, forKey: .via)
+            try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(messageID, forKey: .messageID)
+        }
     }
 }
 
@@ -1569,6 +2045,16 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .senderEmail) { senderEmail = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .verified) { verified = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(relay, forKey: .relay)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(senderName, forKey: .senderName)
+            try c.encode(senderEmail, forKey: .senderEmail)
+            try c.encode(verified, forKey: .verified)
+        }
     }
 }
 
@@ -1596,6 +2082,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .contentType) { contentType = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .size) { size = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .inline) { inline = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(filename, forKey: .filename)
+            try c.encode(contentType, forKey: .contentType)
+            try c.encode(size, forKey: .size)
+            try c.encode(inline, forKey: .inline)
         }
     }
 }
@@ -1632,6 +2126,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
             if let v = try c.decodeIfPresent([Core.CleanupGroup].self, forKey: .groups) { groups = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .batchID) { batchID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(source, forKey: .source)
+            try c.encode(reason, forKey: .reason)
+            try c.encode(expires, forKey: .expires)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            if !groups.isEmpty { try c.encode(groups, forKey: .groups) }
+            try c.encode(batchID, forKey: .batchID)
         }
     }
 }
@@ -1719,6 +2224,34 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .appleRelay) { appleRelay = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .appleRelayAlias) { appleRelayAlias = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .format) { format = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(mode, forKey: .mode)
+            try c.encode(sourceMessageID, forKey: .sourceMessageID)
+            if !to.isEmpty { try c.encode(to, forKey: .to) }
+            if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
+            if !bcc.isEmpty { try c.encode(bcc, forKey: .bcc) }
+            try c.encode(replyTo, forKey: .replyTo)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(html, forKey: .html)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+            try c.encode(updatedAt, forKey: .updatedAt)
+            if !headers.isEmpty { try c.encode(headers, forKey: .headers) }
+            try c.encode(readReceipt, forKey: .readReceipt)
+            try c.encode(revision, forKey: .revision)
+            try c.encode(fromProgram, forKey: .fromProgram)
+            try c.encode(scheduledFor, forKey: .scheduledFor)
+            try c.encode(openPGP, forKey: .openPGP)
+            try c.encode(identityID, forKey: .identityID)
+            try c.encode(from, forKey: .from)
+            try c.encode(simpleLoginAlias, forKey: .simpleLoginAlias)
+            try c.encode(masked, forKey: .masked)
+            try c.encode(appleRelay, forKey: .appleRelay)
+            try c.encode(appleRelayAlias, forKey: .appleRelayAlias)
+            try c.encode(format, forKey: .format)
         }
     }
 }
@@ -1815,6 +2348,36 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .inJunk) { inJunk = v }
             if let v = try c.decodeIfPresent([Core.AttachmentInfo].self, forKey: .attachments) { attachments = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(folderID, forKey: .folderID)
+            if !folderIDs.isEmpty { try c.encode(folderIDs, forKey: .folderIDs) }
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromName, forKey: .fromName)
+            try c.encode(snippet, forKey: .snippet)
+            if !to.isEmpty { try c.encode(to, forKey: .to) }
+            if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
+            try c.encode(date, forKey: .date)
+            try c.encode(sentAt, forKey: .sentAt)
+            if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(authResults, forKey: .authResults)
+            try c.encode(security, forKey: .security)
+            try c.encode(listMail, forKey: .listMail)
+            try c.encodeIfPresent(via, forKey: .via)
+            try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(replyTo, forKey: .replyTo)
+            try c.encode(html, forKey: .html)
+            try c.encode(text, forKey: .text)
+            try c.encode(truncated, forKey: .truncated)
+            try c.encode(remoteImagesBlocked, forKey: .remoteImagesBlocked)
+            try c.encode(trackersBlocked, forKey: .trackersBlocked)
+            try c.encode(inJunk, forKey: .inJunk)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+        }
     }
 }
 
@@ -1899,6 +2462,33 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .truncated) { truncated = v }
             if let v = try c.decodeIfPresent([Core.AttachmentInfo].self, forKey: .attachments) { attachments = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(folderID, forKey: .folderID)
+            if !folderIDs.isEmpty { try c.encode(folderIDs, forKey: .folderIDs) }
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromName, forKey: .fromName)
+            try c.encode(snippet, forKey: .snippet)
+            if !to.isEmpty { try c.encode(to, forKey: .to) }
+            if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
+            try c.encode(date, forKey: .date)
+            try c.encode(sentAt, forKey: .sentAt)
+            if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(authResults, forKey: .authResults)
+            try c.encode(security, forKey: .security)
+            try c.encode(listMail, forKey: .listMail)
+            try c.encodeIfPresent(via, forKey: .via)
+            try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(replyTo, forKey: .replyTo)
+            try c.encode(text, forKey: .text)
+            try c.encode(truncated, forKey: .truncated)
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
         }
     }
 }
@@ -2171,6 +2761,95 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .updateChecks) { updateChecks = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .settingsVersion) { settingsVersion = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(theme, forKey: .theme)
+            try c.encode(density, forKey: .density)
+            try c.encode(darkTheme, forKey: .darkTheme)
+            try c.encode(fontSize, forKey: .fontSize)
+            try c.encode(bodyFontSize, forKey: .bodyFontSize)
+            try c.encode(uiLanguage, forKey: .uiLanguage)
+            try c.encode(readingLanguage, forKey: .readingLanguage)
+            try c.encode(replyLanguage, forKey: .replyLanguage)
+            if !noTranslate.isEmpty { try c.encode(noTranslate, forKey: .noTranslate) }
+            try c.encode(launchAtLogin, forKey: .launchAtLogin)
+            try c.encode(showTrayIcon, forKey: .showTrayIcon)
+            try c.encode(unreadInMenuBar, forKey: .unreadInMenuBar)
+            try c.encode(unreadOnAppIcon, forKey: .unreadOnAppIcon)
+            try c.encode(trayIconAppearance, forKey: .trayIconAppearance)
+            try c.encode(quitToMenuBar, forKey: .quitToMenuBar)
+            try c.encode(startHidden, forKey: .startHidden)
+            try c.encode(backgroundReceive, forKey: .backgroundReceive)
+            try c.encode(backgroundSync, forKey: .backgroundSync)
+            try c.encode(notifyNewMail, forKey: .notifyNewMail)
+            try c.encode(notifyPreview, forKey: .notifyPreview)
+            if !notifyNewMailDisabledAccounts.isEmpty { try c.encode(notifyNewMailDisabledAccounts, forKey: .notifyNewMailDisabledAccounts) }
+            try c.encode(quickReplies, forKey: .quickReplies)
+            try c.encode(threadView, forKey: .threadView)
+            try c.encode(summaryMode, forKey: .summaryMode)
+            try c.encode(threadCollapse, forKey: .threadCollapse)
+            try c.encode(threadCollapseThreshold, forKey: .threadCollapseThreshold)
+            try c.encode(defaultModel, forKey: .defaultModel)
+            try c.encode(smallModel, forKey: .smallModel)
+            try c.encode(defaultModelBy, forKey: .defaultModelBy)
+            try c.encode(translator, forKey: .translator)
+            try c.encode(judgeService, forKey: .judgeService)
+            try c.encode(judgeThreshold, forKey: .judgeThreshold)
+            try c.encode(localAPI, forKey: .localAPI)
+            try c.encode(experimentalJMAP, forKey: .experimentalJMAP)
+            try c.encode(experimentalEWS, forKey: .experimentalEWS)
+            try c.encode(experimentalPOP3, forKey: .experimentalPOP3)
+            try c.encode(experimentalGmailAPI, forKey: .experimentalGmailAPI)
+            try c.encode(mcpSend, forKey: .mcpSend)
+            try c.encode(aiDelete, forKey: .aiDelete)
+            try c.encode(holdDays, forKey: .holdDays)
+            try c.encode(mcphttp, forKey: .mcphttp)
+            try c.encode(mcphttpPort, forKey: .mcphttpPort)
+            try c.encode(signatureDelimiter, forKey: .signatureDelimiter)
+            try c.encode(msgvaultDB, forKey: .msgvaultDB)
+            try c.encode(msgvaultHost, forKey: .msgvaultHost)
+            try c.encode(agentMailFollowups, forKey: .agentMailFollowups)
+            try c.encode(agentMailLedger, forKey: .agentMailLedger)
+            try c.encode(composeFormat, forKey: .composeFormat)
+            try c.encode(replyInKind, forKey: .replyInKind)
+            try c.encode(autoLabel, forKey: .autoLabel)
+            try c.encode(masking, forKey: .masking)
+            try c.encode(maskCategories, forKey: .maskCategories)
+            if !maskWords.isEmpty { try c.encode(maskWords, forKey: .maskWords) }
+            try c.encode(maskWordsCase, forKey: .maskWordsCase)
+            try c.encode(maskWordsWhole, forKey: .maskWordsWhole)
+            if !maskRules.isEmpty { try c.encode(maskRules, forKey: .maskRules) }
+            if !maskAllow.isEmpty { try c.encode(maskAllow, forKey: .maskAllow) }
+            try c.encode(securityWarnings, forKey: .securityWarnings)
+            try c.encode(verifiedBadge, forKey: .verifiedBadge)
+            try c.encode(securityAI, forKey: .securityAI)
+            try c.encode(ruleAI, forKey: .ruleAI)
+            try c.encode(recognitionModel, forKey: .recognitionModel)
+            try c.encode(labelDisplay, forKey: .labelDisplay)
+            try c.encode(collapseQuotes, forKey: .collapseQuotes)
+            try c.encode(imageRetentionDays, forKey: .imageRetentionDays)
+            try c.encode(sidebarOrder, forKey: .sidebarOrder)
+            if !sidebarAccountsOpen.isEmpty { try c.encode(sidebarAccountsOpen, forKey: .sidebarAccountsOpen) }
+            if !sidebarFoldersClosed.isEmpty { try c.encode(sidebarFoldersClosed, forKey: .sidebarFoldersClosed) }
+            try c.encode(listRowOrder, forKey: .listRowOrder)
+            try c.encode(readerWidth, forKey: .readerWidth)
+            try c.encode(sidebarWidth, forKey: .sidebarWidth)
+            try c.encode(listWidth, forKey: .listWidth)
+            try c.encode(remoteImages, forKey: .remoteImages)
+            try c.encode(proxyMode, forKey: .proxyMode)
+            try c.encode(proxyURL, forKey: .proxyURL)
+            if !proxyBypass.isEmpty { try c.encode(proxyBypass, forKey: .proxyBypass) }
+            try c.encode(proxyUser, forKey: .proxyUser)
+            try c.encode(proxyPassword, forKey: .proxyPassword)
+            try c.encode(proxyPasswordSet, forKey: .proxyPasswordSet)
+            try c.encode(modelCatalog, forKey: .modelCatalog)
+            try c.encode(pluginRegistry, forKey: .pluginRegistry)
+            try c.encode(gravatar, forKey: .gravatar)
+            try c.encode(favicons, forKey: .favicons)
+            try c.encode(bimi, forKey: .bimi)
+            try c.encode(updateChecks, forKey: .updateChecks)
+            try c.encode(settingsVersion, forKey: .settingsVersion)
+        }
     }
 }
 
@@ -2203,6 +2882,16 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .senderEmail) { senderEmail = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reverseAlias) { reverseAlias = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .trusted) { trusted = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(aliasID, forKey: .aliasID)
+            try c.encode(senderName, forKey: .senderName)
+            try c.encode(senderEmail, forKey: .senderEmail)
+            try c.encode(reverseAlias, forKey: .reverseAlias)
+            try c.encode(trusted, forKey: .trusted)
         }
     }
 }
@@ -2238,6 +2927,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .replyTarget) { replyTarget = v }
             if let v = try c.decodeIfPresent([Core.Draft].self, forKey: .drafts) { drafts = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(subject, forKey: .subject)
+            if !messages.isEmpty { try c.encode(messages, forKey: .messages) }
+            try c.encode(replyTarget, forKey: .replyTarget)
+            if !drafts.isEmpty { try c.encode(drafts, forKey: .drafts) }
+        }
     }
 }
 
@@ -2263,6 +2960,11 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.Account].self, forKey: .imported) { imported = v }
             if let v = try c.decodeIfPresent([Core.AccountImportSkip].self, forKey: .skipped) { skipped = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !imported.isEmpty { try c.encode(imported, forKey: .imported) }
+            if !skipped.isEmpty { try c.encode(skipped, forKey: .skipped) }
+        }
     }
 }
 
@@ -2287,6 +2989,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .duplicates) { duplicates = v }
             if let v = try c.decodeIfPresent([Core.ImportFailure].self, forKey: .failed) { failed = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .canceled) { canceled = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(imported, forKey: .imported)
+            try c.encode(duplicates, forKey: .duplicates)
+            if !failed.isEmpty { try c.encode(failed, forKey: .failed) }
+            try c.encode(canceled, forKey: .canceled)
         }
     }
 }
@@ -2314,6 +3023,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .authType) { authType = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .helpURL) { helpURL = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(defaultURL, forKey: .defaultURL)
+            try c.encode(authType, forKey: .authType)
+            try c.encode(helpURL, forKey: .helpURL)
+        }
     }
 }
 
@@ -2331,6 +3048,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.Draft].self, forKey: .drafts) { drafts = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .nextCursor) { nextCursor = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !drafts.isEmpty { try c.encode(drafts, forKey: .drafts) }
+            try c.encode(nextCursor, forKey: .nextCursor)
         }
     }
 }
@@ -2357,6 +3079,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .unified) { unified = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .labelID) { labelID = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folderID, forKey: .folderID)
+            try c.encode(unified, forKey: .unified)
+            try c.encode(labelID, forKey: .labelID)
+            try c.encode(accountID, forKey: .accountID)
         }
     }
 }
@@ -2407,6 +3136,21 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .attempts) { attempts = v }
             failure = try c.decodeIfPresent(Core.OutboxFailure.self, forKey: .failure)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(subject, forKey: .subject)
+            if !to.isEmpty { try c.encode(to, forKey: .to) }
+            try c.encode(state, forKey: .state)
+            try c.encode(lastError, forKey: .lastError)
+            try c.encode(createdAt, forKey: .createdAt)
+            try c.encode(draftID, forKey: .draftID)
+            try c.encode(sendAfter, forKey: .sendAfter)
+            try c.encode(nextAttempt, forKey: .nextAttempt)
+            try c.encode(sendAt, forKey: .sendAt)
+            try c.encode(attempts, forKey: .attempts)
+            try c.encodeIfPresent(failure, forKey: .failure)
+        }
     }
 }
 
@@ -2424,6 +3168,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.ThreadSummary].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .nextCursor) { nextCursor = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(nextCursor, forKey: .nextCursor)
         }
     }
 }
@@ -2445,6 +3194,12 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .whole) { whole = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .remoteImagesBlocked) { remoteImagesBlocked = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .trackersBlocked) { trackersBlocked = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(whole, forKey: .whole)
+            try c.encode(remoteImagesBlocked, forKey: .remoteImagesBlocked)
+            try c.encode(trackersBlocked, forKey: .trackersBlocked)
         }
     }
 }
@@ -2469,6 +3224,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .aliasID) { aliasID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .address) { address = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(site, forKey: .site)
+            try c.encode(aliasID, forKey: .aliasID)
+            try c.encode(address, forKey: .address)
+            try c.encode(accountID, forKey: .accountID)
         }
     }
 }
@@ -2500,6 +3262,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .last) { last = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(key, forKey: .key)
+            try c.encode(name, forKey: .name)
+            if !addresses.isEmpty { try c.encode(addresses, forKey: .addresses) }
+            try c.encode(messages, forKey: .messages)
+            try c.encode(unread, forKey: .unread)
+            try c.encode(last, forKey: .last)
+        }
     }
 }
 
@@ -2518,6 +3289,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Int.self, forKey: .labelID) { labelID = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .auto) { auto = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(labelID, forKey: .labelID)
+            try c.encode(auto, forKey: .auto)
         }
     }
 }
@@ -2553,6 +3329,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .imagesAllowed) { imagesAllowed = v }
             deadline = try c.decodeIfPresent(Core.ReaderDeadline.self, forKey: .deadline)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(thread, forKey: .thread)
+            if !labels.isEmpty { try c.encode(labels, forKey: .labels) }
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(message, forKey: .message)
+            try c.encode(imagesAllowed, forKey: .imagesAllowed)
+            try c.encodeIfPresent(deadline, forKey: .deadline)
+        }
     }
 }
 
@@ -2580,6 +3365,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .attempts) { attempts = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .lastError) { lastError = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(state, forKey: .state)
+            try c.encode(attempts, forKey: .attempts)
+            try c.encode(lastError, forKey: .lastError)
+        }
     }
 }
 
@@ -2597,6 +3390,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.AccountImportEntry].self, forKey: .accounts) { accounts = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .digest) { digest = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
+            try c.encode(digest, forKey: .digest)
         }
     }
 }
@@ -2636,6 +3434,17 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.RuleCondition].self, forKey: .conditions) { conditions = v }
             if let v = try c.decodeIfPresent([Core.RuleAction].self, forKey: .actions) { actions = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(version, forKey: .version)
+            try c.encode(name, forKey: .name)
+            try c.encode(trigger, forKey: .trigger)
+            try c.encode(triggerArg, forKey: .triggerArg)
+            try c.encode(account, forKey: .account)
+            try c.encode(match, forKey: .match)
+            if !conditions.isEmpty { try c.encode(conditions, forKey: .conditions) }
+            if !actions.isEmpty { try c.encode(actions, forKey: .actions) }
+        }
     }
 }
 
@@ -2654,6 +3463,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Int.self, forKey: .count) { count = v }
             if let v = try c.decodeIfPresent([Core.MessageSummary].self, forKey: .messages) { messages = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(count, forKey: .count)
+            if !messages.isEmpty { try c.encode(messages, forKey: .messages) }
         }
     }
 }
@@ -2684,6 +3498,14 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.RuleCondition].self, forKey: .conditions) { conditions = v }
             if let v = try c.decodeIfPresent([Core.ViewGroup].self, forKey: .groups) { groups = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(version, forKey: .version)
+            try c.encode(account, forKey: .account)
+            try c.encode(match, forKey: .match)
+            if !conditions.isEmpty { try c.encode(conditions, forKey: .conditions) }
+            if !groups.isEmpty { try c.encode(groups, forKey: .groups) }
+        }
     }
 }
 
@@ -2698,6 +3520,10 @@ extension Core {
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.ViewGroupPage].self, forKey: .groups) { groups = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !groups.isEmpty { try c.encode(groups, forKey: .groups) }
         }
     }
 }
@@ -2724,6 +3550,13 @@ extension Core {
             if let v = try c.decodeIfPresent([Int].self, forKey: .maybe) { maybe = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reason) { reason = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !ids.isEmpty { try c.encode(ids, forKey: .ids) }
+            try c.encodeIfPresent(filter, forKey: .filter)
+            if !maybe.isEmpty { try c.encode(maybe, forKey: .maybe) }
+            try c.encode(reason, forKey: .reason)
+        }
     }
 }
 
@@ -2743,6 +3576,11 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .days) { days = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .blocked) { blocked = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(days, forKey: .days)
+            try c.encode(blocked, forKey: .blocked)
+        }
     }
 }
 
@@ -2761,6 +3599,11 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .key) { key = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(url, forKey: .url)
+            try c.encode(key, forKey: .key)
+        }
     }
 }
 
@@ -2778,6 +3621,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Int.self, forKey: .used) { used = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .limit) { limit = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(used, forKey: .used)
+            try c.encode(limit, forKey: .limit)
         }
     }
 }
@@ -2815,6 +3663,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .simpleLogin) { simpleLogin = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .push) { push = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(from, forKey: .from)
+            if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
+            try c.encode(signatures, forKey: .signatures)
+            try c.encode(views, forKey: .views)
+            try c.encode(labels, forKey: .labels)
+            try c.encode(simpleLogin, forKey: .simpleLogin)
+            try c.encode(push, forKey: .push)
+        }
     }
 }
 
@@ -2849,6 +3708,16 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .linkKind) { linkKind = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .receivedAt) { receivedAt = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(code, forKey: .code)
+            try c.encode(link, forKey: .link)
+            try c.encode(from, forKey: .from)
+            try c.encode(linkKind, forKey: .linkKind)
+            try c.encode(receivedAt, forKey: .receivedAt)
+        }
     }
 }
 
@@ -2876,6 +3745,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .httpStatus) { httpStatus = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .code) { code = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .at) { at = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(state, forKey: .state)
+            try c.encode(latencyMs, forKey: .latencyMs)
+            try c.encode(httpStatus, forKey: .httpStatus)
+            try c.encode(code, forKey: .code)
+            try c.encode(at, forKey: .at)
         }
     }
 }
@@ -2910,6 +3787,16 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.SimpleLoginMailbox].self, forKey: .mailboxes) { mailboxes = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .mailbox) { mailbox = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(baseURL, forKey: .baseURL)
+            try c.encode(keySet, forKey: .keySet)
+            try c.encode(refreshedAt, forKey: .refreshedAt)
+            try c.encode(lastError, forKey: .lastError)
+            if !mailboxes.isEmpty { try c.encode(mailboxes, forKey: .mailboxes) }
+            try c.encode(mailbox, forKey: .mailbox)
+        }
     }
 }
 
@@ -2928,6 +3815,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Int.self, forKey: .account) { account = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .addressBook) { addressBook = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(account, forKey: .account)
+            try c.encode(addressBook, forKey: .addressBook)
         }
     }
 }
@@ -2956,6 +3848,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reverseAlias) { reverseAlias = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reverseAliasAddress) { reverseAliasAddress = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(aliasID, forKey: .aliasID)
+            try c.encode(contact, forKey: .contact)
+            try c.encode(name, forKey: .name)
+            try c.encode(reverseAlias, forKey: .reverseAlias)
+            try c.encode(reverseAliasAddress, forKey: .reverseAliasAddress)
         }
     }
 }
@@ -2990,6 +3890,16 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .state) { state = v }
             if let v = try c.decodeIfPresent([Core.RuleActionResult].self, forKey: .actions) { actions = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(from, forKey: .from)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(at, forKey: .at)
+            try c.encode(state, forKey: .state)
+            if !actions.isEmpty { try c.encode(actions, forKey: .actions) }
+        }
     }
 }
 
@@ -3020,6 +3930,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.RuleDoc.self, forKey: .doc) { doc = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .confirmed) { confirmed = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(background, forKey: .background)
+            try c.encode(doc, forKey: .doc)
+            if !confirmed.isEmpty { try c.encode(confirmed, forKey: .confirmed) }
+        }
     }
 }
 
@@ -3037,6 +3955,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Core.AttachmentInfo.self, forKey: .info) { info = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .path) { path = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(info, forKey: .info)
+            try c.encode(path, forKey: .path)
         }
     }
 }
@@ -3068,6 +3991,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.SavedViewDoc.self, forKey: .doc) { doc = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .revision) { revision = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(icon, forKey: .icon)
+            try c.encode(doc, forKey: .doc)
+            try c.encode(revision, forKey: .revision)
+            try c.encode(unread, forKey: .unread)
         }
     }
 }
@@ -3140,6 +4072,28 @@ extension Core {
             via = try c.decodeIfPresent(Core.SimpleLoginVia.self, forKey: .via)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasUnsubscribe) { hasUnsubscribe = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(folderID, forKey: .folderID)
+            if !folderIDs.isEmpty { try c.encode(folderIDs, forKey: .folderIDs) }
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromName, forKey: .fromName)
+            try c.encode(snippet, forKey: .snippet)
+            if !to.isEmpty { try c.encode(to, forKey: .to) }
+            if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
+            try c.encode(date, forKey: .date)
+            try c.encode(sentAt, forKey: .sentAt)
+            if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(authResults, forKey: .authResults)
+            try c.encode(security, forKey: .security)
+            try c.encode(listMail, forKey: .listMail)
+            try c.encodeIfPresent(via, forKey: .via)
+            try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+        }
     }
 }
 
@@ -3163,6 +4117,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .subtitle) { subtitle = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .address) { address = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .addresses) { addresses = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(subtitle, forKey: .subtitle)
+            try c.encode(address, forKey: .address)
+            if !addresses.isEmpty { try c.encode(addresses, forKey: .addresses) }
         }
     }
 }
@@ -3210,6 +4171,20 @@ extension Core {
             starred = try c.decodeIfPresent(Bool.self, forKey: .starred)
             if let v = try c.decodeIfPresent(String.self, forKey: .messageID) { messageID = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(text, forKey: .text)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromAddr, forKey: .fromAddr)
+            try c.encode(since, forKey: .since)
+            try c.encode(until, forKey: .until)
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(labelID, forKey: .labelID)
+            try c.encodeIfPresent(unread, forKey: .unread)
+            try c.encodeIfPresent(starred, forKey: .starred)
+            try c.encode(messageID, forKey: .messageID)
+        }
     }
 }
 
@@ -3235,6 +4210,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .total) { total = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .pending) { pending = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(busy, forKey: .busy)
+            try c.encode(importing, forKey: .importing)
+            try c.encode(total, forKey: .total)
+            try c.encode(pending, forKey: .pending)
+        }
     }
 }
 
@@ -3258,6 +4240,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .baseURL) { baseURL = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .apiKey) { apiKey = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .forgetKey) { forgetKey = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(baseURL, forKey: .baseURL)
+            try c.encode(apiKey, forKey: .apiKey)
+            try c.encode(forgetKey, forKey: .forgetKey)
         }
     }
 }
@@ -3290,6 +4279,15 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .quote) { quote = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .source) { source = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .overdue) { overdue = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(date, forKey: .date)
+            try c.encode(time, forKey: .time)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(quote, forKey: .quote)
+            try c.encode(source, forKey: .source)
+            try c.encode(overdue, forKey: .overdue)
         }
     }
 }
@@ -3328,6 +4326,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .setAt) { setAt = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .setVersion) { setVersion = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(date, forKey: .date)
+            try c.encode(time, forKey: .time)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(quote, forKey: .quote)
+            try c.encode(source, forKey: .source)
+            try c.encode(setAt, forKey: .setAt)
+            try c.encode(setVersion, forKey: .setVersion)
+        }
     }
 }
 
@@ -3348,6 +4357,12 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .canCreate) { canCreate = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .prefixSuggestion) { prefixSuggestion = v }
             if let v = try c.decodeIfPresent([Core.SimpleLoginSuffix].self, forKey: .suffixes) { suffixes = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(canCreate, forKey: .canCreate)
+            try c.encode(prefixSuggestion, forKey: .prefixSuggestion)
+            if !suffixes.isEmpty { try c.encode(suffixes, forKey: .suffixes) }
         }
     }
 }
@@ -3375,6 +4390,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(name, forKey: .name)
+            try c.encode(unread, forKey: .unread)
+        }
     }
 }
 
@@ -3395,6 +4417,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .expiresAt) { expiresAt = v }
             if let v = try c.decodeIfPresent([Core.DeviceTransferAccount].self, forKey: .accounts) { accounts = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(url, forKey: .url)
+            try c.encode(expiresAt, forKey: .expiresAt)
+            if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
         }
     }
 }
@@ -3445,6 +4473,21 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.StorageAnalysis.self, forKey: .analysis) { analysis = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .heldMessages) { heldMessages = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .heldBytes) { heldBytes = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encodeIfPresent(quota, forKey: .quota)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            try c.encode(attachmentBytes, forKey: .attachmentBytes)
+            if !folders.isEmpty { try c.encode(folders, forKey: .folders) }
+            if !senders.isEmpty { try c.encode(senders, forKey: .senders) }
+            if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+            if !largest.isEmpty { try c.encode(largest, forKey: .largest) }
+            try c.encode(analysis, forKey: .analysis)
+            try c.encode(heldMessages, forKey: .heldMessages)
+            try c.encode(heldBytes, forKey: .heldBytes)
         }
     }
 }
@@ -3500,6 +4543,23 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
             progress = try c.decodeIfPresent(Core.Progress.self, forKey: .progress)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(type, forKey: .type)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(folderID, forKey: .folderID)
+            if !threadIDs.isEmpty { try c.encode(threadIDs, forKey: .threadIDs) }
+            if !messageIDs.isEmpty { try c.encode(messageIDs, forKey: .messageIDs) }
+            try c.encode(error, forKey: .error)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(conversationID, forKey: .conversationID)
+            try c.encode(done, forKey: .done)
+            try c.encode(total, forKey: .total)
+            try c.encode(notification, forKey: .notification)
+            try c.encode(open, forKey: .open)
+            try c.encode(draftID, forKey: .draftID)
+            try c.encodeIfPresent(progress, forKey: .progress)
+        }
     }
 }
 
@@ -3525,6 +4585,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .unreplied) { unreplied = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .waiting) { waiting = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .waitingDays) { waitingDays = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(deadline, forKey: .deadline)
+            try c.encode(unreplied, forKey: .unreplied)
+            try c.encode(waiting, forKey: .waiting)
+            try c.encode(waitingDays, forKey: .waitingDays)
         }
     }
 }
@@ -3577,6 +4644,22 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.SecurityReport.self, forKey: .security) { security = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unsubscribeMessageID) { unsubscribeMessageID = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(snippet, forKey: .snippet)
+            try c.encode(from, forKey: .from)
+            if !participants.isEmpty { try c.encode(participants, forKey: .participants) }
+            try c.encode(count, forKey: .count)
+            try c.encode(unread, forKey: .unread)
+            try c.encode(flagged, forKey: .flagged)
+            try c.encode(lastDate, forKey: .lastDate)
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(security, forKey: .security)
+            try c.encode(unsubscribeMessageID, forKey: .unsubscribeMessageID)
+        }
     }
 }
 
@@ -3598,6 +4681,12 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .restored) { restored = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .changed) { changed = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .gone) { gone = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(restored, forKey: .restored)
+            try c.encode(changed, forKey: .changed)
+            try c.encode(gone, forKey: .gone)
         }
     }
 }
@@ -3628,6 +4717,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .status) { status = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(method, forKey: .method)
+            try c.encode(host, forKey: .host)
+            try c.encode(failure, forKey: .failure)
+            try c.encode(status, forKey: .status)
+            try c.encode(draftID, forKey: .draftID)
+        }
     }
 }
 
@@ -3653,6 +4750,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .host) { host = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .list) { list = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(method, forKey: .method)
+            try c.encode(host, forKey: .host)
+            try c.encode(list, forKey: .list)
+            try c.encode(url, forKey: .url)
         }
     }
 }
@@ -3714,6 +4818,24 @@ extension Core {
             composeFormat = try c.decodeIfPresent(String.self, forKey: .composeFormat)
             parentID = try c.decodeIfPresent(Int.self, forKey: .parentID)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(name, forKey: .name)
+            try c.encodeIfPresent(alias, forKey: .alias)
+            try c.encodeIfPresent(signature, forKey: .signature)
+            try c.encodeIfPresent(signatureID, forKey: .signatureID)
+            try c.encodeIfPresent(isDefault, forKey: .isDefault)
+            try c.encodeIfPresent(sync, forKey: .sync)
+            try c.encodeIfPresent(imapPollMinutes, forKey: .imapPollMinutes)
+            try c.encodeIfPresent(servers, forKey: .servers)
+            try c.encodeIfPresent(icon, forKey: .icon)
+            if !iconImage.isEmpty { try c.encode(iconImage, forKey: .iconImage) }
+            try c.encodeIfPresent(aiInstructions, forKey: .aiInstructions)
+            try c.encodeIfPresent(labelKeywords, forKey: .labelKeywords)
+            try c.encodeIfPresent(serverDrafts, forKey: .serverDrafts)
+            try c.encodeIfPresent(composeFormat, forKey: .composeFormat)
+            try c.encodeIfPresent(parentID, forKey: .parentID)
+        }
     }
 }
 
@@ -3744,6 +4866,15 @@ extension Core {
             isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault)
             mailbox = try c.decodeIfPresent(String.self, forKey: .mailbox)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(name, forKey: .name)
+            try c.encodeIfPresent(email, forKey: .email)
+            try c.encodeIfPresent(replyTo, forKey: .replyTo)
+            try c.encodeIfPresent(signatureID, forKey: .signatureID)
+            try c.encodeIfPresent(isDefault, forKey: .isDefault)
+            try c.encodeIfPresent(mailbox, forKey: .mailbox)
+        }
     }
 }
 
@@ -3763,6 +4894,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = try c.decodeIfPresent(String.self, forKey: .name)
             html = try c.decodeIfPresent(String.self, forKey: .html)
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(name, forKey: .name)
+            try c.encodeIfPresent(html, forKey: .html)
         }
     }
 }
@@ -3787,6 +4923,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .subject) { subject = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .from) { from = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
         }
     }
 }
@@ -3815,6 +4958,14 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.ViewRow].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .nextCursor) { nextCursor = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(total, forKey: .total)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(nextCursor, forKey: .nextCursor)
+        }
     }
 }
 
@@ -3838,6 +4989,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .icon) { icon = v }
             if let v = try c.decodeIfPresent(Core.SavedViewDoc.self, forKey: .doc) { doc = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(icon, forKey: .icon)
+            try c.encode(doc, forKey: .doc)
         }
     }
 }
@@ -3877,6 +5035,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .newReply) { newReply = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .days) { days = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(member, forKey: .member)
+            try c.encode(groupID, forKey: .groupID)
+            try c.encode(groupName, forKey: .groupName)
+            try c.encode(condition, forKey: .condition)
+            try c.encode(manual, forKey: .manual)
+            try c.encode(status, forKey: .status)
+            try c.encode(newReply, forKey: .newReply)
+            try c.encode(days, forKey: .days)
+        }
     }
 }
 
@@ -3907,6 +5076,14 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.SendWarning].self, forKey: .warnings) { warnings = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .digest) { digest = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(draftID, forKey: .draftID)
+            try c.encode(revision, forKey: .revision)
+            if !plugins.isEmpty { try c.encode(plugins, forKey: .plugins) }
+            if !warnings.isEmpty { try c.encode(warnings, forKey: .warnings) }
+            try c.encode(digest, forKey: .digest)
+        }
     }
 }
 
@@ -3927,6 +5104,11 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .status) { status = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .message) { message = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(status, forKey: .status)
+            try c.encode(message, forKey: .message)
+        }
     }
 }
 
@@ -3941,6 +5123,10 @@ extension Core {
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .role) { role = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(role, forKey: .role)
         }
     }
 }
@@ -3961,6 +5147,11 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .problem) { problem = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(problem, forKey: .problem)
+        }
     }
 }
 
@@ -3980,6 +5171,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Int.self, forKey: .limit) { limit = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .months) { months = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(limit, forKey: .limit)
+            try c.encode(months, forKey: .months)
         }
     }
 }
@@ -4018,6 +5214,15 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .path) { path = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .auth) { auth = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(`protocol`, forKey: .`protocol`)
+            try c.encode(host, forKey: .host)
+            try c.encode(port, forKey: .port)
+            try c.encode(security, forKey: .security)
+            try c.encode(path, forKey: .path)
+            try c.encode(auth, forKey: .auth)
+        }
     }
 }
 
@@ -4038,6 +5243,11 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.Level.self, forKey: .level) { level = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reason) { reason = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(level, forKey: .level)
+            try c.encode(reason, forKey: .reason)
+        }
     }
 }
 
@@ -4055,6 +5265,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(email, forKey: .email)
+            try c.encode(error, forKey: .error)
         }
     }
 }
@@ -4076,6 +5291,12 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .from) { from = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .to) { to = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(from, forKey: .from)
+            try c.encode(to, forKey: .to)
         }
     }
 }
@@ -4106,6 +5327,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .date) { date = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .archivedAt) { archivedAt = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .archivedVersion) { archivedVersion = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(had, forKey: .had)
+            try c.encode(mid, forKey: .mid)
+            try c.encode(date, forKey: .date)
+            try c.encode(archivedAt, forKey: .archivedAt)
+            try c.encode(archivedVersion, forKey: .archivedVersion)
         }
     }
 }
@@ -4138,6 +5368,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .skipped) { skipped = v }
             if let v = try c.decodeIfPresent(Core.FailureKind.self, forKey: .kind) { kind = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .detail) { detail = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(ok, forKey: .ok)
+            try c.encode(skipped, forKey: .skipped)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(detail, forKey: .detail)
         }
     }
 }
@@ -4177,6 +5415,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .state) { state = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(folderID, forKey: .folderID)
+            try c.encode(from, forKey: .from)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(date, forKey: .date)
+            try c.encode(bytes, forKey: .bytes)
+            try c.encode(state, forKey: .state)
+        }
     }
 }
 
@@ -4197,6 +5446,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .address) { address = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .pref) { pref = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .blocked) { blocked = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(address, forKey: .address)
+            try c.encode(pref, forKey: .pref)
+            try c.encode(blocked, forKey: .blocked)
         }
     }
 }
@@ -4224,6 +5479,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .`default`) { `default` = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .verified) { verified = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(email, forKey: .email)
+            try c.encode(`default`, forKey: .`default`)
+            try c.encode(verified, forKey: .verified)
+            try c.encode(accountID, forKey: .accountID)
         }
     }
 }
@@ -4255,6 +5518,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .largerThan) { largerThan = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(folderID, forKey: .folderID)
+            try c.encode(from, forKey: .from)
+            try c.encode(before, forKey: .before)
+            try c.encode(largerThan, forKey: .largerThan)
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+        }
     }
 }
 
@@ -4282,6 +5554,14 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .port) { port = v }
             if let v = try c.decodeIfPresent(Core.Security.self, forKey: .security) { security = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .login) { login = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(`protocol`, forKey: .`protocol`)
+            try c.encode(host, forKey: .host)
+            try c.encode(port, forKey: .port)
+            try c.encode(security, forKey: .security)
+            try c.encode(login, forKey: .login)
         }
     }
 }
@@ -4349,6 +5629,27 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .graphSend) { graphSend = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .graphRead) { graphRead = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(clientID, forKey: .clientID)
+            try c.encode(authURL, forKey: .authURL)
+            try c.encode(tokenURL, forKey: .tokenURL)
+            try c.encode(clientSecret, forKey: .clientSecret)
+            if !scopes.isEmpty { try c.encode(scopes, forKey: .scopes) }
+            try c.encode(redirectHost, forKey: .redirectHost)
+            try c.encode(redirectPath, forKey: .redirectPath)
+            try c.encode(redirectPort, forKey: .redirectPort)
+            if !authParams.isEmpty { try c.encode(authParams, forKey: .authParams) }
+            if !tokenParams.isEmpty { try c.encode(tokenParams, forKey: .tokenParams) }
+            try c.encode(dynamicClient, forKey: .dynamicClient)
+            try c.encode(noPrompt, forKey: .noPrompt)
+            try c.encode(nonce, forKey: .nonce)
+            try c.encode(requireScope, forKey: .requireScope)
+            try c.encode(deviceURL, forKey: .deviceURL)
+            try c.encodeIfPresent(`public`, forKey: .`public`)
+            try c.encode(graphSend, forKey: .graphSend)
+            try c.encode(graphRead, forKey: .graphRead)
+        }
     }
 }
 
@@ -4366,6 +5667,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.MessageSummary].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .total) { total = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(total, forKey: .total)
         }
     }
 }
@@ -4385,6 +5691,11 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.Conversation].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .total) { total = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(total, forKey: .total)
+        }
     }
 }
 
@@ -4403,6 +5714,11 @@ extension Core {
             if let v = try c.decodeIfPresent([Core.Contact].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .total) { total = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(total, forKey: .total)
+        }
     }
 }
 
@@ -4420,6 +5736,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.FoundAttachment].self, forKey: .items) { items = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .total) { total = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+            try c.encode(total, forKey: .total)
         }
     }
 }
@@ -4463,6 +5784,19 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .bimiPass) { bimiPass = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .suspiciousMismatch) { suspiciousMismatch = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(status, forKey: .status)
+            try c.encode(warningKind, forKey: .warningKind)
+            try c.encode(reason, forKey: .reason)
+            try c.encode(brandName, forKey: .brandName)
+            try c.encode(actualDomain, forKey: .actualDomain)
+            try c.encode(dkimPass, forKey: .dkimPass)
+            try c.encode(spfPass, forKey: .spfPass)
+            try c.encode(dmarcPass, forKey: .dmarcPass)
+            try c.encode(bimiPass, forKey: .bimiPass)
+            try c.encode(suspiciousMismatch, forKey: .suspiciousMismatch)
+        }
     }
 }
 
@@ -4487,6 +5821,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .senderName) { senderName = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .senderEmail) { senderEmail = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .relay) { relay = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(alias, forKey: .alias)
+            try c.encode(senderName, forKey: .senderName)
+            try c.encode(senderEmail, forKey: .senderEmail)
+            try c.encode(relay, forKey: .relay)
         }
     }
 }
@@ -4522,6 +5863,16 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
             if let v = try c.decodeIfPresent([Core.CleanupItem].self, forKey: .items) { items = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(sender, forKey: .sender)
+            try c.encode(name, forKey: .name)
+            try c.encode(protected, forKey: .protected)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            if !items.isEmpty { try c.encode(items, forKey: .items) }
+        }
     }
 }
 
@@ -4542,6 +5893,11 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .value) { value = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(value, forKey: .value)
+        }
     }
 }
 
@@ -4561,6 +5917,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .sign) { sign = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .encrypt) { encrypt = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(sign, forKey: .sign)
+            try c.encode(encrypt, forKey: .encrypt)
         }
     }
 }
@@ -4598,6 +5959,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Core.MaskCategory.self, forKey: .addresses) { addresses = v }
             if let v = try c.decodeIfPresent(Core.MaskCategory.self, forKey: .accounts) { accounts = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(secrets, forKey: .secrets)
+            try c.encode(ids, forKey: .ids)
+            try c.encode(codes, forKey: .codes)
+            try c.encode(phones, forKey: .phones)
+            try c.encode(emails, forKey: .emails)
+            try c.encode(names, forKey: .names)
+            try c.encode(addresses, forKey: .addresses)
+            try c.encode(accounts, forKey: .accounts)
+        }
     }
 }
 
@@ -4616,6 +5988,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .regex) { regex = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(regex, forKey: .regex)
         }
     }
 }
@@ -4637,6 +6014,11 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .existingProtocol) { existingProtocol = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(email, forKey: .email)
+            try c.encode(existingProtocol, forKey: .existingProtocol)
+        }
     }
 }
 
@@ -4654,6 +6036,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .path) { path = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reason) { reason = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(path, forKey: .path)
+            try c.encode(reason, forKey: .reason)
         }
     }
 }
@@ -4685,6 +6072,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .code) { code = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .enhanced) { enhanced = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .message) { message = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(reason, forKey: .reason)
+            try c.encode(stage, forKey: .stage)
+            try c.encode(recipient, forKey: .recipient)
+            try c.encode(code, forKey: .code)
+            try c.encode(enhanced, forKey: .enhanced)
+            try c.encode(message, forKey: .message)
         }
     }
 }
@@ -4731,6 +6127,20 @@ extension Core {
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .last) { last = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .senders) { senders = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .createdAt) { createdAt = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(provider, forKey: .provider)
+            try c.encode(aliasID, forKey: .aliasID)
+            try c.encode(address, forKey: .address)
+            try c.encode(label, forKey: .label)
+            try c.encode(note, forKey: .note)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(unread, forKey: .unread)
+            try c.encode(last, forKey: .last)
+            if !senders.isEmpty { try c.encode(senders, forKey: .senders) }
+            try c.encode(createdAt, forKey: .createdAt)
         }
     }
 }
@@ -4789,6 +6199,24 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .existing) { existing = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .existingProtocol) { existingProtocol = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(email, forKey: .email)
+            try c.encode(name, forKey: .name)
+            try c.encode(receivingProtocol, forKey: .receivingProtocol)
+            try c.encode(receivingHost, forKey: .receivingHost)
+            try c.encode(receivingPort, forKey: .receivingPort)
+            try c.encode(sendingProtocol, forKey: .sendingProtocol)
+            try c.encode(sendingHost, forKey: .sendingHost)
+            try c.encode(sendingPort, forKey: .sendingPort)
+            try c.encode(receiveOnly, forKey: .receiveOnly)
+            try c.encode(auth, forKey: .auth)
+            try c.encode(username, forKey: .username)
+            try c.encode(aiInstructions, forKey: .aiInstructions)
+            try c.encode(signature, forKey: .signature)
+            try c.encode(existing, forKey: .existing)
+            try c.encode(existingProtocol, forKey: .existingProtocol)
+        }
     }
 }
 
@@ -4818,6 +6246,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .value) { value = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .match) { match = v }
             if let v = try c.decodeIfPresent([Core.RuleCondition].self, forKey: .group) { group = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(field, forKey: .field)
+            try c.encode(op, forKey: .op)
+            try c.encode(value, forKey: .value)
+            try c.encode(match, forKey: .match)
+            if !group.isEmpty { try c.encode(group, forKey: .group) }
         }
     }
 }
@@ -4853,6 +6289,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .subfolder) { subfolder = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .naming) { naming = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(label, forKey: .label)
+            try c.encode(to, forKey: .to)
+            try c.encode(dir, forKey: .dir)
+            try c.encode(subfolder, forKey: .subfolder)
+            try c.encode(naming, forKey: .naming)
+        }
     }
 }
 
@@ -4876,6 +6321,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .match) { match = v }
             if let v = try c.decodeIfPresent([Core.RuleCondition].self, forKey: .conditions) { conditions = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(match, forKey: .match)
+            if !conditions.isEmpty { try c.encode(conditions, forKey: .conditions) }
         }
     }
 }
@@ -4907,6 +6359,15 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .problem) { problem = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .exists) { exists = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(email, forKey: .email)
+            try c.encode(name, forKey: .name)
+            try c.encode(host, forKey: .host)
+            try c.encode(problem, forKey: .problem)
+            try c.encode(exists, forKey: .exists)
+        }
     }
 }
 
@@ -4937,6 +6398,14 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .paths) { paths = v }
             if let v = try c.decodeIfPresent(Core.RuleAction.self, forKey: .action) { action = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(state, forKey: .state)
+            try c.encode(failure, forKey: .failure)
+            if !paths.isEmpty { try c.encode(paths, forKey: .paths) }
+            try c.encode(action, forKey: .action)
+        }
     }
 }
 
@@ -4960,6 +6429,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .signedSuffix) { signedSuffix = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .custom) { custom = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .premium) { premium = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(suffix, forKey: .suffix)
+            try c.encode(signedSuffix, forKey: .signedSuffix)
+            try c.encode(custom, forKey: .custom)
+            try c.encode(premium, forKey: .premium)
         }
     }
 }
@@ -4992,6 +6468,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .attachmentBytes) { attachmentBytes = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folderID, forKey: .folderID)
+            try c.encode(name, forKey: .name)
+            try c.encode(role, forKey: .role)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            try c.encode(attachmentBytes, forKey: .attachmentBytes)
+        }
     }
 }
 
@@ -5015,6 +6500,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .messages) { messages = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(address, forKey: .address)
+            try c.encode(name, forKey: .name)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
         }
     }
 }
@@ -5040,6 +6532,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .files) { files = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .messages) { messages = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(files, forKey: .files)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
         }
     }
 }
@@ -5071,6 +6570,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .bytes) { bytes = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .attachments) { attachments = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(date, forKey: .date)
+            try c.encode(bytes, forKey: .bytes)
+            try c.encode(attachments, forKey: .attachments)
+        }
     }
 }
 
@@ -5096,6 +6604,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .folder) { folder = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .loaded) { loaded = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .done) { done = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(running, forKey: .running)
+            try c.encode(folder, forKey: .folder)
+            try c.encode(loaded, forKey: .loaded)
+            try c.encode(done, forKey: .done)
         }
     }
 }
@@ -5128,6 +6643,15 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .foldersDone) { foldersDone = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .foldersTotal) { foldersTotal = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(folder, forKey: .folder)
+            try c.encode(messages, forKey: .messages)
+            try c.encode(bytes, forKey: .bytes)
+            try c.encode(elapsed, forKey: .elapsed)
+            try c.encode(foldersDone, forKey: .foldersDone)
+            try c.encode(foldersTotal, forKey: .foldersTotal)
+        }
     }
 }
 
@@ -5158,6 +6682,14 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .sendPassword) { sendPassword = v }
             if let v = try c.decodeIfPresent(Core.Server.self, forKey: .receiving) { receiving = v }
             if let v = try c.decodeIfPresent(Core.Server.self, forKey: .sending) { sending = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(username, forKey: .username)
+            try c.encodeIfPresent(sendUsername, forKey: .sendUsername)
+            try c.encode(sendPassword, forKey: .sendPassword)
+            try c.encode(receiving, forKey: .receiving)
+            try c.encode(sending, forKey: .sending)
         }
     }
 }
@@ -5229,6 +6761,27 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .manual) { manual = v }
             deadline = try c.decodeIfPresent(Core.Deadline.self, forKey: .deadline)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(snippet, forKey: .snippet)
+            try c.encode(from, forKey: .from)
+            if !participants.isEmpty { try c.encode(participants, forKey: .participants) }
+            try c.encode(count, forKey: .count)
+            try c.encode(unread, forKey: .unread)
+            try c.encode(flagged, forKey: .flagged)
+            try c.encode(lastDate, forKey: .lastDate)
+            try c.encode(hasAttachments, forKey: .hasAttachments)
+            try c.encode(security, forKey: .security)
+            try c.encode(unsubscribeMessageID, forKey: .unsubscribeMessageID)
+            try c.encode(status, forKey: .status)
+            try c.encode(newReply, forKey: .newReply)
+            try c.encode(waitingDays, forKey: .waitingDays)
+            try c.encode(manual, forKey: .manual)
+            try c.encodeIfPresent(deadline, forKey: .deadline)
+        }
     }
 }
 
@@ -5251,6 +6804,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .plugin) { plugin = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .code) { code = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .message) { message = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(plugin, forKey: .plugin)
+            try c.encode(code, forKey: .code)
+            try c.encode(message, forKey: .message)
         }
     }
 }
@@ -5322,6 +6881,11 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .secret) { secret = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(secret, forKey: .secret)
+        }
     }
 }
 
@@ -5382,6 +6946,24 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .answering) { answering = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .awaiting) { awaiting = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(title, forKey: .title)
+            try c.encode(model, forKey: .model)
+            try c.encode(effort, forKey: .effort)
+            try c.encode(draftID, forKey: .draftID)
+            if !turns.isEmpty { try c.encode(turns, forKey: .turns) }
+            try c.encode(activeRunID, forKey: .activeRunID)
+            try c.encode(updatedAt, forKey: .updatedAt)
+            try c.encode(usage, forKey: .usage)
+            try c.encode(historyUse, forKey: .historyUse)
+            try c.encode(summaryUse, forKey: .summaryUse)
+            try c.encode(compactable, forKey: .compactable)
+            try c.encode(answering, forKey: .answering)
+            try c.encode(awaiting, forKey: .awaiting)
+        }
     }
 }
 
@@ -5421,6 +7003,18 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .from) { from = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(filename, forKey: .filename)
+            try c.encode(contentType, forKey: .contentType)
+            try c.encode(size, forKey: .size)
+            try c.encode(inline, forKey: .inline)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(date, forKey: .date)
+        }
     }
 }
 
@@ -5457,6 +7051,17 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .checked) { checked = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .protected) { protected = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(date, forKey: .date)
+            try c.encode(bytes, forKey: .bytes)
+            try c.encode(checked, forKey: .checked)
+            try c.encode(protected, forKey: .protected)
+        }
     }
 }
 
@@ -5475,6 +7080,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .on) { on = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .action) { action = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(on, forKey: .on)
+            try c.encode(action, forKey: .action)
         }
     }
 }
@@ -5543,6 +7153,27 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .canAskAgain) { canAskAgain = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .failed) { failed = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(question, forKey: .question)
+            try c.encodeIfPresent(command, forKey: .command)
+            if !quoted.isEmpty { try c.encode(quoted, forKey: .quoted) }
+            try c.encode(text, forKey: .text)
+            try c.encode(reasoning, forKey: .reasoning)
+            if !calls.isEmpty { try c.encode(calls, forKey: .calls) }
+            if !steps.isEmpty { try c.encode(steps, forKey: .steps) }
+            if !approvals.isEmpty { try c.encode(approvals, forKey: .approvals) }
+            if !cited.isEmpty { try c.encode(cited, forKey: .cited) }
+            if !runs.isEmpty { try c.encode(runs, forKey: .runs) }
+            try c.encode(elapsed, forKey: .elapsed)
+            try c.encode(masked, forKey: .masked)
+            try c.encode(warned, forKey: .warned)
+            try c.encode(asked, forKey: .asked)
+            try c.encode(answered, forKey: .answered)
+            try c.encode(canAskAgain, forKey: .canAskAgain)
+            try c.encode(failed, forKey: .failed)
+        }
     }
 }
 
@@ -5570,6 +7201,13 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .last) { last = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .cached) { cached = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(input, forKey: .input)
+            try c.encode(output, forKey: .output)
+            try c.encode(last, forKey: .last)
+            try c.encode(cached, forKey: .cached)
+        }
     }
 }
 
@@ -5588,6 +7226,11 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .skill) { skill = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .lang) { lang = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(skill, forKey: .skill)
+            try c.encode(lang, forKey: .lang)
         }
     }
 }
@@ -5641,6 +7284,21 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .source) { source = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(n, forKey: .n)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(date, forKey: .date)
+            try c.encode(suspect, forKey: .suspect)
+            try c.encode(quote, forKey: .quote)
+            try c.encode(snippet, forKey: .snippet)
+            try c.encode(gone, forKey: .gone)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(source, forKey: .source)
+        }
     }
 }
 
@@ -5669,6 +7327,14 @@ extension Core {
             result = try c.decodeIfPresent(Core.ToolResult.self, forKey: .result)
             approval = try c.decodeIfPresent(Core.Approval.self, forKey: .approval)
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(args, forKey: .args)
+            try c.encodeIfPresent(result, forKey: .result)
+            try c.encodeIfPresent(approval, forKey: .approval)
+        }
     }
 }
 
@@ -5690,6 +7356,12 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .call) { call = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(text, forKey: .text)
+            try c.encode(call, forKey: .call)
         }
     }
 }
@@ -5752,6 +7424,24 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .draftEdit) { draftEdit = v }
             if let v = try c.decodeIfPresent(JSONValue.self, forKey: .form) { form = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(conversationID, forKey: .conversationID)
+            try c.encode(seq, forKey: .seq)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(tool, forKey: .tool)
+            try c.encode(args, forKey: .args)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(state, forKey: .state)
+            try c.encode(error, forKey: .error)
+            if !destinations.isEmpty { try c.encode(destinations, forKey: .destinations) }
+            try c.encode(sessionAllow, forKey: .sessionAllow)
+            try c.encode(draftID, forKey: .draftID)
+            try c.encode(draftEdit, forKey: .draftEdit)
+            try c.encode(form, forKey: .form)
+        }
     }
 }
 
@@ -5808,6 +7498,23 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .callIDs) { callIDs = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .inContext) { inContext = v }
         }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(n, forKey: .n)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(date, forKey: .date)
+            try c.encode(suspect, forKey: .suspect)
+            try c.encode(quote, forKey: .quote)
+            try c.encode(snippet, forKey: .snippet)
+            try c.encode(gone, forKey: .gone)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(source, forKey: .source)
+            if !callIDs.isEmpty { try c.encode(callIDs, forKey: .callIDs) }
+            try c.encode(inContext, forKey: .inContext)
+        }
     }
 }
 
@@ -5830,6 +7537,13 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(JSONValue.self, forKey: .output) { output = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(name, forKey: .name)
+            try c.encode(output, forKey: .output)
+            try c.encode(error, forKey: .error)
         }
     }
 }
