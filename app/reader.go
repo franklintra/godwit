@@ -2004,7 +2004,7 @@ func (p *mailPage) titleActions() {
 		mods ui.Modifiers
 		key  ui.Key
 		cmd  MenuCommand
-	}{{0, ui.KeyE, MenuArchive}, {ui.Shift, ui.Key3, MenuDelete}, {0, ui.KeyDelete, MenuDelete}, {0, ui.KeyU, MenuToggleRead}, {0, ui.KeyS, MenuToggleStar}} {
+	}{{0, ui.KeyE, MenuArchive}, {ui.Shift, ui.Key3, MenuDelete}, {0, ui.KeyDelete, MenuDelete}, {0, ui.KeyU, MenuToggleRead}, {0, ui.KeyS, MenuToggleStar}, {0, ui.KeyB, MenuSnooze}} {
 		ui.Shortcut(k.mods, k.key, func() {
 			if p.viewEdit == nil && !ui.Current().ShortcutRepeated() {
 				p.a.RunMenuCommand(k.cmd)
@@ -2017,15 +2017,17 @@ func (p *mailPage) titleActions() {
 		target           *session
 		blocked, starred bool
 		role, language   string
-		disabled         [5]string
+		snoozed          bool
+		disabled         [6]string
 	}
 	live.PageOn(func() buttons {
 		r, ok := p.openReader()
 		if !ok {
 			return buttons{}
 		}
-		b := buttons{target: r.session, blocked: p.reader.prev != nil, starred: r.starred(), role: p.currentFolderRole(), language: i18n.Language()}
+		b := buttons{target: r.session, blocked: p.reader.prev != nil, starred: r.starred(), role: p.currentFolderRole(), language: i18n.Language(), snoozed: p.snoozedShown()}
 		rows := r.items()
+		b.disabled[5] = p.cannotSnooze(r.menuItems())
 		for i, act := range [...]string{"toggle_star", "inbox", "archive", "junk", "delete"} {
 			b.disabled[i] = p.cannot(rows, act)
 		}
@@ -2074,6 +2076,18 @@ func (p *mailPage) titleButtons() {
 		kit.GroupDivider().Style(style.Margin(0, th.Space(1.5)))
 		ui.Row().Style(style.Gap(th.Space(0.5)), style.Align(style.Center)).Children(func() {
 			kit.ButtonGroup(file...)
+			kit.IconButton("snooze", i18n.T("mail.action.snooze"), kit.ButtonOpts{Variant: kit.Ghost}).Style(style.TextColor(t.Foreground)).Menu(func(m *ui.Menu) {
+				rows := r.menuItems()
+				if why := r.p.cannotSnooze(rows); why != "" {
+					m.Item(why).Disabled(true)
+					return
+				}
+				if r.p.snoozedShown() {
+					m.Item(i18n.T("mail.snooze.now")).Icon(menuIcon("inbox")).OnClick(func() { defer live.Bump(); r.p.unsnooze(rows) })
+					m.Separator()
+				}
+				r.p.snoozeItems(m, rows)
+			})
 			kit.IconButton("sparkles", i18n.T("reader.agents"), kit.ButtonOpts{Variant: kit.Ghost}).Style(style.TextColor(t.Foreground)).Menu(func(m *ui.Menu) {
 				if len(r.msgs) == 0 {
 					return
@@ -3504,14 +3518,14 @@ func (a *App) BodyPrint(view ui.NativeWebView) {
 	}
 }
 
-// BodyAct does a list action (archive, delete, toggle_read, toggle_star) for
-// a body's page, as its key does in the list (E, #, U, S).
+// BodyAct does a list action (archive, delete, toggle_read, toggle_star,
+// snooze) for a body's page, as its key does in the list (E, #, U, S, B).
 func (a *App) BodyAct(view ui.NativeWebView, act string) {
 	if !a.readerOf(view).current(view) || a.mail.viewEdit != nil {
 		return
 	}
 	switch cmd := MenuCommand(act); cmd {
-	case MenuArchive, MenuDelete, MenuToggleRead, MenuToggleStar:
+	case MenuArchive, MenuDelete, MenuToggleRead, MenuToggleStar, MenuSnooze:
 		a.RunMenuCommand(cmd)
 	}
 }

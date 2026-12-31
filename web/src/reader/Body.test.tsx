@@ -547,9 +547,10 @@ test("the list's single keys in the iframe act on the open mail, once while held
   press({ key: "Delete", code: "Delete" });
   press({ key: "u", code: "KeyU" });
   press({ key: "s", code: "KeyS" });
+  press({ key: "b", code: "KeyB" });
   press({ key: "у", code: "KeyE" }); // Cyrillic layout
   expect(vi.mocked(api.act).mock.calls).toEqual(
-    ["archive", "delete", "delete", "toggle_read", "toggle_star", "archive"].map((a) => [1, a]),
+    ["archive", "delete", "delete", "toggle_read", "toggle_star", "snooze", "archive"].map((a) => [1, a]),
   );
   vi.mocked(api.act).mockClear();
   press({ key: "e", code: "KeyE", repeat: true });

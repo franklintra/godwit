@@ -65,6 +65,7 @@ var (
 			{cmd: app.MenuDelete, label: label("mail.action.delete"), key: "CmdOrCtrl+Backspace", on: func(s app.MenuState) bool { return !s.Text && can(app.MenuDelete)(s) }},
 			{cmd: app.MenuJunk, label: label("mail.action.junk"), key: "CmdOrCtrl+Shift+J", on: can(app.MenuJunk)},
 			{cmd: app.MenuInbox, label: label("mail.action.inbox"), on: can(app.MenuInbox)}},
+		{{cmd: app.MenuSnooze, label: label("mail.action.snooze"), on: can(app.MenuSnooze)}},
 		{{cmd: app.MenuToggleRead, key: "CmdOrCtrl+Shift+U", on: can(app.MenuToggleRead), label: func(s app.MenuState) string {
 			if s.Read || s.Chosen == 0 {
 				return i18n.T("mail.action.read")

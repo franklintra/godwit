@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/godwit-email/godwit/core"
 	"github.com/godwit-email/godwit/core/ai"
@@ -248,6 +249,8 @@ type Service interface {
 	StopStorageAnalysis(ctx context.Context, accountID int64) error
 	StopRescan(ctx context.Context) error
 	StopSecurityRescan(ctx context.Context) error
+	Snooze(ctx context.Context, threadIDs []int64, until time.Time) (core.SnoozeUndo, error)
+	Snoozed(ctx context.Context) ([]core.SnoozedThread, error)
 	StoredHTML(ctx context.Context, id int64) (string, error)
 	Subscribe() (<-chan events.Event, func())
 	SyncNow(ctx context.Context, accountID int64) error
@@ -270,6 +273,8 @@ type Service interface {
 	UndoPurge(ctx context.Context, ids []int64) (gone int, err error)
 	UndoRuleRun(ctx context.Context, runID int64) (kept int, err error)
 	UninstallPlugin(ctx context.Context, name string) error
+	UndoSnooze(ctx context.Context, u core.SnoozeUndo) error
+	Unsnooze(ctx context.Context, threadIDs []int64) error
 	Unsubscribe(ctx context.Context, messageID int64) (core.UnsubscribeResult, error)
 	UnsubscribeMethod(ctx context.Context, messageID int64) (core.Unsubscribe, error)
 	UntrustImageSender(ctx context.Context, addr string) error

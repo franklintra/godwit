@@ -20,7 +20,7 @@ import (
 var mailActionIcons = map[string]string{
 	"reply": "reply", "reply_all": "reply-all", "forward": "forward",
 	"read": "mail-open", "unread": "mail", "star": "star", "unstar": "star-fill",
-	"inbox": "inbox", "archive": "archive", "junk": "spam", "delete": "trash-2",
+	"inbox": "inbox", "snooze": "snooze", "archive": "archive", "junk": "spam", "delete": "trash-2",
 }
 
 var menuIcons sync.Map // menuIconKey → *mygo.MenuIcon
