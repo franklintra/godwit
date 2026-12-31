@@ -294,6 +294,26 @@ var ForkMigrations = []ForkMigration{{
 			account_id INTEGER NOT NULL DEFAULT 0,
 			identity_id INTEGER NOT NULL DEFAULT 0)`,
 	},
+}, {
+	Name: "device-routes",
+	Stmts: []string{
+		// How the user's other devices reach an account whose server only this
+		// computer does (ADR 0074): the servers and sign-in names that stand in
+		// for the account's when a device is set up. password_set: the keychain
+		// has the password they take, else it is the account's own.
+		`CREATE TABLE device_routes (
+			account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+			recv_host TEXT NOT NULL,
+			recv_port INTEGER NOT NULL,
+			recv_security TEXT NOT NULL,
+			recv_path TEXT NOT NULL DEFAULT '',
+			send_host TEXT NOT NULL DEFAULT '',
+			send_port INTEGER NOT NULL DEFAULT 0,
+			send_security TEXT NOT NULL DEFAULT '',
+			username TEXT NOT NULL DEFAULT '',
+			send_username TEXT NOT NULL DEFAULT '',
+			password_set INTEGER NOT NULL DEFAULT 0)`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

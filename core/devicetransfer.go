@@ -1,9 +1,29 @@
 package core
 
+// Setting up another device of the user's from this one (ADR 0074). The
+// sender shows a QR code and hands its accounts, with their credentials, to
+// the one device that proves it read the code; the receiver previews them and
+// adds those the user picks.
+//
+//   - devicetransfer.go: the calls, and the state of an offer
+//   - devicetransfer_wire.go: the code, the connection and its encryption
+//   - devicetransfer_payload.go: what is handed over, and how it is applied
+//   - devicetransfer_routes.go: DeviceRoute and PushRelay
+
 import (
+	"cmp"
 	"context"
-	"errors"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/godwit-email/godwit/core/events"
 )
 
 // DeviceTransfer is an offer to set up another device of the user (ADR 0074).
@@ -11,7 +31,8 @@ type DeviceTransfer struct {
 	// URL is what the QR code holds: godwit://setup?v=1&h=…&p=…&k=…
 	URL       string
 	ExpiresAt time.Time
-	// Accounts are the accounts it hands over, in the user's order.
+	// Accounts are the accounts it hands over, in the user's order. One with
+	// a Problem is named to the other device, without credentials.
 	Accounts []DeviceTransferAccount
 }
 
@@ -23,7 +44,8 @@ type DeviceTransferAccount struct {
 	// Host is the receiving server as the other device will reach it.
 	Host string
 	// Problem says why the other device cannot use it as it is: "" none,
-	// DeviceProblemLoopback or DeviceProblemCredentials.
+	// DeviceProblemLoopback or DeviceProblemCredentials. ApplyDeviceTransfer
+	// does not add an account with one.
 	Problem string
 	// Exists: the receiving device has this address already, and keeps its own.
 	Exists bool
@@ -40,18 +62,35 @@ type DeviceTransferState struct {
 	// Phase is "" (none), "waiting", "taken", "expired" or "failed".
 	Phase  string
 	Device string // the name of the device that took it
-	Error  string
+	Error  string // why it failed: DeviceFailedAttempts or DeviceFailedAudit
 }
 
+// Where an offered transfer is (DeviceTransferState.Phase).
+const (
+	DevicePhaseWaiting = "waiting" // the code can be scanned
+	DevicePhaseTaken   = "taken"   // a device has it
+	DevicePhaseExpired = "expired" // nobody scanned it in time
+	DevicePhaseFailed  = "failed"
+)
+
+// Why an offered transfer failed (DeviceTransferState.Error).
+const (
+	DeviceFailedAttempts = "attempts" // too many devices with a wrong key asked for it
+	DeviceFailedAudit    = "audit"    // the audit row could not be written, so nothing left
+)
+
 // DeviceRoute is how the user's other devices reach an account whose server
-// is only reachable from this computer (a bridge on localhost). Password and
-// SendPassword are write-only; PasswordSet says that the keychain has one.
+// is only reachable from this computer (a bridge on localhost). Its servers
+// need TLS or STARTTLS. Password is write-only: "" keeps the stored one while
+// PasswordSet is true, and the account's own password is used when there is
+// none. PasswordSet says that the keychain has one; saving it false with no
+// Password deletes it. The sending server takes the same password.
 type DeviceRoute struct {
 	AccountID    int64
 	Receiving    Server
 	Sending      Server
 	Username     string // "" is the account's
-	SendUsername string
+	SendUsername string // "" is Username, or the account's when neither it nor a password is set
 	Password     string `json:",omitempty"`
 	PasswordSet  bool
 }
@@ -84,46 +123,202 @@ type PushRelay struct {
 	Key string // the bearer token it takes
 }
 
-var errTransferTODO = errors.New("not implemented")
+const (
+	deviceTransferTTL   = 3 * time.Minute  // how long an offer waits
+	deviceTransferTries = 5                // wrong keys an offer ends after
+	deviceTransferKeep  = 10 * time.Minute // how long a received transfer waits for ApplyDeviceTransfer
+)
+
+// deviceSetup is the Service's part of setting up another device.
+type deviceSetup struct {
+	mu       sync.Mutex
+	offer    *deviceOffer // on offer now, nil for none
+	state    DeviceTransferState
+	received *receivedTransfer
+	startMu  sync.Mutex // one StartDeviceTransfer or StopDeviceTransfer at a time
+	applyMu  sync.Mutex // one ApplyDeviceTransfer at a time
+	routeMu  sync.Mutex // a route's or the relay's row and keychain entry change together
+}
+
+// receivedTransfer is a payload waiting for ApplyDeviceTransfer.
+type receivedTransfer struct {
+	id      string
+	payload devicePayload
+	stop    func() bool // the timer that forgets it
+}
+
+func (s *Service) publishDeviceTransfer() {
+	s.bus.Publish(events.Event{Type: events.DeviceTransferChanged})
+}
 
 // StartDeviceTransfer offers this device's configuration, once and for a few
 // minutes, to the device that scans URL. A second call replaces the first.
+// The offer is what the accounts are now: a change (a new DeviceRoute) needs
+// another call. ErrDeviceTransferNetwork: no local network to offer it on.
 func (s *Service) StartDeviceTransfer(ctx context.Context) (DeviceTransfer, error) {
-	return DeviceTransfer{}, errTransferTODO
+	ctx, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return DeviceTransfer{}, err
+	}
+	defer end()
+	s.devices.startMu.Lock()
+	defer s.devices.startMu.Unlock()
+	if err := s.auditAPI(ctx, "StartDeviceTransfer", 0); err != nil {
+		return DeviceTransfer{}, err
+	}
+	p, accounts, err := s.gatherDevicePayload(ctx)
+	if err != nil {
+		return DeviceTransfer{}, err
+	}
+	payload, err := json.Marshal(p)
+	if err != nil {
+		return DeviceTransfer{}, err
+	}
+	if len(payload) > devicePayloadMax-1024 {
+		return DeviceTransfer{}, fmt.Errorf("device transfer of %d bytes: %w", len(payload), ErrTooLarge)
+	}
+	hosts, err := deviceHosts()
+	if err != nil {
+		return DeviceTransfer{}, err
+	}
+	s.stopDeviceOffer()
+	lns, on, port, err := listenDevices(hosts)
+	if err != nil {
+		return DeviceTransfer{}, err
+	}
+	key := make([]byte, deviceKeySize)
+	rand.Read(key)
+	keychainValues.Add(base64.RawURLEncoding.EncodeToString(key)) // for Redact, before anything can print it
+	out := DeviceTransfer{URL: deviceLink{hosts: on, port: port, key: key}.String(), ExpiresAt: s.clk().Now().Add(deviceTransferTTL), Accounts: accounts}
+
+	// The offer outlives the call and ends with the Service.
+	octx, oend, err := s.begin(context.Background(), 0)
+	if err != nil {
+		for _, ln := range lns {
+			ln.Close()
+		}
+		return DeviceTransfer{}, err
+	}
+	o := &deviceOffer{s: s, key: key, payload: payload, lns: lns, conns: map[net.Conn]struct{}{}, serve: make(chan struct{}, 1), gone: make(chan struct{})}
+	for _, a := range accounts {
+		if a.Problem == "" {
+			o.count++
+		}
+	}
+	d := &s.devices
+	d.mu.Lock()
+	o.stop = s.clk().AfterFunc(deviceTransferTTL, func() { o.finish(DeviceTransferState{Phase: DevicePhaseExpired}) })
+	d.offer, d.state = o, DeviceTransferState{Phase: DevicePhaseWaiting}
+	d.mu.Unlock()
+	o.run(octx, oend)
+	s.publishDeviceTransfer()
+	return out, nil
 }
 
-// StopDeviceTransfer takes the offer back.
-func (s *Service) StopDeviceTransfer(ctx context.Context) error { return errTransferTODO }
+// stopDeviceOffer ends the offer, if any, and returns once nothing of it
+// runs. Under startMu.
+func (s *Service) stopDeviceOffer() {
+	d := &s.devices
+	d.mu.Lock()
+	o := d.offer
+	d.mu.Unlock()
+	if o != nil {
+		o.finish(DeviceTransferState{})
+		<-o.gone
+	}
+}
+
+// StopDeviceTransfer takes the offer back. After one that was taken, expired
+// or failed it clears the state.
+func (s *Service) StopDeviceTransfer(ctx context.Context) error {
+	_, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer end()
+	s.devices.startMu.Lock()
+	defer s.devices.startMu.Unlock()
+	s.stopDeviceOffer()
+	d := &s.devices
+	d.mu.Lock()
+	changed := d.state != DeviceTransferState{}
+	d.state = DeviceTransferState{}
+	d.mu.Unlock()
+	if changed {
+		s.publishDeviceTransfer()
+	}
+	return nil
+}
 
 // DeviceTransferStatus is where the offer is; device_transfer.changed announces a move.
 func (s *Service) DeviceTransferStatus(ctx context.Context) (DeviceTransferState, error) {
-	return DeviceTransferState{}, errTransferTODO
+	s.devices.mu.Lock()
+	defer s.devices.mu.Unlock()
+	return s.devices.state, nil
 }
 
 // ReceiveDeviceTransfer fetches and decrypts what url offers. Nothing is saved
-// until ApplyDeviceTransfer.
+// until ApplyDeviceTransfer, which has ten minutes. deviceName is what the
+// other device calls this one. It looks for the other device for ten seconds:
+// iOS asks the user to allow the local network at the first call, which may
+// take longer, so an ErrDeviceTransferUnreachable is worth another call with
+// the same url. ErrDeviceTransferCode is a code that is wrong, used or
+// expired, ErrDeviceTransferVersion one of another version of Godwit.
 func (s *Service) ReceiveDeviceTransfer(ctx context.Context, url, deviceName string) (DeviceTransferPreview, error) {
-	return DeviceTransferPreview{}, errTransferTODO
+	ctx, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return DeviceTransferPreview{}, err
+	}
+	defer end()
+	link, err := parseDeviceLink(url)
+	if err != nil {
+		return DeviceTransferPreview{}, err
+	}
+	hosts := make([]string, len(link.hosts))
+	for i, h := range link.hosts {
+		hosts[i] = h.String()
+	}
+	if err := s.auditAPI(ctx, "ReceiveDeviceTransfer", 0, hosts...); err != nil {
+		return DeviceTransferPreview{}, err
+	}
+	raw, err := takeDevice(ctx, link, cleanDeviceName(deviceName))
+	if err != nil {
+		return DeviceTransferPreview{}, err
+	}
+	r := &receivedTransfer{id: rand.Text()}
+	if err := json.Unmarshal(raw, &r.payload); err != nil {
+		return DeviceTransferPreview{}, fmt.Errorf("%w: its payload cannot be read", ErrDeviceTransferVersion)
+	}
+	r.payload.redact()
+	out, err := s.previewDevicePayload(ctx, r)
+	if err != nil {
+		return DeviceTransferPreview{}, err
+	}
+	d := &s.devices
+	d.mu.Lock()
+	if d.received != nil {
+		d.received.stop()
+	}
+	r.stop = s.clk().AfterFunc(deviceTransferKeep, func() { s.forgetReceived(r) })
+	d.received = r
+	d.mu.Unlock()
+	return out, nil
 }
 
-// ApplyDeviceTransfer adds the accounts of emails and the settings of the
-// transfer id. One account's failure does not stop the others.
-func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []string) (DeviceTransferResult, error) {
-	return DeviceTransferResult{}, errTransferTODO
+// forgetReceived drops r, if it is still the one waiting.
+func (s *Service) forgetReceived(r *receivedTransfer) {
+	d := &s.devices
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.received == r {
+		r.stop()
+		d.received = nil
+	}
 }
 
-// DeviceRoutes are the routes the user set.
-func (s *Service) DeviceRoutes(ctx context.Context) ([]DeviceRoute, error) {
-	return nil, errTransferTODO
+// deviceHostname is what this computer is called, without the local domain
+// macOS adds.
+func deviceHostname() string {
+	h, _ := os.Hostname()
+	return cmp.Or(cleanDeviceName(strings.TrimSuffix(h, ".local")), "Godwit")
 }
-
-// SetDeviceRoute sets r's account's route; one with no host removes it.
-func (s *Service) SetDeviceRoute(ctx context.Context, r DeviceRoute) error { return errTransferTODO }
-
-// PushRelay is the relay this device knows, zero for none.
-func (s *Service) PushRelay(ctx context.Context) (PushRelay, error) {
-	return PushRelay{}, errTransferTODO
-}
-
-// SetPushRelay saves the relay, its key in the keychain; a zero one forgets it.
-func (s *Service) SetPushRelay(ctx context.Context, r PushRelay) error { return errTransferTODO }
