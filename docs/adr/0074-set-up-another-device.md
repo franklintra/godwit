@@ -79,7 +79,7 @@ and changes nothing else, with one exception: **another push relay, or another k
 accepts the preview, which names both. Without that, a leaked key could not be changed. The phone's settings can also
 forget the relay and turn off the proxy.
 
-**A phone keeps at most 6 months.** A range of 1 to 3 months stays. Any other becomes 3 months, also a number of
+**A phone keeps at most 6 months.** A range of 1 to 6 months stays. Any other becomes 6 months, also a number of
 messages: the newest 2000 of a quiet folder go back years.
 
 ## OAuth refresh tokens are copied
