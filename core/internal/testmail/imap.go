@@ -90,6 +90,8 @@ type IMAP struct {
 	cmds              atomic.Int64 // MOVE and COPY commands handled
 	dropBeforeAppend  atomic.Bool
 	dropAppend        atomic.Bool
+	refuseAppend      atomic.Bool
+	appendAllMail     atomic.Bool
 	dropBeforeCopy    atomic.Bool
 	dropCopy          atomic.Bool
 	dropExpunge       atomic.Bool
@@ -156,6 +158,9 @@ func (s *IMAP) DropBeforeAppend(on bool) { s.dropBeforeAppend.Store(on) }
 // DropAfterNextAppend makes the next APPEND store the message and then close the
 // client's connection before the tagged OK.
 func (s *IMAP) DropAfterNextAppend() { s.dropAppend.Store(true) }
+
+// RefuseAppend makes the server answer APPEND with NO, as a full mailbox does.
+func (s *IMAP) RefuseAppend(on bool) { s.refuseAppend.Store(on) }
 
 // DropBeforeNextCopy makes the next COPY close the client's connection before
 // copying anything.
@@ -384,6 +389,9 @@ func (s session) Copy(set imap.NumSet, dest string) (*imap.CopyData, error) {
 		cp = s.gmailCopy
 	}
 	d, err := cp(set, dest)
+	if d != nil && d.SourceUIDs == nil { // nothing copied: the library would write an empty COPYUID
+		d = nil
+	}
 	if err == nil && s.s.dropCopy.CompareAndSwap(true, false) {
 		s.conn.Conn.Close()
 		return nil, errors.New("dropped")
@@ -400,13 +408,22 @@ func (s session) Append(mb string, r imap.LiteralReader, o *imap.AppendOptions) 
 		s.conn.Conn.Close()
 		return nil, errors.New("dropped before append")
 	}
+	if s.s.refuseAppend.Load() {
+		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeOverQuota, Text: "Quota exceeded"}
+	}
 	d, err := s.Session.Append(mb, r, o)
 	if err == nil && s.s.dropAppend.CompareAndSwap(true, false) {
 		s.conn.Conn.Close()
 		return nil, errors.New("dropped")
 	}
 	if err == nil && s.s.cfg.gmail {
-		s.s.addGmail(map[string]imap.UID{mb: d.UID}) // shortcut: Gmail also files it in All Mail; add when a test needs it
+		uids := map[string]imap.UID{mb: d.UID}
+		if s.s.appendAllMail.Load() {
+			if err := s.s.inAllMail(uids, mb); err != nil {
+				return nil, err
+			}
+		}
+		s.s.addGmail(uids)
 	}
 	if !s.s.cfg.uidplus {
 		d = nil
@@ -432,6 +449,9 @@ func (s session) Move(w *imapserver.MoveWriter, set imap.NumSet, dest string) er
 	if !s.s.cfg.copyuid {
 		s.conn.stripCopyUID.Store(true)
 		defer s.conn.stripCopyUID.Store(false)
+	}
+	if uids, err := s.selectedUIDs(set); err != nil || len(uids) == 0 {
+		return err // another client moved it: a plain OK, where the library would write an empty COPYUID
 	}
 	if s.s.cfg.gmail {
 		return s.gmailMove(w, set, dest)

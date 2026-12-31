@@ -291,6 +291,10 @@ type Service struct {
 	localHoldMu      sync.Mutex  // guards localHoldAt and localHoldStop
 	localHoldAt      time.Time   // when the armed sweepLocalHolds runs
 	localHoldStop    func() bool // stops it
+	snoozeMu         sync.Mutex  // the states of mail put away on the server (pushSnoozes, keepSnoozes); before editMu
+	snoozeTimerMu    sync.Mutex  // guards snoozeNext and snoozeStop
+	snoozeNext       time.Time   // when mail put away next comes back, zero for none (ADR 0076)
+	snoozeStop       func() bool // stops the next look at the clock
 	serverDraftFlush sync.Map    // draft IDs (int64) to store at the next round, without waiting ServerDraftIdle
 
 	catalog     atomic.Pointer[ai.ModelCatalog] // models.dev's (modelcatalog.go); nil knows none
@@ -535,6 +539,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 			s.startWorker(a.ID)
 		}
 	}
+	s.armSnoozes(ctx)      // mail put away that came due while Godwit was closed (ADR 0076)
 	go s.sweepLocalHolds() // holds that ended while Godwit was closed (ADR 0071)
 	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
@@ -564,6 +569,11 @@ func (s *Service) Close() error {
 			s.localHoldStop()
 		}
 		s.localHoldMu.Unlock()
+		s.snoozeTimerMu.Lock()
+		if s.snoozeStop != nil {
+			s.snoozeStop()
+		}
+		s.snoozeTimerMu.Unlock()
 		s.stopMCP()    // after stopCalls: nothing connects any more
 		s.endStreams() // every run, resumes included, has published its end
 		s.closeOAuth()
@@ -1067,10 +1077,24 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 			return smtpErr
 		}
 	}
+	// Mail put away (ADR 0076): what is due comes back, and a new state is on
+	// the server before the mail it names moves.
+	if err := s.returnSnoozes(ctx, accountID); err != nil {
+		return err
+	}
+	if err := s.pushSnoozes(ctx, recv, accountID); err != nil && !errors.Is(err, ErrSnoozeRefused) {
+		return err
+	}
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushOps); err != nil {
 		return err
 	}
 	if only != nil {
+		// With the inbox, where mail that left it may be, or came from.
+		if _, away, err := s.snoozeFolder(ctx, accountID); err != nil {
+			return err
+		} else if away != "" && !slices.Contains(only, away) {
+			only = append(slices.Clone(only), away)
+		}
 		// 未完成操作和已清除邮件的本地收尾都需要完整拉取，重启后也一样。
 		full, err := mailsync.NeedsFullFetch(ctx, s.db, accountID)
 		if err != nil {
@@ -1118,9 +1142,22 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 		}
 		return err
 	}
+	// The fetch may have brought states another device wrote.
+	if err := s.returnSnoozes(ctx, accountID); err != nil {
+		return err
+	}
+	if err := s.pushSnoozes(ctx, recv, accountID); err != nil && !errors.Is(err, ErrSnoozeRefused) {
+		return err
+	}
 	// Ops that waited for a move's claim can go now; ones already tried are not retried.
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
 		return err
+	}
+	if err := s.keepSnoozes(ctx, recv, accountID); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Warn("states of mail put away not tidied", "account", accountID, "err", err)
 	}
 	// After the fetch, which shows what other apps did in the Drafts folder.
 	if err := s.syncServerDrafts(ctx, recv, accountID); err != nil {
@@ -1221,7 +1258,8 @@ func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail
 	return err
 }
 
-// ListFolders returns the account's folders with their unread counts. Each role
+// ListFolders returns the account's folders with their unread counts, but the
+// one where mail put away waits (ADR 0076). Each role
 // is on one folder at most, the one mailsync.RoleFolder resolves; inbox and
 // Gmail's Starred (flagged) are detected only.
 func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, error) {
@@ -1303,7 +1341,7 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	}
 	out := make([]Folder, 0, len(rows.Values))
 	for _, r := range rows.Values {
-		if store.Int(r[6]) == 0 {
+		if store.Int(r[6]) == 0 || store.Str(r[3]) == mailsync.RoleSnoozed { // mail put away has its own list (Snoozed)
 			continue
 		}
 		id := store.Int(r[0])

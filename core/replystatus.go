@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	gomail "github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
 )
 
@@ -44,6 +45,19 @@ type logicalMail struct {
 	to, cc            []string
 	roles             []string
 	answered          bool
+}
+
+// waits is whether the conversation of msgs is put away until a time (ADR
+// 0076) and none of it is in the inbox: it asks nothing of the user until then.
+func waits(msgs map[string]*logicalMail) bool {
+	away := false
+	for _, m := range msgs {
+		if m.in("inbox") {
+			return false
+		}
+		away = away || m.in(mailsync.RoleSnoozed)
+	}
+	return away
 }
 
 func (m *logicalMail) in(role string) bool { return slices.Contains(m.roles, role) }
@@ -419,7 +433,7 @@ func (s *Service) repliedAt(ctx context.Context, threads []int64) (map[int64]int
 // settles is whether m ends the 期限 of the mail up to its date: counted mail
 // that is the user's, answered, or archived elsewhere. A draft settles nothing.
 func (p mailPeople) settles(m *logicalMail) bool {
-	return m.counted() && (p.mine(m) || m.answered || m.in("archive") && !m.in("inbox"))
+	return m.counted() && (p.mine(m) || m.answered || m.in("archive") && !m.in("inbox") && !m.in(mailsync.RoleSnoozed))
 }
 
 // settled is replyStatus.Settled of a conversation with msgs, its archive

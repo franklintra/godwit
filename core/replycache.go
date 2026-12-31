@@ -80,7 +80,7 @@ func (f *replyFact) isBulk(p mailPeople) bool {
 }
 
 // newReplyFact is the fact of a conversation with msgs and threads.last_date
-// last; nil when none of its mail counts.
+// last; nil when none of its mail counts, or it waits.
 func newReplyFact(msgs map[string]*logicalMail, last int64, p mailPeople) *replyFact {
 	var newest *logicalMail
 	engaged := false
@@ -94,7 +94,7 @@ func newReplyFact(msgs map[string]*logicalMail, last int64, p mailPeople) *reply
 			settledAt = max(settledAt, m.date)
 		}
 	}
-	if newest == nil {
+	if newest == nil || waits(msgs) {
 		return nil
 	}
 	isOwn := func(a string) bool { return p.own[ownKey(a)] }
