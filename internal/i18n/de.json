@@ -3023,7 +3023,7 @@
   "settings_device_left": "Läuft in {arg1} ab",
   "settings_device_waiting": "Warten auf das Gerät",
   "settings_device_taken": "{arg1} hat Ihre Konten erhalten.",
-  "settings_device_taken_unnamed": "Das Gerät hat Ihre Konten erhalten.",
+  "settings_device_unconfirmed": "{arg1} hat Ihre Konten abgerufen, es aber nicht bestätigt. Ist es Ihr Gerät, ändern Sie nichts; für einen neuen Versuch erstellen Sie einen neuen Code. Andernfalls ändern Sie die Passwörter Ihrer Konten.",
   "settings_device_expired": "Der Code ist abgelaufen.",
   "settings_device_failed": "Zu viele Geräte haben einen falschen Code versucht, deshalb gilt dieser nicht mehr.",
   "settings_device_stopped": "Der Code gilt nicht mehr.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Leer lassen, um das Passwort dieses Kontos zu verwenden",
   "settings_device_route_password_kept": "Leer lassen, um das gespeicherte Passwort zu behalten",
   "settings_device_port": "{arg1}-Port",
+  "settings_device_push": "iPhone-Mitteilungen",
+  "settings_device_push_none": "Ihr eigener Server meldet dem iPhone neue E-Mails. Es ist keiner angegeben.",
+  "settings_device_push_set": "Server hinzufügen…",
+  "settings_device_push_url": "Serveradresse",
+  "settings_device_push_key": "Schlüssel",
+  "settings_device_push_key_kept": "Leer lassen, um den gespeicherten Schlüssel zu behalten",
+  "settings_device_push_remove": "Server entfernen",
   "error_device_transfer_code": "Dieser Code ist falsch oder abgelaufen. Erstellen Sie auf dem anderen Gerät einen neuen.",
   "error_device_transfer_unreachable": "Das andere Gerät ist nicht erreichbar. Verbinden Sie beide mit demselben Netzwerk oder mit Tailscale und versuchen Sie es erneut.",
   "error_device_transfer_version": "Die beiden Geräte haben verschiedene Godwit-Versionen. Aktualisieren Sie beide und versuchen Sie es erneut.",
   "error_device_transfer_network": "Dieser Computer ist in keinem lokalen Netzwerk. Verbinden Sie ihn mit WLAN oder Tailscale und versuchen Sie es erneut.",
   "error_device_route": "Geben Sie einen Server an, den Ihre anderen Geräte erreichen, mit gültigen Ports und Verschlüsselung.",
-  "error_push_relay": "Geben Sie die https-Adresse des Relays und seinen Schlüssel ein."
+  "error_push_relay": "Geben Sie die https-Adresse des Servers und seinen Schlüssel ein."
 }

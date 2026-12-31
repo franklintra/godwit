@@ -72,7 +72,7 @@ func TestSettingsDeviceTransfer(t *testing.T) {
 	if len(p.Accounts) != 1 || p.Accounts[0].Host != "mail.tail.example" || p.Accounts[0].Problem != "" {
 		t.Errorf("the phone got %+v", p.Accounts)
 	}
-	h.see(i18n.Tf("settings.device.taken", "iPhone de test"))
+	h.see(i18n.Tf("settings.device.taken", "iPhone de test (127.0.0.1)"))
 	if h.tt.HasText(i18n.T("settings.device.warning")) {
 		t.Error("the code still shows")
 	}
@@ -111,4 +111,61 @@ func TestSettingsDeviceTransferEnds(t *testing.T) {
 	h.see(i18n.T("settings.device.expired"))
 	h.click(i18n.T("settings.device.new"))
 	h.see(i18n.T("settings.device.waiting"))
+}
+
+// A device that took everything and did not say so: the user reads which one.
+func TestSettingsDeviceTransferUnconfirmed(t *testing.T) {
+	h, _, _ := deviceHarness(t)
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.waiting"))
+	h.post(func() {
+		h.device().state = core.DeviceTransferState{Phase: core.DevicePhaseTaken, Address: "192.168.1.9"}
+	})
+	h.see(i18n.Tf("settings.device.unconfirmed", "192.168.1.9"))
+	h.click(i18n.T("settings.device.new"))
+	h.see(i18n.T("settings.device.waiting"))
+}
+
+func TestSettingsPushRelay(t *testing.T) {
+	h, _, _ := deviceHarness(t)
+	relay := func() core.PushRelay {
+		r, err := h.env.Svc.PushRelay(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	save := func(url, key string) {
+		h.post(func() { h.device().push.url, h.device().push.key = url, key })
+		h.drain()
+		h.clickEnabled(i18n.T("common.save"))
+	}
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.push.none"))
+	first := h.device().offer.URL
+	h.click(i18n.T("settings.device.push.set") + " " + i18n.T("settings.device.push"))
+	save("http://push.example", "relay-key-0123456789")
+	h.see(i18n.T("error.push_relay"))
+	save("https://push.example", "relay-key-0123456789")
+	h.see("https://push.example")
+	h.until("a new code", func() bool { u := h.device().offer.URL; return u != "" && u != first })
+	if got := relay(); got != (core.PushRelay{URL: "https://push.example", Key: "relay-key-0123456789"}) {
+		t.Errorf("saved %q", got.URL)
+	}
+
+	// An empty key keeps the saved one.
+	edit := i18n.T("settings.account.edit_servers") + " " + i18n.T("settings.device.push")
+	h.click(edit)
+	h.see(i18n.T("settings.device.push.key_kept"))
+	save("https://new.example", "")
+	h.see("https://new.example")
+	if got := relay(); got != (core.PushRelay{URL: "https://new.example", Key: "relay-key-0123456789"}) {
+		t.Errorf("saved %q", got.URL)
+	}
+	h.click(edit)
+	h.click(i18n.T("settings.device.push.remove"))
+	h.see(i18n.T("settings.device.push.none"))
+	if relay() != (core.PushRelay{}) {
+		t.Error("the relay is still there")
+	}
 }

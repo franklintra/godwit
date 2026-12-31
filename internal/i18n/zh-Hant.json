@@ -3023,7 +3023,7 @@
   "settings_device_left": "{arg1} 後過期",
   "settings_device_waiting": "正在等待裝置",
   "settings_device_taken": "{arg1} 已收到你的帳戶。",
-  "settings_device_taken_unnamed": "裝置已收到你的帳戶。",
+  "settings_device_unconfirmed": "{arg1} 取走了你的帳戶，但沒有確認。如果是你的裝置，什麼都不用改；要重試，請產生新的 QR Code。如果不是，請變更各帳戶的密碼。",
   "settings_device_expired": "QR Code 已過期。",
   "settings_device_failed": "錯誤嘗試太多，這個 QR Code 已失效。",
   "settings_device_stopped": "QR Code 已失效。",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "留空則使用這個帳戶的密碼",
   "settings_device_route_password_kept": "留空則保留已儲存的密碼",
   "settings_device_port": "{arg1} 連接埠",
+  "settings_device_push": "iPhone 通知",
+  "settings_device_push_none": "由你自己的伺服器把新郵件通知給 iPhone。尚未填寫。",
+  "settings_device_push_set": "新增伺服器…",
+  "settings_device_push_url": "伺服器位址",
+  "settings_device_push_key": "金鑰",
+  "settings_device_push_key_kept": "留空則保留已儲存的金鑰",
+  "settings_device_push_remove": "移除伺服器",
   "error_device_transfer_code": "QR Code 不正確或已過期。請在另一台裝置上產生新的。",
   "error_device_transfer_unreachable": "無法連線另一台裝置。請讓兩台裝置在同一網路，或都在 Tailscale 上，然後重試。",
   "error_device_transfer_version": "兩台裝置的 Godwit 版本不同。請都更新後重試。",
   "error_device_transfer_network": "這台電腦不在任何區域網路中。請連接 Wi-Fi 或 Tailscale 後重試。",
   "error_device_route": "請填寫其他裝置能連線的伺服器，連接埠要有效，並使用加密。",
-  "error_push_relay": "請填寫中繼的 https 位址和金鑰。"
+  "error_push_relay": "請填寫伺服器的 https 位址和金鑰。"
 }

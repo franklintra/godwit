@@ -3023,7 +3023,7 @@
   "settings_device_left": "Истекает через {arg1}",
   "settings_device_waiting": "Ожидание устройства",
   "settings_device_taken": "{arg1}: аккаунты получены.",
-  "settings_device_taken_unnamed": "Устройство получило аккаунты.",
+  "settings_device_unconfirmed": "{arg1}: аккаунты переданы, но подтверждения нет. Если это ваше устройство, ничего не меняйте; чтобы повторить, создайте новый код. Если нет, смените пароли аккаунтов.",
   "settings_device_expired": "Срок действия кода истёк.",
   "settings_device_failed": "Слишком много попыток с неверным кодом: этот код больше не действует.",
   "settings_device_stopped": "Код больше не действует.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Оставьте пустым, чтобы использовать пароль этого аккаунта",
   "settings_device_route_password_kept": "Оставьте пустым, чтобы сохранить прежний пароль",
   "settings_device_port": "Порт {arg1}",
+  "settings_device_push": "Уведомления на iPhone",
+  "settings_device_push_none": "Ваш собственный сервер сообщает iPhone о новых письмах. Он не указан.",
+  "settings_device_push_set": "Добавить сервер…",
+  "settings_device_push_url": "Адрес сервера",
+  "settings_device_push_key": "Ключ",
+  "settings_device_push_key_kept": "Оставьте пустым, чтобы сохранить прежний ключ",
+  "settings_device_push_remove": "Удалить сервер",
   "error_device_transfer_code": "Код неверен или истёк. Создайте новый на другом устройстве.",
   "error_device_transfer_unreachable": "Другое устройство недоступно. Подключите оба к одной сети или к Tailscale и повторите попытку.",
   "error_device_transfer_version": "На устройствах разные версии Godwit. Обновите оба и повторите попытку.",
   "error_device_transfer_network": "Компьютер не подключён к локальной сети. Подключите его к Wi-Fi или Tailscale и повторите попытку.",
   "error_device_route": "Укажите сервер, доступный другим устройствам, с верными портами и шифрованием.",
-  "error_push_relay": "Введите https-адрес ретранслятора и его ключ."
+  "error_push_relay": "Введите https-адрес сервера и его ключ."
 }

@@ -71,6 +71,8 @@ type Service interface {
 	DeviceTransferStatus(ctx context.Context) (core.DeviceTransferState, error)
 	DeviceRoutes(ctx context.Context) ([]core.DeviceRoute, error)
 	SetDeviceRoute(ctx context.Context, r core.DeviceRoute) error
+	PushRelay(ctx context.Context) (core.PushRelay, error)
+	SetPushRelay(ctx context.Context, r core.PushRelay) error
 	DetectProvider(ctx context.Context, email string) (auth.Provider, auth.Source, error)
 	DownloadRecognitionModel(ctx context.Context, progress func(got, total int64)) error
 	DraftCounts(ctx context.Context) (map[int64]int, error)

@@ -3023,7 +3023,7 @@
   "settings_device_left": "Scade tra {arg1}",
   "settings_device_waiting": "In attesa del dispositivo",
   "settings_device_taken": "{arg1} ha ricevuto i tuoi account.",
-  "settings_device_taken_unnamed": "Il dispositivo ha ricevuto i tuoi account.",
+  "settings_device_unconfirmed": "{arg1} ha preso i tuoi account, ma non ha confermato. Se è il tuo dispositivo, non cambiare nulla; per riprovare, crea un nuovo codice. Altrimenti, cambia le password dei tuoi account.",
   "settings_device_expired": "Il codice è scaduto.",
   "settings_device_failed": "Troppi dispositivi hanno provato un codice errato: questo non funziona più.",
   "settings_device_stopped": "Il codice non funziona più.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Lascia vuoto per usare la password di questo account",
   "settings_device_route_password_kept": "Lascia vuoto per mantenere la password salvata",
   "settings_device_port": "Porta {arg1}",
+  "settings_device_push": "Notifiche dell’iPhone",
+  "settings_device_push_none": "Il tuo server avvisa l’iPhone delle nuove email. Nessuno è indicato.",
+  "settings_device_push_set": "Aggiungi un server…",
+  "settings_device_push_url": "Indirizzo del server",
+  "settings_device_push_key": "Chiave",
+  "settings_device_push_key_kept": "Lascia vuoto per mantenere la chiave salvata",
+  "settings_device_push_remove": "Rimuovi il server",
   "error_device_transfer_code": "Questo codice è errato o scaduto. Creane uno nuovo sull’altro dispositivo.",
   "error_device_transfer_unreachable": "L’altro dispositivo non è raggiungibile. Collegali alla stessa rete, o a Tailscale, e riprova.",
   "error_device_transfer_version": "I due dispositivi hanno versioni diverse di Godwit. Aggiornali e riprova.",
   "error_device_transfer_network": "Questo computer non è su nessuna rete locale. Collegalo al Wi-Fi o a Tailscale e riprova.",
   "error_device_route": "Inserisci un server raggiungibile dagli altri dispositivi, con porte valide e crittografia.",
-  "error_push_relay": "Inserisci l’indirizzo https del relay e la sua chiave."
+  "error_push_relay": "Inserisci l’indirizzo https del server e la sua chiave."
 }

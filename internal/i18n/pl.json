@@ -3023,7 +3023,7 @@
   "settings_device_left": "Wygasa za {arg1}",
   "settings_device_waiting": "Oczekiwanie na urządzenie",
   "settings_device_taken": "{arg1} – konta zostały odebrane.",
-  "settings_device_taken_unnamed": "Urządzenie odebrało konta.",
+  "settings_device_unconfirmed": "{arg1} – konta zostały pobrane, ale bez potwierdzenia. Jeśli to Twoje urządzenie, niczego nie zmieniaj; aby spróbować ponownie, utwórz nowy kod. Jeśli nie, zmień hasła do swoich kont.",
   "settings_device_expired": "Kod wygasł.",
   "settings_device_failed": "Zbyt wiele urządzeń użyło błędnego kodu, więc ten już nie działa.",
   "settings_device_stopped": "Kod już nie działa.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Zostaw puste, aby użyć hasła tego konta",
   "settings_device_route_password_kept": "Zostaw puste, aby zachować zapisane hasło",
   "settings_device_port": "Port {arg1}",
+  "settings_device_push": "Powiadomienia na iPhonie",
+  "settings_device_push_none": "Twój własny serwer powiadamia iPhone’a o nowej poczcie. Nie podano żadnego.",
+  "settings_device_push_set": "Dodaj serwer…",
+  "settings_device_push_url": "Adres serwera",
+  "settings_device_push_key": "Klucz",
+  "settings_device_push_key_kept": "Zostaw puste, aby zachować zapisany klucz",
+  "settings_device_push_remove": "Usuń serwer",
   "error_device_transfer_code": "Kod jest błędny lub wygasł. Utwórz nowy na drugim urządzeniu.",
   "error_device_transfer_unreachable": "Nie można połączyć się z drugim urządzeniem. Połącz oba z tą samą siecią lub z Tailscale i spróbuj ponownie.",
   "error_device_transfer_version": "Urządzenia mają różne wersje Godwit. Zaktualizuj oba i spróbuj ponownie.",
   "error_device_transfer_network": "Ten komputer nie jest w żadnej sieci lokalnej. Połącz go z Wi-Fi lub Tailscale i spróbuj ponownie.",
   "error_device_route": "Podaj serwer dostępny dla innych urządzeń, z poprawnymi portami i szyfrowaniem.",
-  "error_push_relay": "Podaj adres https przekaźnika i jego klucz."
+  "error_push_relay": "Podaj adres https serwera i jego klucz."
 }

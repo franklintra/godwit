@@ -3023,7 +3023,7 @@
   "settings_device_left": "Hết hạn sau {arg1}",
   "settings_device_waiting": "Đang chờ thiết bị",
   "settings_device_taken": "{arg1} đã nhận các tài khoản của bạn.",
-  "settings_device_taken_unnamed": "Thiết bị đã nhận các tài khoản của bạn.",
+  "settings_device_unconfirmed": "{arg1} đã lấy các tài khoản của bạn nhưng chưa xác nhận. Nếu đó là thiết bị của bạn, đừng thay đổi gì; để thử lại, hãy tạo mã mới. Nếu không phải, hãy đổi mật khẩu các tài khoản.",
   "settings_device_expired": "Mã đã hết hạn.",
   "settings_device_failed": "Quá nhiều thiết bị thử mã sai nên mã này không còn dùng được.",
   "settings_device_stopped": "Mã không còn dùng được.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Để trống để dùng mật khẩu của tài khoản này",
   "settings_device_route_password_kept": "Để trống để giữ mật khẩu đã lưu",
   "settings_device_port": "Cổng {arg1}",
+  "settings_device_push": "Thông báo trên iPhone",
+  "settings_device_push_none": "Máy chủ riêng của bạn báo thư mới cho iPhone. Chưa có máy chủ nào.",
+  "settings_device_push_set": "Thêm máy chủ…",
+  "settings_device_push_url": "Địa chỉ máy chủ",
+  "settings_device_push_key": "Khóa",
+  "settings_device_push_key_kept": "Để trống để giữ khóa đã lưu",
+  "settings_device_push_remove": "Xóa máy chủ",
   "error_device_transfer_code": "Mã này sai hoặc đã hết hạn. Hãy tạo mã mới trên thiết bị kia.",
   "error_device_transfer_unreachable": "Không kết nối được với thiết bị kia. Hãy đưa cả hai vào cùng mạng hoặc Tailscale rồi thử lại.",
   "error_device_transfer_version": "Hai thiết bị dùng phiên bản Godwit khác nhau. Hãy cập nhật cả hai rồi thử lại.",
   "error_device_transfer_network": "Máy tính này không ở trong mạng nội bộ nào. Hãy kết nối Wi-Fi hoặc Tailscale rồi thử lại.",
   "error_device_route": "Nhập máy chủ mà các thiết bị khác truy cập được, với cổng hợp lệ và mã hóa.",
-  "error_push_relay": "Nhập địa chỉ https của máy chủ chuyển tiếp và khóa của nó."
+  "error_push_relay": "Nhập địa chỉ https của máy chủ và khóa của nó."
 }
