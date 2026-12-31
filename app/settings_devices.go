@@ -188,11 +188,13 @@ func (d *deviceDialog) left() string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-// section is the row that opens the dialog, on an account's page.
-func (d *deviceDialog) section() {
-	settingsSection(i18n.T("settings.device"), "",
+// page is the settings page 「iPhone 和 iPad」, whose button opens the dialog.
+// It is a page of its own: at the foot of each account's, nobody found it.
+func (d *deviceDialog) page() {
+	pageHeading(pageName("devices"), i18n.T("settings.device.help"))
+	settingsSection("", "",
 		func() {
-			settingRow(i18n.T("settings.device.row"), i18n.T("settings.device.help"), func() ui.Element {
+			settingRow(i18n.T("settings.device.row"), "", func() ui.Element {
 				rowButton(i18n.T("settings.device.button"), kit.Outline, d.open).OnClick(live.H(d.show))
 				return ui.Element{}
 			})

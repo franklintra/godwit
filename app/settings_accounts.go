@@ -793,7 +793,6 @@ func (p *settingsPage) accountView(acc core.Account) {
 		login = append(login, row("Microsoft Graph", i18n.T("settings.account.graph.help"), func() ui.Element { p.graphButton(acc, false); return ui.Element{} }))
 	}
 	settingsSection(i18n.T("settings.account.login"), "", login...)
-	p.device.section()
 	settingsSection(i18n.T("settings.account.export"), "",
 		row(i18n.T("settings.account.export.row"), i18n.T("settings.account.export.help"), func() ui.Element {
 			rowButton(i18n.T("settings.account.export.button"), kit.Outline, p.exporting).OnClick(live.H(p.exportAccounts))

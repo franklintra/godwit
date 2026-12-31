@@ -67,7 +67,10 @@ for udid in "$@"; do
 done
 
 openssl x509 -inform DER -in "$SIGNING/certs/dev.cer" -out "$WORK/dev.pem"
-openssl pkcs12 -export -legacy -inkey "$SIGNING/certs/dev.key" -in "$WORK/dev.pem" \
+# macOS reads only the old encryption: OpenSSL 3 needs -legacy for it, Apple's LibreSSL knows no other.
+legacy=()
+openssl version | grep -q LibreSSL || legacy=(-legacy)
+openssl pkcs12 -export ${legacy[@]+"${legacy[@]}"} -inkey "$SIGNING/certs/dev.key" -in "$WORK/dev.pem" \
   -out "$WORK/dev.p12" -passout pass:"$KCPASS" -name godwit
 security create-keychain -p "$KCPASS" "$KC"
 security set-keychain-settings "$KC"
