@@ -1,0 +1,48 @@
+
+/* What differs on iPhone and iPad: the view is full width, a wide mail is scaled instead of
+   scrolled, and the fold has a finger's size. */
+#godwit-body {
+  display: flow-root;
+  overflow: visible;
+  box-sizing: border-box;
+}
+
+#godwit-body.godwit-plain,
+#godwit-body.godwit-text {
+  max-width: none;
+  line-height: 1.4;
+}
+
+#godwit-body.godwit-plain,
+#godwit-body.godwit-text,
+#godwit-body.godwit-lead {
+  padding-inline: var(--godwit-inset, 16px);
+}
+
+#godwit-body.godwit-gutter:not(.godwit-lead) {
+  padding-inline: 8px;
+}
+
+:where(#godwit-body.godwit-plain [data-href]) {
+  color: light-dark(#0b57d0, #8ab4f8);
+}
+
+:where(#godwit-body pre) {
+  white-space: pre-wrap;
+}
+
+#godwit-body .godwit-quote-fold > summary {
+  min-height: 44px;
+  pointer-events: auto;
+}
+
+#godwit-body .godwit-quote-pill {
+  width: 44px;
+  height: 26px;
+}
+
+@media print {
+  html {
+    -webkit-print-color-adjust: exact;
+  }
+}
