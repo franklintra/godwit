@@ -16,7 +16,7 @@ func deviceHarness(t *testing.T) (*harness, core.Account, *core.Service) {
 	t.Helper()
 	core.SetDeviceHostsForTest(t)
 	h, acc := quietAccount(t)
-	h.openSettings(accountRoute(acc.ID))
+	h.openSettings("devices")
 	return h, acc, h.env.Svc
 }
 

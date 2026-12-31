@@ -398,6 +398,8 @@ func (p *settingsPage) content(th *ui.Theme) {
 						p.accountView(*acc)
 					case sec == "general":
 						p.generalView()
+					case sec == "devices":
+						p.device.page()
 					case sec == "signatures" || strings.HasPrefix(sec, "signature:"):
 						if sig, ok := p.shownSignature(sec); ok {
 							p.signatureView(sig)
