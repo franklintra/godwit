@@ -86,6 +86,9 @@ func TestMaskedSites(t *testing.T) {
 func TestMaskedPrefix(t *testing.T) {
 	for site, want := range map[string]string{"": "", " ": "", "https://www.books.example/account": "books", "Books.example": "books", "My shop": "myshop"} {
 		assert.Equal(t, want, MaskedPrefix(site), site)
+		got, err := (*Service)(nil).MaskedPrefix(bg, site)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "what an interface apart from core is told")
 	}
 }
 

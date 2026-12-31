@@ -4,14 +4,13 @@ import SwiftUI
 /// The labels of some mail: a tap puts one on, or takes it off.
 struct LabelSheet: View {
     private let targets: [MailTarget]
-    private let perform: ((MailOperation) async -> Void)?
+    private let perform: (MailOperation) async -> Void
 
     private enum Mark { case none, some, all }
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var marks: [Int: Mark]?
 
-    init(threadIDs: [Int]) { (targets, perform) = (threadIDs.map { MailTarget(threadID: $0) }, nil) }
     init(targets: [MailTarget], perform: @escaping (MailOperation) async -> Void) { (self.targets, self.perform) = (targets, perform) }
 
     var body: some View {
@@ -35,14 +34,13 @@ struct LabelSheet: View {
             let on = mark != .all
             marks?[label.id] = on ? .all : Mark.none
             Task {
-                let op = MailOperation.label(label.id, on)
-                if let perform { await perform(op) } else { await model.actions.perform(op, on: targets, in: model.actions.mailbox) }
+                await perform(.label(label.id, on))
                 await read()
             }
         } label: {
             HStack {
                 Label { Text(verbatim: label.name).foregroundStyle(Color.primary) } icon: {
-                    Image(systemName: MailSymbol.of(label.icon)).foregroundStyle(MailColor.of(label.color))
+                    Image(systemName: SettingsPalette.symbol(label.icon) ?? "folder").foregroundStyle(SettingsPalette.colour(label.color))
                 }
                 Spacer()
                 switch mark {

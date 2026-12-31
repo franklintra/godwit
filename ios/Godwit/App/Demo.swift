@@ -39,7 +39,7 @@ enum Demo {
                 try await Task.sleep(for: .seconds(2))
                 router.reply(.reply)
             case "compose": router.sheet = .compose(.new())
-            case "settings": router.sheet = .settings
+            case "settings": router.sheet = .settings(account: nil)
             case "masked": router.mailbox = .masked
             case "search": router.searching = true
             default: break

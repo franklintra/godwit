@@ -57,23 +57,12 @@ final class MailActions {
     var failure: String?
     /// Rows an action takes out of the lists: true once the engine has written it.
     private(set) var leaving: [MailRowID: Bool] = [:]
-    /// What the list on screen shows, for the actions of the reader and the
-    /// menus; nil for a search, whose mail can be anywhere.
-    @ObservationIgnored var mailbox: Mailbox?
-
     @ObservationIgnored private unowned let model: AppModel
     /// The write under way: the next one waits, so that they land in the user's order.
     @ObservationIgnored private var tail: Task<Void, Never>?
     private var engine: Engine { model.engine }
 
     init(model: AppModel) { self.model = model }
-
-    func archive(_ threads: [Int]) async { await perform(.archive, on: targets(threads), in: mailbox) }
-    func trash(_ threads: [Int]) async { await perform(.trash, on: targets(threads), in: mailbox) }
-    func junk(_ threads: [Int]) async { await perform(.junk, on: targets(threads), in: mailbox) }
-    func setRead(_ read: Bool, _ threads: [Int]) async { await perform(.read(read), on: targets(threads), in: mailbox) }
-    func setStarred(_ on: Bool, _ threads: [Int]) async { await perform(.star(on), on: targets(threads), in: mailbox) }
-    private func targets(_ threads: [Int]) -> [MailTarget] { threads.map { MailTarget(threadID: $0) } }
 
     /// Shows an action done elsewhere (a send with its undo).
     func show(_ done: Done) { withAnimation { (failure, last) = (nil, done) } }
@@ -135,15 +124,17 @@ final class MailActions {
 
     /// Does op to the targets as the mailbox shows them; nil when they are in
     /// no mailbox, as a search's results. false when a part of it failed.
+    /// wherever is for the reader: it can show mail that the mailbox does not
+    /// (from a notification, or a search closed since), which is taken where it is.
     @discardableResult
-    func perform(_ op: MailOperation, on targets: [MailTarget], in mailbox: Mailbox?) async -> Bool {
+    func perform(_ op: MailOperation, on targets: [MailTarget], in mailbox: Mailbox?, wherever: Bool = false) async -> Bool {
         guard !targets.isEmpty else { return true }
         let op = plain(op, in: mailbox)
         if leaves(op, mailbox) { withAnimation { for t in targets { leaving[t.id] = false } } }
         let before = tail
         let work = Task {
             await before?.value
-            return await run(op, targets, mailbox)
+            return await run(op, targets, mailbox, wherever)
         }
         tail = Task { _ = await work.value }
         return await work.value
@@ -176,15 +167,19 @@ final class MailActions {
         /// The other labels that Gmail's trash took off, put on again after that.
         var labels = Core.ArchiveUndo()
         var purged: [Int] = []
+        /// All of it was already where op puts mail.
+        var wasThere = false
         struct Return: Hashable { var from: Int; var to: Int }
     }
 
-    private func run(_ op: MailOperation, _ targets: [MailTarget], _ mailbox: Mailbox?) async -> Bool {
+    private func run(_ op: MailOperation, _ targets: [MailTarget], _ mailbox: Mailbox?, _ wherever: Bool) async -> Bool {
         var out = Outcome()
-        if op == .archive, archivesConversations(targets, mailbox) {
+        var conversations = op == .archive && archivesConversations(targets, mailbox)
+        if conversations, wherever, mailbox?.role(model) == "inbox" { conversations = await isInInbox(targets) }
+        if conversations {
             await archiveConversations(targets, &out)
         } else {
-            await change(op, targets, mailbox, &out)
+            await change(op, targets, mailbox, wherever, &out)
         }
         withAnimation {
             // Another action on the same row has its own say on whether it leaves.
@@ -211,6 +206,12 @@ final class MailActions {
         }
     }
 
+    private func isInInbox(_ targets: [MailTarget]) async -> Bool {
+        var unread = Outcome() // what cannot be read is said by the action itself
+        let inboxes = Set(model.folders.values.joined().filter { $0.role == "inbox" }.map(\.id))
+        return await messages(of: targets, &unread).contains { !inboxes.isDisjoint(with: $0.message.folderIDs) }
+    }
+
     private func archiveConversations(_ targets: [MailTarget], _ out: inout Outcome) async {
         // An account without an archive refuses the whole call: each has its own.
         for (account, targets) in Dictionary(grouping: targets, by: \.accountID).sorted(by: { $0.key < $1.key }) {
@@ -229,12 +230,21 @@ final class MailActions {
 
     private struct Piece { var row: MailRowID; var message: Core.MessageSummary; var whole: Bool }
 
-    private func change(_ op: MailOperation, _ targets: [MailTarget], _ mailbox: Mailbox?, _ out: inout Outcome) async {
+    private func change(_ op: MailOperation, _ targets: [MailTarget], _ mailbox: Mailbox?, _ wherever: Bool, _ out: inout Outcome) async {
         var pieces = await messages(of: targets, &out)
         let accountOf = Dictionary(uniqueKeysWithValues: model.folders.values.joined().map { ($0.id, $0.accountID) })
         let roles = Dictionary(uniqueKeysWithValues: model.folders.values.joined().map { ($0.id, $0.role) })
         if op.moves {
-            do { pieces = try await shown(pieces, in: mailbox, roles) } catch { return refuse(targets, error, &out) }
+            let goal = switch op { case .trash: "trash"; case .archive: "archive"; default: "" }
+            out.wasThere = !pieces.isEmpty && pieces.allSatisfy { Self.isIn([goal], $0, roles) }
+            do {
+                let all = pieces
+                pieces = try await shown(all, in: mailbox, roles)
+                if wherever {
+                    let here = Set(pieces.map(\.row))
+                    pieces += elsewhere(all.filter { !here.contains($0.row) }, op, roles)
+                }
+            } catch { return refuse(targets, error, &out) }
         }
         if case .label(let label, let on) = op {
             do {
@@ -374,6 +384,20 @@ final class MailActions {
         }
     }
 
+    /// Mail of the reader that its mailbox does not show. A message alone is
+    /// taken as it is. Of a conversation, only a delete takes what the user sent
+    /// or is writing, and what was already thrown away stays unless it is all there is.
+    private func elsewhere(_ pieces: [Piece], _ op: MailOperation, _ roles: [Int: String]) -> [Piece] {
+        if op == .trash || op == .purge { return pieces }
+        let received = pieces.filter { !$0.whole || !Self.isIn(["sent", "drafts"], $0, roles) }
+        let kept = received.filter { !$0.whole || !Self.isIn(["trash", "junk"], $0, roles) }
+        return kept.isEmpty ? received : kept
+    }
+
+    private static func isIn(_ names: Set<String>, _ piece: Piece, _ roles: [Int: String]) -> Bool {
+        piece.message.folderIDs.contains { names.contains(roles[$0] ?? "") }
+    }
+
     private func isFolder(_ mailbox: Mailbox?) -> Bool { if case .folder = mailbox { true } else { false } }
 
     // MARK: What is said of it
@@ -381,16 +405,20 @@ final class MailActions {
     private func done(_ op: MailOperation, _ out: Outcome, _ targets: [MailTarget]) -> Done? {
         let n = targets.filter { out.changed.contains($0.id) && !out.failed.contains($0.id) }.count
         guard n > 0 else {
-            return op == .trash && out.failed.isEmpty ? Done(text: "Déjà dans la corbeille") : nil
+            guard out.failed.isEmpty, op.moves else { return nil }
+            if out.wasThere { return Done(text: op == .trash ? "Déjà dans la corbeille" : "Déjà archivé") }
+            return Done(text: "Rien à déplacer : le message n'est plus ici")
         }
         let rows = Set(targets.map(\.id))
         switch op {
         case .read, .star, .label: return nil
         case .purge: return Done(text: n > 1 ? "\(n) supprimés définitivement" : "Supprimé définitivement", undo: out.purged.isEmpty ? nil : back(rows, out))
         case .archive:
-            return out.archives.isEmpty ? Done(text: "Déjà archivé") : Done(text: n > 1 ? "\(n) archivés" : "Archivé", undo: back(rows, out))
+            // The engine moves nothing that is out of the inbox already.
+            return out.archives.isEmpty ? Done(text: out.wasThere ? "Déjà archivé" : "Déjà hors de la boîte de réception") : Done(text: n > 1 ? "\(n) archivés" : "Archivé", undo: back(rows, out))
         case .trash:
-            return out.returns.isEmpty ? Done(text: "Déjà dans la corbeille") : Done(text: n > 1 ? "\(n) supprimés" : "Supprimé", undo: back(rows, out))
+            if out.wasThere { return Done(text: "Déjà dans la corbeille") }
+            return Done(text: n > 1 ? "\(n) supprimés" : "Supprimé", undo: out.returns.isEmpty ? nil : back(rows, out))
         case .junk: return Done(text: "Déplacé dans les indésirables", undo: out.returns.isEmpty ? nil : back(rows, out))
         case .inbox: return Done(text: "Déplacé dans la boîte de réception", undo: out.returns.isEmpty ? nil : back(rows, out))
         case .move(let to): return Done(text: "Déplacé dans « \(to.shownName) »", undo: out.returns.isEmpty ? nil : back(rows, out))
@@ -446,32 +474,13 @@ final class MailActions {
 
     /// An error of the engine in the user's words; nil for a cancellation.
     static func explain(_ error: any Error) -> String? {
-        if error is CancellationError { return nil }
         if let refusal = error as? Refusal { return refusal.text }
-        guard let error = error as? EngineError else { return error.localizedDescription }
-        switch error.code {
-        case ErrorCode.canceled: return nil
-        case ErrorCode.closed: return "Godwit s'est arrêté. Fermez l'app, puis rouvrez-la."
-        case ErrorCode.purgeTooLate: return "Trop tard : le message est déjà supprimé définitivement."
-        case ErrorCode.invalidState: return "Trop tard : ce message a changé entre-temps."
-        case ErrorCode.keychainUnavailable: return "Le trousseau est indisponible. Déverrouillez l'appareil, puis réessayez."
-        case ErrorCode.authFailed, ErrorCode.invalidGrant, ErrorCode.secretNotFound: return "Le serveur a refusé la connexion. Reconnectez le compte dans les réglages."
-        case ErrorCode.deadline: return "Le serveur ne répond pas. Réessayez dans un instant."
-        case ErrorCode.simpleloginOff: return "SimpleLogin n'est pas activé. Ajoutez sa clé d'API dans les réglages."
-        case ErrorCode.simpleloginAuth: return "SimpleLogin a refusé la clé d'API. Vérifiez-la dans les réglages."
-        case ErrorCode.simpleloginAliasNotFound: return "Cette adresse n'existe plus chez SimpleLogin."
-        case ErrorCode.staleDraft: return "Ce brouillon est en cours d'envoi ou a changé ailleurs."
-        default: break
+        // Away from the settings, it also says where to go.
+        if let code = (error as? EngineError)?.code, [ErrorCode.authFailed, ErrorCode.invalidGrant, ErrorCode.secretNotFound].contains(code) {
+            return "Le serveur a refusé la connexion. Reconnectez le compte dans les réglages."
         }
-        // These have no code (core.ErrNoRoleFolder, core.requireFeature).
-        let text = error.message.lowercased()
-        for (role, name) in [("archive", "archives"), ("junk", "indésirables"), ("trash", "corbeille"), ("inbox", "boîte de réception")]
-        where text.contains("the account has no \(role) folder") { return "Ce compte n'a pas de dossier « \(name) »." }
-        if text.hasPrefix("unsupported") { return "Le serveur de ce compte ne le permet pas." }
-        if ["no such host", "refused", "timeout", "timed out", "unreachable", "network"].contains(where: text.contains) {
-            return "Le serveur est injoignable. Vérifiez votre connexion, puis réessayez."
-        }
-        return "L'action a échoué. Réessayez."
+        let text = EngineMessage.text(error)
+        return text.isEmpty ? nil : text
     }
 }
 
@@ -498,31 +507,34 @@ extension Core.Folder {
 
 /// « Archivé · Annuler » for a few seconds, or what went wrong.
 struct UndoToast: View {
+    /// Over a sheet, which hides the toast of the lists: only what went wrong.
+    var inSheet = false
     @Environment(AppModel.self) private var model
+    @Environment(Router.self) private var router
 
     var body: some View {
         let actions = model.actions
         Group {
-            if let failure = actions.failure {
+            if inSheet, router.isSheetSmall { EmptyView() } else if let failure = actions.failure {
                 HStack(spacing: 12) {
                     Label(failure, systemImage: "exclamationmark.triangle.fill")
                         .symbolRenderingMode(.multicolor).fixedSize(horizontal: false, vertical: true)
                     Button("OK") { withAnimation { actions.failure = nil } }.fontWeight(.semibold).frame(minWidth: 44, minHeight: 44)
                 }
-                .modifier(Toast())
+                .modifier(Toast(bottom: bottom))
                 .task(id: failure) {
-                    AccessibilityNotification.Announcement(failure).post()
+                    if !inSheet { AccessibilityNotification.Announcement(failure).post() }
                     try? await Task.sleep(for: .seconds(10))
                     if !Task.isCancelled, actions.failure == failure { withAnimation { actions.failure = nil } }
                 }
-            } else if let done = actions.last {
+            } else if !inSheet, let done = actions.last {
                 HStack(spacing: 16) {
                     Text(done.text)
                     if done.undo != nil {
                         Button("Annuler") { Task { await actions.undo() } }.fontWeight(.semibold).frame(minHeight: 44)
                     }
                 }
-                .modifier(Toast())
+                .modifier(Toast(bottom: bottom))
                 .task(id: done.id) {
                     try? await Task.sleep(for: .seconds(done.seconds))
                     if !Task.isCancelled { actions.dismiss(done.id) }
@@ -531,13 +543,22 @@ struct UndoToast: View {
         }
     }
 
+    /// Above the lists' bottom bar, and above a compose sheet that is down to its title.
+    private var bottom: CGFloat { inSheet ? 12 : router.isSheetSmall ? 92 : 64 }
+
     private struct Toast: ViewModifier {
+        let bottom: CGFloat
         func body(content: Content) -> some View {
             content
                 .padding(.horizontal, 20).padding(.vertical, 4).frame(minHeight: 52)
                 .glassEffect()
-                .padding(.horizontal, 16).padding(.bottom, 64) // above the lists' bottom bar
+                .padding(.horizontal, 16).padding(.bottom, bottom)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
+}
+
+extension View {
+    /// Says what goes wrong while this sheet is open.
+    func showsFailures() -> some View { overlay(alignment: .bottom) { UndoToast(inSheet: true) } }
 }

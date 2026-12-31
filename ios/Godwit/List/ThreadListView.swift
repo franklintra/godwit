@@ -8,7 +8,22 @@ struct ThreadListView: View {
     @Environment(Router.self) private var router
 
     var body: some View {
-        content.onChange(of: isGone, initial: true) { if isGone { router.mailbox = .inbox } }
+        content
+            .onChange(of: isGone, initial: true) { if isGone { router.mailbox = .inbox } }
+            // The keyboard's menu and the shortcut search the mail: these lists hold none.
+            .onChange(of: router.searching) {
+                guard router.searching, !hasMail else { return }
+                router.mailbox = .inbox
+                router.searching = true
+            }
+    }
+
+    private var hasMail: Bool {
+        switch mailbox {
+        case .masked, .unified("outbox"): false
+        case .unified(let role) where role.hasPrefix("drafts"): false
+        default: mailbox.role(model) != "drafts"
+        }
     }
 
     /// A view, a label, a folder or an account that was removed meanwhile.
@@ -40,7 +55,7 @@ struct MailListView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.windowWidth) private var width
     @Environment(\.scenePhase) private var phase
     @State private var list: MailList
     @State private var search = MailSearch()
@@ -107,11 +122,17 @@ struct MailListView: View {
         .task { await newDays() }
         .onChange(of: phase) { if phase == .active { Task { await list.refresh(model) } } }
         .onChange(of: model.sync.synced) { list.synced() }
-        .onChange(of: router.searching) { _, on in if !on { search.clear(); follow(router.thread) } }
-        .onChange(of: place, initial: true) { model.actions.mailbox = place }
+        .onChange(of: router.searching) { _, on in if !on { search.clear(); follow(router.place) } }
+        .onChange(of: router.pendingSearch, initial: true) { _, words in
+            guard let words else { return }
+            router.pendingSearch = nil
+            (search.text, search.people, search.scope) = (words, [], .everywhere)
+            router.searching = true
+        }
+        .onChange(of: visible.compactMap(\.opens), initial: true) { _, now in router.listed = now }
         .onChange(of: selection) { _, now in if !editing.isEditing { open(now) } }
-        .onChange(of: editing.isEditing) { selection = []; follow(router.thread) }
-        .onChange(of: router.thread) { _, now in follow(now) }
+        .onChange(of: editing.isEditing) { selection = []; follow(router.place) }
+        .onChange(of: router.place) { _, now in follow(now) }
         .onChange(of: model.actions.leaving) { _, leaving in
             // The reader or a menu took the open conversation away: the next one opens.
             if let closed, leaving[closed] != nil, width == .regular, !editing.isEditing { openNext(after: [closed]) }
@@ -121,10 +142,13 @@ struct MailListView: View {
             if width == .compact, column != .detail { selection = editing.isEditing ? selection : []; router.thread = nil }
         }
         .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .move(let rows): MoveSheet(targets: rows.map(\.target), from: place) { act($0, rows) }
-            case .labels(let rows): LabelSheet(targets: rows.map(\.target)) { await perform($0, rows) }
+            Group {
+                switch sheet {
+                case .move(let rows): MoveSheet(targets: rows.map(\.target), from: place) { act($0, rows) }
+                case .labels(let rows): LabelSheet(targets: rows.map(\.target)) { await perform($0, rows) }
+                }
             }
+            .showsFailures()
         }
         .confirmationDialog(Text(verbatim: more?.subject ?? ""), isPresented: Binding { more != nil } set: { if !$0 { more = nil } }, titleVisibility: .visible, presenting: more) { row in
             Button(row.starred > 0 ? "Retirer le suivi" : "Suivre") { act(.star(row.starred == 0), [row]) }
@@ -236,7 +260,7 @@ struct MailListView: View {
         if !list.isComplete {
             // Its own task: this one is cancelled as soon as a row comes in.
             spinner.task(id: list.rows.count) { Task { await list.loadMore() } }
-        } else if case .folder = mailbox {
+        } else if list.goesOn {
             switch list.older {
             case .idle, .loading:
                 VStack(spacing: 4) {
@@ -253,7 +277,7 @@ struct MailListView: View {
                 .frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
             case .done, .waiting: EmptyView()
             }
-        }
+        } else { OnlyHere() }
     }
 
     @ViewBuilder private var empty: some View {
@@ -290,6 +314,8 @@ struct MailListView: View {
             } actions: {
                 if case .failed = list.older { Button("Réessayer") { Task { await list.loadOlder(retry: true) } } }
             }
+            // An empty inbox of every account says so at once, and asks the servers meanwhile.
+            .task(id: list.older) { if list.goesOn { Task { await list.loadOlder() } } }
         }
     }
 
@@ -379,26 +405,25 @@ struct MailListView: View {
     // MARK: Opening
 
     private func open(_ now: Set<MailRowID>) {
-        guard now.count == 1, let row = visible.first(where: { now.contains($0.id) }), row.target.threadID != 0 else { return }
-        if router.thread != row.target.threadID || width == .compact { router.thread = row.target.threadID }
+        guard now.count == 1, let place = visible.first(where: { now.contains($0.id) })?.opens else { return }
+        if router.place != place || width == .compact { router.open(place) }
     }
 
     /// Another part of the app opened or closed a conversation: the list shows which.
-    private func follow(_ thread: Int?) {
-        if thread == nil, width == .compact, router.compactColumn == .detail { router.compactColumn = .content }
+    private func follow(_ place: Router.Place?) {
+        if place == nil, width == .compact, router.compactColumn == .detail { router.compactColumn = .content }
         guard !editing.isEditing else { return }
-        closed = thread == nil && selection.count == 1 ? selection.first : nil
-        guard let thread else { selection = []; return }
-        if !chosen.contains(where: { $0.target.threadID == thread }) {
-            selection = visible.first { $0.target.threadID == thread }.map { [$0.id] } ?? []
-        }
+        closed = place == nil && selection.count == 1 ? selection.first : nil
+        guard let place else { selection = []; return }
+        // Its own row only: that of the whole conversation would open more than what is on screen.
+        if !chosen.contains(where: { $0.opens == place }) { selection = visible.first { $0.opens == place }.map { [$0.id] } ?? [] }
     }
 
     private func open(file: Core.FoundAttachment) {
         Task {
             do {
                 let thread = try await model.engine.getMessageText(id: file.messageID).threadID
-                if thread != 0 { router.thread = thread }
+                if thread != 0 { router.open(.init(thread: thread, message: file.messageID)) }
             } catch { model.actions.fail(error) }
         }
     }
@@ -448,7 +473,7 @@ struct MailListView: View {
 
     /// On the iPad, the next conversation opens when the open one leaves the list, as in Mail.
     private func advance(past rows: [MailRow], _ op: MailOperation) {
-        guard !editing.isEditing, let thread = router.thread, rows.contains(where: { $0.target.threadID == thread }), model.actions.leaves(op, place) else { return }
+        guard !editing.isEditing, let open = router.place, rows.contains(where: { $0.opens == open }), model.actions.leaves(op, place) else { return }
         if width != .regular || !openNext(after: Set(rows.map(\.id))) { router.thread = nil }
     }
 
@@ -487,6 +512,15 @@ struct MailListView: View {
         for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged).map({ _ in () }) {
             await list.refresh(model, everything: true)
         }
+    }
+}
+
+/// Under the last row of a list that no server continues.
+struct OnlyHere: View {
+    var body: some View {
+        Text("Seuls les messages gardés sur cet appareil s'affichent ici.")
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
     }
 }
 

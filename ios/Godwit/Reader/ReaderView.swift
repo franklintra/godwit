@@ -1,6 +1,5 @@
 import GodwitKit
 import QuickLook
-import SafariServices
 import SwiftUI
 import WebKit
 
@@ -8,6 +7,8 @@ import WebKit
 /// newest open and in sight.
 struct ReaderView: View {
     let threadID: Int
+    /// The one message of it that the list's row was.
+    var messageID: Int?
     @Environment(AppModel.self) private var model
     @State private var talk: ReaderConversation?
 
@@ -15,7 +16,7 @@ struct ReaderView: View {
         Group {
             if let talk { ReaderPane(talk: talk, files: ReaderFiles(engine: model.engine)) } else { Color.clear }
         }
-        .onAppear { if talk == nil { talk = ReaderConversation(id: threadID, model: model) } }
+        .onAppear { if talk == nil { talk = ReaderConversation(id: threadID, messageID: messageID, model: model) } }
     }
 }
 
@@ -43,13 +44,14 @@ private struct ReaderPane: View {
     @State var files: ReaderFiles
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.windowWidth) private var width
     @Environment(\.scenePhase) private var phase
 
     @State private var sheet: ReaderSheet?
     /// A mail to write once the sheet that asked for it has closed.
     @State private var next: ComposeRequest?
-    @State private var web: Page?
+    /// A move to do once its sheet has closed: the reader then goes away.
+    @State private var move: MailOperation?
     @State private var doubt: Doubt?
     @State private var leaving: ReaderMail?
     @State private var purging = false
@@ -60,7 +62,6 @@ private struct ReaderPane: View {
     @State private var moved = false
     @State private var onScreen = false
 
-    private struct Page: Identifiable { let url: URL; var id: URL { url } }
     /// A link to ask about before it opens.
     private struct Doubt { let url: URL; let shown: String? }
 
@@ -79,15 +80,18 @@ private struct ReaderPane: View {
             .onDisappear { onScreen = false }
             .onChange(of: onScreen && phase == .active, initial: true) { _, now in talk.visible = now }
             .onChange(of: router.pendingAnswer, initial: true) { answerPending() }
-            .onChange(of: talk.thread?.id) { answerPending() }
+            .onChange(of: router.pendingFiling, initial: true) { filePending() }
+            .onChange(of: talk.thread?.id) {
+                answerPending()
+                filePending()
+            }
             .onChange(of: model.settings.remoteImages) { talk.reload() }
-            .sheet(item: $sheet, onDismiss: { if let next { router.sheet = .compose(next) }; next = nil }) { sheet($0) }
-            .fullScreenCover(item: $web) { ReaderSafari(url: $0.url).ignoresSafeArea() }
+            .sheet(item: $sheet, onDismiss: closed) { sheet($0).showsFailures() }
             .quickLookPreview($preview, in: previews)
             .alert("Ouvrir ce lien ?", isPresented: Binding { doubt != nil } set: { if !$0 { doubt = nil } }, presenting: doubt) { doubt in
                 Button("Annuler", role: .cancel) {}
                 Button("Copier le lien") { UIPasteboard.general.string = doubt.url.absoluteString }
-                Button("Ouvrir", role: .destructive) { web = Page(url: doubt.url) }
+                Button("Ouvrir", role: .destructive) { UIApplication.shared.open(doubt.url) }
             } message: { doubt in
                 let host = doubt.url.host(percentEncoded: true) ?? ""
                 Text(verbatim: (doubt.shown.map { "Le texte du lien indique \($0), mais il ouvre \(host)." } ?? "L'expéditeur de ce message est suspect. Le lien ouvre \(host).") + "\n\n\(doubt.url.absoluteString.prefix(300))")
@@ -97,8 +101,10 @@ private struct ReaderPane: View {
                 Button(mail.unsubscribe.method == "one_click" ? "Se désabonner" : "Continuer") { unsubscribe(mail) }
             } message: { Text(verbatim: unsubscribeText($0.unsubscribe)) }
             .confirmationDialog("Supprimer définitivement ?", isPresented: $purging, titleVisibility: .visible) {
-                Button("Supprimer définitivement", role: .destructive) { purge() }
-            } message: { Text("Les messages de cette conversation seront supprimés du serveur.") }
+                Button("Supprimer définitivement", role: .destructive) { act(.purge) }
+            } message: {
+                Text(talk.acted.count > 1 ? "Les messages de cette conversation qui sont ici seront aussi supprimés du serveur." : "Le message sera aussi supprimé du serveur.")
+            }
     }
 
     // MARK: The conversation
@@ -123,11 +129,11 @@ private struct ReaderPane: View {
                 }
                 .onScrollPhaseChange { _, now in if now == .interacting { moved = true } }
                 .onScrollGeometryChange(for: Int.self) { Int($0.contentOffset.y / 100) } action: { _, _ in talk.scrolled() }
-                // The newest grows as it is read: it stays at the top until the user scrolls.
-                .onChange(of: talk.mails.last?.size, initial: true) {
-                    guard !moved, let newest = talk.mails.last?.id else { return }
-                    if followed == nil { followed = newest }
-                    if followed == newest, talk.mails.count > 1 { proxy.scrollTo(newest, anchor: .top) }
+                // The open mail grows as it is read: it stays at the top until the user scrolls.
+                .onChange(of: talk.focus?.size, initial: true) {
+                    guard !moved, let first = talk.focus?.id else { return }
+                    if followed == nil { followed = first }
+                    if followed == first, talk.mails.count > 1 { proxy.scrollTo(first, anchor: .top) }
                 }
             }
         }
@@ -140,7 +146,7 @@ private struct ReaderPane: View {
             let labels = talk.labels.compactMap { l in model.labels.first { $0.id == l.labelID } }
             if !labels.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) { ForEach(labels, id: \.id) { ReaderLabel(label: $0) } }
+                    HStack(spacing: 6) { ForEach(labels, id: \.id) { MailLabelChip(label: .init($0)) } }.font(.caption)
                 }
                 .onTapGesture { sheet = .labels }
                 .accessibilityAction(named: "Modifier les étiquettes") { sheet = .labels }
@@ -189,10 +195,11 @@ private struct ReaderPane: View {
     @ToolbarContentBuilder private var bar: some ToolbarContent {
         // As Apple Mail: the actions are at the bottom of an iPhone, at the top of an iPad.
         let place: ToolbarItemPlacement = width == .compact ? .bottomBar : .topBarTrailing
-        if let at = router.listed.firstIndex(of: talk.id) {
+        let listed = router.listed
+        if let at = listed.firstIndex(of: .init(thread: talk.id, message: talk.messageID)) {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Conversation précédente", systemImage: "chevron.up") { router.thread = router.listed[at - 1] }.disabled(at == 0)
-                Button("Conversation suivante", systemImage: "chevron.down") { router.thread = router.listed[at + 1] }.disabled(at + 1 >= router.listed.count)
+                Button("Message précédent", systemImage: "chevron.up") { router.open(listed[at - 1]) }.disabled(at == 0)
+                Button("Message suivant", systemImage: "chevron.down") { router.open(listed[at + 1]) }.disabled(at + 1 >= listed.count)
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -201,14 +208,15 @@ private struct ReaderPane: View {
         ToolbarItemGroup(placement: place) {
             Group {
                 Button("Supprimer", systemImage: "trash") { trash() }
-                if talk.isInInbox || inboxable.isEmpty {
-                    Button("Archiver", systemImage: "archivebox") { leave { await $0.archive([talk.id]) } }
-                } else {
-                    Button("Déplacer dans la boîte de réception", systemImage: "tray.and.arrow.down") { toInbox() }
+                // Out of the archive, the junk and the trash, as the rows of these lists.
+                if ["archive", "junk", "trash"].contains(role) || role.isEmpty && !talk.isInInbox && !talk.isOwn {
+                    Button("Déplacer dans la boîte de réception", systemImage: "tray.and.arrow.down") { act(.inbox) }
+                } else if !talk.isOwn {
+                    Button("Archiver", systemImage: "archivebox") { act(.archive) }
                 }
                 Button("Déplacer", systemImage: "folder") { sheet = .move }
             }
-            .disabled(talk.mails.isEmpty)
+            .disabled(talk.acted.isEmpty)
         }
         if width == .compact { ToolbarSpacer(.flexible, placement: .bottomBar) }
         ToolbarItemGroup(placement: place) {
@@ -229,19 +237,17 @@ private struct ReaderPane: View {
     @ViewBuilder private var menu: some View {
         ControlGroup {
             Button(talk.isSeen ? "Non lu" : "Lu", systemImage: talk.isSeen ? "envelope.badge" : "envelope.open") {
-                let read = !talk.isSeen
-                Task { await model.actions.setRead(read, [talk.id]) }
+                act(.read(!talk.isSeen))
             }
             Button(talk.isStarred ? "Retirer le suivi" : "Suivre", systemImage: talk.isStarred ? "star.slash" : "star") {
-                let on = !talk.isStarred
-                Task { await model.actions.setStarred(on, [talk.id]) }
+                act(.star(!talk.isStarred))
             }
             Button("Étiquettes", systemImage: "tag") { sheet = .labels }
         }
-        if talk.isInJunk {
-            Button("Ce n'est pas indésirable", systemImage: "tray.and.arrow.down") { toInbox() }
+        if role == "junk" || role.isEmpty && talk.isInJunk {
+            Button("Ce n'est pas indésirable", systemImage: "tray.and.arrow.down") { act(.inbox) }
         } else {
-            Button("Déplacer dans les indésirables", systemImage: "xmark.bin") { leave { await $0.junk([talk.id]) } }
+            Button("Déplacer dans les indésirables", systemImage: "xmark.bin") { act(.junk) }
         }
         if let mail = talk.unsubscribable, mail !== talk.target {
             Button("Se désabonner…", systemImage: "envelope.badge.shield.half.filled") { leaving = mail }.disabled(mail.isUnsubscribing)
@@ -251,48 +257,54 @@ private struct ReaderPane: View {
 
     // MARK: Actions
 
-    /// Goes back to the list, then acts: its undo shows there.
-    private func leave(_ act: @escaping (MailActions) async -> Void) {
-        let actions = model.actions
-        router.thread = nil
-        if width == .compact { router.compactColumn = .content }
-        Task { await act(actions) }
+    /// The role of the mailbox on screen, when it shows this mail: "" from a
+    /// search or a notification, whose mail can be anywhere.
+    private var role: String {
+        let role = router.mailbox.role(model)
+        return talk.acted.contains { talk.isIn(role, $0) } ? role : ""
+    }
+
+    /// Does op to what the reader shows. When that takes it out of the list, the
+    /// reader goes back there first: the undo shows there.
+    private func act(_ op: MailOperation) {
+        let actions = model.actions, targets = talk.targets, mailbox = router.mailbox
+        let closes = switch op {
+        case .read, .star, .label: false
+        case .move: actions.leaves(op, mailbox)
+        case .archive, .trash, .junk, .inbox, .purge: true
+        }
+        if closes {
+            router.thread = nil
+            if width == .compact { router.compactColumn = .content }
+        }
+        Task { await actions.perform(op, on: targets, in: mailbox, wherever: true) }
     }
 
     private func trash() {
-        // Delete in the Trash is for good: it asks.
-        if talk.isInTrash { purging = true } else { leave { await $0.trash([talk.id]) } }
+        // As in the lists, a delete in the trash or the junk is for good: it asks.
+        if role == "trash" || role == "junk" || talk.isInTrash { purging = true } else { act(.trash) }
     }
 
-    private func purge() {
-        let ids = talk.mails.map(\.id), engine = model.engine
-        leave { actions in
-            do {
-                try await engine.deleteForever(ids: ids)
-                // The engine waits ten seconds before it tells the server.
-                actions.show(.init(text: "Supprimé définitivement") {
-                    do { _ = try await engine.undoPurge(ids: ids) } catch { actions.failure = "Trop tard : les messages sont déjà supprimés définitivement." }
-                })
-            } catch { actions.failure = ReaderWords.sentence(error) }
+    private func filePending() {
+        guard let how = router.pendingFiling, talk.thread != nil else { return }
+        router.pendingFiling = nil
+        guard !talk.acted.isEmpty else { return }
+        switch how {
+        case .archive: act(.archive)
+        case .trash: trash()
         }
     }
 
-    /// What the user sent stays in Sent when a conversation moves.
-    private var inboxable: [Int] { talk.mails.filter { !talk.isIn("sent", $0) && !talk.isIn("inbox", $0) && !talk.isIn("drafts", $0) }.map(\.id) }
-
-    private func toInbox() {
-        let ids = inboxable, engine = model.engine
-        leave { actions in
-            do {
-                try await engine.moveToRole(ids: ids, role: "inbox")
-                actions.show(.init(text: "Déplacé dans la boîte de réception"))
-            } catch { actions.failure = ReaderWords.sentence(error) }
-        }
+    /// What a sheet leaves to do once it has closed.
+    private func closed() {
+        if let next { router.sheet = .compose(next) }
+        if let move { act(move) }
+        (next, move) = (nil, nil)
     }
 
     private func answer(_ how: Router.Answer) {
         // A forward takes the newest mail; a reply, the one the thread waits an answer to.
-        if let mail = how == .forward ? talk.mails.last : talk.replyTarget { answer(how, mail) }
+        if let mail = how == .forward ? talk.focus : talk.replyTarget { answer(how, mail) }
     }
 
     private func answer(_ how: Router.Answer, _ mail: ReaderMail) {
@@ -312,7 +324,9 @@ private struct ReaderPane: View {
         case "http", "https":
             let shown = mail?.lies[url.absoluteString]
             let suspect = mail.flatMap { ReaderVerdict($0.security, settings: model.settings)?.warns } ?? false
-            if shown != nil || suspect { doubt = Doubt(url: url, shown: shown) } else { web = Page(url: url) }
+            if shown != nil || suspect { doubt = Doubt(url: url, shown: shown) } else { UIApplication.shared.open(url) }
+        // Only iOS makes these, of a number, a date or an address in the text: the engine leaves no such link in a mail.
+        case "tel", "x-apple-data-detectors": UIApplication.shared.open(url)
         default: break
         }
     }
@@ -373,45 +387,12 @@ private struct ReaderPane: View {
         case .source(let mail): ReaderSource(mail: mail)
         case .whole(let mail): ReaderWhole(mail: mail)
         case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save ? [.large] : [.medium, .large])
-        case .move: MoveSheet(threadIDs: [talk.id])
-        case .labels: LabelSheet(threadIDs: [talk.id])
+        case .move: MoveSheet(targets: talk.targets, from: router.mailbox) { move = $0 }
+        case .labels:
+            let targets = talk.targets
+            LabelSheet(targets: targets) { await model.actions.perform($0, on: targets, in: router.mailbox) }
         }
     }
-}
-
-/// A label on the conversation, in its colour.
-private struct ReaderLabel: View {
-    let label: Core.Label
-
-    // internal/theme LabelNames, on the system's colours.
-    private var color: Color {
-        switch label.color {
-        case "red": .red
-        case "orange", "amber": .orange
-        case "yellow": .yellow
-        case "lime", "green", "emerald": .green
-        case "teal": .teal
-        case "cyan", "sky": .cyan
-        case "blue": .blue
-        case "indigo": .indigo
-        case "violet": .purple
-        case "fuchsia", "pink": .pink
-        default: .gray
-        }
-    }
-
-    var body: some View {
-        Text(verbatim: label.name).font(.caption.weight(.medium))
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(color.opacity(0.18), in: .capsule)
-    }
-}
-
-/// Safari inside the app.
-private struct ReaderSafari: UIViewControllerRepresentable {
-    let url: URL
-    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }
 
 /// The original mail, as it came.

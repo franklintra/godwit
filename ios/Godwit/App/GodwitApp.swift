@@ -26,7 +26,7 @@ struct GodwitApp: App {
             SystemServices.shared.phaseChanged(now)
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.id)) { await BackgroundRefresh.run() }
-        .commands { MailCommands(model: model, router: router) }
+        .commands { MailCommands(router: router) }
     }
 }
 
@@ -46,12 +46,15 @@ struct RootView: View {
         }
         // A link can start the app: its sheet waits for the engine.
         .sheet(item: Binding { model.state == .ready ? router.sheet : nil } set: { router.sheet = $0 }) { sheet in
-            switch sheet {
-            case .compose(let request): ComposeView(request: request)
-            case .settings: SettingsView()
-            case .addAccount: AddAccountView()
-            case .pairing(let link): PairingView(link: link)
+            Group {
+                switch sheet {
+                case .compose(let request): ComposeView(request: request)
+                case .settings(let account): SettingsView(account: account)
+                case .addAccount: AddAccountView()
+                case .pairing(let link): PairingView(link: link)
+                }
             }
+            .showsFailures()
         }
     }
 }
@@ -59,6 +62,7 @@ struct RootView: View {
 /// Three columns on the iPad, a stack on the iPhone: NavigationSplitView is both.
 struct MailView: View {
     @Environment(Router.self) private var router
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         @Bindable var router = router
@@ -68,40 +72,53 @@ struct MailView: View {
             ThreadListView(mailbox: router.mailbox).id(router.mailbox)
         } detail: {
             if let thread = router.thread {
-                ReaderView(threadID: thread).id(thread)
+                ReaderView(threadID: thread, messageID: router.message).id(router.place)
             } else {
                 ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")
             }
         }
+        .environment(\.windowWidth, width)
         .overlay(alignment: .bottom) { UndoToast() }
     }
 }
 
+extension EnvironmentValues {
+    /// The window's width. Inside a split view, horizontalSizeClass is the
+    /// column's own: compact for the sidebar and the list of an iPad too.
+    @Entry var windowWidth: UserInterfaceSizeClass?
+}
+
 /// The hardware keyboard's menu on the iPad.
 struct MailCommands: Commands {
-    let model: AppModel
     let router: Router
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Nouveau message") { router.sheet = .compose(.new()) }.keyboardShortcut("n")
+            MailCommand("Nouveau message", router) { $0.sheet = .compose(.new()) }.keyboardShortcut("n")
         }
         CommandMenu("Message") {
-            Button("Répondre") { router.reply(.reply) }.keyboardShortcut("r")
-            Button("Répondre à tous") { router.reply(.replyAll) }.keyboardShortcut("r", modifiers: [.command, .shift])
-            Button("Transférer") { router.reply(.forward) }.keyboardShortcut("f", modifiers: [.command, .shift])
+            MailCommand("Répondre", router) { $0.reply(.reply) }.keyboardShortcut("r")
+            MailCommand("Répondre à tous", router) { $0.reply(.replyAll) }.keyboardShortcut("r", modifiers: [.command, .shift])
+            MailCommand("Transférer", router) { $0.reply(.forward) }.keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
-            Button("Archiver") { act { await model.actions.archive([$0]) } }.keyboardShortcut("a", modifiers: [.command, .control])
-            Button("Supprimer") { act { await model.actions.trash([$0]) } }.keyboardShortcut(.delete)
+            MailCommand("Archiver", router) { $0.file(.archive) }.keyboardShortcut("a", modifiers: [.command, .control])
+            MailCommand("Supprimer", router) { $0.file(.trash) }.keyboardShortcut(.delete)
         }
         CommandGroup(after: .textEditing) {
-            Button("Rechercher") { router.searching = true }.keyboardShortcut("f")
+            MailCommand("Rechercher", router) { $0.searching = true }.keyboardShortcut("f")
         }
     }
+}
 
-    private func act(_ body: @escaping (Int) async -> Void) {
-        guard let thread = router.thread else { return }
-        router.thread = nil
-        Task { await body(thread) }
+/// A command on the mail: off while a sheet is over it.
+private struct MailCommand: View {
+    let title: LocalizedStringKey
+    let router: Router
+    let act: (Router) -> Void
+
+    init(_ title: LocalizedStringKey, _ router: Router, act: @escaping (Router) -> Void) { (self.title, self.router, self.act) = (title, router, act) }
+
+    var body: some View {
+        Button(title) { if !router.isCovered { act(router) } }.disabled(router.isCovered)
     }
 }

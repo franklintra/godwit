@@ -38,8 +38,23 @@ final class MailList {
     /// The engine's lists shown, for an action on all of them.
     var views: [Core.View] { keys.map(\.view) }
     private var viewID: Int? { if case .view(let id) = mailbox { id } else { nil } }
-    /// The one folder whose older mail can be asked of the server.
-    private var folder: Int? { if case .folder(_, let id) = mailbox { id } else { nil } }
+    /// The folders whose older mail can be asked of the servers: the mailbox's
+    /// own, or that of every account. A label, a view and the starred mail have none.
+    private func folders(_ model: AppModel) -> [Core.Folder] {
+        switch mailbox {
+        case .folder(let account, let id): model.folders[account]?.filter { $0.id == id } ?? []
+        case .unified(let role): model.accounts.compactMap { a in model.folders[a.id]?.first { $0.role == role } }
+        default: []
+        }
+    }
+    /// Whether the mail of the servers can follow this device's.
+    var goesOn: Bool {
+        switch mailbox {
+        case .folder: true
+        case .unified(let role): !role.hasPrefix("starred")
+        default: false
+        }
+    }
 
     // MARK: Reading
 
@@ -129,17 +144,18 @@ final class MailList {
     /// inboxes and of the starred mail only (core.View): the others are one
     /// folder of each account.
     private static func ranges(of mailbox: Mailbox, _ model: AppModel) -> [MailRangeKey] {
+        let flat = !model.settings.threadView
         func view(_ set: (inout Core.View) -> Void) -> Core.View { var v = Core.View(); set(&v); return v }
         func folder(_ f: Core.Folder) -> MailRangeKey {
-            MailRangeKey(view: view { $0.folderID = f.id }, account: f.accountID, flat: f.role == "sent")
+            MailRangeKey(view: view { $0.folderID = f.id }, account: f.accountID, flat: flat || f.role == "sent")
         }
         switch mailbox {
-        case .unified(let role) where role == "inbox" || role.hasPrefix("starred"): return [MailRangeKey(view: view { $0.unified = role })]
+        case .unified(let role) where role == "inbox" || role.hasPrefix("starred"): return [MailRangeKey(view: view { $0.unified = role }, flat: flat)]
         case .unified(let role): return model.accounts.compactMap { a in model.folders[a.id]?.first { $0.role == role } }.map(folder)
         case .folder(let account, let id):
             if let f = model.folders[account]?.first(where: { $0.id == id }) { return [folder(f)] }
-            return [MailRangeKey(view: view { $0.folderID = id }, account: account)]
-        case .label(let id): return [MailRangeKey(view: view { $0.labelID = id })]
+            return [MailRangeKey(view: view { $0.folderID = id }, account: account, flat: flat)]
+        case .label(let id): return [MailRangeKey(view: view { $0.labelID = id }, flat: flat)]
         case .view, .masked: return []
         }
     }
@@ -192,23 +208,50 @@ final class MailList {
         } catch { model.actions.fail(error) }
     }
 
-    /// Asks the server for the folder's mail from before what this device keeps.
+    /// Asks a server for a page of mail from before what this device keeps.
+    /// Of several accounts, the one whose mail stops first is asked, so that
+    /// the list goes on by date: one page each time its end is reached.
     func loadOlder(retry: Bool = false) async {
-        guard let model, let folder, isComplete, older == .idle || retry else { return }
+        guard let model, isComplete, older == .idle || retry else { return }
+        if retry { refused = [:] }
+        guard let folder = nextFolder(model) else { return older = rest }
         older = .loading
         do {
-            let more = try await model.engine.loadOlder(folderID: folder)
-            older = more ? .idle : .done
+            if try await !model.engine.loadOlder(folderID: folder.id) { ended.insert(folder.id) }
+            // The new rows come before the state moves: the foot, still in sight, would ask again.
             await refresh(model, everything: true)
         } catch let error as EngineError where error.is(ErrorCode.notSynced) {
-            older = .waiting // the first sync fills the folder; the next refresh asks again
+            unsynced.insert(folder.id)
         } catch {
-            older = MailActions.explain(error).map(Older.failed) ?? .idle
+            if let why = MailActions.explain(error) { refused[folder.id] = why }
         }
+        older = nextFolder(model) == nil ? rest : .idle
+    }
+
+    @ObservationIgnored private var ended: Set<Int> = []
+    @ObservationIgnored private var unsynced: Set<Int> = []
+    @ObservationIgnored private var refused: [Int: String] = [:]
+
+    private func nextFolder(_ model: AppModel) -> Core.Folder? {
+        let left = folders(model).filter { !ended.contains($0.id) && !unsynced.contains($0.id) && refused[$0.id] == nil }
+        guard left.count > 1 else { return left.first }
+        var oldest: [Int: Int] = [:]
+        for row in rows { oldest[row.target.accountID] = row.date } // newest first: the last one stays
+        return left.max { oldest[$0.accountID] ?? .max < oldest[$1.accountID] ?? .max }
+    }
+
+    /// Where the list stands with nothing left to ask.
+    private var rest: Older {
+        // The first sync fills the folder; its end asks again.
+        if !unsynced.isEmpty { return .waiting }
+        return refused.values.first.map(Older.failed) ?? .done
     }
 
     /// The first sync ended: older mail can be asked for.
-    func synced() { if older == .waiting { older = .idle } }
+    func synced() {
+        unsynced = []
+        if older == .waiting { older = .idle }
+    }
 
     // MARK: Showing an action at once
 
@@ -222,7 +265,7 @@ final class MailList {
             case .star(let on): row.starred = on ? row.count : 0
             case .label(let id, let on):
                 row.chips.removeAll { $0.id == id }
-                if on, let l = model.labels.first(where: { $0.id == id }) { row.chips.append(.init(id: id, name: l.name, color: l.color)) }
+                if on, let l = model.labels.first(where: { $0.id == id }) { row.chips.append(.init(l)) }
             default: break
             }
             return row

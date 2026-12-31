@@ -418,6 +418,13 @@ func MaskedPrefix(site string) string {
 	return aliasPrefix(name)
 }
 
+// MaskedPrefix is what a new masked address given to site starts with unless
+// the user says otherwise, "" while site names nothing: an interface that runs
+// apart from core shows it as the site is typed. It asks nothing of SimpleLogin.
+func (s *Service) MaskedPrefix(_ context.Context, site string) (string, error) {
+	return MaskedPrefix(site), nil
+}
+
 // maskedHost is the host site names, as typed or in a web address, and the
 // name of its site, "" when it is a plain name.
 func maskedHost(site string) (host, name string) {

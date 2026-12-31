@@ -2,8 +2,10 @@ import GodwitKit
 import SwiftUI
 
 struct SettingsView: View {
+    /// The account whose page opens first.
+    var account: Int?
     @Environment(AppModel.self) private var model
-    var body: some View { SettingsRoot(model: model) }
+    var body: some View { SettingsRoot(model: model, account: account) }
 }
 
 private enum SettingsPage: Hashable, CaseIterable {
@@ -43,16 +45,18 @@ private struct SettingsRoot: View {
     @State private var draft: SettingsDraft
     @State private var adds = false
     @State private var order: [Core.Account] = []
+    @State private var path: NavigationPath
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel) {
+    init(model: AppModel, account: Int?) {
         self.model = model
+        _path = State(initialValue: NavigationPath(account.map { [$0] } ?? []))
         _draft = State(initialValue: SettingsDraft(model))
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 accounts
                 Section { row(.notifications); row(.reading); row(.compose) }

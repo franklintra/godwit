@@ -48,7 +48,10 @@ struct ComposeView: View {
             // Not cancelled with the view: a draft made meanwhile must be found again and go.
             await Task { await opened.open(request) }.value
         }
-        .onChange(of: detent) { _, now in if now == Self.small { focus = nil } }
+        .onChange(of: detent) { _, now in
+            router.isSheetSmall = now == Self.small
+            if now == Self.small { focus = nil }
+        }
         .onChange(of: focus) { _, now in if now != nil { detent = .large } }
         .onChange(of: phase) { _, now in if now != .active { session?.saveInBackground() } }
         .onChange(of: model.draftChanges) { Task { await session?.checkElsewhere() } }
