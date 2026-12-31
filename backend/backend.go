@@ -575,3 +575,12 @@ type Sender interface {
 	// Receiver Appends one to the sent folder.
 	SavesSent() bool
 }
+
+// FolderWatcher is a Receiver whose Watch covers only some folders (IMAP's
+// IDLE: the inbox) and that can watch one more, on a session of its own.
+type FolderWatcher interface {
+	// WatchFolder is Watch for folder alone: it wakes once as soon as it is
+	// watching, then at each change there, until ctx ends or the connection
+	// fails. ErrUnsupported: the server cannot push.
+	WatchFolder(ctx context.Context, folder FolderRef, wake func()) error
+}
