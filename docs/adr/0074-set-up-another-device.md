@@ -22,8 +22,8 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
   was his phone, makes a new code to try again, or changes his passwords if it was not.
 - **The phone previews, then the user picks** (`ReceiveDeviceTransfer`, `ApplyDeviceTransfer`). The payload stays in
   memory for 10 minutes. Nothing is saved before the second call.
-- **The preview shows every server the phone would use**: those of each account, the proxy, SimpleLogin and the push
-  relay. It also shows the security settings that would protect less. A name and addresses prove nothing: anyone who
+- **The preview shows every server the phone would use**: those of each account, the proxy, SimpleLogin, the push
+  relay and the mail archive. It also shows the security settings that would protect less. A name and addresses prove nothing: anyone who
   knows the user can write them into a payload.
 - **Only a code scanned or pasted in Godwit counts.** The app refuses a `godwit://setup` link that another app or a web
   page opens, and does not contact its host. Such a link could lead to a stranger's computer on a shared network.
@@ -63,7 +63,7 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 | Trusted and blocked senders | |
 | SimpleLogin's key and address, how its mailbox and Apple's show | Its cached aliases: read again |
 | The user's own proxy with its password | The system proxy's settings |
-| The push relay | |
+| The push relay, the mail archive (ADR 0075) | |
 | Settings: language (interface, reading), conversations, folding, quotes, label and row display, notifications and their preview, remote images, avatars, security warnings, signature delimiter, compose format | Theme, sizes, sidebar, window, menu bar and start-up settings, background receiving, Local API, MCP, models, masking, plugins, updates, msgvault, experiments |
 
 A server on localhost, a proxy or a SimpleLogin on localhost is never sent as it is.
@@ -75,8 +75,8 @@ nothing, or something else.
 
 **A device with no account takes over the other one's labels, views and settings. A device that has accounts keeps
 its own**, and only gets the labels, views and SimpleLogin it does not have. So a second code adds a forgotten account
-and changes nothing else, with one exception: **another push relay, or another key, replaces the phone's** once the user
-accepts the preview, which names both. Without that, a leaked key could not be changed. The phone's settings can also
+and changes nothing else, with one exception: **another push relay or mail archive, or another key, replaces the phone's** once the
+user accepts the preview, which names both. Without that, a leaked key could not be changed. The phone's settings can also
 forget the relay and turn off the proxy.
 
 **A phone keeps at most 6 months.** A range of 1 to 3 months stays. Any other becomes 3 months, also a number of

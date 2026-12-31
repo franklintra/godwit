@@ -39,6 +39,11 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   set-up shares: when upstream changes the `INSERT INTO accounts` of `AddAccount`, change it there. The table
   `device_routes` is in `store.ForkMigrations`.
 
+- Fork only: the search of the user's mail archive (ADR 0075; `core/archivesearch.go`, `core/archiveserver.go`,
+  `app/palette_archive.go`, `app/archived.go`, `app/settings_archive.go`). `NewDraft` goes through `newDraft`, which also
+  answers a mail that is not stored: when upstream changes `NewDraft` or `buildDraft`, change it there. `threadHeaders`
+  reads the table `archived_drafts`, which is in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.
