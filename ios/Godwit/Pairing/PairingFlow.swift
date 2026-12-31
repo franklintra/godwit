@@ -1,0 +1,140 @@
+import GodwitKit
+import SwiftUI
+
+/// The set-up from another device: a code, what it brings, the user's choice, the result.
+@MainActor @Observable
+final class PairingFlow {
+    enum Step {
+        case scan, receiving
+        case preview(Core.DeviceTransferPreview)
+        case applying(Core.DeviceTransferPreview)
+        case done(Core.DeviceTransferResult)
+        case failed(TransferFailure)
+    }
+
+    private(set) var step = Step.scan
+    /// Another app or a web page opened the link: the user may not have asked for it.
+    private(set) var fromOutside = false
+    /// The addresses to add.
+    var chosen: Set<String> = []
+    var canRetry: Bool { link != nil }
+    var isApplying: Bool { if case .applying = step { true } else { false } }
+
+    /// Kept until the transfer came through, then forgotten: it holds the key.
+    @ObservationIgnored private var link: SetupLink?
+    @ObservationIgnored private var work: Task<Void, Never>?
+
+    func open(_ link: SetupLink, fromOutside: Bool, model: AppModel) {
+        guard !isApplying else { return }
+        self.link = link
+        self.fromOutside = fromOutside
+        guard link.isSupported else { fail(.version); return }
+        receive(model)
+    }
+
+    /// A link that is not a set-up link of Godwit.
+    func refuse() { if !isApplying { stop(); fail(.wrongCode) } }
+
+    /// Fetches what the other device offers. Nothing is saved before `apply`.
+    func receive(_ model: AppModel) {
+        guard let link else { step = .scan; return }
+        work?.cancel()
+        step = .receiving
+        work = Task {
+            do {
+                // A link can open the app: its engine is still starting then.
+                while model.state == .starting { try await Task.sleep(for: .milliseconds(100)) }
+                let preview = try await model.engine.receiveDeviceTransfer(url: link.text, deviceName: UIDevice.current.name)
+                try Task.checkCancellation()
+                self.link = nil
+                chosen = Set(preview.accounts.filter(\.canBeAdded).map(\.email))
+                step = .preview(preview)
+            } catch {
+                if !Task.isCancelled { fail(TransferFailure(error)) }
+            }
+        }
+    }
+
+    func apply(_ model: AppModel) {
+        guard case .preview(let preview) = step else { return }
+        step = .applying(preview)
+        let emails = preview.accounts.map(\.email).filter(chosen.contains)
+        // Not `work`: once started, it ends whatever happens to the sheet.
+        Task {
+            do { step = .done(try await model.engine.applyDeviceTransfer(id: preview.id, emails: emails)) } catch { fail(TransferFailure(error)) }
+        }
+    }
+
+    func scanAgain() { stop(); step = .scan; fromOutside = false }
+
+    /// Drops the key and any transfer on its way.
+    func stop() { work?.cancel(); work = nil; link = nil }
+
+    private func fail(_ why: TransferFailure) {
+        if !why.canRetry { link = nil }
+        step = .failed(why)
+    }
+}
+
+extension Core.DeviceTransferAccount {
+    /// This device can use it, and does not have it yet.
+    var canBeAdded: Bool { problem.isEmpty && !exists }
+}
+
+/// Small pieces the set-up screens share.
+enum PairingUI {
+    @MainActor static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n > 1 ? "s" : "")" }
+
+    @MainActor static func openSystemSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+}
+
+/// A page's one main action, as wide as the text above it.
+struct PairingButton: View {
+    let title: String
+    var busy = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Text(title).opacity(busy ? 0 : 1)
+                if busy { ProgressView() }
+            }
+            .fontWeight(.semibold).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent).controlSize(.extraLarge)
+        .disabled(busy)
+        .accessibilityLabel(title)
+    }
+}
+
+/// A calm page: an icon, a sentence, and its actions at the bottom.
+struct PairingPage<Actions: View>: View {
+    let icon: String
+    let title: String
+    var text = ""
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: icon).font(.system(size: 56)).foregroundStyle(.tint).symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
+                Text(title).font(.title2.bold())
+                if !text.isEmpty { Text(verbatim: text).foregroundStyle(.secondary) }
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 440).frame(maxWidth: .infinity)
+            .padding(.horizontal, 32).padding(.vertical, 24)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 12) { actions }.frame(maxWidth: 440).padding(.horizontal, 24).padding(.bottom, 16)
+        }
+    }
+}

@@ -40,6 +40,8 @@ struct ComposeRequest: Identifiable, Hashable, Sendable {
 enum AppSheet: Identifiable, Hashable {
     case compose(ComposeRequest)
     case settings
+    /// An account typed in by hand.
+    case addAccount
     /// The set-up from another device; link is a scanned or opened godwit://setup link.
     case pairing(link: URL?)
 
@@ -47,6 +49,7 @@ enum AppSheet: Identifiable, Hashable {
         switch self {
         case .compose(let r): r.id.uuidString
         case .settings: "settings"
+        case .addAccount: "addAccount"
         case .pairing: "pairing"
         }
     }
