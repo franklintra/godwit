@@ -449,6 +449,16 @@ export function Fields({
               <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
                 {maskHelp}
               </span>
+              {masked && !mask?.address && onNewAlias && (
+                <button
+                  type="button"
+                  disabled={frozen}
+                  className="shrink-0 rounded-md text-muted-foreground text-xs transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+                  onClick={() => onNewAlias(newAliasAccount(accounts, from))}
+                >
+                  {t("compose.mask.choose")}
+                </button>
+              )}
               <button
                 type="button"
                 role="switch"

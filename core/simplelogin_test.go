@@ -108,9 +108,10 @@ func TestSimpleLoginAliases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, o.CanCreate)
 	assert.Equal(t, "shop.example", o.PrefixSuggestion)
-	require.Len(t, o.Suffixes, 1)
+	require.Len(t, o.Suffixes, 3)
+	assert.True(t, o.Suffixes[0].Custom, "the user's own domain")
 
-	custom, err := e.s.CreateSimpleLoginAlias(bg, SimpleLoginAliasInput{Prefix: "news", SignedSuffix: o.Suffixes[0].SignedSuffix, Note: "papers"})
+	custom, err := e.s.CreateSimpleLoginAlias(bg, SimpleLoginAliasInput{Prefix: "news", SignedSuffix: o.Suffixes[1].SignedSuffix, Note: "papers"})
 	require.NoError(t, err)
 	assert.Equal(t, "news.cat@sl.example", custom.Email)
 	assert.Equal(t, []int64{e.acc.ID}, custom.AccountIDs, "the default mailbox when none is named")

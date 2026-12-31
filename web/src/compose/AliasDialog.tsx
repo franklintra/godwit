@@ -13,6 +13,9 @@ import { Label } from "@/components/ui/label";
 import type { Alias, AliasOptions } from "@/mygo";
 import type { T } from "@/shared/i18n";
 
+/** The domain of an alias suffix, ".word@domain" or "@domain". */
+const domainOf = (suffix: string) => suffix.slice(suffix.lastIndexOf("@") + 1);
+
 /** What a new alias is: random, or a prefix with one of SimpleLogin's suffixes. */
 export interface NewAlias {
   random: boolean;
@@ -22,11 +25,12 @@ export interface NewAlias {
 }
 
 /**
- * The dialog that creates a SimpleLogin alias to send from (ADR 0053): random, or custom with a
- * prefix and one of the suffixes SimpleLogin offers (asked when it opens).
+ * The dialog that creates a SimpleLogin alias to send from (ADR 0053): custom, with a prefix
+ * (`suggested` at first) and one of the suffixes SimpleLogin offers (asked when it opens), or random.
  */
 export function AliasDialog({
   open,
+  suggested = "",
   options,
   create,
   onCreated,
@@ -34,13 +38,14 @@ export function AliasDialog({
   t,
 }: {
   open: boolean;
+  suggested?: string;
   options(): Promise<AliasOptions>;
   create(a: NewAlias): Promise<Alias>;
   onCreated(a: Alias): void;
   onClose(): void;
   t: T;
 }) {
-  const [random, setRandom] = useState(true);
+  const [random, setRandom] = useState(false);
   const [prefix, setPrefix] = useState("");
   const [suffix, setSuffix] = useState("");
   const [note, setNote] = useState("");
@@ -48,17 +53,27 @@ export function AliasDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  const domain = useRef(""); // chosen last: a suffix's word changes each time they are asked for
+  const suggestion = useRef(suggested);
+  suggestion.current = suggested;
   useEffect(() => {
     if (!open) return;
     const current = generation.current;
     setBusy(false);
     setError("");
     setOpts(undefined);
+    setSuffix("");
+    setPrefix(suggestion.current);
     options()
       .then((o) => {
         if (current !== generation.current) return;
         setOpts(o);
-        setSuffix((s) => s || o.suffixes?.[0]?.signedSuffix || "");
+        // Not the user's own domain unless they chose it: it would say whose alias it is.
+        const l = o.suffixes ?? [];
+        const first =
+          l.find((s) => domainOf(s.suffix) === domain.current) ?? l.find((s) => !s.custom) ?? l[0];
+        setSuffix(first?.signedSuffix ?? "");
+        if (!o.canCreate) setRandom(true);
       })
       .catch((error) => {
         if (current === generation.current)
@@ -100,10 +115,6 @@ export function AliasDialog({
         <div className="grid gap-3 text-sm">
           <div className="flex gap-4">
             <label className="flex items-center gap-1.5">
-              <input type="radio" checked={random} onChange={() => setRandom(true)} />
-              {t("compose.alias.random")}
-            </label>
-            <label className="flex items-center gap-1.5">
               <input
                 type="radio"
                 checked={!random}
@@ -111,6 +122,10 @@ export function AliasDialog({
                 onChange={() => setRandom(false)}
               />
               {t("compose.alias.custom")}
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input type="radio" checked={random} onChange={() => setRandom(true)} />
+              {t("compose.alias.random")}
             </label>
           </div>
           {!random && (
@@ -125,7 +140,11 @@ export function AliasDialog({
                 aria-label={t("compose.alias.suffix")}
                 className="h-8 rounded-md border bg-transparent px-2"
                 value={suffix}
-                onChange={(e) => setSuffix(e.target.value)}
+                onChange={(e) => {
+                  setSuffix(e.target.value);
+                  const chosen = opts?.suffixes?.find((s) => s.signedSuffix === e.target.value);
+                  domain.current = domainOf(chosen?.suffix ?? "");
+                }}
               >
                 {(opts?.suffixes ?? []).map((s) => (
                   <option key={s.signedSuffix} value={s.signedSuffix}>
