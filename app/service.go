@@ -65,6 +65,12 @@ type Service interface {
 	DeleteRule(ctx context.Context, id int64) error
 	DeleteSignature(ctx context.Context, id int64) error
 	DeleteView(ctx context.Context, id int64) error
+	// The set-up of another device (ADR 0074).
+	StartDeviceTransfer(ctx context.Context) (core.DeviceTransfer, error)
+	StopDeviceTransfer(ctx context.Context) error
+	DeviceTransferStatus(ctx context.Context) (core.DeviceTransferState, error)
+	DeviceRoutes(ctx context.Context) ([]core.DeviceRoute, error)
+	SetDeviceRoute(ctx context.Context, r core.DeviceRoute) error
 	DetectProvider(ctx context.Context, email string) (auth.Provider, auth.Source, error)
 	DownloadRecognitionModel(ctx context.Context, progress func(got, total int64)) error
 	DraftCounts(ctx context.Context) (map[int64]int, error)

@@ -1264,8 +1264,11 @@ extension Core {
 
 extension Core {
     /// DeviceRoute is how the user's other devices reach an account whose server
-    /// is only reachable from this computer (a bridge on localhost). Password and
-    /// SendPassword are write-only; PasswordSet says that the keychain has one.
+    /// is only reachable from this computer (a bridge on localhost). Its servers
+    /// need TLS or STARTTLS. Password is write-only: "" keeps the stored one while
+    /// PasswordSet is true, and the account's own password is used when there is
+    /// none. PasswordSet says that the keychain has one; saving it false with no
+    /// Password deletes it. The sending server takes the same password.
     public struct DeviceRoute: Codable, Hashable, Sendable {
         public var accountID: Int = 0
         public var receiving: Core.Server = Core.Server()

@@ -53,7 +53,14 @@ extension Engine {
     public nonisolated func appleRelayMailboxes() async throws -> [Core.AppleRelayBox] { try await call("AppleRelayMailboxes", [], zero: []) }
 
     /// ApplyDeviceTransfer adds the accounts of emails and the settings of the
-    /// transfer id. One account's failure does not stop the others.
+    /// transfer id. One account's failure does not stop the others: Failed says
+    /// why, in English. No server is asked, so an account whose server is out of
+    /// reach now is added all the same and connects later. An address this device
+    /// has already is skipped. A device with no account yet takes over the other
+    /// one's labels, views and settings; one that has accounts keeps its own and
+    /// only gets the labels, views, SimpleLogin and push relay it does not have.
+    /// An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
+    /// everything asked for was added) is ErrDeviceTransferCode.
     public nonisolated func applyDeviceTransfer(id: String, emails: [String]) async throws -> Core.DeviceTransferResult { try await call("ApplyDeviceTransfer", [id, emails], zero: Core.DeviceTransferResult()) }
 
     /// ArchiveMessages moves the messages to folderID, the archive folder of their
@@ -684,7 +691,12 @@ extension Engine {
     public nonisolated func rebuildSearchIndex() async throws { try await send("RebuildSearchIndex", []) }
 
     /// ReceiveDeviceTransfer fetches and decrypts what url offers. Nothing is saved
-    /// until ApplyDeviceTransfer.
+    /// until ApplyDeviceTransfer, which has ten minutes. deviceName is what the
+    /// other device calls this one. It looks for the other device for ten seconds:
+    /// iOS asks the user to allow the local network at the first call, which may
+    /// take longer, so an ErrDeviceTransferUnreachable is worth another call with
+    /// the same url. ErrDeviceTransferCode is a code that is wrong, used or
+    /// expired, ErrDeviceTransferVersion one of another version of Godwit.
     public nonisolated func receiveDeviceTransfer(url: String, deviceName: String) async throws -> Core.DeviceTransferPreview { try await call("ReceiveDeviceTransfer", [url, deviceName], zero: Core.DeviceTransferPreview()) }
 
     /// RecentLog returns the recent process log lines with every credential and
@@ -925,7 +937,10 @@ extension Engine {
     /// session it changes nothing.
     public nonisolated func setComposeOpen(draftIDs: [Int]) async throws { try await send("SetComposeOpen", [draftIDs]) }
 
-    /// SetDeviceRoute sets r's account's route; one with no host removes it.
+    /// SetDeviceRoute sets r's account's route; one with no host removes it. The
+    /// route is not tried: this computer may not reach it. The servers' protocols
+    /// and sign-ins are the account's. A route no other device could use is
+    /// ErrDeviceRoute.
     public nonisolated func setDeviceRoute(r: Core.DeviceRoute) async throws { try await send("SetDeviceRoute", [r]) }
 
     /// SetDraftAccount moves the draft to accountID: it is sent as the
@@ -1008,7 +1023,8 @@ extension Engine {
     /// clock: only mail that stays that long from now on is purged.
     public nonisolated func setPurge(accountID: Int, role: String, days: Int) async throws { try await send("SetPurge", [accountID, role, days]) }
 
-    /// SetPushRelay saves the relay, its key in the keychain; a zero one forgets it.
+    /// SetPushRelay saves the relay, its key in the keychain; a zero one forgets
+    /// it. An address that is not https, or no key, is ErrPushRelay.
     public nonisolated func setPushRelay(r: Core.PushRelay) async throws { try await send("SetPushRelay", [r]) }
 
     /// SetRoleFolder gives role (drafts, sent, junk, trash or archive) to the folder;
@@ -1105,6 +1121,8 @@ extension Engine {
 
     /// StartDeviceTransfer offers this device's configuration, once and for a few
     /// minutes, to the device that scans URL. A second call replaces the first.
+    /// The offer is what the accounts are now: a change (a new DeviceRoute) needs
+    /// another call. ErrDeviceTransferNetwork: no local network to offer it on.
     public nonisolated func startDeviceTransfer() async throws -> Core.DeviceTransfer { try await call("StartDeviceTransfer", [], zero: Core.DeviceTransfer()) }
 
     /// StartStorageAnalysis imports, in the background, all of the account's mail
@@ -1113,7 +1131,8 @@ extension Engine {
     /// does nothing. StorageUsage reports its progress.
     public nonisolated func startStorageAnalysis(accountID: Int) async throws { try await send("StartStorageAnalysis", [accountID]) }
 
-    /// StopDeviceTransfer takes the offer back.
+    /// StopDeviceTransfer takes the offer back. After one that was taken, expired
+    /// or failed it clears the state.
     public nonisolated func stopDeviceTransfer() async throws { try await send("StopDeviceTransfer", []) }
 
     /// StopRescan gives up on the rescan targets not classified yet.

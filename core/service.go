@@ -315,6 +315,8 @@ type Service struct {
 
 	sl simpleLoginState // the SimpleLogin integration (simplelogin.go)
 
+	devices deviceSetup // setting up another device of the user's (devicetransfer.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }

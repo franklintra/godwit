@@ -305,6 +305,14 @@ func (cl *Client) DevPreviewSignInCode(ctx context.Context, messageID int64, lin
 	return callErr(cl, ctx, "DevPreviewSignInCode", messageID, link)
 }
 
+func (cl *Client) DeviceRoutes(ctx context.Context) ([]core.DeviceRoute, error) {
+	return call[[]core.DeviceRoute](cl, ctx, "DeviceRoutes")
+}
+
+func (cl *Client) DeviceTransferStatus(ctx context.Context) (core.DeviceTransferState, error) {
+	return call[core.DeviceTransferState](cl, ctx, "DeviceTransferStatus")
+}
+
 func (cl *Client) DraftAttachmentFiles(ctx context.Context, draftID int64, attachmentIDs []int64) ([]core.DraftFile, error) {
 	return call[[]core.DraftFile](cl, ctx, "DraftAttachmentFiles", draftID, attachmentIDs)
 }
@@ -957,6 +965,10 @@ func (cl *Client) SetConversationModel(ctx context.Context, id int64, ref string
 	return callErr(cl, ctx, "SetConversationModel", id, ref, effort)
 }
 
+func (cl *Client) SetDeviceRoute(ctx context.Context, r core.DeviceRoute) error {
+	return callErr(cl, ctx, "SetDeviceRoute", r)
+}
+
 func (cl *Client) SetDraftAccount(ctx context.Context, id int64, accountID int64, revision int64) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "SetDraftAccount", id, accountID, revision)
 }
@@ -1089,8 +1101,16 @@ func (cl *Client) StarredCounts(ctx context.Context) (map[int64]int, int, error)
 	return call2[map[int64]int, int](cl, ctx, "StarredCounts")
 }
 
+func (cl *Client) StartDeviceTransfer(ctx context.Context) (core.DeviceTransfer, error) {
+	return call[core.DeviceTransfer](cl, ctx, "StartDeviceTransfer")
+}
+
 func (cl *Client) StartStorageAnalysis(ctx context.Context, accountID int64) error {
 	return callErr(cl, ctx, "StartStorageAnalysis", accountID)
+}
+
+func (cl *Client) StopDeviceTransfer(ctx context.Context) error {
+	return callErr(cl, ctx, "StopDeviceTransfer")
 }
 
 func (cl *Client) StopRescan(ctx context.Context) error {

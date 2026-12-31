@@ -84,6 +84,8 @@ type settingsPage struct {
 
 	openpgp openpgpView // the account pages' OpenPGP section
 
+	device deviceDialog // the set-up of an iPhone or iPad (ADR 0074)
+
 	clients   map[string]mcpclients.State // 接入 AI 应用: how each AI app stands, as last read
 	logFilter maskLogFilter               // what 脱敏记录 lists
 
@@ -159,7 +161,7 @@ type settingsPage struct {
 func newSettingsPage(a *App) *settingsPage {
 	return &settingsPage{a: a, forms: map[int64]*accountForm{}, usage: map[int64]int64{}, imgSize: -1, appDates: -1, boxes: map[int64]*mailbox{}, reauth: map[int64]bool{}, rechecking: map[int64]bool{}, toGraph: map[int64]bool{}, sigDocs: map[int64]sigDoc{},
 		secDays: 30,
-		update:  a.svc.UpdateAccount, models: &modelsView{a: a, checkService: a.svc.CheckModelService, testService: a.svc.TestCapability, testPlugin: a.svc.TestPluginModel, serviceAvatar: a.svc.ModelServiceAvatar}, ext: &extView{a: a}, labels: newLabelsView(a), rules: &rulesView{a: a}, addressBooks: newAddressBooksView(a), storage: newStorageView(a)}
+		update:  a.svc.UpdateAccount, models: &modelsView{a: a, checkService: a.svc.CheckModelService, testService: a.svc.TestCapability, testPlugin: a.svc.TestPluginModel, serviceAvatar: a.svc.ModelServiceAvatar}, ext: &extView{a: a}, labels: newLabelsView(a), rules: &rulesView{a: a}, addressBooks: newAddressBooksView(a), storage: newStorageView(a), device: deviceDialog{a: a}}
 }
 
 // section is the page shown: an unknown or missing account or address book

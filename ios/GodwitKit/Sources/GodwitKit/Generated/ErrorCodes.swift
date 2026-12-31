@@ -82,6 +82,18 @@ public enum ErrorCode {
     public static let badAccountExport = "bad_account_export"
     /// the account export file version is not supported
     public static let unsupportedExportVersion = "unsupported_export_version"
+    /// the set-up code is wrong or has expired
+    public static let deviceTransferCode = "device_transfer_code"
+    /// the other device cannot be reached on this network
+    public static let deviceTransferUnreachable = "device_transfer_unreachable"
+    /// the other device has another version of Godwit
+    public static let deviceTransferVersion = "device_transfer_version"
+    /// this computer is on no local network
+    public static let deviceTransferNetwork = "device_transfer_network"
+    /// a route needs a server that other devices reach, with TLS
+    public static let deviceRoute = "device_route"
+    /// the push relay needs an https address and a key
+    public static let pushRelay = "push_relay"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server

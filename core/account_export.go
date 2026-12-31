@@ -73,6 +73,28 @@ func exportedServer(sv Server) ExportedServer {
 	}
 }
 
+// exportedAccount is acc's configuration, without its signature.
+func exportedAccount(acc Account) ExportedAccount {
+	return ExportedAccount{
+		Email:           acc.Email,
+		Name:            acc.Name,
+		Alias:           acc.Alias,
+		Username:        acc.Username,
+		SendUsername:    acc.SendUsername,
+		Provider:        acc.Provider,
+		OAuthClientID:   acc.OAuthClientID,
+		IsDefault:       acc.IsDefault,
+		ReceiveOnly:     acc.ReceiveOnly,
+		Receiving:       exportedServer(acc.Receiving),
+		Sending:         exportedServer(acc.Sending),
+		Sync:            ExportedSyncRange{Limit: acc.Sync.Limit, Months: acc.Sync.Months},
+		IMAPPollMinutes: acc.IMAPPollMinutes,
+		LabelKeywords:   acc.LabelKeywords,
+		ServerDrafts:    acc.ServerDrafts,
+		AIInstructions:  acc.AIInstructions,
+	}
+}
+
 // ExportAccounts exports every mail account's configuration as versioned,
 // human-readable JSON, without passwords, tokens, OAuth client secrets, mail
 // or local archives.
@@ -118,25 +140,9 @@ func (s *Service) ExportAccounts(ctx context.Context) ([]byte, error) {
 				inlined[sig.ID] = expSig
 			}
 		}
-		out = append(out, ExportedAccount{
-			Email:           acc.Email,
-			Name:            acc.Name,
-			Alias:           acc.Alias,
-			Username:        acc.Username,
-			SendUsername:    acc.SendUsername,
-			Provider:        acc.Provider,
-			OAuthClientID:   acc.OAuthClientID,
-			IsDefault:       acc.IsDefault,
-			ReceiveOnly:     acc.ReceiveOnly,
-			Receiving:       exportedServer(acc.Receiving),
-			Sending:         exportedServer(acc.Sending),
-			Sync:            ExportedSyncRange{Limit: acc.Sync.Limit, Months: acc.Sync.Months},
-			IMAPPollMinutes: acc.IMAPPollMinutes,
-			LabelKeywords:   acc.LabelKeywords,
-			ServerDrafts:    acc.ServerDrafts,
-			AIInstructions:  acc.AIInstructions,
-			Signature:       expSig,
-		})
+		ea := exportedAccount(acc)
+		ea.Signature = expSig
+		out = append(out, ea)
 	}
 
 	b, err := json.MarshalIndent(AccountExport{Version: AccountExportVersion, Accounts: out}, "", "  ")

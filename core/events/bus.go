@@ -43,6 +43,9 @@ const (
 	SimpleLoginChanged  = "simplelogin.changed"   // the SimpleLogin integration's settings, cached aliases or mailboxes changed (ADR 0053)
 	MCPHTTPChanged      = "mcp_http.changed"      // the MCP endpoint over HTTP started, stopped or failed, or its token changed (ADR 0057)
 	CleanupChanged      = "cleanup.changed"       // a cleanup list or batch of the cleanup record was made, undone or finalized (ADR 0071)
+	// DeviceTransferChanged: the offer to set up another device moved
+	// (core.Service.DeviceTransferStatus, ADR 0074).
+	DeviceTransferChanged = "device_transfer.changed"
 	// DraftConflict: a server draft of AccountID changed both here and in
 	// another app, or another app removed it (ADR 0050); Kind says which:
 	// server_newer, local_newer or server_gone.

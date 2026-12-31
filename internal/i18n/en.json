@@ -5134,5 +5134,58 @@
       }
     }
   },
-  "error_draft_masked": "This draft hides your address. Only you can change its sender or send it."
+  "error_draft_masked": "This draft hides your address. Only you can change its sender or send it.",
+  "settings_device": "iPhone and iPad",
+  "settings_device_title": "Set up an iPhone or iPad",
+  "settings_device_row": "Set up another device",
+  "settings_device_help": "Hands your accounts with their passwords, signatures, labels and views to Godwit on your iPhone or iPad",
+  "settings_device_button": "Set up an iPhone or iPad…",
+  "settings_device_scan": "Open Godwit on the iPhone or iPad and scan this code. Both devices must be on the same network, or on Tailscale.",
+  "settings_device_warning": "This code gives access to all your mail: let nobody take a photo of it.",
+  "settings_device_code": "QR code that sets up an iPhone or iPad",
+  "settings_device_left": "Expires in {arg1}",
+  "@settings_device_left": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_waiting": "Waiting for the device",
+  "settings_device_taken": "{arg1} has received your accounts.",
+  "@settings_device_taken": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_taken_unnamed": "The device has received your accounts.",
+  "settings_device_expired": "The code has expired.",
+  "settings_device_failed": "Too many devices tried a wrong code, so this one no longer works.",
+  "settings_device_stopped": "The code no longer works.",
+  "settings_device_new": "New code",
+  "settings_device_accounts": "What is sent",
+  "settings_device_also": "Signatures, labels, views and the settings for reading and writing mail go too. Rules stay on this computer.",
+  "settings_device_left_out": "Not sent",
+  "settings_device_loopback": "Its server is on this computer. Give the address at which your other devices reach it.",
+  "settings_device_credentials": "Its password could not be read. Sign in to it again, then make a new code.",
+  "settings_device_route": "Give an address…",
+  "settings_device_route_remove": "Remove the address",
+  "settings_device_route_password": "Leave empty to use this account’s password",
+  "settings_device_route_password_kept": "Leave empty to keep the saved password",
+  "settings_device_port": "{arg1} port",
+  "@settings_device_port": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "error_device_transfer_code": "This code is wrong or has expired. Make a new one on the other device.",
+  "error_device_transfer_unreachable": "The other device cannot be reached. Put both on the same network, or on Tailscale, and try again.",
+  "error_device_transfer_version": "The two devices have different versions of Godwit. Update both, then try again.",
+  "error_device_transfer_network": "This computer is on no local network. Connect it to Wi-Fi or Tailscale, then try again.",
+  "error_device_route": "Enter a server your other devices can reach, with valid ports and encryption.",
+  "error_push_relay": "Enter the relay’s https address and its key."
 }
