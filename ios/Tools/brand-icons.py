@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path = re.search(r'<path d="([^"]+)"/>', svg).group(1)
         # The margin of the desktop's marks, about a tenth on each side.
         imageset(brand, ".svg", {"preserves-vector-representation": True}).write_text(
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="-3 -3 30 30"><path fill="{colour}" d="{path}"/></svg>\n')
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30"><path fill="{colour}" transform="translate(3 3)" d="{path}"/></svg>\n')
 
 known = set(re.findall(r'\("([a-z0-9]+)", "', (ios / "GodwitKit/Sources/GodwitKit/Accounts/AccountBrand.swift").read_text().split("domains")[0]))
 drawn = {p.name.removeprefix("brand-").removesuffix(".imageset") for p in out.glob("*.imageset")}
