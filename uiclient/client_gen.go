@@ -245,8 +245,8 @@ func (cl *Client) CreateLocalFolder(ctx context.Context, accountID int64, name s
 	return call[core.Folder](cl, ctx, "CreateLocalFolder", accountID, name)
 }
 
-func (cl *Client) CreateMaskedAddress(ctx context.Context, site string) (core.SimpleLoginAlias, error) {
-	return call[core.SimpleLoginAlias](cl, ctx, "CreateMaskedAddress", site)
+func (cl *Client) CreateMaskedAddress(ctx context.Context, in core.MaskedAddressInput) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "CreateMaskedAddress", in)
 }
 
 func (cl *Client) CreateSignature(ctx context.Context, name string) (core.Signature, error) {

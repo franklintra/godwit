@@ -674,7 +674,7 @@ func (p *ComposePage) AliasOptions(ctx context.Context) (AliasOptions, error) {
 	}
 	out := AliasOptions{CanCreate: o.CanCreate, Suffixes: []AliasSuffix{}}
 	for _, x := range o.Suffixes {
-		out.Suffixes = append(out.Suffixes, AliasSuffix{Suffix: x.Suffix, SignedSuffix: x.SignedSuffix})
+		out.Suffixes = append(out.Suffixes, AliasSuffix{Suffix: x.Suffix, SignedSuffix: x.SignedSuffix, Custom: x.Custom})
 	}
 	return out, nil
 }
