@@ -19,6 +19,8 @@ settings:
     # Upstream's release (FORK.md). GitHub gives its run number as the build number.
     MARKETING_VERSION: "1.50.0"
     CURRENT_PROJECT_VERSION: "1"
+    # GitHub gives the commit too; Réglages > À propos shows it.
+    GODWIT_COMMIT: ""
 targets:
   Godwit:
     type: application
@@ -71,6 +73,7 @@ targets:
           - remote-notification
         BGTaskSchedulerPermittedIdentifiers:
           - org.tranie.godwit.refresh
+        GodwitCommit: $(GODWIT_COMMIT)
         # The same as aps-environment in Entitlements/Godwit.entitlements; the relay needs it.
         GodwitAPNsEnvironment: development
         CFBundleURLTypes:

@@ -57,7 +57,7 @@ jobs:
           # Signed ad hoc: the simulator gives the keychain only to an app with entitlements.
           xcodebuild -project Godwit.xcodeproj -scheme Godwit -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- GODWIT_COMMIT=${{ github.sha }} build \
             > build/xcodebuild.log 2>&1 || { grep -E 'error:|ld:|BUILD' build/xcodebuild.log | sort -u; exit 1; }
           test -d build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
           ls -R build/dd/Build/Products/Debug-iphonesimulator/Godwit.app | head -40
@@ -104,7 +104,7 @@ jobs:
         run: |
           xcodegen generate
           xcodebuild -project Godwit.xcodeproj -scheme Godwit -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath build/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build \
+            -derivedDataPath build/dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} GODWIT_COMMIT=${{ github.sha }} build \
             > build/xcodebuild-device.log 2>&1 || { grep -E 'error:|ld:|BUILD' build/xcodebuild-device.log | sort -u; exit 1; }
           app=build/dd/Build/Products/Release-iphoneos/Godwit.app
           for x in Widgets Share Notify; do test -x "$app/PlugIns/$x.appex/$x"; done

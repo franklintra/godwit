@@ -75,6 +75,8 @@ The relay (`vps/godwit-push` in the user's chezmoi repo) sees new mail on the se
   `e` is AES-256-GCM in CryptoKit's combined form (12-byte nonce, ciphertext, 16-byte tag) under the device's key, of
   `{"from":"","fromName":"","subject":"","snippet":"","account":"a@b.c","messageID":"<id@host>","date":"RFC 3339"}`.
   At most 4096 bytes in all: the relay cuts the snippet. Apple sees only "Nouveau message".
+- The app finds the mail by `messageID` and `from` together: a sender chooses the Message-ID, so another
+  person's mail can carry the same one. A reply that would go to any other address than `from` stays a draft.
 - `Notify` decrypts and fills in the notification. Without the key it leaves the title as it is.
 - Actions of the category `MAIL`: `ARCHIVE`, `REPLY` (text input), `READ`.
 

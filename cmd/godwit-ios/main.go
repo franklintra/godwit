@@ -90,6 +90,9 @@ func start(dataDir, language, version string, out C.godwit_out, kr core.Keyring)
 		return nil, err
 	}
 	i18n.SetLanguage(language)
+	if err := registerTypes(); err != nil {
+		return nil, err
+	}
 	opts := core.Options{
 		DataDir:        dataDir,
 		AutoSync:       true,

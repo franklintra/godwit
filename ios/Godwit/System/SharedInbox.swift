@@ -12,7 +12,7 @@ enum SharedInbox {
         request.text = share.text
         request.files = copies(files, of: share)
         if request.files.count < share.files.count {
-            AppModel.shared.actions.failure = "Des fichiers partagés n'ont pas pu être repris. Partagez-les à nouveau."
+            request.warning = "Des fichiers partagés n'ont pas pu être repris. Partagez-les à nouveau."
         }
         return request
     }

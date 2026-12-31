@@ -77,6 +77,7 @@ struct MailView: View {
                 ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")
             }
         }
+        .navigationSplitViewStyle(.balanced)
         .environment(\.windowWidth, width)
         .overlay(alignment: .bottom) { UndoToast() }
     }

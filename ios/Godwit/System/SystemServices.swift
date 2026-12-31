@@ -90,14 +90,14 @@ final class SystemServices {
         }
     }
 
-    /// The copies of the mail in the account it was pushed for. One that is not
+    /// The copies of the mail, from the sender the push named, in the account it was pushed for. One that is not
     /// here yet is asked of the server: a push can be faster than the engine.
     func find(_ mail: PushedMail, for limit: Duration) async throws -> [Core.MessageRef] {
         guard !mail.messageID.isEmpty else { return [] }
         let accounts = accounts(mail.account)
         let ids = Set(accounts.map(\.id))
         func stored() async throws -> [Core.MessageRef] {
-            try await engine.findMessagesByMessageID(messageID: mail.messageID).filter { ids.contains($0.accountID) }
+            PushMatch.copies(try await engine.findMessagesByMessageID(messageID: mail.messageID), from: mail.from).filter { ids.contains($0.accountID) }
         }
         var found = try await stored()
         guard found.isEmpty else { return found }
@@ -202,7 +202,7 @@ final class SystemServices {
         for (id, sealed) in await Self.delivered() {
             guard let mail = PushedMail(sealed: sealed), !mail.messageID.isEmpty else { continue }
             let own = Set(accounts(mail.account).map(\.id))
-            let found = ((try? await engine.findMessagesByMessageID(messageID: mail.messageID)) ?? []).filter { own.contains($0.accountID) }
+            let found = PushMatch.copies((try? await engine.findMessagesByMessageID(messageID: mail.messageID)) ?? [], from: mail.from).filter { own.contains($0.accountID) }
             // None: its sync has not come yet.
             guard !found.isEmpty else { continue }
             if found.allSatisfy({ $0.flags.contains(#"\Seen"#) || inboxes.isDisjoint(with: $0.folderIDs + [$0.folderID]) }) { done.append(id) }

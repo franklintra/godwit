@@ -11,14 +11,11 @@ struct ComposeView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var session: DraftSession?
-    @State private var detent = PresentationDetent.large
     @State private var isLeaving = false
     @State private var showsCopies = false
     @State private var source: AttachmentSource?
     @State private var isPickingTime = false
     @FocusState private var focus: ComposeFocus?
-
-    private static let small = PresentationDetent.height(76)
 
     var body: some View {
         NavigationStack {
@@ -34,8 +31,8 @@ struct ComposeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
         }
-        .presentationDetents([.large, Self.small], selection: $detent)
-        .presentationBackgroundInteraction(.enabled(upThrough: Self.small))
+        .presentationDetents([.large, Router.titleOnly], selection: detent)
+        .presentationBackgroundInteraction(.enabled(upThrough: Router.titleOnly))
         .presentationContentInteraction(.scrolls)
         .presentationDragIndicator(.visible)
         .presentationSizing(.page)
@@ -48,18 +45,24 @@ struct ComposeView: View {
             // Not cancelled with the view: a draft made meanwhile must be found again and go.
             await Task { await opened.open(request) }.value
         }
-        .onChange(of: detent) { _, now in
-            router.isSheetSmall = now == Self.small
-            if now == Self.small { focus = nil }
-        }
-        .onChange(of: focus) { _, now in if now != nil { detent = .large } }
+        .onChange(of: detent.wrappedValue) { _, now in if now == Router.titleOnly { focus = nil } }
+        .onChange(of: focus) { _, now in if now != nil { detent.wrappedValue = .large } }
         .onChange(of: phase) { _, now in if now != .active { session?.saveInBackground() } }
         .onChange(of: model.draftChanges) { Task { await session?.checkElsewhere() } }
         .onDisappear {
             // Only when the sheet is over, not when a camera covers it.
-            if let session, router.sheet?.id != request.id.uuidString { Task { await session.vanish() } }
+            if let session, !isCurrent { Task { await session.vanish() } }
         }
     }
+
+    /// The router's: a notification shrinks the sheet to show its mail. Once
+    /// another mail has taken its place, it is the other sheet's.
+    private var detent: Binding<PresentationDetent> {
+        Binding {
+            if case .compose(let next) = router.sheet, next.id != request.id { Router.titleOnly } else { router.composeDetent }
+        } set: { if isCurrent { router.composeDetent = $0 } }
+    }
+    private var isCurrent: Bool { router.sheet?.id == request.id.uuidString }
 
     private var title: String {
         let subject = session?.subject.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -225,6 +228,7 @@ struct ComposeView: View {
                 Button("Réessayer") { Task { await session.saver?.flush() } }
             }
         }
+        if !request.warning.isEmpty { banner("Il manque des fichiers", request.warning) {} }
         if session.draft.fromProgram {
             banner("Brouillon d'un programme", "Vérifiez les destinataires et le texte avant de l'envoyer.") {}
         }

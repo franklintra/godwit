@@ -32,6 +32,8 @@ struct ComposeRequest: Identifiable, Hashable, Sendable {
     var subject = ""
     var text = ""
     var files: [URL] = []
+    /// What the sheet says above the mail: files of a share that were lost.
+    var warning = ""
 
     /// accountID 0 is the default account.
     static func new(accountID: Int = 0) -> ComposeRequest { .init(start: .new(accountID: accountID)) }
@@ -83,15 +85,19 @@ final class Router {
     var place: Place? { thread.map { Place(thread: $0, message: message) } }
     /// What the list shows, in its order: the reader's next and previous.
     var listed: [Place] = []
-    var sheet: AppSheet? { didSet { if sheet?.id != oldValue?.id { isSheetSmall = false } } }
-    /// The compose sheet is down to its title: the mail behind it is in use.
-    var isSheetSmall = false
-    /// A sheet is over the mail: the keyboard's menu must not reach behind it.
+    var sheet: AppSheet? { didSet { if case .compose = sheet, sheet?.id != oldValue?.id { composeDetent = .large } } }
+    /// How much of the compose sheet shows: all, or its title over the mail behind it.
+    var composeDetent = PresentationDetent.large
+    static let titleOnly = PresentationDetent.height(76)
+    /// A sheet hides the mail: the keyboard's menu must not reach behind it.
     var isCovered: Bool { sheet != nil && !isSheetSmall }
+    /// The compose sheet is down to its title: the mail behind it is in use.
+    var isSheetSmall: Bool { if case .compose = sheet { composeDetent == Self.titleOnly } else { false } }
     var searching = false
     /// What a shortcut searches for; the list takes it with `searching` and clears it.
     var pendingSearch: String?
-    var columns = NavigationSplitViewVisibility.automatic
+    /// The list stays beside the open mail, also on an upright iPad, as in Mail.
+    var columns = NavigationSplitViewVisibility.doubleColumn
     var compactColumn = NavigationSplitViewColumn.content
     /// Set by a menu or a shortcut; ReaderView answers the open message and clears it.
     var pendingAnswer: Answer?
@@ -102,7 +108,11 @@ final class Router {
 
     /// Leads to a list from outside the app, over whatever was open.
     func show(_ mailbox: Mailbox) {
-        if case .settings = sheet { sheet = nil }
+        switch sheet {
+        case .compose: composeDetent = Self.titleOnly
+        case .settings, .addAccount: sheet = nil
+        case .pairing, nil: break
+        }
         self.mailbox = mailbox
         thread = nil
         compactColumn = .content
