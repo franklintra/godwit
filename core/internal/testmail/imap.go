@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net"
@@ -91,6 +92,7 @@ type IMAP struct {
 	dropBeforeAppend  atomic.Bool
 	dropAppend        atomic.Bool
 	refuseAppend      atomic.Bool
+	alterAppend       atomic.Pointer[func(string) string]
 	appendAllMail     atomic.Bool
 	dropBeforeCopy    atomic.Bool
 	dropCopy          atomic.Bool
@@ -158,6 +160,14 @@ func (s *IMAP) DropBeforeAppend(on bool) { s.dropBeforeAppend.Store(on) }
 // DropAfterNextAppend makes the next APPEND store the message and then close the
 // client's connection before the tagged OK.
 func (s *IMAP) DropAfterNextAppend() { s.dropAppend.Store(true) }
+
+// AlterAppend makes the server store what f makes of an APPENDed message, as
+// one that writes messages anew does.
+func (s *IMAP) AlterAppend(f func(raw string) string) { s.alterAppend.Store(&f) }
+
+type rawLiteral struct{ *strings.Reader }
+
+func (l rawLiteral) Size() int64 { return l.Reader.Size() }
 
 // RefuseAppend makes the server answer APPEND with NO, as a full mailbox does.
 func (s *IMAP) RefuseAppend(on bool) { s.refuseAppend.Store(on) }
@@ -407,6 +417,13 @@ func (s session) Append(mb string, r imap.LiteralReader, o *imap.AppendOptions) 
 	if s.s.dropBeforeAppend.Load() {
 		s.conn.Conn.Close()
 		return nil, errors.New("dropped before append")
+	}
+	if f := s.s.alterAppend.Load(); f != nil {
+		raw, err := io.ReadAll(r)
+		if err != nil {
+			return nil, err
+		}
+		r = rawLiteral{strings.NewReader((*f)(string(raw)))}
 	}
 	if s.s.refuseAppend.Load() {
 		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeOverQuota, Text: "Quota exceeded"}

@@ -407,6 +407,27 @@ func TestSnoozeRefused(t *testing.T) {
 		require.ErrorIs(t, err, ErrSnoozeUnsupported)
 		assert.Len(t, a.inbox(t), 3)
 	})
+	t.Run("a server that writes the state anew", func(t *testing.T) {
+		im, ds := newDevices(t, 1)
+		a := ds[0]
+		putThree(t, a)
+		a.sync(t)
+		noHeader := func(raw string) string { return strings.Replace(raw, mail.SnoozeHeader+": ", "X-Other: ", 1) }
+		im.AlterAppend(func(raw string) string { return strings.Replace(noHeader(raw), "GODWIT", "", 2) })
+		_, err := a.s.Snooze(bg, []int64{a.threadOf(t, "old@x")}, a.clock.Now().Add(time.Hour))
+		require.ErrorIs(t, err, ErrSnoozeRefused)
+		assert.Len(t, a.inbox(t), 3)
+		assert.Empty(t, serverFolder(t, a, mail.SnoozeFolder))
+		im.AlterAppend(func(raw string) string { return strings.Replace(raw, "Message-ID: <", "Message-ID: <new.", 1) })
+		_, err = a.s.Snooze(bg, []int64{a.threadOf(t, "old@x")}, a.clock.Now().Add(time.Hour))
+		require.ErrorIs(t, err, ErrSnoozeRefused)
+		assert.Empty(t, serverFolder(t, a, mail.SnoozeFolder))
+		im.AlterAppend(noHeader) // the body says the same
+		a.snooze(t, a.clock.Now().Add(time.Hour), "old@x")
+		a.sync(t)
+		assert.Equal(t, []string{"old"}, a.waiting(t))
+		clean(t, a)
+	})
 	t.Run("what cannot wait", func(t *testing.T) {
 		_, ds := newDevices(t, 1)
 		a := ds[0]
@@ -931,4 +952,54 @@ func TestSnoozedLeavesViews(t *testing.T) {
 	assert.Equal(t, []string{"ask2"}, in())
 	a.later(t, time.Hour)
 	assert.Equal(t, []string{"ask", "ask2"}, in())
+}
+
+// Put away, brought back and put away again, before and after the server knows.
+func TestSnoozeAgain(t *testing.T) {
+	_, ds := newDevices(t, 2)
+	a, b := ds[0], ds[1]
+	putThree(t, a)
+	a.sync(t)
+	b.sync(t)
+	old := []int64{a.threadOf(t, "old@x")}
+	for _, synced := range []bool{true, false} {
+		a.snooze(t, a.clock.Now().Add(100*time.Hour), "old@x")
+		a.sync(t)
+		require.NoError(t, a.s.Unsnooze(bg, old))
+		if synced {
+			a.sync(t)
+			b.sync(t)
+			assert.Equal(t, []string{"old", "new", "mid"}, b.inbox(t))
+		}
+		a.clock.Advance(time.Second)
+		b.clock.Advance(time.Second)
+		a.snooze(t, a.clock.Now().Add(time.Hour), "old@x")
+		assert.Equal(t, []string{"old"}, a.waiting(t))
+		a.sync(t)
+		b.sync(t)
+		for _, d := range ds {
+			assert.Equal(t, []string{"new", "mid"}, d.inbox(t))
+			assert.Equal(t, []string{"old"}, d.waiting(t))
+		}
+		ch, stop := a.s.Subscribe()
+		a.later(t, time.Hour)
+		b.later(t, time.Hour)
+		stop()
+		returned := 0
+		for e := range ch {
+			if e.Type == events.SnoozedChanged && e.Kind == events.SnoozeReturned {
+				returned++
+				assert.Len(t, e.MessageIDs, 1)
+			}
+		}
+		assert.Equal(t, 1, returned)
+		a.sync(t)
+		_, states := split(serverFolder(t, a, mail.SnoozeFolder))
+		assert.Equal(t, 1, states)
+	}
+	for _, d := range ds {
+		assert.Equal(t, []string{"old", "new", "mid"}, d.inbox(t))
+	}
+	assert.Len(t, serverFolder(t, a, "INBOX"), 3)
+	clean(t, a, b)
 }

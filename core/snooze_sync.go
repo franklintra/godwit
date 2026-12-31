@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/backend"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
@@ -49,7 +51,7 @@ func (s *Service) armSnoozes(ctx context.Context) {
 	if !s.opts.AutoSync {
 		return
 	}
-	next, err := s.nextSnooze(ctx)
+	next, err := s.nextSnooze(context.WithoutCancel(ctx)) // a caller gone meanwhile leaves the mail waiting all the same
 	if err != nil {
 		slog.Warn("mail put away: no next time", "err", err)
 		return
@@ -186,6 +188,7 @@ func (s *Service) returnSnoozes(ctx context.Context, accountID int64) error {
 		return nil
 	}
 	c := s.newSnoozeChange()
+	c.kind = events.SnoozeReturned
 	if err := c.bring(ctx, due, true); err != nil {
 		return err
 	}
@@ -295,7 +298,8 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 // storeSnooze APPENDs o. The row says so first, so that after a crash the next
 // round looks for the message instead of storing a second one.
 func (s *Service) storeSnooze(ctx context.Context, recv backend.Receiver, acc Account, folderID int64, folder backend.FolderRef, o ownSnooze) error {
-	raw, mid, err := mail.BuildSnooze(acc.Email, mail.SnoozeState{Version: 1, Kind: mail.SnoozeWait, Token: o.token, Seq: o.seq, Until: o.until, Created: o.create, IDs: o.mids}, nil, s.clk().Now())
+	st := mail.SnoozeState{Version: 1, Kind: mail.SnoozeWait, Token: o.token, Seq: o.seq, Until: o.until, Created: o.create, IDs: o.mids}
+	raw, mid, err := mail.BuildSnooze(acc.Email, st, nil, s.clk().Now())
 	if err != nil {
 		return err
 	}
@@ -329,7 +333,40 @@ func (s *Service) storeSnooze(ctx context.Context, recv backend.Receiver, acc Ac
 			return fmt.Errorf("%w: it took the message and does not have it", ErrSnoozeRefused)
 		}
 	}
+	if err := s.proveSnooze(ctx, recv, acc, folder, ref, mid, st); err != nil {
+		return err
+	}
 	return s.snoozeStored(ctx, acc.ID, folderID, o, ref)
+}
+
+// proveSnooze reads the account's first state message back. A server may
+// change what it is given (Exchange writes a message anew): one that loses
+// what the state says, or its Message-ID, could not bring mail back, so it is
+// refused, and the message removed.
+func (s *Service) proveSnooze(ctx context.Context, recv backend.Receiver, acc Account, folder backend.FolderRef, ref backend.MessageRef, mid string, want mail.SnoozeState) error {
+	proven, err := s.db.Query(ctx, "SELECT 1 FROM meta WHERE key = ?", snoozeProven(acc.ID))
+	if err != nil || len(proven.Values) > 0 {
+		return err
+	}
+	at := backend.Location{Folder: folder, Ref: ref}
+	raw, err := fetchAll(ctx, recv, at)
+	if err != nil {
+		return err
+	}
+	if p, err := mail.Parse(raw); err == nil {
+		got, ok := mail.ParseSnooze(p)
+		refs, err := recv.Find(ctx, folder, mid, 0)
+		if err != nil {
+			return err
+		}
+		if ok && got.Token == want.Token && got.Until == want.Until && slices.Equal(got.IDs, want.IDs) && slices.Contains(refs, ref) {
+			return nil
+		}
+	}
+	if err := s.removeSnooze(ctx, recv, acc, at); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: it changes the message that says when", ErrSnoozeRefused)
 }
 
 // snoozeStored notes that the server has o at ref, and lets its mail move.
@@ -366,7 +403,7 @@ func (s *Service) giveBack(ctx context.Context, accountID int64, o ownSnooze, pr
 	if _, err := s.db.Transaction(ctx, append(c.stmts, sqlite.Statement{SQL: "DELETE FROM snoozes WHERE id = ?", Args: []any{o.id}})); err != nil {
 		return err
 	}
-	s.announceSnoozed(accountID, ms, problem)
+	s.announceSnoozed(accountID, ms, "", problem)
 	s.armSnoozes(ctx)
 	return nil
 }
@@ -550,11 +587,16 @@ func (s *Service) removeDropped(ctx context.Context, recv backend.Receiver, acco
 	}
 	for _, r := range rows.Values {
 		if folder != "" {
-			// Looked for each time: an APPEND cut off left no location, and a
-			// location may be of a message another device removed.
+			// Looked for each time: an APPEND cut off left no location. One
+			// known already removed by another device is no matter.
 			refs, err := recv.Find(ctx, folder, mail.SnoozeMessageID(acc.Email, store.Str(r[1])), 0)
 			if err != nil {
 				return err
+			}
+			for known := range strings.SplitSeq(store.Str(r[2]), "\n") {
+				if ref := backend.MessageRef(known); known != "" && !slices.Contains(refs, ref) {
+					refs = append(refs, ref)
+				}
 			}
 			for _, ref := range refs {
 				if err := s.removeSnooze(ctx, recv, acc, backend.Location{Folder: folder, Ref: ref}); err != nil {

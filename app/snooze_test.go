@@ -58,9 +58,7 @@ func TestSnoozedList(t *testing.T) {
 		live.Bump()
 	})
 	h.waitMail("both away", func() bool { return len(h.items()) == 0 && h.app.mail.snoozed == 2 })
-	if n := h.app.unread[acc.ID]; n != 0 {
-		t.Fatalf("mail put away counts as unread: %d", n)
-	}
+	h.waitMail("none counted as unread", func() bool { return h.app.unread[acc.ID] == 0 })
 	h.click(i18n.T("mail.unified.snoozed"))
 	h.waitMail("the list", func() bool { return len(h.items()) == 2 })
 	if a, b := h.items()[0], h.items()[1]; a.Subject != "second" || b.Subject != "first" || !a.Date.Before(b.Date) {
@@ -97,5 +95,43 @@ func TestWaitTime(t *testing.T) {
 		if got := waitTime(now, at); got != want {
 			t.Errorf("%v: %q, want %q", at, got, want)
 		}
+	}
+}
+
+// Mail that comes back on time notifies, as a reminder does; mail the user
+// brings back does not.
+func TestSnoozeReturnNotifies(t *testing.T) {
+	r := newNotifierRig(t, func(s *core.Settings) { s.NotifyPreview = true })
+	r.deliver("INBOX", coretest.Msg("bob@example.com", "alice@example.com", "remind me", "x"))
+	r.waitNotes(1)
+	page, err := r.env.Svc.ListThreads(t.Context(), core.View{Unified: "inbox"}, "", 10)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("inbox %v, %v", page.Items, err)
+	}
+	ids := []int64{page.Items[0].ID}
+	snooze := func(d time.Duration) {
+		t.Helper()
+		if _, err := r.env.Svc.Snooze(t.Context(), ids, time.Now().Add(d)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.env.Svc.SyncNow(t.Context(), r.acc.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snooze(time.Hour)
+	if err := r.env.Svc.Unsnooze(t.Context(), ids); err != nil {
+		t.Fatal(err)
+	}
+	snooze(2 * time.Hour)
+	r.env.AdvanceClock(3 * time.Hour)
+	if err := r.env.Svc.SyncNow(t.Context(), r.acc.ID); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); len(r.sink.Notes()) < 2 && time.Now().Before(end); { // the event may still be on its way
+		r.clock.advance(NotifyWait)
+		time.Sleep(time.Millisecond)
+	}
+	if notes := r.waitNotes(2); len(notes) != 2 || notes[1].Subtitle != "remind me" {
+		t.Fatalf("notes %+v", notes)
 	}
 }

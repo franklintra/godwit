@@ -597,6 +597,7 @@ type snoozeChange struct {
 	stmts []sqlite.Statement
 	mail  map[int64][]snoozeMail // by account
 	seq   int64
+	kind  string // the event's Kind
 }
 
 func (s *Service) newSnoozeChange() *snoozeChange {
@@ -730,7 +731,7 @@ func (c *snoozeChange) commit(ctx context.Context) error {
 		return err
 	}
 	for acc, ms := range c.mail {
-		c.s.announceSnoozed(acc, ms, "")
+		c.s.announceSnoozed(acc, ms, c.kind, "")
 		c.s.wakeForOps(ctx, acc, c.s.clk().Now())
 		c.s.wakeWorker(acc)
 	}
@@ -740,7 +741,7 @@ func (c *snoozeChange) commit(ctx context.Context) error {
 
 // announceSnoozed publishes what a change did to ms: MessagesChanged, which
 // every list follows, then SnoozedChanged.
-func (s *Service) announceSnoozed(accountID int64, ms []snoozeMail, problem string) {
+func (s *Service) announceSnoozed(accountID int64, ms []snoozeMail, kind, problem string) {
 	ev := events.Event{Type: events.MessagesChanged, AccountID: accountID}
 	for _, m := range ms {
 		ev.MessageIDs, ev.ThreadIDs = append(ev.MessageIDs, m.id), append(ev.ThreadIDs, m.thread)
@@ -750,7 +751,7 @@ func (s *Service) announceSnoozed(accountID int64, ms []snoozeMail, problem stri
 	if len(ms) > 0 {
 		s.bus.Publish(ev)
 	}
-	ev.Type, ev.Error = events.SnoozedChanged, problem
+	ev.Type, ev.Kind, ev.Error = events.SnoozedChanged, kind, problem
 	s.bus.Publish(ev)
 }
 
