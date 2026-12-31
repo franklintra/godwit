@@ -1,6 +1,7 @@
 # Every *core.Service method exposed only to the ui role (not full or mcp), one
 # per line; the ui role may call full_methods.txt plus these (ADR 0038).
 # TestUISurfacePinned fails until rpcbind.ExposeUI matches full_methods.txt + ui_methods.txt.
+ApplyDeviceTransfer
 ApproveDraft
 CachedAttachments
 CachedImage
@@ -13,6 +14,8 @@ ContactAvatar
 ContactAvatars
 CountUnrepliedToSummarize
 DevPreviewSignInCode
+DeviceRoutes
+DeviceTransferStatus
 DownloadRecognitionModelStream
 DraftAttachmentFiles
 DraftImageFiles
@@ -37,8 +40,10 @@ OpenThread
 PluginReadme
 PrepareModelStream
 PreviewAccountImportFile
+PushRelay
 Quotas
 RawMessageFile
+ReceiveDeviceTransfer
 RecentLog
 RemoveAppAndWitDeadlines
 ReplaceUIBackend
@@ -46,11 +51,15 @@ RotateMCPHTTPToken
 SendLater
 SenderAvatar
 SetComposeOpen
+SetDeviceRoute
 SetGPGPath
 SetInboxOnly
+SetPushRelay
 SetTimeZone
 SetUIForeground
 SetUIReady
+StartDeviceTransfer
+StopDeviceTransfer
 StopUIBackend
 StoreLatestVersion
 SummarizeUnreplied

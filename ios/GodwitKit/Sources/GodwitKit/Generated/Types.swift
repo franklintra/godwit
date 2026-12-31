@@ -463,6 +463,27 @@ extension Core {
 }
 
 extension Core {
+    /// DeviceTransferResult is what ApplyDeviceTransfer did, account by account.
+    public struct DeviceTransferResult: Codable, Hashable, Sendable {
+        public var added: [Core.Account] = []
+        public var skipped: [String] = []
+        public var failed: [Core.DeviceTransferFailure] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case added = "Added"
+            case skipped = "Skipped"
+            case failed = "Failed"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent([Core.Account].self, forKey: .added) { added = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .skipped) { skipped = v }
+            if let v = try c.decodeIfPresent([Core.DeviceTransferFailure].self, forKey: .failed) { failed = v }
+        }
+    }
+}
+
+extension Core {
     /// ArchiveUndo is what UndoArchiveThreads puts back.
     public struct ArchiveUndo: Codable, Hashable, Sendable {
         public var moved: [Core.ArchivedMessage] = []
@@ -1238,6 +1259,62 @@ extension Core {
         public static let mx = Source(rawValue: "mx")
         public static let srv = Source(rawValue: "srv")
         public static let guess = Source(rawValue: "guess")
+    }
+}
+
+extension Core {
+    /// DeviceRoute is how the user's other devices reach an account whose server
+    /// is only reachable from this computer (a bridge on localhost). Password and
+    /// SendPassword are write-only; PasswordSet says that the keychain has one.
+    public struct DeviceRoute: Codable, Hashable, Sendable {
+        public var accountID: Int = 0
+        public var receiving: Core.Server = Core.Server()
+        public var sending: Core.Server = Core.Server()
+        public var username: String = ""
+        public var sendUsername: String = ""
+        public var password: String = ""
+        public var passwordSet: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case accountID = "AccountID"
+            case receiving = "Receiving"
+            case sending = "Sending"
+            case username = "Username"
+            case sendUsername = "SendUsername"
+            case password = "Password"
+            case passwordSet = "PasswordSet"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+            if let v = try c.decodeIfPresent(Core.Server.self, forKey: .receiving) { receiving = v }
+            if let v = try c.decodeIfPresent(Core.Server.self, forKey: .sending) { sending = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .username) { username = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .sendUsername) { sendUsername = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .password) { password = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .passwordSet) { passwordSet = v }
+        }
+    }
+}
+
+extension Core {
+    /// DeviceTransferState is where an offered transfer is.
+    public struct DeviceTransferState: Codable, Hashable, Sendable {
+        public var phase: String = ""
+        public var device: String = ""
+        public var error: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case phase = "Phase"
+            case device = "Device"
+            case error = "Error"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .phase) { phase = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .device) { device = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+        }
     }
 }
 
@@ -2667,6 +2744,24 @@ extension Core {
 }
 
 extension Core {
+    /// PushRelay is the user's own server that tells the phone about new mail.
+    public struct PushRelay: Codable, Hashable, Sendable {
+        public var url: String = ""
+        public var key: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case url = "URL"
+            case key = "Key"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .key) { key = v }
+        }
+    }
+}
+
+extension Core {
     /// Quota is the account's storage on its server, in bytes.
     public struct Quota: Codable, Hashable, Sendable {
         public var used: Int = 0
@@ -2680,6 +2775,42 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Int.self, forKey: .used) { used = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .limit) { limit = v }
+        }
+    }
+}
+
+extension Core {
+    /// DeviceTransferPreview is a transfer this device received and did not apply yet.
+    public struct DeviceTransferPreview: Codable, Hashable, Sendable {
+        public var id: String = ""
+        public var from: String = ""
+        public var accounts: [Core.DeviceTransferAccount] = []
+        public var signatures: Int = 0
+        public var views: Int = 0
+        public var labels: Int = 0
+        public var simpleLogin: Bool = false
+        public var push: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case from = "From"
+            case accounts = "Accounts"
+            case signatures = "Signatures"
+            case views = "Views"
+            case labels = "Labels"
+            case simpleLogin = "SimpleLogin"
+            case push = "Push"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .from) { from = v }
+            if let v = try c.decodeIfPresent([Core.DeviceTransferAccount].self, forKey: .accounts) { accounts = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .signatures) { signatures = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .views) { views = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .labels) { labels = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .simpleLogin) { simpleLogin = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .push) { push = v }
         }
     }
 }
@@ -3240,6 +3371,27 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .alias) { alias = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unread) { unread = v }
+        }
+    }
+}
+
+extension Core {
+    /// DeviceTransfer is an offer to set up another device of the user (ADR 0074).
+    public struct DeviceTransfer: Codable, Hashable, Sendable {
+        public var url: String = ""
+        public var expiresAt: GoTime = GoTime()
+        public var accounts: [Core.DeviceTransferAccount] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case url = "URL"
+            case expiresAt = "ExpiresAt"
+            case accounts = "Accounts"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .expiresAt) { expiresAt = v }
+            if let v = try c.decodeIfPresent([Core.DeviceTransferAccount].self, forKey: .accounts) { accounts = v }
         }
     }
 }
@@ -3882,6 +4034,24 @@ extension Core {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(Core.Level.self, forKey: .level) { level = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .reason) { reason = v }
+        }
+    }
+}
+
+extension Core {
+    /// DeviceTransferFailure is an account that was not added.
+    public struct DeviceTransferFailure: Codable, Hashable, Sendable {
+        public var email: String = ""
+        public var error: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case email = "Email"
+            case error = "Error"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
         }
     }
 }
@@ -4703,6 +4873,36 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .match) { match = v }
             if let v = try c.decodeIfPresent([Core.RuleCondition].self, forKey: .conditions) { conditions = v }
+        }
+    }
+}
+
+extension Core {
+    /// DeviceTransferAccount is one account of a transfer, without its credentials.
+    public struct DeviceTransferAccount: Codable, Hashable, Sendable {
+        public var accountID: Int = 0
+        public var email: String = ""
+        public var name: String = ""
+        public var host: String = ""
+        public var problem: String = ""
+        public var exists: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case accountID = "AccountID"
+            case email = "Email"
+            case name = "Name"
+            case host = "Host"
+            case problem = "Problem"
+            case exists = "Exists"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .host) { host = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .problem) { problem = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .exists) { exists = v }
         }
     }
 }

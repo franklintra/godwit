@@ -288,6 +288,11 @@ var hidden = map[string]bool{
 // testdata/ui_methods.txt. Every other non-hidden exported method reaches full
 // by default (testdata/full_methods.txt).
 var uiOnly = map[string]bool{
+	// The set-up of another device (ADR 0074): it hands out every account's
+	// credentials, so only Godwit's own interface may start or take one.
+	"StartDeviceTransfer": true, "StopDeviceTransfer": true, "DeviceTransferStatus": true,
+	"ReceiveDeviceTransfer": true, "ApplyDeviceTransfer": true,
+	"DeviceRoutes": true, "SetDeviceRoute": true, "PushRelay": true, "SetPushRelay": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.

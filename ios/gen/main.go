@@ -394,7 +394,7 @@ func (g *gen) service() string {
 		}
 		b.WriteString(comment(g.docs[m.Name], "    "))
 		call := strconv.Quote(m.Name) + ", [" + strings.Join(as, ", ") + "]"
-		fn := "    public func " + ident(lower(m.Name)) + "(" + strings.Join(ps, ", ") + ")"
+		fn := "    public nonisolated func " + ident(lower(m.Name)) + "(" + strings.Join(ps, ", ") + ")"
 		if m.Type.NumOut() == 2 && m.Type.Out(0).Kind() == reflect.Chan {
 			el := g.swift(m.Type.Out(0).Elem(), m.Name+"Event")
 			fmt.Fprintf(&b, "%s -> AsyncThrowingStream<%s, any Error> { stream(%s) }\n\n", fn, el, call)

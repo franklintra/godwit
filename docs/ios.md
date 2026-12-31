@@ -1,0 +1,79 @@
+# Godwit for iPhone and iPad
+
+A SwiftUI app over Godwit's own engine, which runs inside the app. Fork only (FORK.md). iOS 26 and later,
+French interface, bundle `org.tranie.godwit`.
+
+## Decisions (the user's, 2026-12-31)
+
+- The engine runs on the phone. The app works with the Mac off and offline; it keeps recent mail only.
+- Everything on screen is native SwiftUI. Web views show the body of a mail and nothing else.
+- First version: unified and per-account mailboxes, conversations, search, compose, reply, attachments, swipes,
+  undo send, three columns and a keyboard menu on the iPad, the user's views, labels, sign-in codes, masked
+  addresses, widgets, share sheet, Shortcuts, Apple notifications. No Wit and no AI.
+- Another Godwit sets the phone up with one QR code (ADR 0074).
+- Mail behind DavMail and Proton Bridge is reached over Tailscale with TLS. Plaintext stays loopback-only.
+
+## Parts
+
+| Path | What |
+|---|---|
+| `cmd/godwit-ios` | The engine as a C archive. JSON-RPC (package rpc, `ui` role) over function calls: iOS starts no second process, and the container's path is too long for a socket. |
+| `ios/gen` | `go run ./ios/gen` writes `GodwitKit/Sources/GodwitKit/Generated` from core. Never edit those files. |
+| `ios/GodwitKit` | Types (`Core.*`), calls (`Engine`), JSON-RPC client. No UIKit. |
+| `ios/Godwit/App` | `AppModel` (engine, shared state, events), `Router` (where the user is), `MailActions` (actions with undo), root views. |
+| `ios/Godwit/{Sidebar,List,Reader,Compose,Settings,Pairing,System}` | One folder per area. |
+| `ios/Shared` | Compiled into the app and its extensions. |
+| `ios/Widgets`, `ios/Share`, `ios/Notify` | The extensions. |
+| `ios/project.yml` | The Xcode project (XcodeGen). |
+
+## Rules
+
+- Read the engine's doc comments (`Generated/Service.swift`, then core) before a call. The desktop interface
+  (`app/`) shows how each call is meant to be used: follow its order of calls and its handling of errors.
+- Swift 6 with full concurrency checks. State is `@Observable @MainActor`. No Combine, no view model per view when
+  `@State` does, no third-party package.
+- System components first: `NavigationSplitView`, `List`, `Form`, `swipeActions`, `searchable`, `refreshable`,
+  `contextMenu`, `ToolbarItem`, SF Symbols, Liquid Glass as the system applies it. Semantic colours and fonts
+  only, so dark mode and Dynamic Type work. Touch targets of 44 pt. An `accessibilityLabel` on every icon button.
+- Texts are French literals, short and simple, as Apple Mail words them. "Boîte de réception", "Archiver".
+- A list reloads with `.task(id: model.changes)`, keeps its rows while it does, and never jumps.
+- Errors: a sentence the user understands, and what to do. Never `print` mail, an address or a secret.
+- Each area edits only its own folder. A change that another folder needs goes in the report, unless it is a
+  small addition to `App/` that breaks nobody.
+
+## Checking
+
+- `ios/Tools/typecheck-remote.sh [Godwit|Widgets|Share|Notify]`: types against the iOS SDK, about 15 s. Run it
+  after each file. It is the only Swift check for the app before GitHub's.
+- GodwitKit: `docker run --rm --memory 1800m --cpus 3 -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD/ios/GodwitKit:/w -w /w swift:6.2 swift test -j 2`.
+  Put logic worth a test there (it has no UIKit).
+- `.github/workflows/fork-ios.yml` builds the app and starts it in the simulator.
+
+## Set-up from another device (contract; ADR 0074)
+
+`core/devicetransfer.go` holds the API. The QR code holds `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key>`:
+32 random bytes in base64url. The sender listens on the computer's private addresses for 3 minutes, serves
+one transfer to a device that proves it has the key, and stops. The payload is AES-256-GCM under a key derived
+from it. It carries accounts with their credentials, signatures, identities, labels, views, the settings that make
+sense on a phone, SimpleLogin and the push relay. Rules stay on the computer, or both devices would run them.
+An account on localhost needs a `DeviceRoute`.
+
+## Notifications (contract)
+
+The relay (`vps/godwit-push` in the user's chezmoi repo) sees new mail on the server and pushes it to Apple.
+`PushRelay` gives the app its URL and bearer key.
+
+- `PUT <url>/v1/devices/<token hex>` `{"environment":"development","key":"<base64, 32 bytes>","name":"iPhone","accounts":["a@b.c"]}` → 204.
+  `DELETE` the same path → 204. `GET <url>/v1/health` → `{"ok":true}`. All with `Authorization: Bearer <key>`.
+- Push: `{"aps":{"alert":{"title":"Nouveau message"},"mutable-content":1,"sound":"default","category":"MAIL"},"e":"<base64>"}`.
+  `e` is AES-256-GCM in CryptoKit's combined form (12-byte nonce, ciphertext, 16-byte tag) under the device's key, of
+  `{"from":"","fromName":"","subject":"","snippet":"","account":"a@b.c","messageID":"<id@host>","date":"RFC 3339"}`.
+  At most 4096 bytes in all: the relay cuts the snippet. Apple sees only "Nouveau message".
+- `Notify` decrypts and fills in the notification. Without the key it leaves the title as it is.
+- Actions of the category `MAIL`: `ARCHIVE`, `REPLY` (text input), `READ`.
+
+## Sharing with the extensions
+
+No App Group: only the account holder can create one. The app and its extensions share a keychain access group,
+`$(AppIdentifierPrefix)org.tranie.godwit.shared`, for small values (unread count, the newest mail for the widget,
+the push key), and a named pasteboard of the team for shared files. The engine's secrets stay in the app's own group.

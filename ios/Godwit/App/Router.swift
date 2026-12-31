@@ -1,0 +1,88 @@
+import Foundation
+import GodwitKit
+import SwiftUI
+
+/// What a list shows.
+enum Mailbox: Hashable, Codable, Sendable {
+    /// Every account's mail of a role: "inbox", "starred", "sent", "drafts", "archive", "trash", "junk".
+    case unified(String)
+    /// One of the user's views (Core.SavedView).
+    case view(Int)
+    case folder(account: Int, folder: Int)
+    case label(Int)
+    /// The masked addresses, by site.
+    case masked
+
+    static let inbox = Mailbox.unified("inbox")
+}
+
+/// What a compose sheet starts from.
+struct ComposeRequest: Identifiable, Hashable, Sendable {
+    enum Start: Hashable, Sendable {
+        case new(accountID: Int)
+        /// mode: "reply", "reply_all" or "forward" (Engine.newDraft).
+        case answer(accountID: Int, mode: String, messageID: Int)
+        case draft(Int)
+        case mailto(URL)
+    }
+    let id = UUID()
+    var start: Start
+    /// Added once to the new draft: a share, a shortcut.
+    var to: [String] = []
+    var subject = ""
+    var text = ""
+    var files: [URL] = []
+
+    /// accountID 0 is the default account.
+    static func new(accountID: Int = 0) -> ComposeRequest { .init(start: .new(accountID: accountID)) }
+}
+
+enum AppSheet: Identifiable, Hashable {
+    case compose(ComposeRequest)
+    case settings
+    /// The set-up from another device; link is a scanned or opened godwit://setup link.
+    case pairing(link: URL?)
+
+    var id: String {
+        switch self {
+        case .compose(let r): r.id.uuidString
+        case .settings: "settings"
+        case .pairing: "pairing"
+        }
+    }
+}
+
+/// Where the user is. Views read and set it; it holds no mail.
+@MainActor @Observable
+final class Router {
+    enum Answer: Hashable { case reply, replyAll, forward }
+
+    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { thread = nil; compactColumn = .content } } }
+    /// The open conversation.
+    var thread: Int? { didSet { if thread != nil { compactColumn = .detail } } }
+    var sheet: AppSheet?
+    var searching = false
+    var columns = NavigationSplitViewVisibility.automatic
+    var compactColumn = NavigationSplitViewColumn.content
+    /// Set by a menu or a shortcut; ReaderView answers the open message and clears it.
+    var pendingAnswer: Answer?
+    /// A message to open, by its Message-ID header (a notification, a link); resolved by AppModel users in System/.
+    var pendingMessageID: String?
+
+    func reply(_ how: Answer) { if thread != nil { pendingAnswer = how } }
+
+    /// godwit://setup?…, godwit://compose, godwit://share, godwit://message?id=<Message-ID>, godwit://inbox, and mailto:.
+    func open(_ url: URL) {
+        if url.scheme == "mailto" { sheet = .compose(.init(start: .mailto(url))); return }
+        guard url.scheme == "godwit" else { return }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        switch url.host() {
+        case "setup": sheet = .pairing(link: url)
+        case "compose": sheet = .compose(.new())
+        case "share": sheet = SharedInbox.take().map(AppSheet.compose)
+        case "message": pendingMessageID = query.first { $0.name == "id" }?.value
+        case "inbox": mailbox = .inbox
+        default: break
+        }
+    }
+}

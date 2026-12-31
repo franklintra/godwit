@@ -72,15 +72,15 @@ jobs:
           app=build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
           codesign -s - --force --deep "$app"
           xcrun simctl install "$id" "$app"
-          (xcrun simctl launch --console-pty "$id" org.tranie.godwit > build/console.log 2>&1 &)
-          for _ in $(seq 60); do grep -q '^SPIKE' build/console.log && break; sleep 1; done
+          (xcrun simctl launch --console-pty "$id" org.tranie.godwit --self-test > build/console.log 2>&1 &)
+          for _ in $(seq 60); do grep -q '^GODWIT' build/console.log && break; sleep 1; done
           sleep 2; xcrun simctl io "$id" screenshot build/shot.png || true
           cat build/console.log
-          grep -q 'SPIKE OK' build/console.log
+          grep -q 'GODWIT ready' build/console.log
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-spike-${{ matrix.arch }}-${{ github.sha }}
+          name: ios-${{ matrix.arch }}-${{ github.sha }}
           path: |
             ios/build/xcodebuild.log
             ios/build/console.log

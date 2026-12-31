@@ -23,10 +23,10 @@ final class Peer: @unchecked Sendable {
 }
 
 @Test func callDecodesAndSendsPositionalParams() async throws {
-    let p = Peer { _, id in [#"{"jsonrpc":"2.0","id":\#(id!),"result":{"Threads":null,"NextCursor":"abc"}}"#] }
+    let p = Peer { _, id in [#"{"jsonrpc":"2.0","id":\#(id!),"result":{"Items":null,"NextCursor":"abc"}}"#] }
     let page = try await p.engine.listThreads(v: Core.View(), cursor: "", limit: 50)
     #expect(page.nextCursor == "abc")
-    #expect(page.threads.isEmpty)
+    #expect(page.items.isEmpty)
     #expect(p.sent[0].contains(#""method":"ListThreads""#))
     #expect(p.sent[0].contains(#","",50]"#) || p.sent[0].contains(#"50]"#))
 }

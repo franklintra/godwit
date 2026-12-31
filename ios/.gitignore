@@ -1,7 +1,7 @@
 /build/
 /*.xcodeproj/
 /Engine/*.a
-/Engine/*.h
+/build/engine/
 /Engine/lib/
 /Tools/profiles/
 /GodwitKit/.build/
