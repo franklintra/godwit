@@ -1,7 +1,8 @@
-// Command demo serves two made-up French mailboxes on 127.0.0.1 for the iOS
-// app's run in the simulator (ios/Tools/run-simulator.sh): it writes the
-// accounts, as core.AccountInput JSON, to the file it is given, and serves until
-// it is killed. What the app sends lands in the Sent folder, nowhere else.
+// Command demo serves two made-up French mailboxes and an archive of older
+// mail on 127.0.0.1 for the iOS app's run in the simulator
+// (ios/Tools/run-simulator.sh): it writes
+// {"accounts": [core.AccountInput], "archive": core.ArchiveServer} to the file
+// it is given, and serves until it is killed. What the app sends lands in the Sent folder, nowhere else.
 package main
 
 import (
@@ -20,6 +21,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
+	"github.com/godwit-email/godwit/core/archivetest"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 )
 
@@ -157,7 +159,8 @@ func main() {
 		smtp, _ := testmail.StartSMTP(tb{}, testmail.SaveToSent(im))
 		out = append(out, account{Email: a[0], Name: "Alice Martin", Alias: a[1], Username: "alice", Password: "secret", Receiving: at("imap", im.Addr), Sending: at("smtp", smtp)})
 	}
-	b, _ := json.Marshal(out)
+	archive := archivetest.Start(tb{}, archiveKey, archived(now)...)
+	b, _ := json.Marshal(map[string]any{"accounts": out, "archive": map[string]string{"URL": archive.URL, "Key": archive.Key}})
 	if err := os.WriteFile(os.Args[1]+".tmp", b, 0o600); err != nil {
 		log.Fatal(err)
 	}
