@@ -254,3 +254,13 @@ public struct RichText: Hashable, Sendable {
         return r.map { $0.with($0.text.replacing(String(layout), with: " ")) }
     }
 }
+
+public enum RichTextLink {
+    /// What was typed as the address of a link, or nil when it cannot be one.
+    public static func normalised(_ typed: String) -> String? {
+        if typed.isEmpty || typed.contains(where: \.isWhitespace) { return nil }
+        if RichText.opens(typed) { return typed.last == ":" || typed.hasSuffix("//") ? nil : typed }
+        if Addresses.isValid(typed) { return "mailto:" + typed }
+        return typed.contains(".") && !typed.contains("://") ? "https://" + typed : nil
+    }
+}

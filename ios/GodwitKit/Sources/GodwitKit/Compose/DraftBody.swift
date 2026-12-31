@@ -34,6 +34,20 @@ public struct DraftBody: Hashable, Sendable {
     /// Takes the signature of a draft whose sender changed; the rest stays as it is here.
     public mutating func sign(as html: String) { signature = Self.split(html).signature }
 
+    /// The Content-IDs of the draft's images that the read-only parts show.
+    public var imageIDs: [String] {
+        var out: [String] = []
+        func walk(_ nodes: [HTMLNode]) {
+            for n in nodes {
+                if n.name == "img", let src = n.attributes["src"], src.lowercased().hasPrefix("cid:") { out.append(String(src.dropFirst(4))) }
+                walk(n.children)
+            }
+        }
+        walk(HTMLNode.parse(kept) ?? [])
+        walk(HTMLNode.parse(quote) ?? [])
+        return out
+    }
+
     /// The first top-level blocks marked "quote" and "signature"; the rest is
     /// editable, as the engine reads it (mail.SplitDraft).
     static func split(_ html: String) -> (editable: String, quote: String, signature: String) {

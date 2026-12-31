@@ -70,6 +70,14 @@ public enum ListEditing {
         return String(out)
     }
 
+    /// Where the cursor at offset is once edits are made: after what is written there.
+    public static func moved(_ offset: Int, by edits: [Edit]) -> Int {
+        edits.reduce(offset) { at, e in
+            if e.range.upperBound <= offset { return at + e.text.count - e.range.count }
+            return e.range.lowerBound < offset ? at - (offset - e.range.lowerBound) + e.text.count : at
+        }
+    }
+
     /// edits, with the numbers of every list counting from 1 once they are made.
     /// The last edit comes first, so that each range is right when its turn comes.
     private static func settled(_ edits: [Edit], _ text: String) -> [Edit] {

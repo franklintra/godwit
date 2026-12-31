@@ -76,6 +76,7 @@ private typealias Run = RichText.Run
     #expect(body.html == "<p></p>" + signature + quote)
     body.text = RichText("Merci")
     #expect(body.html == "<p>Merci</p>" + signature + quote)
+    #expect(body.imageIDs == ["a@b"])
     body.sign(as: #"<p>ignored</p><div data-godwit="signature"><p>Autre</p></div>"#)
     body.quote = ""
     #expect(body.html == #"<p>Merci</p><div data-godwit="signature"><p>Autre</p></div>"#)
@@ -120,6 +121,15 @@ private typealias Run = RichText.Run
     #expect(typed("•\ta", "•\tab", 4) == "•\tab")
     #expect(typed("x\n•\ta", "x\n•a", 3) == "x\na") // Backspace after the marker
     #expect(typed("12.\ta", "12.a", 3) == "a")
+}
+
+@Test func theCursorFollowsTheMarkers() {
+    func caret(_ old: String, _ new: String, _ at: Int) -> Int { ListEditing.moved(at, by: ListEditing.follow(from: old, to: new, caret: at)) }
+    #expect(caret("•\ta", "•\ta\n", 4) == 6)
+    #expect(caret("•\ta\n•\t", "•\ta\n•\t\n", 7) == 4)
+    #expect(caret("1.\ta\n2.\tb", "1.\ta\n\n2.\tb", 5) == 8)
+    #expect(caret("x\n•\ta", "x\n•a", 3) == 2)
+    #expect(ListEditing.moved(3, by: ListEditing.toggle(.bullet, in: "a\nb\nc", selection: 0..<3)) == 7)
 }
 
 // MARK: Addresses
@@ -240,4 +250,11 @@ private typealias Run = RichText.Run
         #expect(SendHints.mentionsAttachment(t), "\(t)")
     }
     for t in ["À demain", "un joint d'étanchéité", "je suis attaché à"] { #expect(!SendHints.mentionsAttachment(t), "\(t)") }
+}
+
+@Test func completesLinks() {
+    #expect(RichTextLink.normalised("exemple.fr/a") == "https://exemple.fr/a")
+    #expect(RichTextLink.normalised("a@b.c") == "mailto:a@b.c")
+    #expect(RichTextLink.normalised("http://a.b") == "http://a.b")
+    for bad in ["", "a b.c", "bonjour", "https://", "ftp://a.b", "javascript:alert(1)"] { #expect(RichTextLink.normalised(bad) == nil, "\(bad)") }
 }

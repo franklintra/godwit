@@ -20,6 +20,7 @@ public final class DraftSaver {
     @ObservationIgnored private var saved = 0
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var tail: Task<Void, Never>?
+    @ObservationIgnored private var stopped = false
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private let save: @MainActor (Int) async throws -> Int
 
@@ -72,9 +73,15 @@ public final class DraftSaver {
         }
     }
 
+    /// No save starts by itself any more: the draft was sent or deleted.
+    public func stop() {
+        stopped = true
+        timer?.cancel()
+    }
+
     private func schedule(_ after: Duration) {
         timer?.cancel()
-        guard status != .conflict else { return }
+        guard !stopped, status != .conflict else { return }
         timer = Task { [weak self] in
             try? await Task.sleep(for: after)
             guard !Task.isCancelled, let self else { return }
