@@ -355,6 +355,7 @@ func (s *Service) Changes(ctx context.Context, since uint64) (Delta, error) {
 // accountsChanged announces that account id's row changed, or that the
 // account was added or removed (0: some accounts), after the write committed.
 func (s *Service) accountsChanged(id int64) {
+	s.loadTailnetHosts(context.Background()) // before a worker connects
 	s.bus.Publish(events.Event{Type: events.AccountsChanged, AccountID: id})
 }
 

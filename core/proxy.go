@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/godwit-email/godwit/core/store"
 	"github.com/godwit-email/godwit/internal/sysproxy"
 	"github.com/zalando/go-keyring"
 )
@@ -60,6 +62,10 @@ func (s *Service) Proxy(u *url.URL) *url.URL {
 	if sysproxy.OnThisComputer(h) {
 		return nil
 	}
+	// nor does the user's mail server on their own Tailscale network, which no proxy reaches
+	if own := s.tailnetHosts.Load(); own != nil && slices.Contains(*own, strings.ToLower(h)) {
+		return nil
+	}
 	switch c := s.proxy.Load(); c.mode {
 	case ProxyOff:
 		return nil
@@ -72,6 +78,29 @@ func (s *Service) Proxy(u *url.URL) *url.URL {
 	}
 	return s.opts.SystemProxy(u)
 }
+
+// loadTailnetHosts keeps the accounts' own servers on a Tailscale network for
+// Proxy. Only those exact hosts: a name under ts.net can be public (Tailscale
+// Funnel), so a mail's image there must still go through the proxy.
+func (s *Service) loadTailnetHosts(ctx context.Context) {
+	rows, err := s.db.Query(ctx, "SELECT recv_host FROM accounts UNION SELECT send_host FROM accounts")
+	if err != nil {
+		slog.Warn("reading the accounts' servers for the proxy", "err", err)
+		return
+	}
+	var own []string
+	for _, r := range rows.Values {
+		h := strings.ToLower(store.Str(r[0]))
+		ip, err := netip.ParseAddr(h)
+		if strings.HasSuffix(h, ".ts.net") || err == nil && (tailnet.Contains(ip.Unmap()) || tailnet6.Contains(ip)) {
+			own = append(own, h)
+		}
+	}
+	s.tailnetHosts.Store(&own)
+}
+
+// tailnet6 is Tailscale's IPv6 range (tailnet: its IPv4 one).
+var tailnet6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 
 // proxyConfig is the saved proxy Proxy decides by, kept in memory
 // (Service.proxy) so a dial reads neither the database nor the keychain.
