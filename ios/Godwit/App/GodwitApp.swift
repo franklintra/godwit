@@ -47,6 +47,7 @@ struct RootView: View {
             switch sheet {
             case .compose(let request): ComposeView(request: request)
             case .settings: SettingsView()
+            case .addAccount: AddAccountView()
             case .pairing(let link): PairingView(link: link)
             }
         }
