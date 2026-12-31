@@ -22,6 +22,9 @@ enum EngineMessage {
     static func plain(_ message: String) -> String {
         let low = message.lowercased()
         func says(_ words: String...) -> Bool { words.contains(where: low.contains) }
+        for (role, name) in [("archive", "Archives"), ("junk", "Indésirables"), ("trash", "Corbeille"), ("inbox", "Boîte de réception")]
+        where says("the account has no \(role) folder") { return "Ce compte n'a pas de dossier « \(name) »." }
+        if low.hasPrefix("unsupported") { return "Le serveur de ce compte ne le permet pas." }
         if says("already an account") { return texts[ErrorCode.accountExists]! }
         if says("authentication failed", "auth_failed", "invalid credentials") { return texts[ErrorCode.authFailed]! }
         if says("no such host", "connection refused", "timeout", "timed out", "deadline exceeded", "no route to host", "network is unreachable", "unreachable") {
@@ -54,6 +57,11 @@ enum EngineMessage {
         ErrorCode.signatureName: "Le nom d'une signature a de 1 à 64 caractères.",
         ErrorCode.signatureNotFound: "Cette signature n'existe plus.",
         ErrorCode.invalidView: "Impossible d'enregistrer cette vue.",
+        ErrorCode.purgeTooLate: "Trop tard : le message est déjà supprimé définitivement.",
+        ErrorCode.invalidState: "Trop tard : cela a changé entre-temps.",
+        ErrorCode.staleDraft: "Ce brouillon est en cours d'envoi, ou il a changé ailleurs.",
+        ErrorCode.simpleloginAliasNotFound: "Cette adresse n'existe plus chez SimpleLogin.",
+        ErrorCode.simpleloginMailbox: "SimpleLogin ne connaît pas cette boîte. Actualisez la liste, puis réessayez.",
         ErrorCode.simpleloginOff: "Il faut une clé d'API pour activer SimpleLogin.",
         ErrorCode.simpleloginAuth: "SimpleLogin a refusé la clé d'API. Vérifiez-la, ou créez-en une autre.",
         ErrorCode.simpleloginBaseUrl: "L'adresse doit commencer par https:// et ne contenir aucun chemin.",

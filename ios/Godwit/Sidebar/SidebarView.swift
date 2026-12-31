@@ -98,7 +98,7 @@ struct SidebarView: View {
 
     @ViewBuilder private func inbox(_ account: Core.Account, _ inboxes: [Core.Folder], depth: CGFloat) -> some View {
         if account.kind != "local_archive", let folder = inboxes.first(where: { $0.accountID == account.id }) {
-            Label { Text(verbatim: account.shownName).lineLimit(1) } icon: { SidebarAccountMark(account: account, size: 24) }
+            Label { Text(verbatim: account.shownName).lineLimit(1) } icon: { AccountMark(account, size: 24) }
                 .padding(.leading, 12 + depth * 16)
                 .badge(folder.unread)
                 .tag(Mailbox.folder(account: account.id, folder: folder.id))
@@ -108,7 +108,7 @@ struct SidebarView: View {
     @ViewBuilder private var views: some View {
         if !model.views.isEmpty {
             Section("Vues", isExpanded: isOpen("views", default: true)) {
-                ForEach(model.views, id: \.id) { line(.view($0.id), $0.name, MailSymbol.of($0.icon), $0.unread) }
+                ForEach(model.views, id: \.id) { line(.view($0.id), $0.name, SettingsPalette.symbol($0.icon) ?? "folder", $0.unread) }
             }
         }
     }
@@ -118,7 +118,7 @@ struct SidebarView: View {
         let used = model.labels.filter { $0.count > 0 }
         if !used.isEmpty {
             Section("Étiquettes", isExpanded: isOpen("labels", default: true)) {
-                ForEach(used, id: \.id) { line(.label($0.id), $0.name, MailSymbol.of($0.icon), $0.unread).listItemTint(MailColor.of($0.color)) }
+                ForEach(used, id: \.id) { line(.label($0.id), $0.name, SettingsPalette.symbol($0.icon) ?? "folder", $0.unread).listItemTint(SettingsPalette.colour($0.color)) }
             }
         }
     }
@@ -127,7 +127,7 @@ struct SidebarView: View {
 
     private func heading(_ account: Core.Account) -> some View {
         HStack(spacing: 8) {
-            SidebarAccountMark(account: account, size: 22)
+            AccountMark(account, size: 22)
             Text(verbatim: account.shownName).lineLimit(1)
             switch model.sync.health(account) {
             case .fine: EmptyView()
@@ -250,40 +250,5 @@ private struct SyncLine: View {
         let time = ListText(now: now).time(date)
         if Calendar.current.isDate(date, inSameDayAs: now) { return "à \(time)" }
         return time.contains("/") ? "le \(time)" : time
-    }
-}
-
-/// An account's picture: the user's own (AccountIcon), the symbol they chose, or its first letter.
-struct SidebarAccountMark: View {
-    let account: Core.Account
-    let size: CGFloat
-    @Environment(AppModel.self) private var model
-    @State private var image: UIImage?
-
-    var body: some View {
-        Group {
-            if let image { Image(uiImage: image).resizable().scaledToFill() } else {
-                ZStack {
-                    Rectangle().fill(color.gradient)
-                    if account.icon.hasPrefix("label:") { Image(systemName: MailSymbol.of(String(account.icon.dropFirst(6)))).font(.system(size: size * 0.5, weight: .medium)) }
-                    else if account.kind == "local_archive" { Image(systemName: "archivebox").font(.system(size: size * 0.5, weight: .medium)) }
-                    else { Text(verbatim: account.email.first.map { String($0).uppercased() } ?? "@").font(.system(size: size * 0.55, weight: .semibold, design: .rounded)) }
-                }
-                .foregroundStyle(.white)
-            }
-        }
-        .frame(width: size, height: size).clipShape(.rect(cornerRadius: size * 0.25))
-        .accessibilityHidden(true)
-        .task(id: account.icon) {
-            guard account.icon.hasPrefix("image:") else { image = nil; return }
-            // UIImage does not read an SVG: the letter stands in for it.
-            image = (try? await model.engine.accountIcon(id: account.id)).flatMap { UIImage(data: $0.data)?.preparingThumbnail(of: CGSize(width: 96, height: 96)) }
-        }
-    }
-
-    /// The same colour from one launch to the next.
-    private var color: Color {
-        let colors: [Color] = [.blue, .indigo, .purple, .pink, .red, .orange, .green, .teal]
-        return colors[account.email.lowercased().utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff } % colors.count]
     }
 }

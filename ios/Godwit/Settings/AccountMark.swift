@@ -1,7 +1,8 @@
 import GodwitKit
 import SwiftUI
 
-/// An account's picture: its own icon, else its first letter on a colour that stays the same.
+/// An account's picture: its own icon, else its first letter on a colour that
+/// stays the same from one launch to the next.
 struct AccountMark: View {
     var name = ""
     var email = ""
@@ -22,7 +23,7 @@ struct AccountMark: View {
             } else {
                 ZStack {
                     Rectangle().fill(colour.gradient)
-                    if let symbol = SettingsPalette.symbol(ofIcon: icon) {
+                    if let symbol = SettingsPalette.symbol(ofIcon: icon) ?? (account?.kind == "local_archive" ? "archivebox" : nil) {
                         Image(systemName: symbol).font(.system(size: size * 0.5, weight: .medium))
                     } else {
                         Text(verbatim: letter).font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
@@ -36,7 +37,7 @@ struct AccountMark: View {
         .task(id: icon) {
             guard let account, icon.hasPrefix("image:") else { image = nil; return }
             // An SVG has no UIImage: the letter stands in for it.
-            image = (try? await model.engine.accountIcon(id: account.id)).flatMap { UIImage(data: $0.data) }
+            image = (try? await model.engine.accountIcon(id: account.id)).flatMap { UIImage(data: $0.data)?.preparingThumbnail(of: CGSize(width: 96, height: 96)) }
         }
     }
 

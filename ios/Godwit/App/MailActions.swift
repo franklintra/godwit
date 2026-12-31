@@ -446,32 +446,13 @@ final class MailActions {
 
     /// An error of the engine in the user's words; nil for a cancellation.
     static func explain(_ error: any Error) -> String? {
-        if error is CancellationError { return nil }
         if let refusal = error as? Refusal { return refusal.text }
-        guard let error = error as? EngineError else { return error.localizedDescription }
-        switch error.code {
-        case ErrorCode.canceled: return nil
-        case ErrorCode.closed: return "Godwit s'est arrêté. Fermez l'app, puis rouvrez-la."
-        case ErrorCode.purgeTooLate: return "Trop tard : le message est déjà supprimé définitivement."
-        case ErrorCode.invalidState: return "Trop tard : ce message a changé entre-temps."
-        case ErrorCode.keychainUnavailable: return "Le trousseau est indisponible. Déverrouillez l'appareil, puis réessayez."
-        case ErrorCode.authFailed, ErrorCode.invalidGrant, ErrorCode.secretNotFound: return "Le serveur a refusé la connexion. Reconnectez le compte dans les réglages."
-        case ErrorCode.deadline: return "Le serveur ne répond pas. Réessayez dans un instant."
-        case ErrorCode.simpleloginOff: return "SimpleLogin n'est pas activé. Ajoutez sa clé d'API dans les réglages."
-        case ErrorCode.simpleloginAuth: return "SimpleLogin a refusé la clé d'API. Vérifiez-la dans les réglages."
-        case ErrorCode.simpleloginAliasNotFound: return "Cette adresse n'existe plus chez SimpleLogin."
-        case ErrorCode.staleDraft: return "Ce brouillon est en cours d'envoi ou a changé ailleurs."
-        default: break
+        // Away from the settings, it also says where to go.
+        if let code = (error as? EngineError)?.code, [ErrorCode.authFailed, ErrorCode.invalidGrant, ErrorCode.secretNotFound].contains(code) {
+            return "Le serveur a refusé la connexion. Reconnectez le compte dans les réglages."
         }
-        // These have no code (core.ErrNoRoleFolder, core.requireFeature).
-        let text = error.message.lowercased()
-        for (role, name) in [("archive", "archives"), ("junk", "indésirables"), ("trash", "corbeille"), ("inbox", "boîte de réception")]
-        where text.contains("the account has no \(role) folder") { return "Ce compte n'a pas de dossier « \(name) »." }
-        if text.hasPrefix("unsupported") { return "Le serveur de ce compte ne le permet pas." }
-        if ["no such host", "refused", "timeout", "timed out", "unreachable", "network"].contains(where: text.contains) {
-            return "Le serveur est injoignable. Vérifiez votre connexion, puis réessayez."
-        }
-        return "L'action a échoué. Réessayez."
+        let text = EngineMessage.text(error)
+        return text.isEmpty ? nil : text
     }
 }
 

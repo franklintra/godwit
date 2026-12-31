@@ -42,7 +42,7 @@ struct LabelSheet: View {
         } label: {
             HStack {
                 Label { Text(verbatim: label.name).foregroundStyle(Color.primary) } icon: {
-                    Image(systemName: MailSymbol.of(label.icon)).foregroundStyle(MailColor.of(label.color))
+                    Image(systemName: SettingsPalette.symbol(label.icon) ?? "folder").foregroundStyle(SettingsPalette.colour(label.color))
                 }
                 Spacer()
                 switch mark {
