@@ -68,10 +68,25 @@ func TestMaskedSites(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Invoices", sites[0].Addresses[0].Label)
 
-	made, err := e.s.CreateMaskedAddress(bg, "https://www.books.example/account")
+	made, err := e.s.CreateMaskedAddress(bg, MaskedAddressInput{Site: "https://www.books.example/account"})
 	require.NoError(t, err)
 	assert.Equal(t, "books.cat@sl.example", made.Email)
 	assert.Equal(t, "Used on www.books.example", made.Note)
+	assert.Equal(t, "alice@example.com", made.Mailboxes[0].Email, "the default mailbox")
+
+	made, err = e.s.CreateMaskedAddress(bg, MaskedAddressInput{Site: "books.example", Prefix: " Reading.Club ", SignedSuffix: "@own.example.SIGNED", MailboxID: 2})
+	require.NoError(t, err)
+	assert.Equal(t, "reading.club@own.example", made.Email, "the prefix and the domain chosen")
+	assert.Equal(t, "Used on books.example", made.Note, "still the site's")
+	assert.Equal(t, "other@example.com", made.Mailboxes[0].Email)
+	_, err = e.s.CreateMaskedAddress(bg, MaskedAddressInput{Site: "books.example", MailboxID: 99})
+	assert.ErrorIs(t, err, ErrSimpleLoginMailbox)
+}
+
+func TestMaskedPrefix(t *testing.T) {
+	for site, want := range map[string]string{"": "", " ": "", "https://www.books.example/account": "books", "Books.example": "books", "My shop": "myshop"} {
+		assert.Equal(t, want, MaskedPrefix(site), site)
+	}
 }
 
 // maskedDraft is a masked draft from alice to someone.
@@ -270,7 +285,7 @@ func TestMaskedDraftRestoresSender(t *testing.T) {
 func TestMaskForSameNameOtherSite(t *testing.T) {
 	e, sl, _ := simpleLoginEnv(t)
 	e.enableSimpleLogin(t, sl)
-	_, err := e.s.CreateMaskedAddress(bg, "delta.com")
+	_, err := e.s.CreateMaskedAddress(bg, MaskedAddressInput{Site: "delta.com"})
 	require.NoError(t, err)
 	c, err := e.s.MaskFor(bg, e.acc.ID, "info@mail.delta.com", true)
 	require.NoError(t, err)

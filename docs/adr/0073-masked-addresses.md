@@ -22,11 +22,15 @@ an address off from the mail that annoys them.
   no API, so its addresses link to the Apple account.
 - **Rename writes the first line of the note**, never SimpleLogin's name, which the people written to see. The
   other lines stay, among them the site the alias was made for.
+- **The user can choose a new address**: what it starts with (the site's name until typed over), the domain,
+  among those SimpleLogin offers, and on the page the mailbox it forwards to. In compose, "Choose the address"
+  makes it at once, and the draft leaves from it whoever it is for.
 - **Compose has one switch**, and hiding the address is a state of the draft (`masked_drafts`), not a choice
   of alias. The alias follows the first recipient: at the switch, the one their site has; at the send, the
   same, or a new one when the recipient changed or has none. So an abandoned draft makes no alias, and one
   site never sees another's. The alias of a site serves the domain it was made for or heard from: delta.com's
-  is not delta.nl's. A new alias takes one of SimpleLogin's own domains, not the user's, which would name them.
+  is not delta.nl's. A new alias takes one of SimpleLogin's own domains, not the user's, which would name them,
+  unless the user picks the address.
 
 ## The address never leaves
 
@@ -41,6 +45,7 @@ an address off from the mail that annoys them.
 
 ## Egress
 
-`CreateMaskedAddress`, `RenameSimpleLoginAlias` and the send of a masked draft reach the SimpleLogin
-instance the user set up, and are audited with its host as in ADR 0053. `MaskedSites`, `MaskedMail`,
+`SimpleLoginAliasOptions` (asked as the dialog opens), `CreateMaskedAddress`, `RenameSimpleLoginAlias` and
+the send of a masked draft reach the SimpleLogin instance the user set up, and are audited with its host as in
+ADR 0053. `MaskedSites`, `MaskedMail`,
 `MaskFor` and `SetDraftMasked` read or write stored data only. The `mcp` role gets none of them.
