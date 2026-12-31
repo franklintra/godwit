@@ -1942,9 +1942,12 @@ func (r *reader) clearGlass(b *msgBody) {
 // the column; any other is left to scroll the reader. The page gets whole pixels: what is left of
 // one adds to the next move.
 func (r *reader) panBody(b *msgBody, ev ui.ScrollEvent) bool {
-	if b.view == nil {
-		return false
-	}
+	return b.view != nil && r.p.a.panView(b.view, &b.pan, ev)
+}
+
+// panView hands the page view a wheel turned sideways; pan is the part of a
+// pixel it has yet to get.
+func (a *App) panView(view ui.NativeWebView, pan *float32, ev ui.ScrollEvent) bool {
 	dx, dy := ev.DX, ev.DY
 	if dx == 0 && ev.Mods&ui.Shift != 0 { // Shift turns a wheel sideways, as the scroll containers have it
 		dx, dy = dy, 0
@@ -1952,10 +1955,10 @@ func (r *reader) panBody(b *msgBody, ev ui.ScrollEvent) bool {
 	if math.Abs(float64(dx)) <= math.Abs(float64(dy)) {
 		return false
 	}
-	b.pan += dx
-	if whole := math.Trunc(float64(b.pan)); whole != 0 {
-		b.pan -= float32(whole)
-		r.p.a.plat.BodyPan(b.view, int(ev.X), int(ev.Y), int(whole))
+	*pan += dx
+	if whole := math.Trunc(float64(*pan)); whole != 0 {
+		*pan -= float32(whole)
+		a.plat.BodyPan(view, int(ev.X), int(ev.Y), int(whole))
 	}
 	return true
 }
@@ -3437,6 +3440,10 @@ func (a *App) readerOf(v ui.NativeWebView) *reader {
 // BodyHeight is told the height, in CSS pixels, of message's body as its
 // page laid it out: its element takes it.
 func (a *App) BodyHeight(view ui.NativeWebView, message int64, px int) {
+	if p := a.archivedView(view); p != nil {
+		p.height = px
+		return
+	}
 	if b := a.readerOf(view).shown(view, message); b != nil {
 		b.height = px
 		b.glassSet = false // the page listens now: what it was told before it loaded was dropped
@@ -3446,6 +3453,10 @@ func (a *App) BodyHeight(view ui.NativeWebView, message int64, px int) {
 
 // BodyPainted follows layout and a browser paint opportunity for this binding.
 func (a *App) BodyPainted(view ui.NativeWebView, message int64) {
+	if p := a.archivedView(view); p != nil {
+		p.painted = true
+		return
+	}
 	if b := a.readerOf(view).shown(view, message); b != nil {
 		b.painted = true
 		a.bodyDrawable(b, message)
@@ -3471,21 +3482,25 @@ func (a *App) bodyDrawable(b *msgBody, id int64) {
 // BodyLink opens a link of a body's page as one of the native reader's:
 // http(s) after the confirmation, mailto in a compose window.
 func (a *App) BodyLink(view ui.NativeWebView, link string) {
-	if a.readerOf(view).current(view) {
+	if a.archivedView(view) != nil || a.readerOf(view).current(view) {
 		a.openLink(link)
 	}
 }
 
 // BodyNavigate goes back or forward for a body's page (⌘[ and ⌘]).
 func (a *App) BodyNavigate(view ui.NativeWebView, dir int) {
-	if a.readerOf(view).current(view) {
+	if p := a.archivedView(view); p != nil && dir < 0 {
+		p.back() // Escape too
+		return
+	}
+	if a.archivedView(view) != nil || a.readerOf(view).current(view) {
 		a.Navigate(dir)
 	}
 }
 
 // BodySearch opens the search palette for a body's page (⌘F, ⌘K).
 func (a *App) BodySearch(view ui.NativeWebView) {
-	if a.readerOf(view).current(view) {
+	if a.archivedView(view) != nil || a.readerOf(view).current(view) {
 		a.openPalette()
 	}
 }
@@ -3499,6 +3514,10 @@ func (a *App) BodySave(view ui.NativeWebView) {
 
 // BodyPrint prints the message of a body's page (⌘P).
 func (a *App) BodyPrint(view ui.NativeWebView) {
+	if p := a.archivedView(view); p != nil {
+		p.print()
+		return
+	}
 	if r := a.readerOf(view); r.focusView(view) {
 		r.printMail()
 	}
@@ -3518,7 +3537,7 @@ func (a *App) BodyAct(view ui.NativeWebView, act string) {
 
 // BodySidebar folds or expands the sidebar for a body's page (⌘B).
 func (a *App) BodySidebar(view ui.NativeWebView) {
-	if a.readerOf(view).current(view) {
+	if a.archivedView(view) != nil || a.readerOf(view).current(view) {
 		a.ToggleSidebar()
 	}
 }

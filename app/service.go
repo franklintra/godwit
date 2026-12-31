@@ -20,6 +20,13 @@ type Service interface {
 	OpenPGPStatus(ctx context.Context) (core.GPGInfo, error)
 	SetAccountOpenPGP(ctx context.Context, accountID int64, o core.AccountOpenPGP) (core.AccountOpenPGP, error)
 	SetGPGPath(ctx context.Context, path string) (core.GPGInfo, error)
+	// The user's mail archive (ADR 0075): asked only when the user does.
+	AnswerArchived(ctx context.Context, id int64, mode string) (core.Draft, error)
+	ArchivedAttachment(ctx context.Context, id int64, file string) (string, error)
+	GetArchiveServer(ctx context.Context) (core.ArchiveServer, error)
+	GetArchivedMail(ctx context.Context, id int64) (core.ArchivedMail, error)
+	SearchArchive(ctx context.Context, q core.ArchiveQuery) (core.ArchivePage, error)
+	SetArchiveServer(ctx context.Context, a core.ArchiveServer) error
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
 	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)

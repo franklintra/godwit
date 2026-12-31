@@ -339,6 +339,29 @@ func TestReaderFirstLoadReusesOnlyMatchingBlockedSnapshot(t *testing.T) {
 	}
 }
 
+// A mail of the user's archive has a negative id: the page shows what native
+// read of it, again after a failed load, and no setting loads its images.
+func TestReaderArchivedMail(t *testing.T) {
+	f := newReaderFixture(t)
+	f.setRemoteImages(t, "auto")
+	f.r.getMessage = func(context.Context, Service, int64, bool) (core.Message, error) {
+		t.Error("the archived mail was looked for among the stored ones")
+		return core.Message{}, errors.New("no such message")
+	}
+	id := f.pages.Register(new(int), "reader")
+	f.r.Bind(id, -7, &core.Message{MessageSummary: core.MessageSummary{ID: -7}, HTML: "<p>old</p>", RemoteImagesBlocked: 2})
+	gone, cancel := context.WithCancel(f.ctx(id))
+	cancel()
+	_, _ = f.p.Load(gone, id)
+	b, err := f.load(id)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"<p>old</p>", false, 2}, []any{b.HTML, b.Remote, b.Blocked})
+	f.r.ReloadImages(-7, true)
+	b, err = f.load(id)
+	require.NoError(t, err)
+	assert.False(t, b.Remote)
+}
+
 func TestReaderTranslationKeepsBodyAndImagePolicy(t *testing.T) {
 	f := newReaderFixture(t)
 	m := f.remoteMail(t, "Hello reader", "https://tracker.example/pixel.png")
