@@ -1368,6 +1368,7 @@ function Compose({
               />
               <AliasDialog
                 open={aliasFor !== 0}
+                suggested={(mask?.site ?? "").toLowerCase().replace(/[^a-z0-9_-]/g, "")}
                 options={api.aliasOptions}
                 create={createAlias}
                 onCreated={(a) => {
