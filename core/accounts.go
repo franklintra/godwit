@@ -49,10 +49,14 @@ func (s *Service) oauthClientUser(id int64) string { return s.keyringUser(id) + 
 // has one; else it signs in with the receiving slot's (keyringUser).
 func (s *Service) sendUser(id int64) string { return s.keyringUser(id) + "/send" }
 
+// routeUser is the keychain entry of the password the user's other devices
+// sign in to the account with, when its DeviceRoute has one (ADR 0074).
+func (s *Service) routeUser(id int64) string { return s.keyringUser(id) + "/device" }
+
 // deleteCredentials removes the account's keychain entries; missing ones are fine.
 func (s *Service) deleteCredentials(id int64) error {
 	var errs []error
-	for _, u := range []string{s.keyringUser(id), s.oauthClientUser(id), s.sendUser(id)} {
+	for _, u := range []string{s.keyringUser(id), s.oauthClientUser(id), s.sendUser(id), s.routeUser(id)} {
 		if err := keychainDelete(u); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			errs = append(errs, err)
 		}
@@ -335,16 +339,55 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 	if in.Provider == "" {
 		in.Provider = "other"
 	}
-	rows, err := s.db.Query(ctx, "SELECT count(*) FROM accounts WHERE kind != ?", KindLocalArchive) // a local archive is never the default
+	id, undo, err := s.insertAccount(ctx, newAccount{in: in, sync: sync, recvAuth: recvAuth, sendAuth: sendAuth, features: encodeFeatures(checked.desc),
+		receiveOnly: receiveOnly, secret: secret, client: g.client})
 	if err != nil {
 		return Account{}, err
+	}
+	if in.Signature != "" { // its images checked above: only the database can fail it now
+		if _, err := s.UpdateAccount(ctx, id, AccountPatch{Signature: &in.Signature}); err != nil {
+			return Account{}, fmt.Errorf("save the signature: %w", undo(err))
+		}
+	}
+	if g.AccessToken != "" && in.receiving() != auth.Graph {
+		s.cacheToken(id, g.Grant)
+	}
+	s.accountsChanged(0) // a new default account clears the old one's flag
+	s.startWorker(id)
+	return s.account(ctx, id)
+}
+
+// newAccount is an account insertAccount stores: checked servers (AddAccount)
+// or another device's (ApplyDeviceTransfer).
+type newAccount struct {
+	in                 AccountInput // its Signature is the caller's to save
+	sync               SyncRange
+	recvAuth, sendAuth string
+	features           any // encodeFeatures', nil for none read yet
+	receiveOnly        bool
+	secret             string      // the receiving slot's password or token, or the refresh token
+	client             OAuthClient // the user's own; zero for the provider's
+	// more is written in the account's transaction, after its row: it finds
+	// the account by its address, and undo takes back what cascades from it.
+	more []sqlite.Statement
+}
+
+// insertAccount stores n's account, then its credentials in the keychain:
+// both or neither. undo takes all of it back out, for a later step that
+// failed, and returns that step's error with its own. The caller announces
+// the account and starts its worker.
+func (s *Service) insertAccount(ctx context.Context, n newAccount) (id int64, undo func(error) error, err error) {
+	in := n.in
+	rows, err := s.db.Query(ctx, "SELECT count(*) FROM accounts WHERE kind != ?", KindLocalArchive) // a local archive is never the default
+	if err != nil {
+		return 0, nil, err
 	}
 	isDefault := in.IsDefault || store.Int(rows.Values[0][0]) == 0
 	var prevDefault int64
 	if isDefault {
 		prev, err := s.db.Query(ctx, "SELECT id FROM accounts WHERE is_default = 1 LIMIT 1")
 		if err != nil {
-			return Account{}, err
+			return 0, nil, err
 		}
 		if len(prev.Values) > 0 {
 			prevDefault = store.Int(prev.Values[0][0])
@@ -359,8 +402,8 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		SQL: `INSERT INTO accounts(email, name, alias, is_default, sync_limit, sync_since_months, recv_auth, send_auth, status, username, send_username,
 			recv_protocol, recv_host, recv_port, recv_security, recv_path, send_protocol, send_host, send_port, send_security, created_at, provider, oauth_client_id, features, receive_only, position)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (` + nextListPosition + `))`,
-		Args: []any{in.Email, in.Name, in.Alias, b2i(isDefault), sync.Limit, sync.Months, recvAuth, sendAuth, in.username(), in.SendUsername,
-			in.receiving(), in.Receiving.Host, in.Receiving.Port, string(in.Receiving.Security), in.Receiving.Path, in.sending(), in.Sending.Host, in.Sending.Port, string(in.Sending.Security), time.Now().Unix(), in.Provider, in.oauthClientID, encodeFeatures(checked.desc), b2i(receiveOnly)},
+		Args: []any{in.Email, in.Name, in.Alias, b2i(isDefault), n.sync.Limit, n.sync.Months, n.recvAuth, n.sendAuth, in.username(), in.SendUsername,
+			in.receiving(), in.Receiving.Host, in.Receiving.Port, string(in.Receiving.Security), in.Receiving.Path, in.sending(), in.Sending.Host, in.Sending.Port, string(in.Sending.Security), time.Now().Unix(), in.Provider, in.oauthClientID, n.features, b2i(n.receiveOnly)},
 	})
 	inserted := len(stmts) - 1
 	if in.receiving() == auth.POP3 { // the server has only an inbox: trash, archive and sent are local (no server_ref)
@@ -369,20 +412,27 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 				Args: []any{in.Email, f[0], f[1]}})
 		}
 	}
-	res, err := s.db.Transaction(ctx, stmts)
+	res, err := s.db.Transaction(ctx, append(stmts, n.more...))
 	if err != nil {
-		return Account{}, err
+		return 0, nil, err
 	}
-	id := res[inserted].LastInsertID
-	// undo takes the new account back out (a fresh context: the caller's may
-	// already be cancelled, and a half-made account must not survive), the
-	// previous default made the default again.
-	undo := func(err error) error {
+	id = res[inserted].LastInsertID
+	saved := false // the keychain has some of its credentials
+	// A fresh context: the caller's may already be cancelled, and a half-made
+	// account must not survive. The previous default is the default again.
+	undo = func(err error) error {
+		if saved {
+			if kerr := s.deleteCredentials(id); kerr != nil {
+				err = errors.Join(err, kerr)
+			}
+		}
 		uctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var sigID int64 // the signature made for it (in.Signature), if it got that far
-		if rows, qerr := s.db.Query(uctx, "SELECT signature_id FROM accounts WHERE id = ?", id); qerr == nil && len(rows.Values) > 0 {
-			sigID = store.Int(rows.Values[0][0])
+		if in.Signature != "" {
+			if rows, qerr := s.db.Query(uctx, "SELECT signature_id FROM accounts WHERE id = ?", id); qerr == nil && len(rows.Values) > 0 {
+				sigID = store.Int(rows.Values[0][0])
+			}
 		}
 		stmts := []sqlite.Statement{{SQL: "DELETE FROM accounts WHERE id = ?", Args: []any{id}}}
 		if prevDefault != 0 {
@@ -401,39 +451,21 @@ func (s *Service) AddAccount(ctx context.Context, in AccountInput) (Account, err
 		}
 		return err
 	}
-	if err := keychainSet(s.keyringUser(id), secret); err != nil {
-		return Account{}, fmt.Errorf("save credentials to keychain: %w", undo(err))
+	if err := keychainSet(s.keyringUser(id), n.secret); err != nil {
+		return 0, nil, fmt.Errorf("save credentials to keychain: %w", undo(err))
 	}
+	saved = true
 	if in.SendPassword != "" {
 		if err := keychainSet(s.sendUser(id), in.SendPassword); err != nil {
-			if kerr := s.deleteCredentials(id); kerr != nil {
-				err = errors.Join(err, kerr)
-			}
-			return Account{}, fmt.Errorf("save the sending password to keychain: %w", undo(err))
+			return 0, nil, fmt.Errorf("save the sending password to keychain: %w", undo(err))
 		}
 	}
-	if g.client.ID != "" {
-		if err := keychainSet(s.oauthClientUser(id), g.client.Secret); err != nil {
-			if kerr := s.deleteCredentials(id); kerr != nil {
-				err = errors.Join(err, kerr)
-			}
-			return Account{}, fmt.Errorf("save the OAuth client secret to keychain: %w", undo(err))
+	if n.client.ID != "" {
+		if err := keychainSet(s.oauthClientUser(id), n.client.Secret); err != nil {
+			return 0, nil, fmt.Errorf("save the OAuth client secret to keychain: %w", undo(err))
 		}
 	}
-	if in.Signature != "" { // its images checked above: only the database can fail it now
-		if _, err := s.UpdateAccount(ctx, id, AccountPatch{Signature: &in.Signature}); err != nil {
-			if kerr := s.deleteCredentials(id); kerr != nil {
-				err = errors.Join(err, kerr)
-			}
-			return Account{}, fmt.Errorf("save the signature: %w", undo(err))
-		}
-	}
-	if g.AccessToken != "" && in.receiving() != auth.Graph {
-		s.cacheToken(id, g.Grant)
-	}
-	s.accountsChanged(0) // a new default account clears the old one's flag
-	s.startWorker(id)
-	return s.account(ctx, id)
+	return id, undo, nil
 }
 
 // AddLocalArchive adds a local archive account (KindLocalArchive) named name,
