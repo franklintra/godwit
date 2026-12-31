@@ -87,7 +87,7 @@ struct AccountSettings: View {
 
     private var sync: some View {
         Section {
-            Picker("Courrier à garder ici", selection: Binding { account.sync } set: { v in account.sync = v; patch { $0.sync = v } }) {
+            Picker("Courrier à garder ici", selection: Binding { account.sync } set: { v in account.sync = v; KeptRange.shared.chosen(id); patch { $0.sync = v } }) {
                 ForEach(AddAccountFlow.ranges + (AddAccountFlow.ranges.contains(account.sync) ? [] : [account.sync]), id: \.self) { Text($0.title).tag($0) }
             }
             if account.receiving.protocol != "pop3" {
