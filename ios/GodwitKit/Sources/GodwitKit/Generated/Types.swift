@@ -1710,23 +1710,31 @@ extension Core {
     public struct DeviceTransferState: Codable, Hashable, Sendable {
         public var phase: String = ""
         public var device: String = ""
+        public var address: String = ""
+        public var confirmed: Bool = false
         public var error: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
             case phase = "Phase"
             case device = "Device"
+            case address = "Address"
+            case confirmed = "Confirmed"
             case error = "Error"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .phase) { phase = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .device) { device = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .address) { address = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .confirmed) { confirmed = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(phase, forKey: .phase)
             try c.encode(device, forKey: .device)
+            try c.encode(address, forKey: .address)
+            try c.encode(confirmed, forKey: .confirmed)
             try c.encode(error, forKey: .error)
         }
     }
@@ -3639,8 +3647,11 @@ extension Core {
         public var signatures: Int = 0
         public var views: Int = 0
         public var labels: Int = 0
-        public var simpleLogin: Bool = false
-        public var push: Bool = false
+        public var proxyHost: String = ""
+        public var simpleLoginHost: String = ""
+        public var pushHost: String = ""
+        public var pushReplaces: String = ""
+        public var lowered: [String] = []
         public init() {}
         enum CodingKeys: String, CodingKey {
             case id = "ID"
@@ -3649,8 +3660,11 @@ extension Core {
             case signatures = "Signatures"
             case views = "Views"
             case labels = "Labels"
-            case simpleLogin = "SimpleLogin"
-            case push = "Push"
+            case proxyHost = "ProxyHost"
+            case simpleLoginHost = "SimpleLoginHost"
+            case pushHost = "PushHost"
+            case pushReplaces = "PushReplaces"
+            case lowered = "Lowered"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -3660,8 +3674,11 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .signatures) { signatures = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .views) { views = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .labels) { labels = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .simpleLogin) { simpleLogin = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .push) { push = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .proxyHost) { proxyHost = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .simpleLoginHost) { simpleLoginHost = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .pushHost) { pushHost = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .pushReplaces) { pushReplaces = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .lowered) { lowered = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -3671,8 +3688,11 @@ extension Core {
             try c.encode(signatures, forKey: .signatures)
             try c.encode(views, forKey: .views)
             try c.encode(labels, forKey: .labels)
-            try c.encode(simpleLogin, forKey: .simpleLogin)
-            try c.encode(push, forKey: .push)
+            try c.encode(proxyHost, forKey: .proxyHost)
+            try c.encode(simpleLoginHost, forKey: .simpleLoginHost)
+            try c.encode(pushHost, forKey: .pushHost)
+            try c.encode(pushReplaces, forKey: .pushReplaces)
+            if !lowered.isEmpty { try c.encode(lowered, forKey: .lowered) }
         }
     }
 }
@@ -5255,20 +5275,24 @@ extension Core {
     /// DeviceTransferFailure is an account that was not added.
     public struct DeviceTransferFailure: Codable, Hashable, Sendable {
         public var email: String = ""
+        public var code: String = ""
         public var error: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
             case email = "Email"
+            case code = "Code"
             case error = "Error"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .code) { code = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(email, forKey: .email)
+            try c.encode(code, forKey: .code)
             try c.encode(error, forKey: .error)
         }
     }
@@ -6339,6 +6363,7 @@ extension Core {
         public var email: String = ""
         public var name: String = ""
         public var host: String = ""
+        public var sendHost: String = ""
         public var problem: String = ""
         public var exists: Bool = false
         public init() {}
@@ -6347,6 +6372,7 @@ extension Core {
             case email = "Email"
             case name = "Name"
             case host = "Host"
+            case sendHost = "SendHost"
             case problem = "Problem"
             case exists = "Exists"
         }
@@ -6356,6 +6382,7 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .host) { host = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .sendHost) { sendHost = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .problem) { problem = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .exists) { exists = v }
         }
@@ -6365,6 +6392,7 @@ extension Core {
             try c.encode(email, forKey: .email)
             try c.encode(name, forKey: .name)
             try c.encode(host, forKey: .host)
+            try c.encode(sendHost, forKey: .sendHost)
             try c.encode(problem, forKey: .problem)
             try c.encode(exists, forKey: .exists)
         }

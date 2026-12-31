@@ -2,13 +2,17 @@ package core
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,11 +210,13 @@ func TestDeviceTransfer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, deviceHostname(), p.From)
 	assert.Equal(t, []int{2, 2}, []int{p.Signatures, p.Views})
-	assert.True(t, p.SimpleLogin && p.Push)
+	assert.Equal(t, []string{"127.0.0.1:9", urlHost(sl.URL), "push.example", ""}, []string{p.ProxyHost, p.SimpleLoginHost, p.PushHost, p.PushReplaces})
+	assert.Empty(t, p.Lowered)
 	assert.Len(t, p.Accounts, 3)
 	assert.Zero(t, e.phone.count(t, "SELECT count(*) FROM accounts"), "nothing is saved yet")
 	require.Eventually(t, func() bool { return e.phase(t).Phase == DevicePhaseTaken }, 5*time.Second, 5*time.Millisecond)
-	assert.Equal(t, "iPhone ofAlice", e.phase(t).Device)
+	require.Eventually(t, func() bool { return e.phase(t).Confirmed }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, DeviceTransferState{Phase: DevicePhaseTaken, Device: "iPhone ofAlice", Address: "127.0.0.1", Confirmed: true}, e.phase(t))
 	for moves := 0; moves < 2; {
 		select {
 		case ev := <-ch:
@@ -419,24 +425,97 @@ func TestDeviceTransferLooksAreNoAttempts(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// proveCode connects to l as a receiver called iPhone and proves the code.
+// The payload is next on the connection.
+func proveCode(t *testing.T, l deviceLink) (c net.Conn, own *ecdh.PrivateKey, sender []byte, keys deviceKeys) {
+	t.Helper()
+	c, hello, err := reachDevice(bg, l)
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	own, err = ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	pub := own.PublicKey().Bytes()
+	keys, err = newDeviceKeys(l.key, own, hello.Key, slices.Concat(hello.Key, pub))
+	require.NoError(t, err)
+	require.NoError(t, writeMessage(c, deviceMessage{Key: pub, Name: "iPhone", MAC: keys.mac(deviceProof, "iPhone")}))
+	m, err := readMessage(c)
+	require.NoError(t, err)
+	require.Empty(t, m.Error)
+	require.Equal(t, keys.mac(deviceSender, ""), m.MAC)
+	return c, own, hello.Key, keys
+}
+
+// Whoever has the code and takes everything has used it up, even without a
+// last word: the user sees that a device took it.
+func TestDeviceTransferTakenInSilence(t *testing.T) {
+	e := newDeviceEnv(t)
+	tr := e.start(t)
+	c, _, _, keys := proveCode(t, link(t, tr.URL))
+	sealed, err := readFrame(c, devicePayloadMax)
+	require.NoError(t, err)
+	_, err = openDevice(keys.seal, sealed)
+	assert.Error(t, err, "nothing can be read before the last message, the payload's key")
+	once, err := readFrame(c, deviceHelloMax)
+	require.NoError(t, err)
+	once, err = openDevice(keys.seal, once)
+	require.NoError(t, err)
+	seal, err := newDeviceSeal(once)
+	require.NoError(t, err)
+	payload, err := openDevice(seal, sealed)
+	require.NoError(t, err)
+	assert.Contains(t, string(payload), "alice@example.com")
+	taken := DeviceTransferState{Phase: DevicePhaseTaken, Device: "iPhone", Address: "127.0.0.1"}
+	assert.Equal(t, taken, e.phase(t), "at once, while it waits for the last word")
+	c.Close()
+	_, err = e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "second")
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
+	assert.Equal(t, taken, e.phase(t))
+}
+
+// A connection that broke before the end leaves the code usable.
+func TestDeviceTransferBroken(t *testing.T) {
+	e := newDeviceEnv(t)
+	big := SignatureHTMLPrefix + strings.Repeat("<p>x</p>", 1<<20) // more than the network buffers
+	sig, err := e.s.CreateSignature(bg, "Big")
+	require.NoError(t, err)
+	_, err = e.s.db.Execute(bg, "UPDATE signatures SET html = ? WHERE id = ?", big, sig.ID)
+	require.NoError(t, err)
+	tr := e.start(t)
+	c, _, _, _ := proveCode(t, link(t, tr.URL))
+	_, err = io.ReadFull(c, make([]byte, 1<<10))
+	require.NoError(t, err)
+	c.Close()
+	assert.Equal(t, DevicePhaseWaiting, e.phase(t).Phase)
+	_, err = e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
+	require.NoError(t, err)
+}
+
+// Closing does not wait for a device that has everything and says nothing.
+func TestDeviceTransferSilentDeviceDoesNotHoldUp(t *testing.T) {
+	e := newDeviceEnv(t)
+	for _, end := range []func() error{func() error { return e.s.StopDeviceTransfer(bg) }, e.s.Close} {
+		c, _, _, _ := proveCode(t, link(t, e.start(t).URL))
+		_, err := readFrame(c, devicePayloadMax)
+		require.NoError(t, err)
+		_, err = readFrame(c, deviceHelloMax)
+		require.NoError(t, err)
+		start := time.Now()
+		require.NoError(t, end())
+		assert.Less(t, time.Since(start), deviceHelloTime/2)
+	}
+}
+
+// What a connection carried opens nothing and proves nothing elsewhere, even
+// with the code.
 func TestDeviceTransferReplay(t *testing.T) {
 	e := newDeviceEnv(t)
 	l := link(t, e.start(t).URL)
 	r := record(t, l.port)
-	direct := l.port
 	l.port = r.port
-	// A whole transfer recorded, but for the receiver's last word: the offer
-	// stays, as after a connection that broke.
-	c, hello, err := reachDevice(bg, l)
+	c, _, sender, _ := proveCode(t, l)
+	_, err := readFrame(c, deviceHelloMax*1024)
 	require.NoError(t, err)
-	nonce := newDeviceNonce()
-	keys, err := newDeviceKeys(l.key, hello.Nonce, nonce)
-	require.NoError(t, err)
-	require.NoError(t, writeMessage(c, deviceMessage{Nonce: nonce, Name: "iPhone", MAC: keys.mac(deviceProof, "iPhone")}))
-	m, err := readMessage(c)
-	require.NoError(t, err)
-	require.Empty(t, m.Error)
-	sealed, err := readFrame(c, devicePayloadMax)
+	once, err := readFrame(c, deviceHelloMax)
 	require.NoError(t, err)
 	c.Close()
 	up, down := r.sent()
@@ -446,29 +525,62 @@ func TestDeviceTransferReplay(t *testing.T) {
 	assert.NotContains(t, string(up)+string(down), string(l.key))
 	assert.NotContains(t, string(up)+string(down), base64.StdEncoding.EncodeToString(l.key))
 
-	c, err = net.Dial("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(direct)))
+	// The code's key and both public keys are not enough: each side's
+	// private key is gone with the connection.
+	var said deviceMessage
+	b, err := readFrame(bytes.NewReader(up), deviceHelloMax)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(b, &said))
+	other, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	for _, peer := range [][]byte{sender, said.Key} {
+		keys, err := newDeviceKeys(l.key, other, peer, slices.Concat(sender, said.Key))
+		require.NoError(t, err)
+		_, err = openDevice(keys.seal, once)
+		assert.Error(t, err)
+	}
+
+	// The recorded proof is for another connection. Each offer has its own
+	// code: give the new one the old one's.
+	next := link(t, e.start(t).URL)
+	e.s.devices.mu.Lock()
+	copy(e.s.devices.offer.key, l.key)
+	e.s.devices.mu.Unlock()
+	c, err = net.Dial("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(next.port)))
 	require.NoError(t, err)
 	defer c.Close()
 	again, err := readMessage(c)
 	require.NoError(t, err)
-	assert.NotEqual(t, hello.Nonce, again.Nonce)
+	assert.NotEqual(t, sender, again.Key)
 	_, err = c.Write(up)
 	require.NoError(t, err)
-	m, err = readMessage(c)
+	m, err := readMessage(c)
 	require.NoError(t, err)
-	assert.Equal(t, deviceRefusedCode, m.Error, "a recorded proof is for another nonce")
-	fresh, err := newDeviceKeys(l.key, again.Nonce, nonce)
-	require.NoError(t, err)
-	_, err = fresh.seal.Open(nil, sealed[:12], sealed[12:], nil)
-	assert.Error(t, err, "each connection has its own encryption key")
-
+	assert.Equal(t, deviceRefusedCode, m.Error)
 	assert.Equal(t, DevicePhaseWaiting, e.phase(t).Phase)
-	l.port = direct
+}
+
+// A sender without the code gets no preview: the receiver has it prove itself.
+func TestDeviceTransferFalseSender(t *testing.T) {
+	e := newDeviceEnv(t)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		own, _ := ecdh.X25519().GenerateKey(rand.Reader)
+		writeMessage(c, deviceMessage{Key: own.PublicKey().Bytes()})
+		readMessage(c)
+		writeMessage(c, deviceMessage{MAC: make([]byte, 32)})
+		readMessage(c) // until it hangs up
+	}()
+	l := deviceLink{hosts: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, port: ln.Addr().(*net.TCPAddr).Port, key: make([]byte, 32)}
 	_, err = e.phone.s.ReceiveDeviceTransfer(bg, l.String(), "iPhone")
-	require.NoError(t, err, "the user can scan again after a broken connection")
-	require.Eventually(t, func() bool { return e.phase(t).Phase == DevicePhaseTaken }, 5*time.Second, 5*time.Millisecond)
-	_, err = e.phone.s.ReceiveDeviceTransfer(bg, l.String(), "second")
-	assert.ErrorIs(t, err, ErrDeviceTransferCode, "it serves one device")
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
 }
 
 func TestDeviceTransferEnds(t *testing.T) {
@@ -583,7 +695,7 @@ func TestDeviceTransferUndoesAFailedAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Added, 2, "one failure does not stop the others")
 	require.Len(t, res.Failed, 1)
-	assert.Equal(t, "bob@example.com", res.Failed[0].Email)
+	assert.Equal(t, []string{"bob@example.com", DeviceFailureKeychain}, []string{res.Failed[0].Email, res.Failed[0].Code})
 	assert.NotContains(t, res.Failed[0].Error, "bobs-sending-password")
 	assert.Zero(t, e.phone.count(t, "SELECT count(*) FROM accounts WHERE email = 'bob@example.com'"))
 	assert.Zero(t, e.phone.count(t, "SELECT count(*) FROM identities"))
@@ -622,7 +734,7 @@ func TestDeviceRoutes(t *testing.T) {
 	assert.Equal(t, DeviceProblemLoopback, p.Accounts[0].Problem, "the phone can say why it is not there")
 	require.Len(t, res.Added, 1)
 	require.Len(t, res.Failed, 1)
-	assert.Equal(t, "alice@example.com", res.Failed[0].Email)
+	assert.Equal(t, []string{"alice@example.com", DeviceProblemLoopback}, []string{res.Failed[0].Email, res.Failed[0].Code})
 
 	route := DeviceRoute{AccountID: bridge.ID, Receiving: Server{Host: " mail.tail.example ", Port: 993, Security: SecurityTLS},
 		Sending: Server{Host: "mail.tail.example", Port: 465, Security: SecurityTLS}, Username: "alice@bridge", Password: "bridge-password"}
@@ -773,4 +885,128 @@ func TestDeviceTransferIsAudited(t *testing.T) {
 	require.Error(t, err)
 	require.Eventually(t, func() bool { return e.phase(t).Phase == DevicePhaseFailed }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, DeviceFailedAudit, e.phase(t).Error)
+}
+
+// The preview names every server the phone would use, and what gets weaker.
+func TestDeviceTransferPreviewsServers(t *testing.T) {
+	e := newDeviceEnv(t)
+	_, err := e.s.db.Execute(bg, "UPDATE accounts SET recv_host = 'imap.other.example', send_host = 'smtp.other.example'")
+	require.NoError(t, err)
+	st, err := e.s.GetSettings(bg)
+	require.NoError(t, err)
+	st.SecurityWarnings, st.ProxyMode, st.ProxyURL = false, ProxyCustom, "socks5://proxy.example:1080"
+	_, err = e.s.SetSettings(bg, st)
+	require.NoError(t, err)
+	st, err = e.phone.s.GetSettings(bg)
+	require.NoError(t, err)
+	st.RemoteImages = "ask"
+	_, err = e.phone.s.SetSettings(bg, st)
+	require.NoError(t, err)
+	p, err := e.phone.s.ReceiveDeviceTransfer(bg, e.start(t).URL, "iPhone")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"imap.other.example", "smtp.other.example"}, []string{p.Accounts[0].Host, p.Accounts[0].SendHost})
+	assert.Equal(t, "proxy.example:1080", p.ProxyHost)
+	assert.Equal(t, []string{"SecurityWarnings", "RemoteImages"}, p.Lowered)
+
+	// A phone in use keeps its settings: nothing to show, nothing applied.
+	_, err = e.phone.s.AddLocalArchive(bg, "Old mail")
+	require.NoError(t, err)
+	p, err = e.phone.s.ReceiveDeviceTransfer(bg, e.start(t).URL, "iPhone")
+	require.NoError(t, err)
+	assert.Empty(t, p.ProxyHost)
+	assert.Empty(t, p.Lowered)
+	_, err = e.phone.s.ApplyDeviceTransfer(bg, p.ID, nil)
+	require.NoError(t, err)
+	st, err = e.phone.s.GetSettings(bg)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"ask", ProxySystem, true}, []any{st.RemoteImages, st.ProxyMode, st.SecurityWarnings})
+}
+
+// A new relay, or a new key of the same, replaces the phone's.
+func TestDeviceTransferReplacesTheRelay(t *testing.T) {
+	e := newDeviceEnv(t)
+	_, err := e.phone.s.AddLocalArchive(bg, "Old mail")
+	require.NoError(t, err)
+	require.NoError(t, e.phone.s.SetPushRelay(bg, PushRelay{URL: "https://old.example", Key: "old-key-0123456789"}))
+	for _, r := range []PushRelay{{URL: "https://push.example", Key: "relay-key-0123456789"}, {URL: "https://push.example", Key: "rotated-key-0123456789"}} {
+		before, err := e.phone.s.PushRelay(bg)
+		require.NoError(t, err)
+		require.NoError(t, e.s.SetPushRelay(bg, r))
+		p, _ := e.setUp(t)
+		assert.Equal(t, []string{"push.example", urlHost(before.URL)}, []string{p.PushHost, p.PushReplaces})
+		got, err := e.phone.s.PushRelay(bg)
+		require.NoError(t, err)
+		assert.Equal(t, r, got)
+	}
+	p, _ := e.setUp(t)
+	assert.Empty(t, p.PushHost, "it has this one already")
+	require.NoError(t, e.s.SetPushRelay(bg, PushRelay{}))
+	e.setUp(t)
+	got, err := e.phone.s.PushRelay(bg)
+	require.NoError(t, err)
+	assert.Equal(t, "https://push.example", got.URL, "a computer without a relay takes none away")
+}
+
+// The payload of a hostile or newer sender is refused before anything is
+// saved, and a failure on this device leaves the settings as they were.
+func TestDeviceTransferAllOrNothing(t *testing.T) {
+	e := newDeviceEnv(t)
+	good := func() devicePayload {
+		return devicePayload{Settings: map[string]json.RawMessage{"ProxyMode": json.RawMessage(`"custom"`), "ProxyURL": json.RawMessage(`"http://proxy.example:8080"`), "RemoteImages": json.RawMessage(`"ask"`)},
+			ProxyPassword: "proxy-password", TrustedSenders: []string{"shop@example.net"}, AppleRelay: MailboxOff,
+			SimpleLogin: &deviceSimpleLogin{BaseURL: "https://sl.example", Key: "sl-key-0123456789"}, Push: &PushRelay{URL: "https://push.example", Key: "relay-key-0123456789"}}
+	}
+	for name, bad := range map[string]func(p *devicePayload){
+		"simplelogin": func(p *devicePayload) { p.SimpleLogin.BaseURL = "http://x.example" },
+		"its mailbox": func(p *devicePayload) { p.SimpleLogin.Mailbox = "x" },
+		"relay":       func(p *devicePayload) { p.Push.URL = "http://x.example" },
+		"proxy":       func(p *devicePayload) { p.Settings["ProxyURL"] = json.RawMessage(`"ftp://x.example:1"`) },
+		"setting":     func(p *devicePayload) { p.Settings["RemoteImages"] = json.RawMessage(`"x"`) },
+		"type":        func(p *devicePayload) { p.Settings["RemoteImages"] = json.RawMessage(`1`) },
+		"apple":       func(p *devicePayload) { p.AppleRelay = "x" },
+	} {
+		p := good()
+		bad(&p)
+		_, err := e.phone.s.fitDevicePayload(bg, &p)
+		assert.ErrorIs(t, err, ErrDeviceTransferVersion, name)
+	}
+
+	s := e.phone.s
+	shared := func() []any {
+		st, err := s.GetSettings(bg)
+		require.NoError(t, err)
+		sl, err := s.simpleLoginRow(bg)
+		require.NoError(t, err)
+		relay, err := s.PushRelay(bg)
+		require.NoError(t, err)
+		return []any{st, sl, relay, e.phone.rows(t, "SELECT key, value FROM settings WHERE key NOT IN ('app') ORDER BY key"),
+			secretOf(t, s.proxyKeyringUser()), secretOf(t, s.simpleLoginKeyUser()), secretOf(t, s.pushRelayUser()), s.Proxy(&url.URL{Scheme: "https", Host: "mail.example"})}
+	}
+	apply := func() error {
+		p := good()
+		_, err := s.fitDevicePayload(bg, &p)
+		require.NoError(t, err)
+		s.devices.received = &receivedTransfer{id: "x", payload: p, stop: func() bool { return true }}
+		_, err = s.ApplyDeviceTransfer(bg, "x", nil)
+		return err
+	}
+	set := keyringSet
+	t.Cleanup(func() { keyringSet = set })
+	for _, before := range []PushRelay{{}, {URL: "https://old.example", Key: "old-key-0123456789"}} {
+		require.NoError(t, s.SetPushRelay(bg, before))
+		was := shared()
+		keyringSet = func(service, user, v string) error { // the last of the three secrets
+			if v == "relay-key-0123456789" {
+				return errors.New("the keychain is locked")
+			}
+			return set(service, user, v)
+		}
+		assert.ErrorIs(t, apply(), ErrKeychainUnavailable)
+		keyringSet = set
+		assert.Equal(t, was, shared())
+	}
+	require.NoError(t, apply())
+	st, err := s.GetSettings(bg)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"ask", "http://proxy.example:8080", "proxy-password"}, []any{st.RemoteImages, st.ProxyURL, secretOf(t, s.proxyKeyringUser())})
 }

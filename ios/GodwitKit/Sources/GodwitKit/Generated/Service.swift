@@ -58,7 +58,9 @@ extension Engine {
     /// reach now is added all the same and connects later. An address this device
     /// has already is skipped. A device with no account yet takes over the other
     /// one's labels, views and settings; one that has accounts keeps its own and
-    /// only gets the labels, views, SimpleLogin and push relay it does not have.
+    /// only gets the labels, views and SimpleLogin it does not have. The other
+    /// one's push relay replaces this one's. When any of what accounts share
+    /// cannot be saved, no account is added and the settings are as they were.
     /// An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
     /// everything asked for was added) is ErrDeviceTransferCode.
     public nonisolated func applyDeviceTransfer(id: String, emails: [String]) async throws -> Core.DeviceTransferResult { try await call("ApplyDeviceTransfer", [id, emails], zero: Core.DeviceTransferResult()) }
