@@ -46,7 +46,7 @@ final class PairingFlow {
         step = .receiving
         work = Task {
             do {
-                // A link can open the app: its engine is still starting then.
+                // The engine may still be starting.
                 while model.state == .starting { try await Task.sleep(for: .milliseconds(100)) }
                 let preview = try await model.engine.receiveDeviceTransfer(url: link.text, deviceName: UIDevice.current.name)
                 try Task.checkCancellation()
