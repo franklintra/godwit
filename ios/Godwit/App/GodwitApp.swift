@@ -35,6 +35,9 @@ struct RootView: View {
             case .ready: MailView()
             }
         }
+        .alert("Action impossible", isPresented: Binding { model.actions.failure != nil } set: { if !$0 { model.actions.failure = nil } }) {
+            Button("OK") {}
+        } message: { Text(verbatim: model.actions.failure ?? "") }
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
             case .compose(let request): ComposeView(request: request)
