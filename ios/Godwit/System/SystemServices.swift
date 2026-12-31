@@ -20,10 +20,14 @@ final class SystemServices {
 
     func launched() {
         SharedInbox.sweep()
+        model.observers.append { Snoozes.shared.take($0) }
         NewMailIntent.open = { [router] in router.sheet = .compose(.new()) }
         let (model, router) = (model, router)
         watch { [model.state == .ready ? 1 : 0, model.changes, model.unread] } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.settings.notifyPreview, model.settings.unreadOnAppIcon] } then: { [weak self] _ in self?.publishSoon() }
+        // Which mail came back while the app was closed, and what still waits.
+        watch { [model.state == .ready, model.settings.notifyPreview] } then: { state in if state[0] { await Snoozes.shared.refresh() } }
+        watch { router.thread } then: { thread in if let thread { Snoozes.shared.seen(thread) } }
         watch { model.views.map(\.name) } then: { _ in GodwitShortcuts.updateAppShortcutParameters() }
         watch { PushRegistration.Wish(model) } then: { wish in if wish.isReady { await PushRegistration.shared.refresh(model: model) } }
         watch { router.pendingMessageID } then: { [weak self] (id: String?) in
@@ -43,6 +47,7 @@ final class SystemServices {
             Task {
                 await model.start()
                 await takeShare()
+                await Snoozes.shared.refresh()
                 await publish()
                 await PushRegistration.shared.refresh(model: model)
                 await MailJobs.shared.resume()
@@ -137,6 +142,18 @@ final class SystemServices {
         case MailNotification.reply: await MailJobs.shared.reply(text ?? "", to: mail)
         default: break
         }
+    }
+
+    /// Opens a conversation that came back. The engine, asleep at the time,
+    /// brings it back as it starts.
+    func open(thread id: Int) async {
+        opening = UUID()
+        router.show(.inbox)
+        await model.start()
+        guard model.state == .ready else { return }
+        await Snoozes.shared.refresh()
+        router.show(thread: id)
+        Snoozes.shared.seen(id)
     }
 
     /// Opens a mail, waiting for the sync that brings it.

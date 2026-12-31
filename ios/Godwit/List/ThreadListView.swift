@@ -20,7 +20,7 @@ struct ThreadListView: View {
 
     private var hasMail: Bool {
         switch mailbox {
-        case .masked, .unified("outbox"): false
+        case .masked, .unified("outbox"), .unified("snoozed"): false
         case .unified(let role) where role.hasPrefix("drafts"): false
         default: mailbox.role(model) != "drafts"
         }
@@ -39,6 +39,7 @@ struct ThreadListView: View {
     @ViewBuilder private var content: some View {
         switch mailbox {
         case .unified("outbox"): OutboxListView()
+        case .unified("snoozed"): SnoozedListView()
         case .masked: MaskedListView()
         case .unified("drafts"): DraftListView(mailbox: mailbox, account: nil)
         // An account whose server has no drafts folder keeps them here all the same.
@@ -69,10 +70,11 @@ struct MailListView: View {
     /// The row whose conversation another part of the app has just closed.
     @State private var closed: MailRowID?
     @FocusState private var focused: Bool
+    @AppStorage(SwipeChoices.key) private var swipes = SwipeChoices()
 
     private enum Sheet: Identifiable {
-        case move([MailRow]), labels([MailRow])
-        var id: String { switch self { case .move: "move"; case .labels: "labels" } }
+        case move([MailRow]), labels([MailRow]), snooze([MailRow])
+        var id: String { switch self { case .move: "move"; case .labels: "labels"; case .snooze: "snooze" } }
     }
 
     init(mailbox: Mailbox) {
@@ -84,6 +86,14 @@ struct MailListView: View {
     /// Where the rows on screen are, for the actions; nil for a search.
     private var place: Mailbox? { isSearching ? nil : mailbox }
     private var role: String { isSearching ? "" : mailbox.role(model) }
+
+    /// Only mail of the inbox can wait; a view, a label or a search can hold some.
+    private var canSnooze: Bool { !["archive", "junk", "trash", "sent"].contains(role) }
+    /// The rows come from several accounts: each says from which.
+    private var mixesAccounts: Bool {
+        if model.accounts.count < 2 { return false }
+        return switch mailbox { case .folder: isSearching; case .unified(let role): isSearching || !role.contains(":"); default: true }
+    }
 
     /// The rows shown: those an action is taking away are already gone.
     private func shown(_ rows: [MailRow]) -> [MailRow] {
@@ -103,6 +113,7 @@ struct MailListView: View {
         }
         .overlay { if isSearching { SearchResults(search: search, mailbox: mailbox, selection: $selection, openFile: open(file:)) { row($0) }.background(.background) } }
         .safeAreaInset(edge: .top, spacing: 0) { CodeBanner() }
+        .environment(\.showsAccount, mixesAccounts)
         .environment(\.editMode, $editing)
         .navigationTitle(Text(verbatim: editing.isEditing && !selection.isEmpty ? "\(selection.count) sélectionnés" : mailbox.title(model)))
         .navigationSubtitle(Text(verbatim: subtitle))
@@ -146,12 +157,16 @@ struct MailListView: View {
                 switch sheet {
                 case .move(let rows): MoveSheet(targets: rows.map(\.target), from: place) { act($0, rows) }
                 case .labels(let rows): LabelSheet(targets: rows.map(\.target)) { await perform($0, rows) }
+                case .snooze(let rows):
+                    let waits = rows.count == 1 ? rows.first.flatMap { Snoozes.shared.until($0.target.threadID) } : nil
+                    SnoozeSheet(until: waits) { act(.snooze($0), rows) }
                 }
             }
             .showsFailures()
         }
         .confirmationDialog(Text(verbatim: more?.subject ?? ""), isPresented: Binding { more != nil } set: { if !$0 { more = nil } }, titleVisibility: .visible, presenting: more) { row in
             Button(row.starred > 0 ? "Retirer le suivi" : "Suivre") { act(.star(row.starred == 0), [row]) }
+            if canSnooze { Button("Mettre en attente…") { sheet = .snooze([row]) } }
             Button("Déplacer…") { sheet = .move([row]) }
             Button("Étiquettes…") { sheet = .labels([row]) }
             if role != "junk" { Button("Déplacer dans les indésirables") { act(.junk, [row]) } }
@@ -199,32 +214,34 @@ struct MailListView: View {
     }
 
     private func row(_ row: MailRow) -> some View {
-        MailRowView(row: row).equatable()
+        let right = swipes.buttons(left: false, role: role), left = swipes.buttons(left: true, role: role)
+        return MailRowView(row: row).equatable()
             .tag(row.id)
             .onAppear { if row.id == list.pagingRow { Task { await list.loadMore() } } }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                Button(row.unread > 0 ? "Lu" : "Non lu", systemImage: row.unread > 0 ? "envelope.open" : "envelope.badge") { act(.read(row.unread > 0), [row]) }
-                    .tint(.blue)
+            .swipeActions(edge: .leading, allowsFullSwipe: right.full) { ForEach(right.buttons, id: \.self) { swipe($0, row) } }
+            .swipeActions(edge: .trailing, allowsFullSwipe: left.full) {
+                ForEach(left.buttons, id: \.self) { swipe($0, row) }
+                Button("Plus", systemImage: "ellipsis") { more = row }.tint(.gray)
             }
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) { swipes(row) }
             .contextMenu { menu(row) } preview: { MailPreview(row: row).environment(model) }
     }
 
-    @ViewBuilder private func swipes(_ row: MailRow) -> some View {
-        switch role {
-        case "trash", "junk":
-            Button("Supprimer", systemImage: "trash") { purging = [row] }.tint(.red)
-            Button("Boîte de réception", systemImage: "tray") { act(.inbox, [row]) }.tint(.indigo)
-        case "archive":
-            Button("Boîte de réception", systemImage: "tray") { act(.inbox, [row]) }.tint(.indigo)
-            Button("Supprimer", systemImage: "trash") { act(.trash, [row]) }.tint(.red)
-        case "sent":
-            Button("Supprimer", systemImage: "trash") { act(.trash, [row]) }.tint(.red)
-        default:
-            Button("Archiver", systemImage: "archivebox") { act(.archive, [row]) }.tint(.purple)
-            Button("Supprimer", systemImage: "trash") { act(.trash, [row]) }.tint(.red)
+    private func swipe(_ button: SwipeButton, _ row: MailRow) -> some View {
+        let unread = row.unread > 0, starred = row.starred > 0
+        return Button(button.title(isUnread: unread, isStarred: starred), systemImage: button.symbol(isUnread: unread, isStarred: starred)) {
+            switch button {
+            case .read: act(.read(unread), [row])
+            case .archive: act(.archive, [row])
+            case .inbox: act(.inbox, [row])
+            case .trash: act(.trash, [row])
+            case .purge: purging = [row]
+            case .snooze: sheet = .snooze([row])
+            case .star: act(.star(!starred), [row])
+            case .move: sheet = .move([row])
+            case .junk: act(.junk, [row])
+            }
         }
-        Button("Plus", systemImage: "ellipsis") { more = row }.tint(.gray)
+        .tint(button.colour)
     }
 
     @ViewBuilder private func menu(_ row: MailRow) -> some View {
@@ -241,6 +258,7 @@ struct MailListView: View {
         Button(plain ? "Suivre" : "Retirer le suivi", systemImage: plain ? "star" : "star.slash") { act(.star(plain), rows) }
         Button("Étiquettes…", systemImage: "tag") { sheet = .labels(rows) }
         Button("Déplacer…", systemImage: "folder") { sheet = .move(rows) }
+        if canSnooze { Button("Mettre en attente…", systemImage: "clock") { sheet = .snooze(rows) } }
         Divider()
         if ["archive", "junk", "trash"].contains(role) {
             Button("Déplacer dans la boîte de réception", systemImage: "tray") { act(.inbox, rows) }
@@ -387,6 +405,7 @@ struct MailListView: View {
             Button(unread ? "Marquer comme lu" : "Marquer comme non lu", systemImage: unread ? "envelope.open" : "envelope.badge") { act(.read(unread), rows) }
             Button(plain ? "Suivre" : "Retirer le suivi", systemImage: plain ? "star" : "star.slash") { act(.star(plain), rows) }
             Button("Étiquettes…", systemImage: "tag") { sheet = .labels(rows) }
+            if canSnooze { Button("Mettre en attente…", systemImage: "clock") { sheet = .snooze(rows) } }
             if role != "junk" { Button("Déplacer dans les indésirables", systemImage: "xmark.bin") { act(.junk, rows) } }
         }
         .disabled(rows.isEmpty)

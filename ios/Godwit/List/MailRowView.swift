@@ -6,7 +6,9 @@ import SwiftUI
 struct MailRowView: View, Equatable {
     let row: MailRow
     @Environment(AppModel.self) private var model
+    @Environment(\.showsAccount) private var showsAccount
     @ScaledMetric(relativeTo: .headline) private var dot = 11
+    @ScaledMetric(relativeTo: .subheadline) private var mark = 17
     private var subjectFirst: Bool { model.settings.listRowOrder == "subject" }
 
     nonisolated static func == (a: MailRowView, b: MailRowView) -> Bool { a.row == b.row }
@@ -31,9 +33,16 @@ struct MailRowView: View, Equatable {
                             .padding(.horizontal, 6).padding(.vertical, 1).background(.quaternary, in: .capsule)
                             .accessibilityLabel("\(row.count) messages")
                     }
+                    if showsAccount, let account = model.account(row.target.accountID) {
+                        AccountMark(account, size: mark).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                            .accessibilityHidden(false).accessibilityLabel(Text(verbatim: account.shownName))
+                    }
                 }
                 if !row.snippet.isEmpty {
                     Text(verbatim: row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if Snoozes.shared.isBack(row.target.threadID) {
+                    Label("De retour", systemImage: "clock.arrow.circlepath").font(.caption.weight(.medium)).foregroundStyle(.tint)
                 }
                 if let note = row.note {
                     Label { Text(verbatim: note.text) } icon: { Image(systemName: note.symbol) }
@@ -77,6 +86,11 @@ struct MailLabelChip: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The rows are of several accounts, and each shows its account's mark.
+    @Entry var showsAccount = false
+}
+
 extension Mailbox {
     /// The outbox and the mail to send later: the engine lists them apart from mail (Engine.listOutbox).
     static let outbox = Mailbox.unified("outbox")
@@ -93,6 +107,7 @@ extension Mailbox {
             case "junk": "Tous les indésirables"
             case "trash": "Toute la corbeille"
             case "outbox": "Boîte d'envoi"
+            case "snoozed": "En attente"
             default: "Suivis"
             }
         case .view(let id): model.views.first { $0.id == id }?.name ?? "Vue"
@@ -121,6 +136,7 @@ extension Mailbox {
         case "junk": "xmark.bin"
         case "trash": "trash"
         case "outbox": "tray.and.arrow.up"
+        case "snoozed": "clock"
         default: "folder"
         }
     }
