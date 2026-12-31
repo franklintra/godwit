@@ -236,7 +236,7 @@ struct MailListView: View {
         if !list.isComplete {
             // Its own task: this one is cancelled as soon as a row comes in.
             spinner.task(id: list.rows.count) { Task { await list.loadMore() } }
-        } else if case .folder = mailbox {
+        } else if list.goesOn {
             switch list.older {
             case .idle, .loading:
                 VStack(spacing: 4) {
@@ -253,7 +253,7 @@ struct MailListView: View {
                 .frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
             case .done, .waiting: EmptyView()
             }
-        }
+        } else { OnlyHere() }
     }
 
     @ViewBuilder private var empty: some View {
@@ -290,6 +290,8 @@ struct MailListView: View {
             } actions: {
                 if case .failed = list.older { Button("Réessayer") { Task { await list.loadOlder(retry: true) } } }
             }
+            // An empty inbox of every account says so at once, and asks the servers meanwhile.
+            .task(id: list.older) { if list.goesOn { Task { await list.loadOlder() } } }
         }
     }
 
@@ -487,6 +489,15 @@ struct MailListView: View {
         for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged).map({ _ in () }) {
             await list.refresh(model, everything: true)
         }
+    }
+}
+
+/// Under the last row of a list that no server continues.
+struct OnlyHere: View {
+    var body: some View {
+        Text("Seuls les messages gardés sur cet appareil s'affichent ici.")
+            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
     }
 }
 

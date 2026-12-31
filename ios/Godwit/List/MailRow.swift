@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A row of a mail list, with every word it shows: the view only lays it out.
 struct MailRow: Identifiable, Hashable, Sendable, DatedRow {
-    struct Chip: Hashable, Sendable { var id: Int; var name: String; var color: String }
+    struct Chip: Hashable, Sendable { var id: Int; var name: String; var color: String; var icon: String }
     struct Note: Hashable, Sendable { var symbol: String; var text: String; var urgent = false }
 
     var target: MailTarget
@@ -26,6 +26,10 @@ struct MailRow: Identifiable, Hashable, Sendable, DatedRow {
     var id: MailRowID { target.id }
     var listDate: Int { date }
     var listID: Int { target.message?.id ?? target.threadID }
+}
+
+extension MailRow.Chip {
+    init(_ label: Core.Label) { self.init(id: label.id, name: label.name, color: label.color, icon: label.icon) }
 }
 
 /// What rows are made with, taken from the model once per read.
@@ -78,7 +82,7 @@ struct MailRowMaker: Sendable {
     func subject(_ s: String) -> String { s.isEmpty ? "(Sans objet)" : s }
 
     private func chips(_ applied: [Core.AppliedLabel]) -> [MailRow.Chip] {
-        applied.compactMap { a in labels[a.labelID].map { .init(id: $0.id, name: $0.name, color: $0.color) } }
+        applied.compactMap { a in labels[a.labelID].map(MailRow.Chip.init) }
     }
 
     private func note(_ v: Core.ViewRow) -> MailRow.Note? {
@@ -175,6 +179,7 @@ struct MailRangeKey: Hashable, Sendable {
     var view: Core.View
     /// 0 for a list of every account.
     var account = 0
-    /// Single messages, not conversations: sent mail shows each message and who it went to.
+    /// Single messages, not conversations: sent mail shows each message and who
+    /// it went to, and so does every list when the user does not group them.
     var flat = false
 }

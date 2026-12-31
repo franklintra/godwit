@@ -189,6 +189,8 @@ struct SearchResults<Row: View>: View {
                     }
                 }
             }
+            // Mail of last year may be on the server alone: a short answer must not pass for the whole one.
+            if search.answered != nil, !search.hasMore, !search.mail.isEmpty || !search.files.isEmpty { OnlyHere() }
         }
         .listStyle(.plain)
         .overlay {

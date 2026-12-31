@@ -5,7 +5,9 @@ import SwiftUI
 /// Equatable, so that a list that changes redraws only the rows that did.
 struct MailRowView: View, Equatable {
     let row: MailRow
+    @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .headline) private var dot = 11
+    private var subjectFirst: Bool { model.settings.listRowOrder == "subject" }
 
     nonisolated static func == (a: MailRowView, b: MailRowView) -> Bool { a.row == b.row }
 
@@ -15,13 +17,13 @@ struct MailRowView: View, Equatable {
                 .accessibilityLabel("Non lu").accessibilityHidden(row.unread == 0)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: row.who).font(.headline).fontWeight(row.unread > 0 ? .bold : .semibold).lineLimit(1)
+                    Text(verbatim: subjectFirst ? row.subject : row.who).font(.headline).fontWeight(row.unread > 0 ? .bold : .semibold).lineLimit(1)
                     Spacer(minLength: 4)
                     if row.hasAttachments { Image(systemName: "paperclip").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Pièce jointe") }
                     Text(verbatim: row.time).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: row.subject).font(.subheadline).lineLimit(1)
+                    Text(verbatim: subjectFirst ? row.who : row.subject).font(.subheadline).lineLimit(1)
                     Spacer(minLength: 4)
                     if row.starred > 0 { Image(systemName: "star.fill").font(.footnote).foregroundStyle(.yellow).accessibilityLabel("Suivi") }
                     if row.count > 1 {
@@ -42,11 +44,12 @@ struct MailRowView: View, Equatable {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if !row.chips.isEmpty {
+                    let most = model.settings.labelDisplay == "icon" ? 6 : 3
                     HStack(spacing: 4) {
-                        ForEach(row.chips.prefix(3), id: \.id) { MailLabelChip(name: $0.name, color: $0.color) }
-                        if row.chips.count > 3 { Text(verbatim: "+\(row.chips.count - 3)").font(.caption2).foregroundStyle(.secondary) }
+                        ForEach(row.chips.prefix(most), id: \.id) { MailLabelChip(label: $0) }
+                        if row.chips.count > most { Text(verbatim: "+\(row.chips.count - most)").foregroundStyle(.secondary) }
                     }
-                    .padding(.top, 2)
+                    .font(.caption2).padding(.top, 2)
                 }
             }
         }
@@ -55,60 +58,23 @@ struct MailRowView: View, Equatable {
     }
 }
 
-/// A label's name on its colour.
+/// A label on its colour, with its icon, its name or both: the user's setting (core's LabelDisplay).
 struct MailLabelChip: View {
-    let name: String
-    let color: String
+    let label: MailRow.Chip
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        let color = MailColor.of(color)
-        Text(verbatim: name).font(.caption2.weight(.medium)).lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(color.opacity(0.18), in: .capsule)
-            .overlay { Capsule().strokeBorder(color.opacity(0.35), lineWidth: 0.5) }
-    }
-}
-
-/// core.LabelColors in the system's colours.
-enum MailColor {
-    static func of(_ name: String) -> Color {
-        switch name {
-        case "red": .red
-        case "orange": .orange
-        case "amber": .orange.mix(with: .yellow, by: 0.5)
-        case "yellow": .yellow
-        case "lime": .green.mix(with: .yellow, by: 0.5)
-        case "green": .green
-        case "emerald": .green.mix(with: .teal, by: 0.5)
-        case "teal": .teal
-        case "cyan": .cyan
-        case "sky": .cyan.mix(with: .blue, by: 0.5)
-        case "blue": .blue
-        case "indigo": .indigo
-        case "violet": .purple
-        case "fuchsia": .purple.mix(with: .pink, by: 0.5)
-        case "pink": .pink
-        default: .gray
+        let color = SettingsPalette.colour(label.color), display = model.settings.labelDisplay
+        let symbol = display == "text" ? nil : SettingsPalette.symbol(label.icon)
+        HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol) }
+            if display != "icon" || symbol == nil { Text(verbatim: label.name).lineLimit(1) }
         }
+        .fontWeight(.medium).padding(.horizontal, 7).padding(.vertical, 2)
+        .background(color.opacity(0.18), in: .capsule)
+        .overlay { Capsule().strokeBorder(color.opacity(0.35), lineWidth: 0.5) }
+        .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label.name))
     }
-}
-
-/// core.LabelIcons, which labels, views and accounts take, in SF Symbols.
-enum MailSymbol {
-    static func of(_ icon: String) -> String {
-        symbols[icon] ?? "folder"
-    }
-
-    private static let symbols = [
-        "shield-keyhole": "lock.shield", "bill": "doc.text", "truck": "shippingbox", "plane": "airplane", "calendar-event": "calendar",
-        "notification-3": "bell", "newspaper": "newspaper", "shopping-bag-3": "bag", "folder-3": "folder", "money-dollar-circle": "dollarsign.circle",
-        "book-2": "book", "graduation-cap": "graduationcap", "pencil": "pencil", "quill-pen": "pencil.and.scribble", "braces": "curlybraces",
-        "terminal-box": "terminal", "music-2": "music.note", "movie-2": "film", "tools": "wrench.and.screwdriver", "palette": "paintpalette",
-        "stethoscope": "stethoscope", "first-aid-kit": "cross.case", "seedling": "leaf", "briefcase-4": "briefcase", "bar-chart-box": "chart.bar",
-        "run": "figure.run", "sticky-note": "note.text", "scales-3": "scalemass", "earth": "globe.europe.africa", "global": "globe",
-        "hammer": "hammer", "footprint": "shoeprints.fill", "flask": "flask", "brain": "brain", "heart-3": "heart", "plant": "tree",
-        "team": "person.3", "home-4": "house", "key-2": "key", "chat-3": "bubble",
-    ]
 }
 
 extension Mailbox {

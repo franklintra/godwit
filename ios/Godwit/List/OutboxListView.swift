@@ -53,7 +53,7 @@ struct OutboxListView: View {
             Text(verbatim: item.subject.isEmpty ? "(Sans objet)" : item.subject).font(.subheadline).lineLimit(1)
             Label { Text(verbatim: status(item, now)) } icon: { Image(systemName: failed || uncertain ? "exclamationmark.triangle" : "clock") }
                 .font(.footnote).foregroundStyle(failed ? AnyShapeStyle(.red) : uncertain ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-            if let said = item.failure?.message, failed, !said.isEmpty { Text(verbatim: said).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3) }
+            if let said = item.failure?.message, failed, !said.isEmpty, said != Self.noSubmission { Text(verbatim: said).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3) }
             if model.accounts.count > 1 { Text(verbatim: entry.account).font(.caption).foregroundStyle(.secondary) }
             ViewThatFits(in: .horizontal) {
                 HStack { buttons(entry, now) }
@@ -87,6 +87,9 @@ struct OutboxListView: View {
         }
     }
 
+    /// backend/jmap's ReasonNoSubmission: the account's token may not send.
+    private static let noSubmission = "jmap.no_submission"
+
     private static func isScheduled(_ item: Core.OutboxItem) -> Bool { item.state == "queued" && !item.sendAt.isZero }
 
     private func status(_ item: Core.OutboxItem, _ now: Date) -> String {
@@ -111,6 +114,7 @@ struct OutboxListView: View {
     private func failure(_ item: Core.OutboxItem) -> String {
         guard let f = item.failure else { return item.lastError.isEmpty ? "Échec de l'envoi" : item.lastError }
         if f.reason == "expired" { return "Non envoyé : il a attendu trop longtemps" }
+        if f.message == Self.noSubmission { return "La connexion de ce compte ne permet pas d'envoyer. Dans ses réglages, mettez un jeton d'API qui autorise l'envoi." }
         let why = if ["5.3.4", "5.2.3"].contains(f.enhanced) || f.code == 552 && f.stage == "DATA" { "Le message est trop volumineux" }
         else if f.stage == "RCPT", !f.recipient.isEmpty { "Le serveur a refusé le destinataire \(f.recipient)" }
         else if f.stage == "MAIL" { "Le serveur a refusé l'adresse d'expéditeur" }
