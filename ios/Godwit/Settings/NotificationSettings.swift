@@ -1,3 +1,4 @@
+import AuthenticationServices
 import GodwitKit
 import SwiftUI
 
@@ -39,6 +40,12 @@ struct NotificationSettings: View {
                     }
                 }
                 .disabled(!isOn || busy)
+                Section {
+                    Button("Choisir les apps qui proposent un code") { Task { try? await ASSettingsHelper.openVerificationCodeAppSettings() } }
+                } header: { Text("Codes de connexion") } footer: {
+                    Text("Quand un code arrive par mail, la notification l'affiche et iOS le propose au-dessus du clavier. Activez Godwit dans cette liste, et gardez les aperçus des notifications.")
+                }
+                .disabled(!isOn)
                 if let relay {
                     Section {
                         LabeledContent("Adresse") { Text(verbatim: URLComponents(string: relay.url)?.host ?? relay.url).textSelection(.enabled) }

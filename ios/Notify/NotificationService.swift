@@ -26,7 +26,7 @@ final class NotificationService: UNNotificationServiceExtension {
         if preferences.showsContent {
             if !mail.sender.isEmpty { content.title = mail.sender }
             content.subtitle = mail.subject.isEmpty ? "(Sans objet)" : mail.subject
-            content.body = mail.snippet
+            content.body = mail.preview
         }
         let unread = count(mail)
         if preferences.showsBadge { content.badge = unread as NSNumber }
