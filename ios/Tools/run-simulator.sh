@@ -32,7 +32,7 @@ run() {
 import json, re, sys
 d = json.load(sys.stdin)["devices"]
 newest = sorted((k for k in d if ".iOS-" in k), key=lambda k: [int(n) for n in re.findall(r"\d+", k)], reverse=True)
-# The user's kinds first: a Pro iPhone and the 13-inch iPad Air.
+# A Pro iPhone and the 13-inch iPad Air first, the kinds in daily use.
 want = {"iPhone": r"iPhone \d+ Pro$", "iPad": r"iPad Air 13"}[sys.argv[1]]
 found = [x for k in newest for x in d[k] if sys.argv[1] in x["name"]]
 best = next((x for x in found if re.search(want, x["name"])), found[0])
