@@ -94,6 +94,22 @@ public enum ErrorCode {
     public static let deviceRoute = "device_route"
     /// the push relay needs an https address and a key
     public static let pushRelay = "push_relay"
+    /// the archive needs an https address and a key
+    public static let archiveServer = "archive_server"
+    /// no archive is set
+    public static let archiveOff = "archive_off"
+    /// the archive refused the key
+    public static let archiveKey = "archive_key"
+    /// the archive cannot be reached
+    public static let archiveUnreachable = "archive_unreachable"
+    /// the archive is not available for now
+    public static let archiveUnavailable = "archive_unavailable"
+    /// the archive did not answer as an archive does
+    public static let archiveAnswer = "archive_answer"
+    /// the archive no longer has this
+    public static let archiveGone = "archive_gone"
+    /// a search of the archive needs words or a sender
+    public static let archiveQuery = "archive_query"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server

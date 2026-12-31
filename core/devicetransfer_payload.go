@@ -55,6 +55,7 @@ type devicePayload struct {
 	AppleRelay     string                     `json:"apple_relay,omitempty"` // how its mailbox shows
 	SimpleLogin    *deviceSimpleLogin         `json:"simplelogin,omitempty"`
 	Push           *PushRelay                 `json:"push,omitempty"`
+	Archive        *deviceArchive             `json:"archive,omitempty"`
 }
 
 // deviceAccount is an account and its credentials. One with a Problem has
@@ -125,6 +126,14 @@ type deviceSimpleLogin struct {
 	Mailbox string `json:"mailbox,omitempty"`
 }
 
+// deviceArchive is the user's mail archive (ADR 0075).
+type deviceArchive struct {
+	URL string `json:"url"`
+	Key string `json:"key"`
+}
+
+func (a deviceArchive) server() ArchiveServer { return ArchiveServer{URL: a.URL, Key: a.Key} }
+
 // deviceSettingNames are the settings a phone takes over: how mail is read,
 // written, announced and loaded. The rest are the computer's own (its
 // windows, its Local API, its models, agents and plugins). The proxy goes
@@ -154,6 +163,9 @@ func (p *devicePayload) redact() {
 	}
 	if p.Push != nil {
 		add(p.Push.Key)
+	}
+	if p.Archive != nil {
+		add(p.Archive.Key)
 	}
 }
 
@@ -339,6 +351,13 @@ func (s *Service) gatherDevicePayload(ctx context.Context) (devicePayload, []Dev
 	if push != (PushRelay{}) {
 		p.Push = &push
 	}
+	archive, err := s.archiveServer(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	if u, err := url.Parse(archive.URL); err == nil && archive.KeySet && !deviceLoopback(u.Hostname()) {
+		p.Archive = &deviceArchive{URL: archive.URL, Key: archive.Key}
+	}
 	return p, shown, nil
 }
 
@@ -472,6 +491,18 @@ func (s *Service) fitDevicePayload(ctx context.Context, p *devicePayload) (lower
 			p.Push = nil
 		}
 	}
+	if p.Archive != nil {
+		a, err := cleanArchiveServer(p.Archive.server())
+		if err != nil {
+			return nil, bad(err)
+		}
+		p.Archive.URL, p.Archive.Key = a.URL, a.Key
+		if have, err := s.archiveServer(ctx); err != nil {
+			return nil, err
+		} else if have == a {
+			p.Archive = nil
+		}
+	}
 	return lowered, nil
 }
 
@@ -521,6 +552,13 @@ func (s *Service) previewDevicePayload(ctx context.Context, r *receivedTransfer,
 		}
 		out.PushHost, out.PushReplaces = urlHost(p.Push.URL), urlHost(cur.URL)
 	}
+	if p.Archive != nil {
+		cur, err := s.archiveServer(ctx)
+		if err != nil {
+			return DeviceTransferPreview{}, err
+		}
+		out.ArchiveHost, out.ArchiveReplaces = urlHost(p.Archive.URL), urlHost(cur.URL)
+	}
 	for _, a := range p.Accounts {
 		acc := a.shown(0)
 		_, acc.Exists = have[emailKey(a.Account.Email)]
@@ -544,7 +582,7 @@ var (
 // has already is skipped. A device with no account yet takes over the other
 // one's labels, views and settings; one that has accounts keeps its own and
 // only gets the labels, views and SimpleLogin it does not have. The other
-// one's push relay replaces this one's. When any of what accounts share
+// one's push relay and mail archive replace this one's. When any of what accounts share
 // cannot be saved, no account is added and the settings are as they were.
 // An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
 // everything asked for was added) is ErrDeviceTransferCode.
@@ -613,6 +651,9 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	}
 	if p.Push != nil {
 		hosts = append(hosts, p.Push.URL)
+	}
+	if p.Archive != nil {
+		hosts = append(hosts, p.Archive.URL)
 	}
 	slices.Sort(hosts)
 	// From now on this device signs in to them by itself (ADR 0003).
@@ -703,8 +744,8 @@ type deviceMap struct {
 }
 
 // shared adds what accounts share, before them: settings, SimpleLogin, the
-// push relay, signatures and labels. When it fails, the settings and the two
-// services are as they were.
+// push relay, the archive, signatures and labels. When it fails, the settings
+// and the three services are as they were.
 func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []deviceAccount) (err error) {
 	s := m.s
 	undo, err := s.keepShared(ctx)
@@ -731,6 +772,11 @@ func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []device
 			return err
 		}
 	}
+	if p.Archive != nil {
+		if err := s.saveArchiveServer(ctx, p.Archive.server()); err != nil {
+			return err
+		}
+	}
 	if err := m.addSignatures(ctx, p, chosen); err != nil {
 		return err
 	}
@@ -743,20 +789,20 @@ func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []device
 	return nil
 }
 
-// keepShared remembers the settings, SimpleLogin and the push relay, with
-// their secrets. undo puts them back.
+// keepShared remembers the settings, SimpleLogin, the push relay and the
+// archive, with their secrets. undo puts them back.
 func (s *Service) keepShared(ctx context.Context) (undo func() error, err error) {
 	st, err := s.storedSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	const keys = "(?, ?, 'apple_relay', 'simplelogin', 'push_relay')"
+	const keys = "(?, ?, 'apple_relay', 'simplelogin', 'push_relay', 'archive_server')"
 	rows, err := s.db.Query(ctx, "SELECT key, value FROM settings WHERE key IN "+keys, trustedSenders, blockedSenders)
 	if err != nil {
 		return nil, err
 	}
 	secrets := map[string]string{} // "" is none
-	for _, user := range []string{s.proxyKeyringUser(), s.simpleLoginKeyUser(), s.pushRelayUser()} {
+	for _, user := range []string{s.proxyKeyringUser(), s.simpleLoginKeyUser(), s.pushRelayUser(), s.archiveUser()} {
 		if secrets[user], err = keychainGet(user); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			return nil, err
 		}

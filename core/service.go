@@ -320,6 +320,8 @@ type Service struct {
 
 	devices deviceSetup // setting up another device of the user's (devicetransfer.go)
 
+	arch archiveState // the user's mail archive (archiveserver.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }

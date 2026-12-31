@@ -90,13 +90,20 @@ func (s *Service) loadTailnetHosts(ctx context.Context) {
 	}
 	var own []string
 	for _, r := range rows.Values {
-		h := strings.ToLower(store.Str(r[0]))
-		ip, err := netip.ParseAddr(h)
-		if strings.HasSuffix(h, ".ts.net") || err == nil && (tailnet.Contains(ip.Unmap()) || tailnet6.Contains(ip)) {
+		if h := strings.ToLower(store.Str(r[0])); onTailnet(h) {
 			own = append(own, h)
 		}
 	}
 	s.tailnetHosts.Store(&own)
+}
+
+// onTailnet reports whether host is named or numbered as on a Tailscale
+// network. Only a server the user set may go around the proxy for it (see
+// loadTailnetHosts): the accounts' and the archive's (archiveClient).
+func onTailnet(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	ip, err := netip.ParseAddr(host)
+	return strings.HasSuffix(host, ".ts.net") || err == nil && (tailnet.Contains(ip.Unmap()) || tailnet6.Contains(ip))
 }
 
 // tailnet6 is Tailscale's IPv6 range (tailnet: its IPv4 one).

@@ -314,6 +314,17 @@ var ForkMigrations = []ForkMigration{{
 			send_username TEXT NOT NULL DEFAULT '',
 			password_set INTEGER NOT NULL DEFAULT 0)`,
 	},
+}, {
+	Name: "archived-drafts",
+	Stmts: []string{
+		// The mail of the user's archive that a draft answers (ADR 0075), which
+		// is not in messages: its Message-ID and its own References, both
+		// without angle brackets, for the draft's In-Reply-To and References.
+		`CREATE TABLE archived_drafts (
+			draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+			message_id TEXT NOT NULL,
+			refs TEXT NOT NULL DEFAULT '')`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

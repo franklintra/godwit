@@ -489,6 +489,10 @@ func aliasPrefix(name string) string {
 // copy is sent.
 func copiedSenderStmts(d Draft) []sqlite.Statement {
 	var out []sqlite.Statement
+	if d.copyOf != 0 { // and the archived mail it answers (AnswerArchived)
+		out = append(out, sqlite.Statement{SQL: `INSERT INTO archived_drafts(draft_id, message_id, refs)
+			SELECT (SELECT max(id) FROM drafts), message_id, refs FROM archived_drafts WHERE draft_id = ?`, Args: []any{d.copyOf}})
+	}
 	if d.Masked {
 		out = append(out, sqlite.Statement{SQL: `INSERT INTO masked_drafts(draft_id, account_id, identity_id) SELECT max(d.id),
 			COALESCE((SELECT account_id FROM masked_drafts WHERE draft_id = ?), ?), COALESCE((SELECT identity_id FROM masked_drafts WHERE draft_id = ?), ?) FROM drafts d`,

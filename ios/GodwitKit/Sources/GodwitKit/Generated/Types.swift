@@ -2227,6 +2227,8 @@ extension Core {
         public var html: String = ""
         public var text: String = ""
         public var attachments: [Core.ArchivedFile] = []
+        public var remoteImagesBlocked: Int = 0
+        public var truncated: Bool = false
         public init() {}
         enum CodingKeys: String, CodingKey {
             case id = "ID"
@@ -2245,6 +2247,8 @@ extension Core {
             case html = "HTML"
             case text = "Text"
             case attachments = "Attachments"
+            case remoteImagesBlocked = "RemoteImagesBlocked"
+            case truncated = "Truncated"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2264,6 +2268,8 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .html) { html = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
             if let v = try c.decodeIfPresent([Core.ArchivedFile].self, forKey: .attachments) { attachments = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .remoteImagesBlocked) { remoteImagesBlocked = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .truncated) { truncated = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -2283,6 +2289,8 @@ extension Core {
             try c.encode(html, forKey: .html)
             try c.encode(text, forKey: .text)
             if !attachments.isEmpty { try c.encode(attachments, forKey: .attachments) }
+            try c.encode(remoteImagesBlocked, forKey: .remoteImagesBlocked)
+            try c.encode(truncated, forKey: .truncated)
         }
     }
 }
@@ -3757,6 +3765,8 @@ extension Core {
         public var simpleLoginHost: String = ""
         public var pushHost: String = ""
         public var pushReplaces: String = ""
+        public var archiveHost: String = ""
+        public var archiveReplaces: String = ""
         public var lowered: [String] = []
         public init() {}
         enum CodingKeys: String, CodingKey {
@@ -3770,6 +3780,8 @@ extension Core {
             case simpleLoginHost = "SimpleLoginHost"
             case pushHost = "PushHost"
             case pushReplaces = "PushReplaces"
+            case archiveHost = "ArchiveHost"
+            case archiveReplaces = "ArchiveReplaces"
             case lowered = "Lowered"
         }
         public init(from decoder: any Decoder) throws {
@@ -3784,6 +3796,8 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .simpleLoginHost) { simpleLoginHost = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .pushHost) { pushHost = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .pushReplaces) { pushReplaces = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .archiveHost) { archiveHost = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .archiveReplaces) { archiveReplaces = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .lowered) { lowered = v }
         }
         public func encode(to encoder: any Encoder) throws {
@@ -3798,6 +3812,8 @@ extension Core {
             try c.encode(simpleLoginHost, forKey: .simpleLoginHost)
             try c.encode(pushHost, forKey: .pushHost)
             try c.encode(pushReplaces, forKey: .pushReplaces)
+            try c.encode(archiveHost, forKey: .archiveHost)
+            try c.encode(archiveReplaces, forKey: .archiveReplaces)
             if !lowered.isEmpty { try c.encode(lowered, forKey: .lowered) }
         }
     }
