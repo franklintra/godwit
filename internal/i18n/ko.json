@@ -3023,7 +3023,7 @@
   "settings_device_left": "{arg1} 후 만료",
   "settings_device_waiting": "기기를 기다리는 중",
   "settings_device_taken": "{arg1}이(가) 계정을 받았습니다.",
-  "settings_device_taken_unnamed": "기기가 계정을 받았습니다.",
+  "settings_device_unconfirmed": "{arg1}이(가) 계정을 가져갔지만 확인 응답이 없습니다. 내 기기라면 아무것도 바꾸지 마세요. 다시 시도하려면 새 코드를 만드세요. 내 기기가 아니라면 계정 비밀번호를 변경하세요.",
   "settings_device_expired": "코드가 만료되었습니다.",
   "settings_device_failed": "잘못된 코드로 너무 많이 시도하여 이 코드는 더 이상 사용할 수 없습니다.",
   "settings_device_stopped": "코드를 더 이상 사용할 수 없습니다.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "비워 두면 이 계정의 비밀번호를 사용합니다",
   "settings_device_route_password_kept": "비워 두면 저장된 비밀번호를 유지합니다",
   "settings_device_port": "{arg1} 포트",
+  "settings_device_push": "iPhone 알림",
+  "settings_device_push_none": "내 서버가 새 메일을 iPhone에 알립니다. 지정된 서버가 없습니다.",
+  "settings_device_push_set": "서버 추가…",
+  "settings_device_push_url": "서버 주소",
+  "settings_device_push_key": "키",
+  "settings_device_push_key_kept": "비워 두면 저장된 키를 유지합니다",
+  "settings_device_push_remove": "서버 삭제",
   "error_device_transfer_code": "코드가 잘못되었거나 만료되었습니다. 다른 기기에서 새 코드를 만드세요.",
   "error_device_transfer_unreachable": "다른 기기에 연결할 수 없습니다. 두 기기를 같은 네트워크나 Tailscale에 연결한 뒤 다시 시도하세요.",
   "error_device_transfer_version": "두 기기의 Godwit 버전이 다릅니다. 둘 다 업데이트한 뒤 다시 시도하세요.",
   "error_device_transfer_network": "이 컴퓨터가 로컬 네트워크에 연결되어 있지 않습니다. Wi-Fi나 Tailscale에 연결한 뒤 다시 시도하세요.",
   "error_device_route": "다른 기기에서 접속할 수 있는 서버와 올바른 포트, 암호화를 입력하세요.",
-  "error_push_relay": "릴레이의 https 주소와 키를 입력하세요."
+  "error_push_relay": "서버의 https 주소와 키를 입력하세요."
 }

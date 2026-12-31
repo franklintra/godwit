@@ -3023,7 +3023,7 @@
   "settings_device_left": "Expire dans {arg1}",
   "settings_device_waiting": "En attente de l’appareil",
   "settings_device_taken": "{arg1} a reçu vos comptes.",
-  "settings_device_taken_unnamed": "L’appareil a reçu vos comptes.",
+  "settings_device_unconfirmed": "{arg1} a pris vos comptes, mais n’a pas confirmé. Si c’est votre appareil, ne changez rien ; pour réessayer, créez un nouveau code. Sinon, changez les mots de passe de vos comptes.",
   "settings_device_expired": "Le code a expiré.",
   "settings_device_failed": "Trop d’appareils ont essayé un mauvais code : celui-ci ne marche plus.",
   "settings_device_stopped": "Le code ne marche plus.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Laissez vide pour utiliser le mot de passe de ce compte",
   "settings_device_route_password_kept": "Laissez vide pour garder le mot de passe enregistré",
   "settings_device_port": "Port {arg1}",
+  "settings_device_push": "Notifications de l’iPhone",
+  "settings_device_push_none": "Votre propre serveur prévient l’iPhone des nouveaux messages. Aucun n’est indiqué.",
+  "settings_device_push_set": "Ajouter un serveur…",
+  "settings_device_push_url": "Adresse du serveur",
+  "settings_device_push_key": "Clé",
+  "settings_device_push_key_kept": "Laissez vide pour garder la clé enregistrée",
+  "settings_device_push_remove": "Retirer le serveur",
   "error_device_transfer_code": "Ce code est incorrect ou a expiré. Créez-en un nouveau sur l’autre appareil.",
   "error_device_transfer_unreachable": "L’autre appareil est injoignable. Mettez les deux sur le même réseau, ou sur Tailscale, puis réessayez.",
   "error_device_transfer_version": "Les deux appareils ont des versions différentes de Godwit. Mettez-les à jour, puis réessayez.",
   "error_device_transfer_network": "Cet ordinateur n’est sur aucun réseau local. Connectez-le au Wi-Fi ou à Tailscale, puis réessayez.",
   "error_device_route": "Saisissez un serveur que vos autres appareils peuvent joindre, avec des ports valides et un chiffrement.",
-  "error_push_relay": "Saisissez l’adresse https du relais et sa clé."
+  "error_push_relay": "Saisissez l’adresse https du serveur et sa clé."
 }

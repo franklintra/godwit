@@ -717,6 +717,10 @@ func (cl *Client) Purges(ctx context.Context, accountID int64) (map[string]core.
 	return call[map[string]core.Purge](cl, ctx, "Purges", accountID)
 }
 
+func (cl *Client) PushRelay(ctx context.Context) (core.PushRelay, error) {
+	return call[core.PushRelay](cl, ctx, "PushRelay")
+}
+
 func (cl *Client) QuickReplies(ctx context.Context, messageID int64) ([]core.QuickReply, error) {
 	return call[[]core.QuickReply](cl, ctx, "QuickReplies", messageID)
 }
@@ -1035,6 +1039,10 @@ func (cl *Client) SetPluginEnabled(ctx context.Context, name string, enabled boo
 
 func (cl *Client) SetPurge(ctx context.Context, accountID int64, role string, days int) error {
 	return callErr(cl, ctx, "SetPurge", accountID, role, days)
+}
+
+func (cl *Client) SetPushRelay(ctx context.Context, r core.PushRelay) error {
+	return callErr(cl, ctx, "SetPushRelay", r)
 }
 
 func (cl *Client) SetRoleFolder(ctx context.Context, accountID int64, role string, folderID int64) error {

@@ -5160,7 +5160,14 @@
       }
     }
   },
-  "settings_device_taken_unnamed": "The device has received your accounts.",
+  "settings_device_unconfirmed": "{arg1} took your accounts but did not confirm. If it is your device, change nothing; to try again, make a new code. If it is not, change your accounts’ passwords.",
+  "@settings_device_unconfirmed": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
   "settings_device_expired": "The code has expired.",
   "settings_device_failed": "Too many devices tried a wrong code, so this one no longer works.",
   "settings_device_stopped": "The code no longer works.",
@@ -5182,10 +5189,17 @@
       }
     }
   },
+  "settings_device_push": "iPhone notifications",
+  "settings_device_push_none": "Your own server tells the iPhone about new mail. None is set.",
+  "settings_device_push_set": "Add a server…",
+  "settings_device_push_url": "Server address",
+  "settings_device_push_key": "Key",
+  "settings_device_push_key_kept": "Leave empty to keep the saved key",
+  "settings_device_push_remove": "Remove the server",
   "error_device_transfer_code": "This code is wrong or has expired. Make a new one on the other device.",
   "error_device_transfer_unreachable": "The other device cannot be reached. Put both on the same network, or on Tailscale, and try again.",
   "error_device_transfer_version": "The two devices have different versions of Godwit. Update both, then try again.",
   "error_device_transfer_network": "This computer is on no local network. Connect it to Wi-Fi or Tailscale, then try again.",
   "error_device_route": "Enter a server your other devices can reach, with valid ports and encryption.",
-  "error_push_relay": "Enter the relay’s https address and its key."
+  "error_push_relay": "Enter the server’s https address and its key."
 }

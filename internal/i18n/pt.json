@@ -3023,7 +3023,7 @@
   "settings_device_left": "Expira em {arg1}",
   "settings_device_waiting": "Aguardando o dispositivo",
   "settings_device_taken": "{arg1} recebeu suas contas.",
-  "settings_device_taken_unnamed": "O dispositivo recebeu suas contas.",
+  "settings_device_unconfirmed": "{arg1} pegou suas contas, mas não confirmou. Se for seu dispositivo, não mude nada; para tentar de novo, crie um novo código. Se não for, mude as senhas das suas contas.",
   "settings_device_expired": "O código expirou.",
   "settings_device_failed": "Muitos dispositivos tentaram um código errado, então este não funciona mais.",
   "settings_device_stopped": "O código não funciona mais.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Deixe vazio para usar a senha desta conta",
   "settings_device_route_password_kept": "Deixe vazio para manter a senha salva",
   "settings_device_port": "Porta {arg1}",
+  "settings_device_push": "Notificações do iPhone",
+  "settings_device_push_none": "Seu próprio servidor avisa o iPhone dos novos e-mails. Nenhum foi informado.",
+  "settings_device_push_set": "Adicionar servidor…",
+  "settings_device_push_url": "Endereço do servidor",
+  "settings_device_push_key": "Chave",
+  "settings_device_push_key_kept": "Deixe vazio para manter a chave salva",
+  "settings_device_push_remove": "Remover o servidor",
   "error_device_transfer_code": "Este código está errado ou expirou. Crie um novo no outro dispositivo.",
   "error_device_transfer_unreachable": "Não foi possível alcançar o outro dispositivo. Coloque os dois na mesma rede, ou no Tailscale, e tente de novo.",
   "error_device_transfer_version": "Os dois dispositivos têm versões diferentes do Godwit. Atualize os dois e tente de novo.",
   "error_device_transfer_network": "Este computador não está em nenhuma rede local. Conecte-o ao Wi-Fi ou ao Tailscale e tente de novo.",
   "error_device_route": "Informe um servidor que seus outros dispositivos alcancem, com portas válidas e criptografia.",
-  "error_push_relay": "Informe o endereço https do relay e a chave."
+  "error_push_relay": "Informe o endereço https do servidor e a chave."
 }

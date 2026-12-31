@@ -42,7 +42,7 @@ enum AppSheet: Identifiable, Hashable {
     case settings
     /// An account typed in by hand.
     case addAccount
-    /// The set-up from another device; link is a scanned or opened godwit://setup link.
+    /// The set-up from another device. link is a godwit://setup link opened from outside the app, which the sheet refuses.
     case pairing(link: URL?)
 
     var id: String {

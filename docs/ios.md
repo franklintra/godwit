@@ -53,9 +53,11 @@ French interface, bundle `org.tranie.godwit`.
 
 `core/devicetransfer.go` holds the API. The QR code holds `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key>`:
 32 random bytes in base64url. The sender listens on the computer's private addresses for 3 minutes, serves
-one transfer to a device that proves it has the key, and stops. The payload is AES-256-GCM under a key derived
-from it. It carries accounts with their credentials, signatures, identities, labels, views, the settings that make
-sense on a phone, SimpleLogin and the push relay. Rules stay on the computer, or both devices would run them.
+one transfer to a device that proves it has the key, and stops as the last byte leaves. Each connection adds an
+ephemeral X25519 secret, and the payload is AES-256-GCM. It carries accounts with their credentials, signatures,
+identities, labels, views, the settings that make sense on a phone, SimpleLogin and the push relay. Rules stay on the
+computer, or both devices would run them. The app takes a code only from its scanner or its paste field: it refuses a
+link opened from outside. Its preview shows every server that the phone would use.
 An account on localhost needs a `DeviceRoute`.
 
 ## Notifications (contract)

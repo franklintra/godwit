@@ -2,8 +2,9 @@ package app
 
 // The set-up of the user's iPhone or iPad from this computer
 // (docs/adr/0074-set-up-another-device.md): a dialog with the QR code, what
-// it hands over, and how the other device reaches an account whose server is
-// on this computer (core.DeviceRoute).
+// it hands over, how the other device reaches an account whose server is on
+// this computer (core.DeviceRoute), and the user's server that tells it about
+// new mail (core.PushRelay).
 
 import (
 	"cmp"
@@ -39,6 +40,16 @@ type deviceDialog struct {
 
 	routes map[int64]core.DeviceRoute
 	form   deviceRouteForm
+	relay  string // the push relay's address, "" for none
+	push   pushRelayForm
+}
+
+// pushRelayForm is the push relay being typed.
+type pushRelayForm struct {
+	open       bool
+	url, key   string
+	show, busy bool
+	err        error
 }
 
 // deviceRouteForm is the address of one account being typed.
@@ -63,7 +74,7 @@ func (d *deviceDialog) show() {
 	if d.open {
 		return
 	}
-	d.open, d.form = true, deviceRouteForm{}
+	d.open, d.form, d.push = true, deviceRouteForm{}, pushRelayForm{}
 	d.start()
 }
 
@@ -75,6 +86,7 @@ func (d *deviceDialog) start() {
 	var offer core.DeviceTransfer
 	var state core.DeviceTransferState
 	var routes []core.DeviceRoute
+	var relay core.PushRelay
 	var code qr.Code
 	svc := d.a.svc
 	d.a.writes.Chain(deviceWrites, func(ctx context.Context) (err error) {
@@ -85,6 +97,9 @@ func (d *deviceDialog) start() {
 			return err
 		}
 		if routes, err = svc.DeviceRoutes(ctx); err != nil {
+			return err
+		}
+		if relay, err = svc.PushRelay(ctx); err != nil {
 			return err
 		}
 		state, err = svc.DeviceTransferStatus(ctx)
@@ -101,7 +116,7 @@ func (d *deviceDialog) start() {
 			d.stop()
 			return
 		}
-		d.offer, d.state, d.routes = offer, state, map[int64]core.DeviceRoute{}
+		d.offer, d.state, d.relay, d.routes = offer, state, relay.URL, map[int64]core.DeviceRoute{}
 		for _, r := range routes {
 			d.routes[r.AccountID] = r
 		}
@@ -131,6 +146,7 @@ func (d *deviceDialog) closed() {
 		d.tick = nil
 	}
 	d.busy, d.err, d.code, d.offer, d.state, d.form = false, nil, nil, core.DeviceTransfer{}, core.DeviceTransferState{}, deviceRouteForm{}
+	d.push = pushRelayForm{}
 	d.stop()
 }
 
@@ -220,11 +236,15 @@ func (d *deviceDialog) body() {
 		kit.Alert(kit.ToneDanger, humanize(d.err), again(i18n.T("common.retry")))
 		return
 	case d.state.Phase == core.DevicePhaseTaken:
-		text := i18n.T("settings.device.taken.unnamed")
+		who := d.state.Address
 		if d.state.Device != "" {
-			text = i18n.Tf("settings.device.taken", d.state.Device)
+			who = d.state.Device + " (" + who + ")"
 		}
-		kit.Alert(kit.ToneInfo, text, nil)
+		if d.state.Confirmed {
+			kit.Alert(kit.ToneInfo, i18n.Tf("settings.device.taken", who), nil)
+		} else {
+			kit.Alert(kit.ToneWarning, i18n.Tf("settings.device.unconfirmed", who), again(i18n.T("settings.device.new")))
+		}
 	case d.state.Phase == core.DevicePhaseWaiting:
 		d.offerView()
 	default:
@@ -238,6 +258,7 @@ func (d *deviceDialog) body() {
 		kit.Alert(kit.ToneWarning, text, again(i18n.T("settings.device.new")))
 	}
 	d.accounts()
+	d.notifications()
 }
 
 // offerView is the code, how to use it and how long it lasts.
@@ -420,6 +441,100 @@ func (d *deviceDialog) save(r core.DeviceRoute) {
 			return
 		}
 		d.form = deviceRouteForm{}
+		d.start()
+	})
+}
+
+// notifications is the server that tells the phone about new mail: the code
+// hands it over too.
+func (d *deviceDialog) notifications() {
+	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
+	title := i18n.T("settings.device.push")
+	ui.Column().Style(style.Gap(th.Space(2))).Children(func() {
+		kit.Text(title, t.Text.Sm).Style(style.FontWeight(500))
+		kit.Block(ui.Column(), kit.ToneOutline).Style(style.Overflow(style.Clip)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(th.Space(3), th.Space(3.5)), style.Gap(th.Space(3))).Children(func() {
+				ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+						if d.relay == "" {
+							kit.Text(i18n.T("settings.device.push.none"), t.Text.Xs).Style(style.TextColor(t.Muted))
+						} else {
+							kit.Text(d.relay, t.Text.Xs).Style(style.Font(theme.Mono)).Style(style.TextColor(t.Muted))
+						}
+					})
+					if !d.push.open && d.state.Phase != core.DevicePhaseTaken {
+						text := i18n.T("settings.device.push.set")
+						if d.relay != "" {
+							text = i18n.T("settings.account.edit_servers")
+						}
+						kit.Button(text, kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Style(style.NoShrink(true)).
+							Label(text + " " + title).OnClick(func() { defer live.Bump(); d.push = pushRelayForm{open: true, url: d.relay} })
+					}
+				})
+				if d.push.open {
+					d.pushForm()
+				}
+			})
+		})
+	})
+}
+
+func (d *deviceDialog) pushForm() {
+	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
+	f, saved := &d.push, d.relay != ""
+	ui.Column().Style(style.Gap(th.Space(3))).Children(func() {
+		formRow(i18n.T("settings.device.push.url"), func() ui.Element {
+			return kit.Input(live.Sig(&f.url), kit.InputOpts{Placeholder: "https://push.example.com"}).Element
+		}, nil)
+		var help func()
+		if saved {
+			help = func() {
+				kit.Text(i18n.T("settings.device.push.key_kept"), t.Text.Xs).Style(style.TextColor(t.Muted))
+			}
+		}
+		formRow(i18n.T("settings.device.push.key"), func() ui.Element { return secretInput(&f.key, &f.show).Element }, help)
+		if f.err != nil {
+			kit.Alert(kit.ToneDanger, humanize(f.err), nil)
+		}
+		ui.Row().Style(style.Gap(th.Space(2)), style.Justify(style.End)).Children(func() {
+			if saved {
+				kit.Button(i18n.T("settings.device.push.remove"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm, Tone: kit.ToneDanger, Disabled: f.busy}).
+					OnClick(func() { defer live.Bump(); d.savePush(core.PushRelay{}) })
+			}
+			kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Disabled: f.busy}).OnClick(func() { defer live.Bump(); d.push = pushRelayForm{} })
+			kit.Button(i18n.T("common.save"), kit.ButtonOpts{Size: kit.SizeSm}).
+				Disabled(live.F(func() bool {
+					return f.busy || strings.TrimSpace(f.url) == "" || !saved && strings.TrimSpace(f.key) == ""
+				})).
+				OnClick(func() { live.Sync(); defer live.Bump(); d.savePush(core.PushRelay{URL: f.url, Key: f.key}) })
+		})
+	})
+}
+
+// savePush stores r, a zero one to forget the relay, then makes the offer
+// again with it. An empty key keeps the saved one.
+func (d *deviceDialog) savePush(r core.PushRelay) {
+	f := &d.push
+	f.busy, f.err = true, nil
+	gen, svc := d.gen, d.a.svc
+	d.a.writes.Chain(deviceWrites, func(ctx context.Context) error {
+		if r.URL != "" && strings.TrimSpace(r.Key) == "" {
+			cur, err := svc.PushRelay(ctx)
+			if err != nil {
+				return err
+			}
+			r.Key = cur.Key
+		}
+		return svc.SetPushRelay(ctx, r)
+	}, func(err error) {
+		if gen != d.gen {
+			return
+		}
+		f.busy, f.err = false, err
+		if err != nil {
+			return
+		}
+		d.push = pushRelayForm{}
 		d.start()
 	})
 }

@@ -3023,7 +3023,7 @@
   "settings_device_left": "{arg1} içinde sona erer",
   "settings_device_waiting": "Cihaz bekleniyor",
   "settings_device_taken": "{arg1} hesaplarınızı aldı.",
-  "settings_device_taken_unnamed": "Cihaz hesaplarınızı aldı.",
+  "settings_device_unconfirmed": "{arg1} hesaplarınızı aldı ama onaylamadı. Bu sizin cihazınızsa hiçbir şeyi değiştirmeyin; yeniden denemek için yeni bir kod oluşturun. Değilse hesaplarınızın parolalarını değiştirin.",
   "settings_device_expired": "Kodun süresi doldu.",
   "settings_device_failed": "Çok fazla cihaz yanlış kod denedi, bu kod artık çalışmıyor.",
   "settings_device_stopped": "Kod artık çalışmıyor.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Bu hesabın parolasını kullanmak için boş bırakın",
   "settings_device_route_password_kept": "Kayıtlı parolayı korumak için boş bırakın",
   "settings_device_port": "{arg1} bağlantı noktası",
+  "settings_device_push": "iPhone bildirimleri",
+  "settings_device_push_none": "Kendi sunucunuz yeni e-postaları iPhone’a bildirir. Hiçbiri girilmemiş.",
+  "settings_device_push_set": "Sunucu ekle…",
+  "settings_device_push_url": "Sunucu adresi",
+  "settings_device_push_key": "Anahtar",
+  "settings_device_push_key_kept": "Kayıtlı anahtarı korumak için boş bırakın",
+  "settings_device_push_remove": "Sunucuyu kaldır",
   "error_device_transfer_code": "Bu kod yanlış veya süresi dolmuş. Diğer cihazda yeni bir kod oluşturun.",
   "error_device_transfer_unreachable": "Diğer cihaza ulaşılamıyor. İkisini de aynı ağa veya Tailscale’e bağlayıp yeniden deneyin.",
   "error_device_transfer_version": "İki cihazda farklı Godwit sürümleri var. İkisini de güncelleyip yeniden deneyin.",
   "error_device_transfer_network": "Bu bilgisayar hiçbir yerel ağda değil. Wi-Fi’ye veya Tailscale’e bağlayıp yeniden deneyin.",
   "error_device_route": "Diğer cihazlarınızın ulaşabileceği, geçerli bağlantı noktaları ve şifrelemesi olan bir sunucu girin.",
-  "error_push_relay": "Aktarıcının https adresini ve anahtarını girin."
+  "error_push_relay": "Sunucunun https adresini ve anahtarını girin."
 }

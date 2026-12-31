@@ -6,6 +6,8 @@ struct NotificationSettings: View {
     @Environment(SettingsDraft.self) private var draft
     @State private var relay: Core.PushRelay?
     @State private var busy = false
+    @State private var forgets = false
+    @State private var failure = ""
     private var push: PushRegistration { .shared }
 
     private var isOn: Bool { if case .on = push.state { true } else { false } }
@@ -37,9 +39,33 @@ struct NotificationSettings: View {
                     }
                 }
                 .disabled(!isOn || busy)
+                if let relay {
+                    Section {
+                        LabeledContent("Adresse") { Text(verbatim: URLComponents(string: relay.url)?.host ?? relay.url).textSelection(.enabled) }
+                        Button("Oublier ce serveur", role: .destructive) { forgets = true }
+                            .disabled(busy)
+                            .confirmationDialog("Oublier ce serveur ?", isPresented: $forgets, titleVisibility: .visible) {
+                                Button("Oublier", role: .destructive, action: forget)
+                            } message: { Text("Cet \(PairingUI.device) ne recevra plus de notifications. Pour les retrouver, scannez à nouveau le code de votre Mac.") }
+                    } header: { Text("Votre serveur") } footer: { Text("Il surveille vos comptes et prévient cet \(PairingUI.device).") }
+                }
             }
         }
         .task { relay = (try? await model.engine.pushRelay()) ?? Core.PushRelay() }
+        .failureAlert($failure)
+    }
+
+    private func forget() {
+        busy = true
+        Task {
+            // First, while its key is still there: the server forgets this device too.
+            await push.disable(model: model)
+            do {
+                try await model.engine.setPushRelay(r: Core.PushRelay())
+                relay = Core.PushRelay()
+            } catch { failure = EngineMessage.text(error) }
+            busy = false
+        }
     }
 
     private func turn(_ on: Bool) {

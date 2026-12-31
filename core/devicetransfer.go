@@ -43,6 +43,8 @@ type DeviceTransferAccount struct {
 	Name      string
 	// Host is the receiving server as the other device will reach it.
 	Host string
+	// SendHost is the sending server, when it is not on Host too.
+	SendHost string
 	// Problem says why the other device cannot use it as it is: "" none,
 	// DeviceProblemLoopback or DeviceProblemCredentials. ApplyDeviceTransfer
 	// does not add an account with one.
@@ -60,15 +62,19 @@ const (
 // DeviceTransferState is where an offered transfer is.
 type DeviceTransferState struct {
 	// Phase is "" (none), "waiting", "taken", "expired" or "failed".
-	Phase  string
-	Device string // the name of the device that took it
-	Error  string // why it failed: DeviceFailedAttempts or DeviceFailedAudit
+	Phase   string
+	Device  string // the name the device that took it gives itself, "" for none
+	Address string // that device's
+	// Confirmed: that device said that it has everything. Without it the
+	// device may have it all the same, and the code is over either way.
+	Confirmed bool
+	Error     string // why it failed: DeviceFailedAttempts or DeviceFailedAudit
 }
 
 // Where an offered transfer is (DeviceTransferState.Phase).
 const (
 	DevicePhaseWaiting = "waiting" // the code can be scanned
-	DevicePhaseTaken   = "taken"   // a device has it
+	DevicePhaseTaken   = "taken"   // everything left for a device
 	DevicePhaseExpired = "expired" // nobody scanned it in time
 	DevicePhaseFailed  = "failed"
 )
@@ -102,7 +108,13 @@ type DeviceTransferPreview struct {
 	Accounts []DeviceTransferAccount
 	// What else comes along, for the user to read before they accept.
 	Signatures, Views, Labels int
-	SimpleLogin, Push         bool
+	// The other servers this device would use from then on, as host or
+	// host:port: its proxy, SimpleLogin's and the push relay. "" is none, or
+	// the one it has already. PushReplaces is the relay it would forget.
+	ProxyHost, SimpleLoginHost, PushHost, PushReplaces string
+	// Lowered names the Settings that would protect less than this device's
+	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders).
+	Lowered []string
 }
 
 // DeviceTransferResult is what ApplyDeviceTransfer did, account by account.
@@ -114,8 +126,17 @@ type DeviceTransferResult struct {
 
 // DeviceTransferFailure is an account that was not added.
 type DeviceTransferFailure struct {
-	Email, Error string
+	Email string
+	// Code is a DeviceProblem, DeviceFailureSettings, DeviceFailureKeychain, or "".
+	Code  string
+	Error string // in English, for a log
 }
+
+// Why an account was not added, when it has no DeviceProblem.
+const (
+	DeviceFailureSettings = "settings" // this device cannot use its servers or its way to sign in
+	DeviceFailureKeychain = "keychain" // its credentials could not be saved here
+)
 
 // PushRelay is the user's own server that tells the phone about new mail.
 type PushRelay struct {
@@ -132,7 +153,7 @@ const (
 // deviceSetup is the Service's part of setting up another device.
 type deviceSetup struct {
 	mu       sync.Mutex
-	offer    *deviceOffer // on offer now, nil for none
+	offer    *deviceOffer // the last one, which state is about; it may be over
 	state    DeviceTransferState
 	received *receivedTransfer
 	startMu  sync.Mutex // one StartDeviceTransfer or StopDeviceTransfer at a time
@@ -223,7 +244,7 @@ func (s *Service) stopDeviceOffer() {
 	o := d.offer
 	d.mu.Unlock()
 	if o != nil {
-		o.finish(DeviceTransferState{})
+		o.hangUp()
 		<-o.gone
 	}
 }
@@ -290,7 +311,11 @@ func (s *Service) ReceiveDeviceTransfer(ctx context.Context, url, deviceName str
 		return DeviceTransferPreview{}, fmt.Errorf("%w: its payload cannot be read", ErrDeviceTransferVersion)
 	}
 	r.payload.redact()
-	out, err := s.previewDevicePayload(ctx, r)
+	lowered, err := s.fitDevicePayload(ctx, &r.payload)
+	if err != nil {
+		return DeviceTransferPreview{}, err
+	}
+	out, err := s.previewDevicePayload(ctx, r, lowered)
 	if err != nil {
 		return DeviceTransferPreview{}, err
 	}

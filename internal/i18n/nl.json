@@ -3023,7 +3023,7 @@
   "settings_device_left": "Verloopt over {arg1}",
   "settings_device_waiting": "Wachten op het apparaat",
   "settings_device_taken": "{arg1} heeft je accounts ontvangen.",
-  "settings_device_taken_unnamed": "Het apparaat heeft je accounts ontvangen.",
+  "settings_device_unconfirmed": "{arg1} heeft je accounts opgehaald, maar dat niet bevestigd. Is het je eigen apparaat, verander dan niets; maak een nieuwe code om het opnieuw te proberen. Zo niet, wijzig dan de wachtwoorden van je accounts.",
   "settings_device_expired": "De code is verlopen.",
   "settings_device_failed": "Te veel apparaten probeerden een verkeerde code, dus deze werkt niet meer.",
   "settings_device_stopped": "De code werkt niet meer.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Laat leeg om het wachtwoord van dit account te gebruiken",
   "settings_device_route_password_kept": "Laat leeg om het opgeslagen wachtwoord te behouden",
   "settings_device_port": "{arg1}-poort",
+  "settings_device_push": "iPhone-meldingen",
+  "settings_device_push_none": "Je eigen server meldt nieuwe mail aan de iPhone. Er is er geen opgegeven.",
+  "settings_device_push_set": "Server toevoegen…",
+  "settings_device_push_url": "Serveradres",
+  "settings_device_push_key": "Sleutel",
+  "settings_device_push_key_kept": "Laat leeg om de opgeslagen sleutel te behouden",
+  "settings_device_push_remove": "Server verwijderen",
   "error_device_transfer_code": "Deze code is onjuist of verlopen. Maak een nieuwe op het andere apparaat.",
   "error_device_transfer_unreachable": "Het andere apparaat is niet bereikbaar. Zet beide op hetzelfde netwerk, of op Tailscale, en probeer opnieuw.",
   "error_device_transfer_version": "De twee apparaten hebben verschillende versies van Godwit. Werk beide bij en probeer opnieuw.",
   "error_device_transfer_network": "Deze computer zit op geen lokaal netwerk. Verbind hem met wifi of Tailscale en probeer opnieuw.",
   "error_device_route": "Voer een server in die je andere apparaten bereiken, met geldige poorten en versleuteling.",
-  "error_push_relay": "Voer het https-adres van de relay en de sleutel in."
+  "error_push_relay": "Voer het https-adres van de server en de sleutel in."
 }

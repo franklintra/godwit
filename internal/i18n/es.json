@@ -3023,7 +3023,7 @@
   "settings_device_left": "Caduca en {arg1}",
   "settings_device_waiting": "Esperando al dispositivo",
   "settings_device_taken": "{arg1} ha recibido tus cuentas.",
-  "settings_device_taken_unnamed": "El dispositivo ha recibido tus cuentas.",
+  "settings_device_unconfirmed": "{arg1} ha recogido tus cuentas, pero no lo ha confirmado. Si es tu dispositivo, no cambies nada; para reintentarlo, crea un código nuevo. Si no lo es, cambia las contraseñas de tus cuentas.",
   "settings_device_expired": "El código ha caducado.",
   "settings_device_failed": "Demasiados dispositivos probaron un código incorrecto: este ya no funciona.",
   "settings_device_stopped": "El código ya no funciona.",
@@ -3038,10 +3038,17 @@
   "settings_device_route_password": "Déjalo vacío para usar la contraseña de esta cuenta",
   "settings_device_route_password_kept": "Déjalo vacío para conservar la contraseña guardada",
   "settings_device_port": "Puerto {arg1}",
+  "settings_device_push": "Notificaciones del iPhone",
+  "settings_device_push_none": "Tu propio servidor avisa al iPhone de los correos nuevos. No hay ninguno indicado.",
+  "settings_device_push_set": "Añadir un servidor…",
+  "settings_device_push_url": "Dirección del servidor",
+  "settings_device_push_key": "Clave",
+  "settings_device_push_key_kept": "Déjalo vacío para conservar la clave guardada",
+  "settings_device_push_remove": "Quitar el servidor",
   "error_device_transfer_code": "Este código es incorrecto o ha caducado. Crea uno nuevo en el otro dispositivo.",
   "error_device_transfer_unreachable": "No se puede conectar con el otro dispositivo. Pon los dos en la misma red, o en Tailscale, y vuelve a intentarlo.",
   "error_device_transfer_version": "Los dos dispositivos tienen versiones distintas de Godwit. Actualízalos y vuelve a intentarlo.",
   "error_device_transfer_network": "Este ordenador no está en ninguna red local. Conéctalo a una wifi o a Tailscale y vuelve a intentarlo.",
   "error_device_route": "Introduce un servidor al que lleguen tus otros dispositivos, con puertos válidos y cifrado.",
-  "error_push_relay": "Introduce la dirección https del servidor de avisos y su clave."
+  "error_push_relay": "Introduce la dirección https del servidor y su clave."
 }

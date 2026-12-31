@@ -252,7 +252,7 @@ func (s *Service) gatherDevicePayload(ctx context.Context) (devicePayload, []Dev
 			}
 		}
 		p.Accounts = append(p.Accounts, da)
-		shown = append(shown, DeviceTransferAccount{AccountID: acc.ID, Email: acc.Email, Name: acc.Name, Host: da.Account.Receiving.Host, Problem: da.Problem})
+		shown = append(shown, da.shown(acc.ID))
 	}
 
 	sigs, err := s.ListSignatures(ctx)
@@ -401,18 +401,130 @@ func (s *Service) gatherDeviceAccount(ctx context.Context, acc Account, route *D
 	return da, nil
 }
 
+// shown is a as the user reads it; id is the account's on this device.
+func (a deviceAccount) shown(id int64) DeviceTransferAccount {
+	out := DeviceTransferAccount{AccountID: id, Email: a.Account.Email, Name: a.Account.Name, Host: a.Account.Receiving.Host, Problem: a.Problem}
+	if h := a.Account.Sending.Host; h != out.Host && !a.Account.ReceiveOnly {
+		out.SendHost = h
+	}
+	return out
+}
+
+// fitDevicePayload checks p's shared parts and leaves in it only those this
+// device takes over, so that the user is shown all that ApplyDeviceTransfer
+// does, and nothing is refused halfway. lowered is DeviceTransferPreview's.
+func (s *Service) fitDevicePayload(ctx context.Context, p *devicePayload) (lowered []string, err error) {
+	bad := func(err error) error { return fmt.Errorf("%w: %w", ErrDeviceTransferVersion, err) }
+	fresh, err := s.noAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !fresh { // it keeps its own
+		p.Settings, p.ProxyPassword, p.TrustedSenders, p.BlockedSenders, p.AppleRelay = nil, "", nil, nil, ""
+	}
+	if string(p.Settings["ProxyMode"]) != `"`+ProxyCustom+`"` { // only the user's own proxy is handed over
+		for _, n := range deviceProxyNames {
+			delete(p.Settings, n)
+		}
+		p.ProxyPassword = ""
+	}
+	cur, next, err := s.deviceSettings(ctx, *p)
+	if err != nil {
+		return nil, bad(err)
+	}
+	if err := next.validate(cur.MaskRules); err != nil {
+		return nil, bad(err)
+	}
+	if cur.SecurityWarnings && !next.SecurityWarnings {
+		lowered = append(lowered, "SecurityWarnings")
+	}
+	images := []string{"ask", "trusted"} // then "auto", or ""
+	if was, is := slices.Index(images, cur.RemoteImages), slices.Index(images, next.RemoteImages); was >= 0 && (is < 0 || is > was) {
+		lowered = append(lowered, "RemoteImages")
+	}
+	if p.AppleRelay != "" {
+		if p.AppleRelay, err = cleanMailbox(p.AppleRelay); err != nil {
+			return nil, bad(err)
+		}
+	}
+	if sl := p.SimpleLogin; sl != nil {
+		if sl.BaseURL, err = cleanSimpleLoginURL(sl.BaseURL); err != nil {
+			return nil, bad(err)
+		}
+		if sl.Mailbox != "" {
+			if sl.Mailbox, err = cleanMailbox(sl.Mailbox); err != nil {
+				return nil, bad(err)
+			}
+		}
+		if row, err := s.simpleLoginRow(ctx); err != nil {
+			return nil, err
+		} else if row.KeySet || sl.Key == "" {
+			p.SimpleLogin = nil
+		}
+	}
+	if p.Push != nil {
+		if *p.Push, err = cleanPushRelay(*p.Push); err != nil {
+			return nil, bad(err)
+		}
+		if have, err := s.pushRelay(ctx); err != nil {
+			return nil, err
+		} else if have == *p.Push {
+			p.Push = nil
+		}
+	}
+	return lowered, nil
+}
+
+// noAccounts is whether the device has none. A local archive counts: its
+// mail has labels.
+func (s *Service) noAccounts(ctx context.Context) (bool, error) {
+	rows, err := s.db.Query(ctx, "SELECT 1 FROM accounts LIMIT 1")
+	if err != nil {
+		return false, err
+	}
+	return len(rows.Values) == 0, nil
+}
+
+// proxyHost is where p's proxy is, "" for none.
+func (p *devicePayload) proxyHost() string {
+	var raw string
+	if json.Unmarshal(p.Settings["ProxyURL"], &raw) != nil {
+		return ""
+	}
+	return urlHost(raw)
+}
+
+// urlHost is the host of raw, with its port if it names one.
+func urlHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
 // previewDevicePayload is r as the user is shown it before they accept.
-func (s *Service) previewDevicePayload(ctx context.Context, r *receivedTransfer) (DeviceTransferPreview, error) {
+func (s *Service) previewDevicePayload(ctx context.Context, r *receivedTransfer, lowered []string) (DeviceTransferPreview, error) {
 	have, _, err := s.existingAccountProtocols(ctx)
 	if err != nil {
 		return DeviceTransferPreview{}, err
 	}
 	p := r.payload
 	out := DeviceTransferPreview{ID: r.id, From: cleanDeviceName(p.From), Accounts: []DeviceTransferAccount{},
-		Signatures: len(p.Signatures), Views: len(p.Views), Labels: len(p.Labels), SimpleLogin: p.SimpleLogin != nil, Push: p.Push != nil}
+		Signatures: len(p.Signatures), Views: len(p.Views), Labels: len(p.Labels), ProxyHost: p.proxyHost(), Lowered: lowered}
+	if p.SimpleLogin != nil {
+		out.SimpleLoginHost = urlHost(p.SimpleLogin.BaseURL)
+	}
+	if p.Push != nil {
+		cur, err := s.pushRelay(ctx)
+		if err != nil {
+			return DeviceTransferPreview{}, err
+		}
+		out.PushHost, out.PushReplaces = urlHost(p.Push.URL), urlHost(cur.URL)
+	}
 	for _, a := range p.Accounts {
-		_, exists := have[emailKey(a.Account.Email)]
-		out.Accounts = append(out.Accounts, DeviceTransferAccount{Email: a.Account.Email, Name: a.Account.Name, Host: a.Account.Receiving.Host, Problem: a.Problem, Exists: exists})
+		acc := a.shown(0)
+		_, acc.Exists = have[emailKey(a.Account.Email)]
+		out.Accounts = append(out.Accounts, acc)
 	}
 	return out, nil
 }
@@ -420,9 +532,10 @@ func (s *Service) previewDevicePayload(ctx context.Context, r *receivedTransfer)
 // emailKey is an account's address as existingAccountProtocols keys it.
 func emailKey(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
 
-// errDeviceProblem is an account that cannot work on this device
-// (DeviceTransferAccount.Problem).
-var errDeviceProblem = errors.New("the account's server is only on the other device, or its credentials could not be read there")
+var (
+	errDeviceLoopback    = errors.New("the account's server is only on the other device")
+	errDeviceCredentials = errors.New("the account's credentials could not be read on the other device")
+)
 
 // ApplyDeviceTransfer adds the accounts of emails and the settings of the
 // transfer id. One account's failure does not stop the others: Failed says
@@ -430,7 +543,9 @@ var errDeviceProblem = errors.New("the account's server is only on the other dev
 // reach now is added all the same and connects later. An address this device
 // has already is skipped. A device with no account yet takes over the other
 // one's labels, views and settings; one that has accounts keeps its own and
-// only gets the labels, views, SimpleLogin and push relay it does not have.
+// only gets the labels, views and SimpleLogin it does not have. The other
+// one's push relay replaces this one's. When any of what accounts share
+// cannot be saved, no account is added and the settings are as they were.
 // An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
 // everything asked for was added) is ErrDeviceTransferCode.
 func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []string) (DeviceTransferResult, error) {
@@ -461,7 +576,7 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	for _, e := range emails {
 		want[emailKey(e)] = true
 	}
-	all, err := s.db.Query(ctx, "SELECT 1 FROM accounts LIMIT 1") // a local archive counts: its mail has labels
+	fresh, err := s.noAccounts(ctx)
 	if err != nil {
 		return res, err
 	}
@@ -477,8 +592,8 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 			res.Skipped = append(res.Skipped, a.Account.Email)
 			continue
 		}
-		if err := a.clean(); err != nil {
-			res.Failed = append(res.Failed, DeviceTransferFailure{a.Account.Email, err.Error()})
+		if code, err := a.clean(); err != nil {
+			res.Failed = append(res.Failed, DeviceTransferFailure{a.Account.Email, code, err.Error()})
 			continue
 		}
 		chosen = append(chosen, a)
@@ -487,11 +602,14 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	for _, e := range emails {
 		if want[emailKey(e)] {
 			delete(want, emailKey(e))
-			res.Failed = append(res.Failed, DeviceTransferFailure{e, ErrAccountNotFound.Error()})
+			res.Failed = append(res.Failed, DeviceTransferFailure{Email: e, Error: ErrAccountNotFound.Error()})
 		}
 	}
 	if p.SimpleLogin != nil {
-		hosts = append(hosts, simpleLoginHost(p.SimpleLogin.BaseURL))
+		hosts = append(hosts, urlHost(p.SimpleLogin.BaseURL))
+	}
+	if h := p.proxyHost(); h != "" {
+		hosts = append(hosts, h)
 	}
 	if p.Push != nil {
 		hosts = append(hosts, p.Push.URL)
@@ -505,7 +623,7 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	// to the background does, must not leave half of it.
 	ctx = context.WithoutCancel(ctx)
 
-	m := deviceMap{s: s, fresh: len(all.Values) == 0, accounts: map[int64]int64{}, folders: map[int64]int64{}, signatures: map[int64]int64{}, labels: map[string]string{}}
+	m := deviceMap{s: s, fresh: fresh, accounts: map[int64]int64{}, folders: map[int64]int64{}, signatures: map[int64]int64{}, labels: map[string]string{}}
 	if err := m.shared(ctx, p, chosen); err != nil {
 		return res, err
 	}
@@ -514,7 +632,11 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 		aid, err := m.add(ctx, p, a)
 		if err != nil {
 			slog.Warn("device transfer: account not added", "err", s.Redact(err.Error()))
-			res.Failed = append(res.Failed, DeviceTransferFailure{a.Account.Email, s.Redact(err.Error())})
+			f := DeviceTransferFailure{Email: a.Account.Email, Error: s.Redact(err.Error())}
+			if errors.Is(err, ErrKeychainUnavailable) {
+				f.Code = DeviceFailureKeychain
+			}
+			res.Failed = append(res.Failed, f)
 			continue
 		}
 		added = append(added, aid)
@@ -543,23 +665,24 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	return res, nil
 }
 
-// clean checks a, as an import does, and fits it to this device.
-func (a *deviceAccount) clean() error {
-	if a.Problem != "" || a.Secret == "" {
-		return errDeviceProblem
+// clean checks a, as an import does, and fits it to this device. code is
+// DeviceTransferFailure's.
+func (a *deviceAccount) clean() (code string, err error) {
+	if a.Problem != DeviceProblemLoopback && (a.Problem != "" || a.Secret == "") {
+		return DeviceProblemCredentials, errDeviceCredentials
+	}
+	if h := a.Account; a.Problem != "" || deviceLoopback(h.Receiving.Host) || !h.ReceiveOnly && deviceLoopback(h.Sending.Host) {
+		return DeviceProblemLoopback, errDeviceLoopback
 	}
 	ea, _, err := cleanExportedAccount(a.Account)
 	if err != nil {
-		return err
-	}
-	if deviceLoopback(ea.Receiving.Host) || !ea.ReceiveOnly && deviceLoopback(ea.Sending.Host) {
-		return errDeviceProblem
+		return DeviceFailureSettings, err
 	}
 	if onPhone {
 		ea.Sync = phoneRange(ea.Sync)
 	}
 	a.Account = ea
-	return nil
+	return "", nil
 }
 
 // phoneRange is r, or the last phoneMonths months when r may reach further
@@ -580,9 +703,19 @@ type deviceMap struct {
 }
 
 // shared adds what accounts share, before them: settings, SimpleLogin, the
-// push relay, signatures and labels.
-func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []deviceAccount) error {
+// push relay, signatures and labels. When it fails, the settings and the two
+// services are as they were.
+func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []deviceAccount) (err error) {
 	s := m.s
+	undo, err := s.keepShared(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, undo())
+		}
+	}()
 	if m.fresh {
 		if err := m.settings(ctx, p); err != nil {
 			return err
@@ -594,29 +727,73 @@ func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []device
 		}
 	}
 	if p.Push != nil {
-		if cur, err := s.pushRelay(ctx); err != nil {
+		if err := s.savePushRelay(ctx, *p.Push); err != nil {
 			return err
-		} else if cur == (PushRelay{}) {
-			if err := s.savePushRelay(ctx, *p.Push); err != nil {
-				return err
-			}
 		}
 	}
 	if err := m.addSignatures(ctx, p, chosen); err != nil {
 		return err
 	}
-	return m.addLabels(ctx, p.Labels)
-}
-
-func (m *deviceMap) settings(ctx context.Context, p devicePayload) error {
-	s := m.s
-	st, err := s.storedSettings(ctx)
-	if err != nil {
+	if err := m.addLabels(ctx, p.Labels); err != nil {
 		return err
 	}
-	all, err := settingsMap(st)
+	if p.SimpleLogin != nil {
+		s.readSimpleLogin()
+	}
+	return nil
+}
+
+// keepShared remembers the settings, SimpleLogin and the push relay, with
+// their secrets. undo puts them back.
+func (s *Service) keepShared(ctx context.Context) (undo func() error, err error) {
+	st, err := s.storedSettings(ctx)
 	if err != nil {
+		return nil, err
+	}
+	const keys = "(?, ?, 'apple_relay', 'simplelogin', 'push_relay')"
+	rows, err := s.db.Query(ctx, "SELECT key, value FROM settings WHERE key IN "+keys, trustedSenders, blockedSenders)
+	if err != nil {
+		return nil, err
+	}
+	secrets := map[string]string{} // "" is none
+	for _, user := range []string{s.proxyKeyringUser(), s.simpleLoginKeyUser(), s.pushRelayUser()} {
+		if secrets[user], err = keychainGet(user); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			return nil, err
+		}
+	}
+	return func() error {
+		st.ProxyPassword = secrets[s.proxyKeyringUser()]
+		_, err := s.SetSettings(ctx, st)
+		s.sl.mu.Lock()
+		defer s.sl.mu.Unlock()
+		s.devices.routeMu.Lock()
+		defer s.devices.routeMu.Unlock()
+		stmts := []sqlite.Statement{{SQL: "DELETE FROM settings WHERE key IN " + keys, Args: []any{trustedSenders, blockedSenders}}}
+		for _, r := range rows.Values {
+			stmts = append(stmts, sqlite.Statement{SQL: "INSERT INTO settings(key, value) VALUES (?, ?)", Args: r})
+		}
+		_, terr := s.db.Transaction(ctx, stmts)
+		err = errors.Join(err, terr)
+		for user, secret := range secrets {
+			if secret == "" {
+				err = errors.Join(err, deleteSecret(user))
+			} else {
+				err = errors.Join(err, keychainSet(user, secret))
+			}
+		}
+		s.publishSimpleLogin()
 		return err
+	}, nil
+}
+
+// deviceSettings are the device's settings now, and with p's.
+func (s *Service) deviceSettings(ctx context.Context, p devicePayload) (cur, next Settings, err error) {
+	if cur, err = s.storedSettings(ctx); err != nil {
+		return cur, next, err
+	}
+	all, err := settingsMap(cur)
+	if err != nil {
+		return cur, next, err
 	}
 	for _, n := range slices.Concat(deviceSettingNames, deviceProxyNames) {
 		if v, ok := p.Settings[n]; ok {
@@ -625,13 +802,24 @@ func (m *deviceMap) settings(ctx context.Context, p devicePayload) error {
 	}
 	b, err := json.Marshal(all)
 	if err != nil {
+		return cur, next, err
+	}
+	next = cur
+	if err := json.Unmarshal(b, &next); err != nil {
+		return cur, next, fmt.Errorf("settings of the other device: %w", err)
+	}
+	if p.Settings["ProxyURL"] != nil { // never this device's password to the other one's proxy
+		next.ProxyPassword, next.ProxyPasswordSet = p.ProxyPassword, p.ProxyPassword != ""
+	}
+	return cur, next, nil
+}
+
+func (m *deviceMap) settings(ctx context.Context, p devicePayload) error {
+	s := m.s
+	_, next, err := s.deviceSettings(ctx, p)
+	if err != nil {
 		return err
 	}
-	next := st
-	if err := json.Unmarshal(b, &next); err != nil {
-		return fmt.Errorf("settings of the other device: %w", err)
-	}
-	next.ProxyPassword = p.ProxyPassword
 	if _, err := s.SetSettings(ctx, next); err != nil {
 		return err
 	}
@@ -649,41 +837,29 @@ func (m *deviceMap) settings(ctx context.Context, p devicePayload) error {
 }
 
 // adoptSimpleLogin turns the integration on with another device's key,
-// unless this one has it already. Its mailboxes and aliases are read in the
-// background, now or at the next hourly refresh.
+// unless this one has it already.
 func (s *Service) adoptSimpleLogin(ctx context.Context, in deviceSimpleLogin) error {
-	base, err := cleanSimpleLoginURL(in.BaseURL)
-	if err != nil {
-		return err
-	}
-	mode, err := cleanMailbox(in.Mailbox)
-	if err != nil {
-		return err
-	}
-	if in.Mailbox == "" {
-		mode = ""
-	}
 	s.sl.mu.Lock()
+	defer s.sl.mu.Unlock()
 	r, err := s.simpleLoginRow(ctx)
-	if err == nil && r.KeySet {
-		s.sl.mu.Unlock()
-		return nil
-	}
-	if err == nil {
-		if err = keychainSet(s.simpleLoginKeyUser(), in.Key); err != nil {
-			err = fmt.Errorf("save the SimpleLogin key to keychain: %w", err)
-		} else if err = s.exec(ctx, simpleLoginRowStmt(simpleLoginRow{Enabled: true, BaseURL: base, KeySet: true, Mailbox: mode})); err != nil {
-			err = errors.Join(err, keychainDelete(s.simpleLoginKeyUser()))
-		}
-	}
-	s.sl.mu.Unlock()
-	if err != nil {
+	if err != nil || r.KeySet {
 		return err
 	}
-	s.publishSimpleLogin()
+	err = s.writeSecret(s.simpleLoginKeyUser(), in.Key, false, func() error {
+		return s.exec(ctx, simpleLoginRowStmt(simpleLoginRow{Enabled: true, BaseURL: in.BaseURL, KeySet: true, Mailbox: in.Mailbox}))
+	})
+	if err == nil {
+		s.publishSimpleLogin()
+	}
+	return err
+}
+
+// readSimpleLogin reads the mailboxes and aliases in the background. When it
+// fails, the hourly refresh does.
+func (s *Service) readSimpleLogin() {
 	bg, end, err := s.begin(context.Background(), 0)
 	if err != nil {
-		return nil // closing: the next start refreshes
+		return // closing: the next start refreshes
 	}
 	go func() {
 		defer end()
@@ -691,7 +867,6 @@ func (s *Service) adoptSimpleLogin(ctx context.Context, in deviceSimpleLogin) er
 			slog.Warn("simplelogin: refresh failed", "err", s.Redact(err.Error()))
 		}
 	}()
-	return nil
 }
 
 // addSignatures adds the signatures, one the device has already (the same

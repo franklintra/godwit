@@ -4,19 +4,24 @@ package core
 // the QR code holds, the keys made from it, and the messages. Each message
 // is a frame, its length in four bytes, big endian, before it:
 //
-//	sender   {"v":1,"nonce":…}                 a new nonce for each connection
-//	receiver {"v":1,"nonce":…,"name":…,"mac":…} proves that it has the key
-//	sender   {"v":1,"error":…}                 "" when the proof is good
-//	sender   12-byte nonce and AES-256-GCM of the payload
-//	receiver {"v":1,"mac":…}                   it has read the payload
+//	sender   {"v":1,"key":…}                  its X25519 key, new for each connection
+//	receiver {"v":1,"key":…,"name":…,"mac":…} its own, and the proof that it has the code
+//	sender   {"v":1,"mac":…}                  the same proof; or an "error"
+//	sender   the payload, sealed with a key made for it
+//	sender   that key, sealed
+//	receiver {"v":1,"mac":…}                  it has read the payload
 //
-// Both keys come from the link's key and both nonces, so what one connection
-// carried proves nothing on another and opens nothing.
+// The connection's keys come from the code's key, the X25519 secret and both
+// public keys. So what one connection carried proves nothing on another, and
+// a recording stays closed to whoever gets the code later. The payload's key
+// goes last: a receiver that stops before the end can read none of it, and
+// one that has it all has ended the offer.
 
 import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
@@ -31,6 +36,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,7 +89,7 @@ const (
 // deviceMessage is any message but the payload.
 type deviceMessage struct {
 	V     int    `json:"v"`
-	Nonce []byte `json:"nonce,omitempty"`
+	Key   []byte `json:"key,omitempty"`
 	Name  string `json:"name,omitempty"`
 	MAC   []byte `json:"mac,omitempty"`
 	Error string `json:"error,omitempty"`
@@ -211,22 +217,52 @@ type deviceKeys struct {
 	seal cipher.AEAD
 }
 
-func newDeviceKeys(key, senderNonce, receiverNonce []byte) (deviceKeys, error) {
-	salt := append(append([]byte{}, senderNonce...), receiverNonce...)
-	auth, err := hkdf.Key(sha256.New, key, salt, "godwit device transfer 1 authentication", 32)
+// newDeviceKeys are the keys of own's connection with peer. key is the
+// code's, and salt the sender's public key, then the receiver's.
+func newDeviceKeys(key []byte, own *ecdh.PrivateKey, peer, salt []byte) (deviceKeys, error) {
+	pub, err := ecdh.X25519().NewPublicKey(peer)
 	if err != nil {
 		return deviceKeys{}, err
 	}
-	enc, err := hkdf.Key(sha256.New, key, salt, "godwit device transfer 1 encryption", 32)
+	shared, err := own.ECDH(pub) // refuses a key that makes the secret 0
 	if err != nil {
 		return deviceKeys{}, err
 	}
-	b, err := aes.NewCipher(enc)
+	secret := slices.Concat(key, shared)
+	auth, err := hkdf.Key(sha256.New, secret, salt, "godwit device transfer 1 authentication", 32)
 	if err != nil {
 		return deviceKeys{}, err
 	}
-	g, err := cipher.NewGCM(b)
+	enc, err := hkdf.Key(sha256.New, secret, salt, "godwit device transfer 1 encryption", 32)
+	if err != nil {
+		return deviceKeys{}, err
+	}
+	g, err := newDeviceSeal(enc)
 	return deviceKeys{auth: auth, seal: g}, err
+}
+
+func newDeviceSeal(key []byte) (cipher.AEAD, error) {
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(b)
+}
+
+// sealDevice is b encrypted, after a nonce of its own.
+func sealDevice(g cipher.AEAD, b []byte) []byte {
+	out := make([]byte, g.NonceSize(), g.NonceSize()+len(b)+g.Overhead())
+	rand.Read(out)
+	return g.Seal(out, out, b, nil)
+}
+
+// openDevice is what sealDevice sealed.
+func openDevice(g cipher.AEAD, b []byte) ([]byte, error) {
+	n := g.NonceSize()
+	if len(b) < n {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return g.Open(nil, b[:n], b[n:], nil)
 }
 
 // mac proves the key for step, over what the message says.
@@ -237,8 +273,9 @@ func (k deviceKeys) mac(step, text string) []byte {
 }
 
 const (
-	deviceProof = "proof" // the receiver has the key
-	deviceDone  = "done"  // and has read the payload
+	deviceProof  = "proof"  // the receiver has the code
+	deviceSender = "sender" // so has the sender
+	deviceDone   = "done"   // the receiver has read the payload
 )
 
 func writeFrame(w io.Writer, b []byte) error {
@@ -291,12 +328,6 @@ func readMessage(r io.Reader) (deviceMessage, error) {
 		return m, err
 	}
 	return m, json.Unmarshal(b, &m)
-}
-
-func newDeviceNonce() []byte {
-	b := make([]byte, 32)
-	rand.Read(b)
-	return b
 }
 
 // cleanDeviceName is a device's name as shown: one line of printable text.
@@ -360,7 +391,7 @@ func (o *deviceOffer) run(ctx context.Context, end func()) {
 	for _, ln := range o.lns {
 		o.wg.Go(func() { o.accept(ctx, ln) })
 	}
-	stop := context.AfterFunc(ctx, func() { o.finish(DeviceTransferState{}) }) // the Service closes
+	stop := context.AfterFunc(ctx, o.hangUp) // the Service closes
 	go func() {
 		o.wg.Wait()
 		stop()
@@ -427,11 +458,19 @@ func (o *deviceOffer) untrack(c net.Conn) {
 // finish ends the offer, once, and leaves st as the state: it stops
 // listening, hangs up and forgets the key and the credentials.
 func (o *deviceOffer) finish(st DeviceTransferState) {
+	if o.end(st, nil) {
+		o.s.publishDeviceTransfer()
+	}
+}
+
+// end is finish without the event. It leaves the connection keep open, and
+// returns false when the offer was over already.
+func (o *deviceOffer) end(st DeviceTransferState, keep net.Conn) bool {
 	d := &o.s.devices
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if o.over {
-		d.mu.Unlock()
-		return
+		return false
 	}
 	o.over = true
 	o.stop()
@@ -439,23 +478,41 @@ func (o *deviceOffer) finish(st DeviceTransferState) {
 		ln.Close()
 	}
 	for c := range o.conns {
-		c.Close()
+		if c != keep {
+			c.Close()
+		}
 	}
 	clear(o.key)
 	o.payload = nil
 	if d.offer == o {
-		d.offer, d.state = nil, st
+		d.state = st
 	}
-	d.mu.Unlock()
-	o.s.publishDeviceTransfer()
+	return true
+}
+
+// hangUp takes the offer back. One that a device took keeps its state, but
+// waits no longer for the device to confirm.
+func (o *deviceOffer) hangUp() {
+	o.finish(DeviceTransferState{})
+	d := &o.s.devices
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for c := range o.conns {
+		c.Close()
+	}
 }
 
 // talk is the sender's side of one connection. Nothing of the payload leaves
-// before the receiver's proof is checked and the hand-over is audited.
+// before the receiver's proof is checked and the hand-over is audited, and
+// what opens it leaves only once the offer is over.
 func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 	c.SetDeadline(time.Now().Add(deviceHelloTime))
-	nonce := newDeviceNonce()
-	if err := writeMessage(c, deviceMessage{Nonce: nonce}); err != nil {
+	own, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	pub := own.PublicKey().Bytes()
+	if err := writeMessage(c, deviceMessage{Key: pub}); err != nil {
 		return err
 	}
 	b, err := readFrame(c, deviceHelloMax)
@@ -475,12 +532,8 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		d.mu.Unlock()
 		return nil
 	}
-	keys, kerr := newDeviceKeys(o.key, nonce, m.Nonce)
-	if kerr != nil {
-		d.mu.Unlock()
-		return kerr
-	}
-	good := err == nil && len(m.Nonce) == len(nonce) && hmac.Equal(m.MAC, keys.mac(deviceProof, m.Name))
+	keys, kerr := newDeviceKeys(o.key, own, m.Key, slices.Concat(pub, m.Key))
+	good := err == nil && kerr == nil && hmac.Equal(m.MAC, keys.mac(deviceProof, m.Name))
 	if !good {
 		o.tries++
 	}
@@ -518,22 +571,41 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		return err
 	}
 	c.SetDeadline(time.Now().Add(deviceDataTime))
-	if err := writeMessage(c, deviceMessage{}); err != nil {
+	if err := writeMessage(c, deviceMessage{MAC: keys.mac(deviceSender, "")}); err != nil {
 		return err
 	}
-	gcm := make([]byte, keys.seal.NonceSize(), keys.seal.NonceSize()+len(payload)+keys.seal.Overhead())
-	rand.Read(gcm)
-	if err := writeFrame(c, keys.seal.Seal(gcm, gcm, payload, nil)); err != nil {
-		return err
-	}
-	done, err := readMessage(c)
+	once := make([]byte, 32)
+	rand.Read(once)
+	seal, err := newDeviceSeal(once)
 	if err != nil {
 		return err
+	}
+	if err := writeFrame(c, sealDevice(seal, payload)); err != nil {
+		return err // it broke off: that device can read nothing, and the code still works
+	}
+	// The payload's key is the last thing to leave, and the offer ends before
+	// it does: whatever the receiver answers, nobody gets the payload twice.
+	st := DeviceTransferState{Phase: DevicePhaseTaken, Device: name, Address: host}
+	if !o.end(st, c) {
+		return nil
+	}
+	defer o.s.publishDeviceTransfer() // once, when the receiver confirmed or did not
+	if err := writeFrame(c, sealDevice(keys.seal, once)); err != nil {
+		return err
+	}
+	c.SetDeadline(time.Now().Add(deviceHelloTime))
+	done, err := readMessage(c)
+	if err != nil {
+		return fmt.Errorf("device transfer: the receiver did not confirm: %w", err)
 	}
 	if !hmac.Equal(done.MAC, keys.mac(deviceDone, "")) {
 		return errors.New("device transfer: the receiver did not confirm")
 	}
-	o.finish(DeviceTransferState{Phase: DevicePhaseTaken, Device: name})
+	d.mu.Lock()
+	if d.offer == o && d.state == st { // else the user stopped it meanwhile
+		d.state.Confirmed = true
+	}
+	d.mu.Unlock()
 	return nil
 }
 
@@ -610,7 +682,7 @@ func greetDevice(ctx context.Context, addr string) (net.Conn, deviceMessage, err
 	case err != nil:
 	case m.V != deviceTransferVersion && m.V > 0:
 		err = ErrDeviceTransferVersion
-	case m.V != deviceTransferVersion || len(m.Nonce) != 32:
+	case m.V != deviceTransferVersion || len(m.Key) != 32:
 		err = errors.New("device transfer: not a sender")
 	case !stop(): // cancelled as it answered
 		err = context.Canceled
@@ -623,8 +695,8 @@ func greetDevice(ctx context.Context, addr string) (net.Conn, deviceMessage, err
 	return c, m, nil
 }
 
-// takeDevice is the receiver's side: it proves the key as name and returns
-// the payload, opened.
+// takeDevice is the receiver's side: it proves the code as name, has the
+// sender prove it too, and returns the payload, opened.
 func takeDevice(ctx context.Context, l deviceLink, name string) ([]byte, error) {
 	c, hello, err := reachDevice(ctx, l)
 	if err != nil {
@@ -639,13 +711,17 @@ func takeDevice(ctx context.Context, l deviceLink, name string) ([]byte, error) 
 		}
 		return fmt.Errorf("%w: %w", ErrDeviceTransferUnreachable, err)
 	}
-	nonce := newDeviceNonce()
-	keys, err := newDeviceKeys(l.key, hello.Nonce, nonce)
+	own, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
+	pub := own.PublicKey().Bytes()
+	keys, err := newDeviceKeys(l.key, own, hello.Key, slices.Concat(hello.Key, pub))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDeviceTransferCode, err)
+	}
 	c.SetDeadline(time.Now().Add(deviceDataTime))
-	if err := writeMessage(c, deviceMessage{Nonce: nonce, Name: name, MAC: keys.mac(deviceProof, name)}); err != nil {
+	if err := writeMessage(c, deviceMessage{Key: pub, Name: name, MAC: keys.mac(deviceProof, name)}); err != nil {
 		return nil, lost(err)
 	}
 	m, err := readMessage(c)
@@ -658,23 +734,39 @@ func takeDevice(ctx context.Context, l deviceLink, name string) ([]byte, error) 
 		return nil, ErrDeviceTransferVersion
 	case m.Error != "":
 		return nil, ErrDeviceTransferCode
+	case !hmac.Equal(m.MAC, keys.mac(deviceSender, "")): // not the device whose code this is
+		return nil, fmt.Errorf("%w: the sender does not have it", ErrDeviceTransferCode)
 	}
-	sealed, err := readFrame(c, devicePayloadMax)
-	if errors.Is(err, errFrame) {
+	frame := func(limit int) ([]byte, error) {
+		b, err := readFrame(c, limit)
+		switch {
+		case errors.Is(err, errFrame):
+			return nil, fmt.Errorf("%w: %w", ErrDeviceTransferCode, err)
+		case err != nil:
+			return nil, lost(err)
+		}
+		return b, nil
+	}
+	sealed, err := frame(devicePayloadMax)
+	if err != nil {
+		return nil, err
+	}
+	once, err := frame(deviceHelloMax)
+	if err != nil {
+		return nil, err
+	}
+	if once, err = openDevice(keys.seal, once); err != nil {
+		return nil, fmt.Errorf("%w: the payload's key does not open", ErrDeviceTransferCode)
+	}
+	seal, err := newDeviceSeal(once)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDeviceTransferCode, err)
 	}
+	payload, err := openDevice(seal, sealed)
 	if err != nil {
-		return nil, lost(err)
-	}
-	n := keys.seal.NonceSize()
-	if len(sealed) < n {
-		return nil, ErrDeviceTransferCode
-	}
-	payload, err := keys.seal.Open(sealed[n:n], sealed[:n], sealed[n:], nil)
-	if err != nil { // not the device whose code this is
 		return nil, fmt.Errorf("%w: the payload does not open", ErrDeviceTransferCode)
 	}
-	// Best effort: without it the sender stays on offer until it expires.
+	// Best effort: without it the sender says that this device did not confirm.
 	if err := writeMessage(c, deviceMessage{MAC: keys.mac(deviceDone, "")}); err != nil {
 		slog.Info("device transfer: the sender was not told", "err", err)
 	}
