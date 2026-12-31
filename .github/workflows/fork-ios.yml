@@ -4,7 +4,7 @@ name: Fork iOS build
 
 on:
   push:
-    branches: ['feat/ios', 'feat/ios-**', 'build-ios/**']
+    branches: ['feat/ios', 'build-ios/**']
   workflow_dispatch:
 
 permissions:

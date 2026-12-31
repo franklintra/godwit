@@ -5,6 +5,8 @@ options:
     iOS: "26.0"
   createIntermediateGroups: true
 packages:
+  GodwitKit:
+    path: GodwitKit
   Sqlitecore:
     path: build/Sqlitecore
 settings:
@@ -18,7 +20,10 @@ targets:
     platform: iOS
     sources:
       - path: Godwit
+      - path: Shared
     dependencies:
+      - package: GodwitKit
+        product: GodwitKit
       - package: Sqlitecore
         product: Sqlitecore
         embed: true
