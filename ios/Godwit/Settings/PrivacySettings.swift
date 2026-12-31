@@ -17,11 +17,26 @@ struct PrivacySettings: View {
             } header: { Text("Photos des expéditeurs") } footer: {
                 Text("Chaque source voit l'adresse IP de cet \(PairingUI.device). Aucune n'est consultée quand les images du message ne se chargent pas.")
             }
+            if !draft.value.proxyURL.isEmpty {
+                Section {
+                    Toggle(isOn: Binding { draft.value.proxyMode == "custom" } set: { on in draft.change { $0.proxyMode = on ? "custom" : "system" } }) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Utiliser un proxy")
+                            Text(verbatim: proxyHost).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                } footer: { Text("Toutes les connexions de Godwit passent par ce serveur. Il vient du Mac qui a configuré cet \(PairingUI.device).") }
+            }
             Section {
                 NavigationLink("Expéditeurs de confiance") { SenderList(kind: .trusted) }
                 NavigationLink("Expéditeurs bloqués") { SenderList(kind: .blocked) }
             }
         }
+    }
+
+    private var proxyHost: String {
+        guard let parts = URLComponents(string: draft.value.proxyURL), let host = parts.host else { return draft.value.proxyURL }
+        return parts.port.map { "\(host):\($0)" } ?? host
     }
 }
 
