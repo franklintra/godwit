@@ -15,9 +15,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  kit:
+    if: github.repository != 'godwit-email/godwit'
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path ios/GodwitKit
+
   simulator:
     if: github.repository != 'godwit-email/godwit'
-    runs-on: macos-26
+    # Both architectures: the arm64 pool sometimes gives a fork no runner for
+    # a long time (see fork-macos.yml), and one green job is enough.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, arch: arm64 }
+          - { runner: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -27,8 +44,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ${{ steps.go-cache.outputs.dir }}
-          key: fork-ios-gocache-${{ hashFiles('go.sum') }}
-          restore-keys: fork-ios-gocache-
+          key: fork-ios-gocache-${{ matrix.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: fork-ios-gocache-${{ matrix.arch }}-
       - name: Select the newest Xcode
         run: |
           latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
@@ -37,13 +54,13 @@ jobs:
           xcrun simctl list runtimes
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - run: go tool mygo generate || true
-      - run: ios/Tools/build-engine.sh iphonesimulator arm64
+      - run: ios/Tools/build-engine.sh iphonesimulator ${{ matrix.arch }}
       - name: Build
         working-directory: ios
         run: |
           xcodegen generate
           xcodebuild -project Godwit.xcodeproj -scheme Godwit -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build \
+            -derivedDataPath build/dd ARCHS=${{ matrix.arch }} ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build \
             2>&1 | tee build/xcodebuild.log | grep -E 'error:|warning: unre|BUILD|ld:' || true
           test -d build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
           ls -R build/dd/Build/Products/Debug-iphonesimulator/Godwit.app | head -40
@@ -63,7 +80,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-spike-${{ github.sha }}
+          name: ios-spike-${{ matrix.arch }}-${{ github.sha }}
           path: |
             ios/build/xcodebuild.log
             ios/build/console.log
