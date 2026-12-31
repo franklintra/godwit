@@ -12,6 +12,7 @@ final class AppModel {
     /// Calls before `ready` fail with EngineError.closed.
     let engine: Engine
     @ObservationIgnored private(set) lazy var actions = MailActions(model: self)
+    let sync = SyncStatus()
 
     private(set) var accounts: [Core.Account] = []
     private(set) var folders: [Int: [Core.Folder]] = [:]
@@ -112,6 +113,7 @@ final class AppModel {
     }
 
     private func take(_ event: Core.Event) {
+        sync.take(event)
         switch event.type {
         case "sync.started": syncing.insert(event.accountID)
         case "sync.finished", "sync.failed":
