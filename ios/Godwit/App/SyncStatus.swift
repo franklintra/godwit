@@ -58,14 +58,8 @@ final class SyncStatus {
         if account.status == "reauth_required" || failure?.kind == "auth" { return .broken("Connexion requise") }
         if !["ok", ""].contains(account.status) { return .broken("Trousseau indisponible") }
         guard let failure else { return .fine }
-        if failure.kind == "tls" { return .broken("Problème de certificat") }
-        if Date.now.timeIntervalSince(failure.since) >= Self.patience { return .broken("Échec de la synchronisation") }
-        return switch failure.kind {
-        case "dns": .retrying("Serveur \(host) introuvable")
-        case "connect": .retrying("Impossible de joindre \(host)")
-        case "timeout": .retrying("\(host) ne répond pas")
-        default: .retrying("Nouvel essai en cours")
-        }
+        let why = ConnectionTrouble.reason(kind: failure.kind, host: host)
+        return failure.kind == "tls" || Date.now.timeIntervalSince(failure.since) >= Self.patience ? .broken(why) : .retrying(why)
     }
 
     /// Whether the account has never finished a sync here.

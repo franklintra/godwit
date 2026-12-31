@@ -69,6 +69,8 @@ private func folder(_ id: Int, _ name: String, _ role: String = "", unread: Int 
     #expect(t.own[2].unread == 3)
     #expect(t.own[2].children.map(\.name) == ["alpha", "Été"])
     #expect(t.flat.map(\.depth) == [0, 0, 1, 0, 1, 2, 1])
+    #expect(t.unread == 6)
+    #expect(FolderTree([folder(1, "INBOX", "inbox", unread: 4), folder(2, "Junk", "junk", unread: 9), folder(3, "Sent", "sent", unread: 1), folder(4, "A", unread: 2)]).unread == 6)
     #expect(FolderTree([folder(1, "a.b", delim: "")]).own.map(\.name) == ["a.b"])
 }
 
