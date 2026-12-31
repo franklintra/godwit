@@ -214,8 +214,25 @@ func TestArchivedMailPage(t *testing.T) {
 		t.Fatalf("draft %+v", d)
 	}
 	h.clickEnabled(i18n.T("reader.forward"))
-	if f := h.draft(h.composeOpened(d.ID)); f.Mode != "forward" || len(f.Attachments) != 1 {
+	f := h.draft(h.composeOpened(d.ID))
+	if f.Mode != "forward" || len(f.Attachments) != 1 {
 		t.Fatalf("forward %+v", f)
+	}
+	h.until("ready again", func() bool { return h.enabled(i18n.T("reader.reply")) })
+	h.tt.Key(ui.Cmd, ui.KeyR)
+	r := h.draft(h.composeOpened(f.ID))
+	if r.Mode != "reply" || len(r.Cc) != 0 {
+		t.Fatalf("⌘R made %+v", r)
+	}
+	h.until("ready again", func() bool { return h.enabled(i18n.T("reader.reply")) })
+	h.post(func() {
+		if s := h.app.menuState(); !s.Reply || s.Mail || s.Document {
+			t.Errorf("menu %+v", s)
+		}
+		h.app.RunMenuCommand(MenuReplyAll)
+	})
+	if all := h.draft(h.composeOpened(r.ID)); all.Mode != "reply_all" {
+		t.Fatalf("the menu made %+v", all)
 	}
 
 	// Escape goes back to the search as it was, then the palette closes.
@@ -254,6 +271,39 @@ func TestArchivedMailPageError(t *testing.T) {
 	})
 	h.click(i18n.T("common.retry"))
 	h.see("Now here")
+}
+
+// A search under way does not hold up the next one, whose answer alone shows.
+func TestPaletteArchiveSearchReplaced(t *testing.T) {
+	h, a := archivePalette(t, true, archivedInvoice(1))
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	a.Answer(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("q") == "invoice" {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+			}
+		}
+		_, _ = io.WriteString(w, `{"hits":[{"id":5,"subject":"Second search","from":"x@example.com"}],"next":0,"meaning":true}`)
+	})
+	h.typeText("invoice")
+	h.click(i18n.T("palette.archive"))
+	h.seePalette(i18n.T("palette.archive.searching"))
+	h.typeText(" old")
+	h.click(i18n.T("palette.archive"))
+	h.seePalette("Second search")
+}
+
+// The set-up of a phone says that the archive's key goes along.
+func TestSettingsDeviceNamesTheArchive(t *testing.T) {
+	h, _, _ := deviceHarness(t)
+	a := archivetest.Start(t, testArchiveKey)
+	if err := h.env.Svc.SetArchiveServer(t.Context(), core.ArchiveServer{URL: a.URL, Key: a.Key}); err != nil {
+		t.Fatal(err)
+	}
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.archive"))
 }
 
 // A hit that this computer holds opens as any mail.

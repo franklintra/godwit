@@ -356,6 +356,12 @@ func TestArchivedAttachment(t *testing.T) {
 	assert.FileExists(t, mid)
 	assert.NoFileExists(t, path)
 
+	// A start keeps none.
+	next, err := New(bg, Options{DataDir: s.dataDir})
+	require.NoError(t, err)
+	require.NoError(t, next.Close())
+	assert.NoDirExists(t, s.archivedDir())
+
 	// A download that stops coming.
 	setFor(t, &archiveFileTimeout, 30*time.Millisecond)
 	a.Answer(func(w http.ResponseWriter, r *http.Request) {

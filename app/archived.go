@@ -231,6 +231,8 @@ func (p *archivedPage) Content() {
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyP, func() { p.print() })
+	ui.Shortcut(ui.Cmd, ui.KeyR, func() { defer live.Bump(); p.answer("reply") })
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyR, func() { defer live.Bump(); p.answer("reply_all") })
 	kit.Panel(panelRadius()).Style(style.Grow(1)).Children(func() {
 		live.Page(func() { p.bar() })
 		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).Children(func() {

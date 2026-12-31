@@ -81,7 +81,7 @@ func (p *palette) archiveQuery() (q core.ArchiveQuery, without []string, ok bool
 func (p *palette) searchArchive(more bool) {
 	a, f := p.a, &p.arch
 	q, _, ok := p.archiveQuery()
-	if !ok || f.run.loading {
+	if !ok || f.run.loading && f.key == p.archiveKey() {
 		return
 	}
 	if more && f.key == p.archiveKey() {
