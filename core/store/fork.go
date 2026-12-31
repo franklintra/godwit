@@ -281,6 +281,19 @@ var ForkMigrations = []ForkMigration{{
 			draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
 			alias TEXT NOT NULL DEFAULT '')`,
 	},
+}, {
+	Name: "masked-drafts",
+	Stmts: []string{
+		// A draft that hides the account's address (ADR 0073): sending it
+		// chooses or makes the alias, and nothing sends it without one.
+		// recipient is who the alias bound so far was chosen for ('' none);
+		// account_id and identity_id the sender to go back to.
+		`CREATE TABLE masked_drafts (
+			draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+			recipient TEXT NOT NULL DEFAULT '',
+			account_id INTEGER NOT NULL DEFAULT 0,
+			identity_id INTEGER NOT NULL DEFAULT 0)`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

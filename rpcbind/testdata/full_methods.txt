@@ -63,6 +63,7 @@ Contacts
 CountAppAndWitDeadlines
 CreateLabel
 CreateLocalFolder
+CreateMaskedAddress
 CreateSignature
 CreateSimpleLoginAlias
 Delete
@@ -143,6 +144,9 @@ MCPScope
 MailboxUnread
 MarkAllAsRead
 MarkViewRead
+MaskFor
+MaskedMail
+MaskedSites
 MaskingLog
 MessageExists
 MessageGist
@@ -201,6 +205,7 @@ RemoveModelFiles
 RemoveModelService
 RenameAddressBook
 RenameLocalFolder
+RenameSimpleLoginAlias
 ReorderAccountEntries
 ReorderAccounts
 ReorderLabels
@@ -247,6 +252,7 @@ SetConversationModel
 SetDraftAccount
 SetDraftFrom
 SetDraftFromSimpleLoginAlias
+SetDraftMasked
 SetDraftModel
 SetDraftOpenPGP
 SetDraftSignature

@@ -30,6 +30,10 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   (`all_aliases` lists them all). `get_message`, `get_draft` and the show tools keep a marker for each field,
   because the views in `web/src/mcp` parse it. When upstream adds a listing tool, use `block` there too.
 
+- Fork only: masked addresses (ADR 0073; `core/masked.go`, `core/masked_send.go`, `app/masked.go`). They replace
+  the SimpleLogin and Apple relay rows of the sidebar: when upstream changes `simpleLoginRows` or
+  `appleRelayRows`, drop those rows again. The table `masked_drafts` is in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

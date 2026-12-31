@@ -124,6 +124,11 @@ type Service interface {
 	ListSimpleLoginAliases(ctx context.Context, accountID int64) ([]core.SimpleLoginAlias, error)
 	ToggleSimpleLoginAlias(ctx context.Context, aliasID int64, enabled bool) (core.SimpleLoginAlias, error)
 	SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginBox, error)
+	// The masked addresses (ADR 0073).
+	MaskedSites(ctx context.Context) ([]core.MaskedSite, error)
+	MaskedMail(ctx context.Context, addresses []string, cursor string, limit int) (core.MessagePage, error)
+	RenameSimpleLoginAlias(ctx context.Context, aliasID int64, note string) (core.SimpleLoginAlias, error)
+	CreateMaskedAddress(ctx context.Context, site string) (core.SimpleLoginAlias, error)
 	// Apple's private relay (ADR 0058).
 	AppleRelay(ctx context.Context) (core.AppleRelayState, error)
 	SetAppleRelayMailbox(ctx context.Context, mode string) (core.AppleRelayState, error)

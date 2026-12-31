@@ -190,6 +190,7 @@ type SimpleLoginForward struct {
 // simpleLoginState is the Service's part of the integration.
 type simpleLoginState struct {
 	mu     sync.Mutex   // the settings row read then written, a refresh, cache writes and a backfill: one at a time
+	maskMu sync.Mutex   // a masked draft's alias is chosen, or made, one at a time (chooseMask)
 	client *http.Client // tests' client; nil goes through the user's proxy
 }
 

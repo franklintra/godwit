@@ -328,6 +328,8 @@ func TestWireCodesPinned(t *testing.T) {
 		"simplelogin_off": core.ErrSimpleLoginOff, "simplelogin_auth": core.ErrSimpleLoginAuth, "simplelogin_base_url": core.ErrSimpleLoginBaseURL,
 		"simplelogin_alias_not_found": core.ErrSimpleLoginAliasNotFound, "simplelogin_mailbox": core.ErrSimpleLoginMailbox,
 		"simplelogin_recipient": core.ErrSimpleLoginRecipient,
+		"draft_masked":          core.ErrDraftMasked,
+		"mask_recipient":        core.ErrMaskRecipient,
 		"apple_relay_account":   core.ErrAppleRelayAccount, "apple_relay_recipient": core.ErrAppleRelayRecipient, "apple_relay_openpgp": core.ErrAppleRelayOpenPGP,
 		"secret_not_found": core.ErrSecretNotFound,
 		"invalid_rule":     core.ErrInvalidRule,

@@ -139,10 +139,12 @@ type session struct {
 	unsubDlg       bool               // its dialog shows
 	attConflict    attConflictAsk     // batch attachment save waiting on same-name conflict choice
 	attConflictDlg bool               // its dialog shows
-	detailsOpen    bool               // the recipients' details popover shows
-	detailsID      int64              // which message's details popover is open
-	replyAsk       string             // the reply bar's question to Wit, until it is asked
-	copiedCard     string             // the card button that just copied (message/plugin/button), shown as Copied for a moment
+	maskedOpen     bool               // the masked address's card shows, on message maskedID
+	maskedID       int64
+	detailsOpen    bool   // the recipients' details popover shows
+	detailsID      int64  // which message's details popover is open
+	replyAsk       string // the reply bar's question to Wit, until it is asked
+	copiedCard     string // the card button that just copied (message/plugin/button), shown as Copied for a moment
 }
 
 // newSession starts the session of thread k.
@@ -2791,13 +2793,11 @@ func (r *reader) senderRow(m core.MessageSummary) {
 					})
 				})
 				switch {
-				case m.Via != nil && m.Via.Relay == core.RelayApple: // Apple's private relay (ADR 0058)
-					text := i18n.T("reader.applerelay.via")
-					if m.Via.Alias != "" {
-						text = i18n.Tf("reader.simplelogin.via", m.Via.Alias)
-					}
-					via := kit.Badge(text)
+				case m.Via != nil && m.Via.Relay == core.RelayApple && m.Via.Alias == "": // Apple's private relay (ADR 0058)
+					via := kit.Badge(i18n.T("reader.applerelay.via"))
 					kit.TooltipLabelled(via, i18n.Tf("reader.applerelay.via.help", addr))
+				case m.Via != nil && m.Via.Alias != "":
+					r.maskedBadge(m)
 				case m.Via != nil:
 					via := kit.Badge(i18n.Tf("reader.simplelogin.via", m.Via.Alias))
 					kit.TooltipLabelled(via, i18n.Tf("reader.simplelogin.via.help", m.Via.Alias, addr))

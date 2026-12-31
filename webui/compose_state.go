@@ -59,6 +59,14 @@ type AliasOptions struct {
 	Suffixes  []AliasSuffix `json:"suffixes"`
 }
 
+// Mask is what hiding the user's address does for a recipient.
+type Mask struct {
+	// Site is the recipient's site by name, "" for a person; Address the
+	// alias the user has for them, "" when sending makes one.
+	Site    string `json:"site"`
+	Address string `json:"address"`
+}
+
 // AliasSuffix is a suffix a custom alias can end with; SignedSuffix is what
 // NewAlias takes.
 type AliasSuffix struct {
@@ -97,6 +105,9 @@ type ComposeState struct {
 	// Alias is the SimpleLogin alias the draft is sent from, 0 for none, -1 if unlisted: it
 	// then leaves from the account's address to reverse aliases (ADR 0053).
 	Alias int64 `json:"alias,omitempty"`
+	// Masked: the draft hides the account's address: sending it chooses the
+	// alias by its first recipient, or makes one (ADR 0073).
+	Masked bool `json:"masked,omitempty"`
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
 	// 0058), AppleRelayAlias the alias ("" when unknown). It leaves from the
 	// account's address to Apple's relay addresses; another From ends it.
@@ -210,6 +221,12 @@ type Change struct {
 type FromChange struct {
 	Change
 	FromAddress string `json:"fromAddress,omitempty"`
+	// From, Identity, Alias and Masked are the sender as stored, as
+	// ComposeState's: SetMasked chooses them.
+	Identity int64 `json:"identity,omitempty"`
+	From     int64 `json:"from,omitempty"`
+	Alias    int64 `json:"alias,omitempty"`
+	Masked   bool  `json:"masked,omitempty"`
 	// ReplyTo is the draft's stored Reply-To: the switch may have set the
 	// identity's, and the page then shows it.
 	ReplyTo string `json:"replyTo"`

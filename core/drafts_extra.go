@@ -112,8 +112,29 @@ func (s *Service) setDraftFrom(ctx context.Context, id, accountID, identityID, r
 		}
 		from.alias = alias.Email
 	}
+	return s.sendDraftFromIdentity(ctx, id, identityID, revision, acc, from)
+}
+
+// sendDraftFrom sends the draft from the own address of from's account, or
+// from its alias, under its mask.
+func (s *Service) sendDraftFrom(ctx context.Context, id, revision int64, from *draftSender) (Draft, error) {
+	s.sigMu.Lock()
+	defer s.sigMu.Unlock()
+	acc, err := s.account(ctx, from.accountID)
+	if err != nil {
+		return Draft{}, err
+	}
+	if acc.ReceiveOnly {
+		return Draft{}, ErrReceiveOnly
+	}
+	return s.sendDraftFromIdentity(ctx, id, 0, revision, acc, from)
+}
+
+// sendDraftFromIdentity stores from, as acc's identity identityID (0: its own
+// address), with that sender's signature. The caller holds sigMu.
+func (s *Service) sendDraftFromIdentity(ctx context.Context, id, identityID, revision int64, acc Account, from *draftSender) (Draft, error) {
 	if identityID != 0 {
-		identity, err := s.identity(ctx, identityID, accountID)
+		identity, err := s.identity(ctx, identityID, acc.ID)
 		if err != nil {
 			return Draft{}, err
 		}
@@ -150,6 +171,7 @@ type draftSender struct {
 	accountID int64
 	identity  *Identity
 	alias     string
+	mask      *draftMask // set, the draft is Masked (ADR 0073)
 }
 
 // resign stores draft id at revision signed with sig (as stored, "" for none)
@@ -168,6 +190,9 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 	}
 	if d.Revision != revision {
 		return Draft{}, ErrStaleDraft
+	}
+	if from != nil && d.Masked && fromProgram(ctx) == 1 && !s.fullRole(ctx) {
+		return Draft{}, ErrDraftMasked
 	}
 	// A non-full program (godwit mcp, a plugin, Wit) must not move a draft to
 	// an account whose defaults or missing key lower its OpenPGP protection.
@@ -197,8 +222,8 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 			}
 		}
 	}
-	if from != nil && from.alias != "" && from.accountID == d.AccountID && d.IdentityID == 0 {
-		return s.bindDraftAlias(ctx, id, revision, from.alias)
+	if from != nil && (from.alias != "" || from.mask != nil) && from.accountID == d.AccountID && d.IdentityID == 0 {
+		return s.bindDraftAlias(ctx, id, revision, from.alias, from.mask)
 	}
 	cids, err := s.draftCIDs(ctx, id) // the draft's own images stay in its body
 	if err != nil {
@@ -241,7 +266,7 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 	if from != nil {
 		stmts = append(stmts, draftAliasStmt(id, from.alias))
 		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM apple_relay_drafts WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND revision = ?)",
-			Args: []any{id, id, revision + 1}})
+			Args: []any{id, id, revision + 1}}, maskStmt(id, revision+1, from.mask))
 	}
 	res, err := s.db.Transaction(ctx, stmts)
 	if err != nil {

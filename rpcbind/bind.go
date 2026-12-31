@@ -127,6 +127,8 @@ var table = []Error{
 	{Code: "simplelogin_alias_not_found", Err: core.ErrSimpleLoginAliasNotFound},
 	{Code: "simplelogin_mailbox", Err: core.ErrSimpleLoginMailbox},
 	{Code: "simplelogin_recipient", Err: core.ErrSimpleLoginRecipient},
+	{Code: "draft_masked", Err: core.ErrDraftMasked},
+	{Code: "mask_recipient", Err: core.ErrMaskRecipient},
 	{Code: "apple_relay_account", Err: core.ErrAppleRelayAccount},
 	{Code: "apple_relay_recipient", Err: core.ErrAppleRelayRecipient},
 	{Code: "apple_relay_openpgp", Err: core.ErrAppleRelayOpenPGP},

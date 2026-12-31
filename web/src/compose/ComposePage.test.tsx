@@ -22,6 +22,8 @@ vi.mock("@/mygo", () => ({
     openPGPMissing: vi.fn(),
     setFrom: vi.fn(),
     setAlias: vi.fn(),
+    setMasked: vi.fn(),
+    maskFor: vi.fn(async () => ({ site: "", address: "" })),
     confirmFrom: vi.fn(),
     aliasOptions: vi.fn(),
     newAlias: vi.fn(),
@@ -1859,4 +1861,27 @@ test("at 640 by 480 the fields and body scroll while the toolbar and Send stay p
   expect(bar.parentElement).toHaveClass("flex", "flex-col", "overflow-hidden", "h-full");
   expect(container.querySelector("main")).toHaveClass("h-screen", "flex-col");
   vi.unstubAllGlobals();
+});
+
+test("hides the account's address with one switch", async () => {
+  vi.mocked(api.load).mockResolvedValue({
+    ...state,
+    accounts: state.accounts.map((a) => ({ ...a, simpleLogin: true })),
+  });
+  vi.mocked(api.maskFor).mockResolvedValue({ site: "Shop", address: "" });
+  vi.mocked(api.setMasked).mockResolvedValue({
+    ...asShop,
+    from: 1,
+    masked: true,
+    fromAddress: "me@x.com",
+  });
+  render(<ComposePage />);
+  await body();
+  const toggle = screen.getByRole("switch", { name: "隐藏我的地址" });
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(toggle);
+  await waitFor(() => expect(api.setMasked).toHaveBeenCalledWith(true, expect.any(Number)));
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  // The account's own address no longer reads as what the recipient sees.
+  expect(screen.getByRole("button", { name: "发件账户" })).toHaveTextContent("新的隐藏地址");
 });

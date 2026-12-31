@@ -245,6 +245,10 @@ func (cl *Client) CreateLocalFolder(ctx context.Context, accountID int64, name s
 	return call[core.Folder](cl, ctx, "CreateLocalFolder", accountID, name)
 }
 
+func (cl *Client) CreateMaskedAddress(ctx context.Context, site string) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "CreateMaskedAddress", site)
+}
+
 func (cl *Client) CreateSignature(ctx context.Context, name string) (core.Signature, error) {
 	return call[core.Signature](cl, ctx, "CreateSignature", name)
 }
@@ -561,6 +565,18 @@ func (cl *Client) MarkViewRead(ctx context.Context, id int64) (int, error) {
 	return call[int](cl, ctx, "MarkViewRead", id)
 }
 
+func (cl *Client) MaskFor(ctx context.Context, accountID int64, recipient string, own bool) (core.MaskChoice, error) {
+	return call[core.MaskChoice](cl, ctx, "MaskFor", accountID, recipient, own)
+}
+
+func (cl *Client) MaskedMail(ctx context.Context, addresses []string, cursor string, limit int) (core.MessagePage, error) {
+	return call[core.MessagePage](cl, ctx, "MaskedMail", addresses, cursor, limit)
+}
+
+func (cl *Client) MaskedSites(ctx context.Context) ([]core.MaskedSite, error) {
+	return call[[]core.MaskedSite](cl, ctx, "MaskedSites")
+}
+
 func (cl *Client) MaskingLog(ctx context.Context) ([]core.MaskRecord, error) {
 	return call[[]core.MaskRecord](cl, ctx, "MaskingLog")
 }
@@ -789,6 +805,10 @@ func (cl *Client) RenameLocalFolder(ctx context.Context, folderID int64, name st
 	return callErr(cl, ctx, "RenameLocalFolder", folderID, name)
 }
 
+func (cl *Client) RenameSimpleLoginAlias(ctx context.Context, aliasID int64, note string) (core.SimpleLoginAlias, error) {
+	return call[core.SimpleLoginAlias](cl, ctx, "RenameSimpleLoginAlias", aliasID, note)
+}
+
 func (cl *Client) ReorderAccountEntries(ctx context.Context, entries []core.AccountEntry) error {
 	return callErr(cl, ctx, "ReorderAccountEntries", entries)
 }
@@ -947,6 +967,10 @@ func (cl *Client) SetDraftFrom(ctx context.Context, id int64, accountID int64, i
 
 func (cl *Client) SetDraftFromSimpleLoginAlias(ctx context.Context, draftID int64, accountID int64, aliasID int64, revision int64) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "SetDraftFromSimpleLoginAlias", draftID, accountID, aliasID, revision)
+}
+
+func (cl *Client) SetDraftMasked(ctx context.Context, draftID int64, on bool, revision int64) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "SetDraftMasked", draftID, on, revision)
 }
 
 func (cl *Client) SetDraftModel(ctx context.Context, draftID int64, model string) error {

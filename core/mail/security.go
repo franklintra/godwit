@@ -134,6 +134,10 @@ var knownBrands = []brandEntry{
 	{name: "Steam", pattern: regexp.MustCompile(`(?i)\b(steam|valve)\b`), domains: []string{"steampowered.com", "valvesoftware.com"}},
 }
 
+// Freemail reports whether domain is a free mail provider's, whose
+// addresses belong to people and not to it.
+func Freemail(domain string) bool { return freemailDomains[domain] }
+
 var freemailDomains = map[string]bool{
 	"yahoo.com": true, "yahoo.de": true, "yahoo.fr": true, "yahoo.co.uk": true, "yahoo.es": true, "yahoo.it": true,
 	"ymail.com": true, "rocketmail.com": true,

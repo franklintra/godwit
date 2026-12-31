@@ -149,6 +149,7 @@ func (p *mailPage) sidebar() {
 				p.inboxRows(child, 8)
 			}
 		}
+		p.maskedNav()
 		p.navItem("star", i18n.T("mail.unified.starred"), core.View{Unified: "starred"}, 0)
 		if n := p.draftCount; n > 0 {
 			p.navItem(folderIcons["drafts"], i18n.T("mail.folder.drafts"), allDrafts, n)
@@ -366,8 +367,6 @@ func (p *mailPage) inboxRows(acc core.Account, indent float32) {
 	for _, i := range p.a.mailboxIdentities(acc.ID) { // its identities' mailboxes (ADR 0052)
 		p.mailboxRow(acc, i, indent+4)
 	}
-	p.simpleLoginRows(acc, indent+4)
-	p.appleRelayRows(acc, indent+4) // Apple's private relay (ADR 0058)
 }
 
 // simpleLoginName is how the sidebar names a row of the SimpleLogin
@@ -382,65 +381,6 @@ func simpleLoginName(b core.SimpleLoginBox) string {
 	}
 	local, _, _ := strings.Cut(b.Alias, "@")
 	return local + "@"
-}
-
-// simpleLoginRows are the account's SimpleLogin mailbox (ADR 0053) under
-// its inbox: one row for all of it, and while it or one of its aliases is
-// shown, a row per alias that has mail there, one step further in.
-func (p *mailPage) simpleLoginRows(acc core.Account, indent float32) {
-	whole, ok := p.simpleLoginBox(acc.ID, "")
-	if !ok {
-		return
-	}
-	p.simpleLoginRow(acc, whole, indent)
-	if a, _, ok := simpleLoginOf(p.view); !ok || a != acc.ID {
-		return
-	}
-	for _, b := range p.simpleLogin {
-		if b.AccountID == acc.ID && b.Alias != "" {
-			p.simpleLoginRow(acc, b, indent+4)
-		}
-	}
-}
-
-// simpleLoginRow is a row of the SimpleLogin mailbox, with its unread count.
-func (p *mailPage) simpleLoginRow(acc core.Account, b core.SimpleLoginBox, indent float32) {
-	t := theme.Of()
-	v := core.SimpleLoginView(acc.ID, b.Alias)
-	on := p.viewShown(v)
-	icon, label := "shield", i18n.Tf("mail.simplelogin.label", accountName(acc))
-	if b.Alias != "" {
-		icon, label = "at", i18n.Tf("mail.mailbox.label", b.Alias)
-	}
-	item := kit.SidebarItem(kit.SidebarItemOpts{
-		Selected: on, Covered: p.viewEdit != nil, Muted: !on, Indent: indent,
-		OnClick: func() { defer live.Bump(); p.a.navigate(Route{Page: PageMail, View: v}) },
-	}).Label(label)
-	p.sideStop(item, v)
-	item.Children(func() {
-		kit.SidebarIcon(item, icon, on)
-		ui.Text(simpleLoginName(b)).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Role(ui.RoleNone)
-		if b.Unread > 0 {
-			kit.Text(strconv.Itoa(b.Unread), t.Text.Xs).Style(style.TextColor(t.Muted))
-		}
-	})
-	item.ContextMenu(func(m *ui.Menu) {
-		m.Item(i18n.T("mail.mark_all_read")).Disabled(b.Unread == 0).OnClick(func() {
-			defer live.Bump()
-			p.markViewAsRead(v)
-		})
-		if b.Alias == "" {
-			m.Separator()
-			for _, mode := range []struct{ mode, key string }{{core.MailboxAlso, "settings.simplelogin.mailbox.also"}, {core.MailboxOnly, "settings.simplelogin.mailbox.only"}, {core.MailboxOff, "settings.simplelogin.mailbox.off"}} {
-				m.Item(i18n.T(mode.key)).Checked(p.a.sl.state.Mailbox == mode.mode).OnClick(func() {
-					defer live.Bump()
-					p.a.setSimpleLoginMailbox(mode.mode)
-				})
-			}
-		}
-		m.Separator()
-		p.accountItems(m, acc, 0)
-	})
 }
 
 // mailboxRow is an identity's mailbox (core.IdentityView) under its
