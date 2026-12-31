@@ -26,7 +26,6 @@ struct MaskedListView: View {
     @State private var query = ""
     @State private var filter = Filter.all
     @State private var creating = false
-    @State private var newSite = ""
     @State private var refresher = Refresher()
 
     var body: some View {
@@ -64,14 +63,10 @@ struct MaskedListView: View {
                     }
                 }
                 if canCreate {
-                    ToolbarItem(placement: .topBarTrailing) { Button("Nouvelle adresse", systemImage: "plus") { (newSite, creating) = ("", true) } }
+                    ToolbarItem(placement: .topBarTrailing) { Button("Nouvelle adresse", systemImage: "plus") { creating = true } }
                 }
             }
-            .alert("Nouvelle adresse masquée", isPresented: $creating) {
-                TextField("Site, par exemple boutique.fr", text: $newSite).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                Button("Créer") { create() }.disabled(newSite.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Annuler", role: .cancel) {}
-            } message: { Text("Elle transfère vers votre boîte SimpleLogin par défaut. Elle est copiée dès qu'elle est créée.") }
+            .sheet(isPresented: $creating) { NewMaskedSheet(made: reload) }
         }
         .task(id: model.changes) { await reload() }
         .onAppear { model.actions.mailbox = nil }
@@ -110,20 +105,6 @@ struct MaskedListView: View {
                 canCreate = try await model.engine.simpleLogin().enabled
                 problem = nil
             } catch { problem = MailActions.explain(error) }
-        }
-    }
-
-    private func create() {
-        let site = newSite.trimmingCharacters(in: .whitespaces)
-        Task {
-            do {
-                var input = Core.MaskedAddressInput()
-                input.site = site
-                let made = try await model.engine.createMaskedAddress(in: input)
-                UIPasteboard.general.string = made.email
-                model.actions.show(.init(text: "Adresse créée et copiée"))
-            } catch { model.actions.fail(error) }
-            await reload()
         }
     }
 }
