@@ -29,9 +29,7 @@ import (
 // are: there, only "localhost" is a server another device cannot reach.
 func deviceLoopbackNet(t *testing.T) {
 	t.Helper()
-	setFor(t, &deviceHosts, func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil })
-	ok := deviceHostOK
-	setFor(t, &deviceHostOK, func(a netip.Addr) bool { return a.IsLoopback() || ok(a) })
+	SetDeviceHostsForTest(t)
 	setFor(t, &deviceLoopback, func(h string) bool { return h == "localhost" })
 	setFor(t, &deviceDialTime, 2*time.Second)
 	setFor(t, &deviceDialRetry, 20*time.Millisecond)

@@ -13,6 +13,7 @@ import (
 // Handing every account over is the interface's alone (ADR 0074), and leaves
 // a row; so does each address this computer or another one will sign in to later.
 func TestDeviceTransferAudited(t *testing.T) {
+	core.SetDeviceHostsForTest(t)
 	e := coretest.New(t, coretest.WithoutAutoSync())
 	ctx := t.Context()
 	acc := e.AddAccount(t, "alice@example.com")
@@ -25,11 +26,7 @@ func TestDeviceTransferAudited(t *testing.T) {
 	require.NoError(t, ui.Call(ctx, "SetDeviceRoute", nil, route))
 	require.NoError(t, ui.Call(ctx, "SetPushRelay", nil, core.PushRelay{URL: "https://push.example/a", Key: "relay-key-0123456789"}))
 	var tr core.DeviceTransfer
-	if err := ui.Call(ctx, "StartDeviceTransfer", &tr); err != nil { // a machine with no private address
-		var we *rpc.WireError
-		require.ErrorAs(t, err, &we)
-		require.Equal(t, "device_transfer_network", we.Data.Code)
-	}
+	require.NoError(t, ui.Call(ctx, "StartDeviceTransfer", &tr))
 	assert.Equal(t, [][]any{
 		{"ui", "SetDeviceRoute", acc.ID, "mail.tail.example,smtp.tail.example"},
 		{"ui", "SetPushRelay", nil, "push.example"},

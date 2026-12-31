@@ -680,3 +680,14 @@ func takeDevice(ctx context.Context, l deviceLink, name string) ([]byte, error) 
 	}
 	return payload, nil
 }
+
+// SetDeviceHostsForTest has an offer listen on, and a receiver accept, the
+// loopback address until t ends. Tests only: a test machine may have no
+// private one.
+func SetDeviceHostsForTest(t interface{ Cleanup(func()) }) {
+	hosts, ok := deviceHosts, deviceHostOK
+	local := netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	deviceHosts = func() ([]netip.Addr, error) { return []netip.Addr{local}, nil }
+	deviceHostOK = func(a netip.Addr) bool { return a == local || ok(a) }
+	t.Cleanup(func() { deviceHosts, deviceHostOK = hosts, ok })
+}
