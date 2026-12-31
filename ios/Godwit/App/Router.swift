@@ -39,7 +39,8 @@ struct ComposeRequest: Identifiable, Hashable, Sendable {
 
 enum AppSheet: Identifiable, Hashable {
     case compose(ComposeRequest)
-    case settings
+    /// account: opens on its page.
+    case settings(account: Int?)
     /// An account typed in by hand.
     case addAccount
     /// The set-up from another device; link is a scanned or opened godwit://setup link.
@@ -59,16 +60,34 @@ enum AppSheet: Identifiable, Hashable {
 @MainActor @Observable
 final class Router {
     enum Answer: Hashable { case reply, replyAll, forward }
+    enum Filing: Hashable { case archive, trash }
+
+    /// What the reader shows: a conversation, or one message of it when the
+    /// list's row is that message alone (a search's result, sent mail).
+    struct Place: Hashable { var thread: Int; var message: Int? }
 
     /// One per process: notifications and shortcuts lead somewhere without a view.
     static let shared = Router()
 
-    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { thread = nil; compactColumn = .content } } }
-    /// The open conversation.
-    var thread: Int? { didSet { if thread != nil { compactColumn = .detail } } }
-    /// The conversations the list shows, in its order: the reader's next and previous.
-    var listed: [Int] = []
-    var sheet: AppSheet?
+    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn) = (nil, [], false, .content) } } }
+    /// The open conversation; set alone, it is open as a whole.
+    var thread: Int? {
+        didSet {
+            // A delete asked of the mail before must not reach this one.
+            (message, pendingFiling) = (nil, nil)
+            if thread != nil { compactColumn = .detail }
+        }
+    }
+    /// The one message of it that the reader's actions are for (`open(_:)`).
+    private(set) var message: Int?
+    var place: Place? { thread.map { Place(thread: $0, message: message) } }
+    /// What the list shows, in its order: the reader's next and previous.
+    var listed: [Place] = []
+    var sheet: AppSheet? { didSet { if sheet?.id != oldValue?.id { isSheetSmall = false } } }
+    /// The compose sheet is down to its title: the mail behind it is in use.
+    var isSheetSmall = false
+    /// A sheet is over the mail: the keyboard's menu must not reach behind it.
+    var isCovered: Bool { sheet != nil && !isSheetSmall }
     var searching = false
     /// What a shortcut searches for; the list takes it with `searching` and clears it.
     var pendingSearch: String?
@@ -76,12 +95,14 @@ final class Router {
     var compactColumn = NavigationSplitViewColumn.content
     /// Set by a menu or a shortcut; ReaderView answers the open message and clears it.
     var pendingAnswer: Answer?
+    /// Set by a menu; ReaderView does it to what it shows and clears it.
+    var pendingFiling: Filing?
     /// A message to open, by its Message-ID header (a notification, a link); resolved by AppModel users in System/.
     var pendingMessageID: String?
 
     /// Leads to a list from outside the app, over whatever was open.
     func show(_ mailbox: Mailbox) {
-        if sheet == .settings { sheet = nil }
+        if case .settings = sheet { sheet = nil }
         self.mailbox = mailbox
         thread = nil
         compactColumn = .content
@@ -93,7 +114,10 @@ final class Router {
         thread = id
     }
 
+    func open(_ place: Place) { (thread, message) = (place.thread, place.message) }
+
     func reply(_ how: Answer) { if thread != nil { pendingAnswer = how } }
+    func file(_ how: Filing) { if thread != nil { pendingFiling = how } }
 
     /// godwit://setup?…, godwit://compose, godwit://share, godwit://message?id=<Message-ID>, godwit://thread?id=<engine's id>, godwit://inbox, and mailto:.
     func open(_ url: URL) {

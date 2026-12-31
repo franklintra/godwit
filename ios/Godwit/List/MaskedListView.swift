@@ -69,7 +69,6 @@ struct MaskedListView: View {
             .sheet(isPresented: $creating) { NewMaskedSheet(made: reload) }
         }
         .task(id: model.changes) { await reload() }
-        .onAppear { model.actions.mailbox = nil }
     }
 
     private var shown: [Core.MaskedSite] {
@@ -150,8 +149,12 @@ private struct MaskedSiteView: View {
                 }
                 Section("Messages") {
                     ForEach(mail) { row in
-                        Button { router.thread = row.target.threadID } label: { MailRowView(row: row).equatable() }
-                            .foregroundStyle(Color.primary).disabled(row.target.threadID == 0)
+                        Button {
+                            guard let place = row.opens else { return }
+                            router.listed = mail.compactMap(\.opens)
+                            router.open(place)
+                        } label: { MailRowView(row: row).equatable() }
+                            .foregroundStyle(Color.primary).disabled(row.opens == nil)
                     }
                     if cursor != "" {
                         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).task(id: mail.count) { Task { await page(site) } }

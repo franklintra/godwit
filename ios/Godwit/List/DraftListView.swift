@@ -54,7 +54,6 @@ struct DraftListView: View {
         }
         .task(id: [model.draftChanges, model.changes]) { await refresher.run { await read() } }
         .refreshable { await model.syncAll() }
-        .onAppear { model.actions.mailbox = mailbox }
         .confirmationDialog("Supprimer ce brouillon ?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, titleVisibility: .visible, presenting: deleting) { item in
             Button("Supprimer le brouillon", role: .destructive) { delete(item) }
             Button("Annuler", role: .cancel) {}

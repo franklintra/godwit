@@ -7,6 +7,8 @@ import WebKit
 @MainActor @Observable
 final class ReaderConversation {
     let id: Int
+    /// The one mail of it that the list's row was: the reader opens it and acts on it alone.
+    let messageID: Int?
     @ObservationIgnored let model: AppModel
     private(set) var thread: Core.Thread?
     private(set) var labels: [Core.AppliedLabel] = []
@@ -26,14 +28,14 @@ final class ReaderConversation {
 
     var engine: Engine { model.engine }
 
-    init(id: Int, model: AppModel) { (self.id, self.model) = (id, model) }
+    init(id: Int, messageID: Int?, model: AppModel) { (self.id, self.messageID, self.model) = (id, messageID, model) }
 
     // MARK: Reading
 
     /// Reads the thread; again, it keeps what is open and where it is.
     func load() async {
         do {
-            if thread == nil, let opened = try? await engine.openThread(threadID: id, messageID: 0) {
+            if thread == nil, let opened = try? await engine.openThread(threadID: id, messageID: messageID ?? 0) {
                 labels = opened.labels
                 show(opened.thread, seed: opened)
             } else {
@@ -78,8 +80,8 @@ final class ReaderConversation {
                 continue
             }
             if !mail.isSeen { unread.insert(mail.id) }
-            // The newest alone opens; the others are a line each.
-            if mail === mails.last {
+            // One alone opens; the others are a line each.
+            if mail === focus {
                 open.insert(mail.id)
                 mail.load(seed: seed?.messageID == mail.id ? seed : nil)
             }
@@ -117,12 +119,23 @@ final class ReaderConversation {
 
     // MARK: What it holds
 
-    /// The mail a reply to the whole conversation answers.
-    var replyTarget: ReaderMail? { mails.first { $0.id == thread?.replyTarget } ?? mails.last }
+    /// The mails the bar's actions are for: all of them, or the one the row
+    /// was. None once that one is gone: the rest was not chosen.
+    var acted: [ReaderMail] { messageID.map { id in mails.filter { $0.id == id } } ?? mails }
+    /// What MailActions takes for them.
+    var targets: [MailTarget] {
+        if messageID == nil { return mails.isEmpty ? [] : [MailTarget(threadID: id, accountID: mails.last.map(account) ?? 0)] }
+        return acted.map { MailTarget(threadID: id, accountID: account(of: $0), message: $0.summary) }
+    }
+    private var one: ReaderMail? { messageID == nil ? nil : acted.first }
+    /// The mail that shows first: the one chosen, else the newest.
+    var focus: ReaderMail? { one ?? mails.last }
+    /// The mail a reply answers.
+    var replyTarget: ReaderMail? { one ?? mails.first { $0.id == thread?.replyTarget } ?? mails.last }
     /// The mail save and print act on: the newest open one.
-    var target: ReaderMail? { mails.last { open.contains($0.id) } ?? mails.last }
-    var isStarred: Bool { !mails.isEmpty && mails.allSatisfy { $0.summary.flags.contains(#"\Flagged"#) } }
-    var isSeen: Bool { mails.allSatisfy(\.isSeen) }
+    var target: ReaderMail? { one ?? mails.last { open.contains($0.id) } ?? mails.last }
+    var isStarred: Bool { !acted.isEmpty && acted.allSatisfy { $0.summary.flags.contains(#"\Flagged"#) } }
+    var isSeen: Bool { acted.allSatisfy(\.isSeen) }
     /// The newest open mail whose headers allow it, as the desktop chooses.
     var unsubscribable: ReaderMail? { mails.last { open.contains($0.id) && !$0.unsubscribe.method.isEmpty } }
 
@@ -133,9 +146,11 @@ final class ReaderConversation {
     func isIn(_ role: String, _ mail: ReaderMail) -> Bool {
         (mail.summary.folderIDs + [mail.summary.folderID]).contains { folder($0)?.role == role }
     }
-    var isInInbox: Bool { mails.contains { isIn("inbox", $0) } }
-    var isInTrash: Bool { !mails.isEmpty && mails.allSatisfy { isIn("trash", $0) } }
-    var isInJunk: Bool { mails.contains { isIn("junk", $0) } }
+    var isInInbox: Bool { acted.contains { isIn("inbox", $0) } }
+    var isInTrash: Bool { !acted.isEmpty && acted.allSatisfy { isIn("trash", $0) } }
+    var isInJunk: Bool { acted.contains { isIn("junk", $0) } }
+    /// The user wrote all of it: it has no place in the inbox or the archive.
+    var isOwn: Bool { acted.allSatisfy { isIn("sent", $0) || isIn("drafts", $0) } }
     /// The account a mail is in; 0 is the default one.
     func account(of mail: ReaderMail) -> Int { folder(mail.summary.folderID)?.accountID ?? 0 }
     func canReply(to mail: ReaderMail) -> Bool { !["junk", "trash"].contains(folder(mail.summary.folderID)?.role ?? "") }

@@ -6,7 +6,7 @@ import SwiftUI
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.windowWidth) private var width
     @State private var counts = SidebarCounts()
     @AppStorage("sidebarOpen") private var folds = Folds()
 
@@ -28,7 +28,7 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .navigationTitle("Boîtes")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button("Réglages", systemImage: "gear") { router.sheet = .settings } }
+            ToolbarItem(placement: .topBarTrailing) { Button("Réglages", systemImage: "gear") { router.sheet = .settings(account: nil) } }
             ToolbarItem(placement: .bottomBar) { SyncLine() }.sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { Button("Nouveau message", systemImage: "square.and.pencil") { router.sheet = .compose(.new()) } }
@@ -59,7 +59,7 @@ struct SidebarView: View {
         if !broken.isEmpty {
             Section {
                 ForEach(broken, id: \.account.id) { item in
-                    Button { router.sheet = .settings } label: {
+                    Button { router.sheet = .settings(account: item.account.id) } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: item.account.shownName).foregroundStyle(Color.primary).lineLimit(1)
@@ -67,7 +67,7 @@ struct SidebarView: View {
                             }
                         } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
                     }
-                    .accessibilityHint("Ouvre les réglages")
+                    .accessibilityHint("Ouvre les réglages du compte")
                 }
             }
         }
@@ -133,8 +133,8 @@ struct SidebarView: View {
             case .fine: EmptyView()
             case .retrying(let why): Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).accessibilityLabel(Text(verbatim: why))
             case .broken(let why):
-                Button { router.sheet = .settings } label: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).frame(minWidth: 44, minHeight: 32) }
-                    .buttonStyle(.plain).accessibilityLabel(Text(verbatim: why)).accessibilityHint("Ouvre les réglages")
+                Button { router.sheet = .settings(account: account.id) } label: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).frame(minWidth: 44, minHeight: 32) }
+                    .buttonStyle(.plain).accessibilityLabel(Text(verbatim: why)).accessibilityHint("Ouvre les réglages du compte")
             }
         }
     }

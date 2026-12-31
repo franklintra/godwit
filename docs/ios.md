@@ -36,6 +36,10 @@ French interface, bundle `org.tranie.godwit`.
   `contextMenu`, `ToolbarItem`, SF Symbols, Liquid Glass as the system applies it. Semantic colours and fonts
   only, so dark mode and Dynamic Type work. Touch targets of 44 pt. An `accessibilityLabel` on every icon button.
 - Texts are French literals, short and simple, as Apple Mail words them. "Boîte de réception", "Archiver".
+- The width is `\.windowWidth`: inside a split view, `horizontalSizeClass` is the column's, compact on an iPad too.
+- A row that is one message (a search, sent mail, no grouping) opens with `Router.open(_:)` and its message: the
+  reader then acts on that message alone. `Router.thread` alone opens the whole conversation.
+- A sheet hides the lists' toast: `.showsFailures()` on its content shows there what goes wrong.
 - A list reloads with `.task(id: model.changes)`, keeps its rows while it does, and never jumps.
 - Errors: a sentence the user understands, and what to do. Never `print` mail, an address or a secret.
 - Each area edits only its own folder. A change that another folder needs goes in the report, unless it is a

@@ -32,7 +32,6 @@ struct OutboxListView: View {
         .navigationTitle("Boîte d'envoi")
         .task(id: model.draftChanges) { await refresher.run { await read() } }
         .refreshable { await model.syncAll() }
-        .onAppear { model.actions.mailbox = nil }
         .confirmationDialog("Abandonner ce message ?", isPresented: Binding { discarding != nil } set: { if !$0 { discarding = nil } }, titleVisibility: .visible, presenting: discarding) { entry in
             Button("Abandonner", role: .destructive) { resolve(entry, "discard") }
             Button("Annuler", role: .cancel) {}

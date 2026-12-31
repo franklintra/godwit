@@ -24,6 +24,8 @@ struct MailRow: Identifiable, Hashable, Sendable, DatedRow {
     var place = ""
 
     var id: MailRowID { target.id }
+    /// What a tap opens; nil for a message the engine has in no conversation.
+    var opens: Router.Place? { target.threadID == 0 ? nil : .init(thread: target.threadID, message: target.message?.id) }
     var listDate: Int { date }
     var listID: Int { target.message?.id ?? target.threadID }
 }

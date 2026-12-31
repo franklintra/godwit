@@ -4,8 +4,7 @@ import SwiftUI
 /// « Déplacer vers » : the folders of the mail's account, with a search.
 struct MoveSheet: View {
     private let targets: [MailTarget]
-    /// What a choice does; without it, the action runs on what the list on screen shows.
-    private let perform: ((MailOperation) -> Void)?
+    private let perform: (MailOperation) -> Void
     private let current: Mailbox?
 
     @Environment(AppModel.self) private var model
@@ -13,10 +12,6 @@ struct MoveSheet: View {
     @State private var query = ""
     /// The accounts of the mail, once known.
     @State private var accounts: Set<Int>?
-
-    init(threadIDs: [Int]) {
-        (targets, perform, current) = (threadIDs.map { MailTarget(threadID: $0) }, nil, nil)
-    }
 
     init(targets: [MailTarget], from mailbox: Mailbox?, perform: @escaping (MailOperation) -> Void) {
         (self.targets, self.perform, current) = (targets, perform, mailbox)
@@ -79,8 +74,7 @@ struct MoveSheet: View {
 
     private func choose(_ folder: Core.Folder) {
         dismiss()
-        if let perform { return perform(.move(folder)) }
-        Task { await model.actions.perform(.move(folder), on: targets, in: model.actions.mailbox) }
+        perform(.move(folder))
     }
 
     private func accountsOfMail() async -> Set<Int> {
