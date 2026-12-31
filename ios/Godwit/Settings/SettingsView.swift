@@ -9,7 +9,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsPage: Hashable, CaseIterable {
-    case notifications, reading, compose, views, labels, masked, privacy, storage, about
+    case notifications, reading, compose, views, labels, masked, archive, privacy, storage, about
 
     var title: String {
         switch self {
@@ -19,6 +19,7 @@ private enum SettingsPage: Hashable, CaseIterable {
         case .views: "Vues"
         case .labels: "Étiquettes"
         case .masked: "Adresses masquées"
+        case .archive: "Archive"
         case .privacy: "Confidentialité"
         case .storage: "Stockage"
         case .about: "À propos"
@@ -33,6 +34,7 @@ private enum SettingsPage: Hashable, CaseIterable {
         case .views: ("rectangle.stack.fill", .teal)
         case .labels: ("tag.fill", .orange)
         case .masked: ("theatermasks.fill", .purple)
+        case .archive: ("archivebox.fill", .brown)
         case .privacy: ("hand.raised.fill", .blue)
         case .storage: ("internaldrive.fill", .gray)
         case .about: ("info.circle.fill", .gray)
@@ -60,7 +62,7 @@ private struct SettingsRoot: View {
             List {
                 accounts
                 Section { row(.notifications); row(.reading); row(.compose) }
-                Section { row(.views); row(.labels); row(.masked) }
+                Section { row(.views); row(.labels); row(.masked); row(.archive) }
                 Section { row(.privacy); row(.storage); row(.about) }
             }
             .navigationTitle("Réglages").navigationBarTitleDisplayMode(.inline)
@@ -78,6 +80,7 @@ private struct SettingsRoot: View {
                     case .views: ViewSettings()
                     case .labels: LabelSettings()
                     case .masked: MaskedSettings()
+                    case .archive: ArchiveSettings()
                     case .privacy: PrivacySettings()
                     case .storage: StorageSettings()
                     case .about: AboutSettings()
