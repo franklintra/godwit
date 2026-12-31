@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit se connecte seulement à cette adresse, et seulement quand SimpleLogin est activé.",
   "settings_simplelogin_mailbox": "Boîte",
   "settings_simplelogin_mailbox_row": "E-mails transférés",
-  "settings_simplelogin_mailbox_help": "Comment la barre latérale montre les e-mails transférés par SimpleLogin, sous la boîte de réception de chaque compte",
+  "settings_simplelogin_mailbox_help": "Si les e-mails transférés restent aussi dans la boîte de réception de chaque compte ; la page des adresses masquées les montre toujours",
   "settings_simplelogin_mailbox_also": "Affichés, les e-mails restent aussi dans la boîte de réception",
   "settings_simplelogin_mailbox_only": "Affichés, les e-mails quittent la boîte de réception",
   "settings_simplelogin_mailbox_off": "Non affichés",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Le relais privé d'Apple a transféré cet e-mail depuis {arg1}. Les réponses y vont et parviennent à l'expéditeur depuis votre alias. Apple ne permet pas d'envoyer un nouvel e-mail depuis un alias.",
   "settings_applerelay": "Relais privé d'Apple",
   "settings_applerelay_foot": "Les e-mails transférés par les adresses « Se connecter avec Apple » et « Masquer mon adresse e-mail ». Godwit ne les affiche ainsi que si la signature d'Apple est valide. Apple relaie les réponses, mais un nouvel e-mail ne peut pas partir d'un alias.",
-  "settings_applerelay_mailbox_help": "Comment la barre latérale affiche les e-mails transférés par le relais d'Apple, sous la boîte de réception de chaque compte",
+  "settings_applerelay_mailbox_help": "Si les e-mails transférés restent aussi dans la boîte de réception de chaque compte ; la page des adresses masquées les montre toujours",
   "compose_from_apple_relay": "Alias du relais Apple",
   "compose_from_apple_relay_help": "Les réponses passent par votre alias du relais Apple : elles partent de l'adresse de ce compte et Apple affiche l'alias. Apple ne permet pas d'envoyer un nouvel e-mail depuis un alias.",
   "menu_file": "Fichier",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "Elle est créée à l’envoi.",
   "compose_mask_known": "Vous avez déjà une adresse masquée pour {arg1}.",
   "error_mask_recipient": "Ajoutez d’abord un destinataire valide : l’adresse masquée dépend de lui. Rien n’a été envoyé.",
-  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} e-mail} many {{arg1, number, ::group-off} e-mails} other {{arg1, number, ::group-off} e-mails}}"
+  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} e-mail} many {{arg1, number, ::group-off} e-mails} other {{arg1, number, ::group-off} e-mails}}",
+  "error_draft_masked": "Ce brouillon masque votre adresse. Vous seul pouvez changer son expéditeur ou l’envoyer."
 }

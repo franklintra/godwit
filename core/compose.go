@@ -73,10 +73,14 @@ type Draft struct {
 	// the account's own address to the recipients' reverse aliases (ADR
 	// 0053). SaveDraft ignores this field.
 	SimpleLoginAlias string
-	// Masked: the draft hides the account's address, but from which alias is
-	// settled only as it is sent (SetDraftMasked, ADR 0073); From still shows
-	// the account's. SaveDraft ignores this field.
+	// Masked: the draft hides the account's address (SetDraftMasked, ADR
+	// 0073). Which alias it leaves from follows its first recipient and is
+	// settled as it is sent; SimpleLoginAlias is the one chosen so far, and
+	// without one From still shows the account's. SaveDraft ignores this field.
 	Masked bool
+	// keepSender: a new draft copies another's SimpleLoginAlias and Masked
+	// (createDraft); nothing outside core can set it.
+	keepSender bool
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
 	// 0058), made by replying to mail Apple's relay forwarded; AppleRelayAlias
 	// is the alias (lower case, "" when that mail named none), and From then
@@ -639,15 +643,19 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 				return Draft{}, err
 			}
 		}
-		r, err := s.db.Execute(ctx, `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
+		stmts := []sqlite.Statement{{SQL: `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
 			reply_to, subject, body_html, updated_at, from_program, identity_id, headers, read_receipt, format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?)`,
-			d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
-			d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt, d.Format)
+			Args: []any{d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
+				d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt, d.Format}}}
+		if d.keepSender { // with the draft: a copy is never on its account's address when the original was not
+			stmts = append(stmts, copiedSenderStmts(d)...)
+		}
+		r, err := s.db.Transaction(ctx, stmts)
 		if err != nil {
 			return Draft{}, err
 		}
 		s.bus.Publish(events.Event{Type: events.DraftsChanged}) // the sidebar counts drafts
-		return s.GetDraft(ctx, r.LastInsertID)
+		return s.GetDraft(ctx, r[0].LastInsertID)
 	}
 	if err := s.checkWritable(ctx, d.ID); err != nil {
 		return Draft{}, err

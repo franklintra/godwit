@@ -84,6 +84,8 @@ func (p *mailPage) sidebarKey() uint64 {
 		h.int(int64(p.mailboxUnread[i.ID]))
 	}
 	h.bool(a.sl.state.Enabled)
+	h.int(int64(len(a.masked.sites)))
+	h.int(int64(a.maskedUnread()))
 	h.int(int64(len(p.simpleLogin)))
 	for _, b := range p.simpleLogin {
 		h.int(b.AccountID)

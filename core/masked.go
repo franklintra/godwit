@@ -38,8 +38,10 @@ type MaskedAddress struct {
 	// Note is the note SimpleLogin keeps, which only the user sees.
 	Note    string
 	Enabled bool // Apple's are always true: Godwit cannot tell
-	// Messages is the stored mail it forwarded; Last when the newest came.
+	// Messages is the stored mail it forwarded, Unread how much of it is;
+	// Last when the newest came.
 	Messages int
+	Unread   int
 	Last     time.Time
 	// Senders are the domains that wrote to it, the one with most mail
 	// first. More than one can mean that the site passed the address on.
@@ -53,10 +55,32 @@ type MaskedSite struct {
 	Name      string
 	Addresses []MaskedAddress // oldest first
 	Messages  int
+	Unread    int
 	Last      time.Time
 }
 
-var usedOn = regexp.MustCompile(`(?i)^\s*used on\s+(\S+)\s*$`)
+// servesDomain reports whether mail to domain can leave from the address, of
+// a site named as domain's: it was made for that very domain, or heard from
+// it. An address nothing is known of but its prefix goes by the name.
+func (a MaskedAddress) servesDomain(domain string) bool {
+	root := rootDomain(domain)
+	made := ""
+	if m := usedOn.FindStringSubmatch(a.Note); m != nil {
+		made = rootDomain(m[1])
+	}
+	return made == "" && len(a.Senders) == 0 || made == root || slices.Contains(a.Senders, root)
+}
+
+// rootDomain is the domain registered for host: "shop.co.uk" for "mail.shop.co.uk".
+func rootDomain(host string) string {
+	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), ".")
+	if root, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		return root
+	}
+	return host
+}
+
+var usedOn = regexp.MustCompile(`(?im)^[ \t]*used on[ \t]+(\S+)[ \t]*\r?$`)
 
 // personalDomains are more domains whose addresses belong to people:
 // mail.Freemail's list serves the fraud checks and stays as it is.
@@ -118,7 +142,7 @@ func siteName(key string) string {
 }
 
 // maskedMail adds up, by address, the believed mail q selects: rows of
-// address, sender, how many and the newest's date.
+// address, sender, how many, the newest's date and how many unread.
 func (s *Service) maskedMail(ctx context.Context, q string, args ...any) (map[string]*MaskedAddress, error) {
 	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
@@ -138,11 +162,9 @@ func (s *Service) maskedMail(ctx context.Context, q string, args ...any) (map[st
 		if at := time.Unix(store.Int(r[3]), 0); at.After(a.Last) {
 			a.Last = at
 		}
+		a.Unread += int(store.Int(r[4]))
 		if d := addrDomain(store.Str(r[1])); d != "" {
-			if root, err := publicsuffix.EffectiveTLDPlusOne(d); err == nil {
-				d = root
-			}
-			senders[k][d] += n
+			senders[k][rootDomain(d)] += n
 		}
 	}
 	for k, a := range out {
@@ -191,7 +213,7 @@ func (s *Service) maskedSites(ctx context.Context) ([]MaskedSite, error) {
 			list = append(list, d)
 		}
 		trust, args := slTrusted("f", list)
-		got, err := s.maskedMail(ctx, `SELECT f.alias, f.sender_email, count(*), max(m.date) FROM simplelogin_mail f JOIN messages m ON m.id = f.message_id
+		got, err := s.maskedMail(ctx, `SELECT f.alias, f.sender_email, count(*), max(m.date), sum(instr(m.flags, '\Seen') = 0) FROM simplelogin_mail f JOIN messages m ON m.id = f.message_id
 			WHERE `+trust+" AND "+notPurgedCond+" GROUP BY f.alias, f.sender_email", args...)
 		if err != nil {
 			return nil, err
@@ -209,7 +231,7 @@ func (s *Service) maskedSites(ctx context.Context) ([]MaskedSite, error) {
 			add(aliasSite(al.Email, al.Note, a.Senders), a)
 		}
 	}
-	apple, err := s.maskedMail(ctx, `SELECT r.alias, r.sender_email, count(*), max(m.date) FROM apple_relay_mail r JOIN messages m ON m.id = r.message_id
+	apple, err := s.maskedMail(ctx, `SELECT r.alias, r.sender_email, count(*), max(m.date), sum(instr(m.flags, '\Seen') = 0) FROM apple_relay_mail r JOIN messages m ON m.id = r.message_id
 		WHERE r.verified != 0 AND r.alias != '' AND `+notPurgedCond+" GROUP BY r.alias, r.sender_email")
 	if err != nil {
 		return nil, err
@@ -228,6 +250,7 @@ func (s *Service) maskedSites(ctx context.Context) ([]MaskedSite, error) {
 			a := &site.Addresses[i]
 			a.Label = maskedLabel(*site, i)
 			site.Messages += a.Messages
+			site.Unread += a.Unread
 			if a.Last.After(site.Last) {
 				site.Last = a.Last
 			}
@@ -242,14 +265,47 @@ func (s *Service) maskedSites(ctx context.Context) ([]MaskedSite, error) {
 
 // maskedLabel is MaskedAddress.Label of site's address i.
 func maskedLabel(site MaskedSite, i int) string {
-	note, _, _ := strings.Cut(strings.TrimSpace(site.Addresses[i].Note), "\n")
-	if note = strings.Trim(note, " /\r\t"); note != "" && !usedOn.MatchString(note) {
-		return note
+	if name := noteName(site.Addresses[i].Note); name != "" {
+		return name
 	}
 	if len(site.Addresses) == 1 {
 		return site.Name
 	}
 	return site.Name + " " + strconv.Itoa(i+1)
+}
+
+// noteName is the name the user gave an alias: its note's first line that is
+// not the site's ("Used on shop.example"); "" when it has none.
+func noteName(note string) string {
+	for line := range strings.Lines(note) {
+		if line = strings.TrimSpace(line); line != "" && !usedOn.MatchString(line) {
+			return strings.TrimRight(line, " /")
+		}
+	}
+	return ""
+}
+
+// renamedNote is note with name in place of noteName's line, or on a line
+// before the others; its other lines stay. name "" takes the line away.
+func renamedNote(note, name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	var out []string
+	done := false
+	for line := range strings.Lines(note) {
+		line = strings.TrimRight(line, "\r\n")
+		if s := strings.TrimSpace(line); !done && s != "" && !usedOn.MatchString(s) {
+			done = true
+			if name == "" {
+				continue
+			}
+			line = name
+		}
+		out = append(out, line)
+	}
+	if !done && name != "" {
+		out = append([]string{name}, out...)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 // MaskedMail is a page of the mail that came to the masked addresses,
@@ -319,22 +375,22 @@ func (s *Service) simpleLoginBoxDomains(ctx context.Context) (bool, []string, er
 	return true, out, nil
 }
 
-// MaxAliasNote is the longest note RenameSimpleLoginAlias takes, in characters.
-const MaxAliasNote = 200
+// MaxAliasName is the longest name RenameSimpleLoginAlias takes, in characters.
+const MaxAliasName = 200
 
-// RenameSimpleLoginAlias sets the alias's note in SimpleLogin, which names
-// it in Godwit, and caches it. The note is the user's alone: the alias's
-// Name, which the people written to see, stays. Over the Local API it is
-// audited with the instance's host.
-func (s *Service) RenameSimpleLoginAlias(ctx context.Context, aliasID int64, note string) (SimpleLoginAlias, error) {
+// RenameSimpleLoginAlias names the alias in Godwit ("" for its site's name):
+// the first line of its note in SimpleLogin, whose other lines stay, the site
+// it was made for among them. The note is the user's alone: the alias's Name,
+// which the people written to see, stays. Over the Local API it is audited
+// with the instance's host.
+func (s *Service) RenameSimpleLoginAlias(ctx context.Context, aliasID int64, name string) (SimpleLoginAlias, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return SimpleLoginAlias{}, err
 	}
 	defer end()
-	note = strings.TrimSpace(note)
-	if r := []rune(note); len(r) > MaxAliasNote {
-		note = string(r[:MaxAliasNote])
+	if r := []rune(name); len(r) > MaxAliasName {
+		name = string(r[:MaxAliasName])
 	}
 	c, r, err := s.simpleLoginOn(ctx)
 	if err != nil {
@@ -346,11 +402,12 @@ func (s *Service) RenameSimpleLoginAlias(ctx context.Context, aliasID int64, not
 	if err := s.auditAPI(ctx, "RenameSimpleLoginAlias", aliasID, simpleLoginHost(r.BaseURL)); err != nil {
 		return SimpleLoginAlias{}, err
 	}
-	if err := c.Update(ctx, aliasID, simplelogin.AliasPatch{Note: &note}); err != nil {
+	a, err := c.Alias(ctx, aliasID) // its note may have changed there since the cache was read
+	if err != nil {
 		return SimpleLoginAlias{}, simpleLoginErr(err)
 	}
-	a, err := c.Alias(ctx, aliasID)
-	if err != nil {
+	a.Note = renamedNote(a.Note, name)
+	if err := c.Update(ctx, aliasID, simplelogin.AliasPatch{Note: &a.Note}); err != nil {
 		return SimpleLoginAlias{}, simpleLoginErr(err)
 	}
 	return s.cacheSimpleLoginAlias(ctx, a)

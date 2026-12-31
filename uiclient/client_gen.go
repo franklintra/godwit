@@ -565,8 +565,8 @@ func (cl *Client) MarkViewRead(ctx context.Context, id int64) (int, error) {
 	return call[int](cl, ctx, "MarkViewRead", id)
 }
 
-func (cl *Client) MaskFor(ctx context.Context, accountID int64, recipient string) (core.MaskChoice, error) {
-	return call[core.MaskChoice](cl, ctx, "MaskFor", accountID, recipient)
+func (cl *Client) MaskFor(ctx context.Context, accountID int64, recipient string, own bool) (core.MaskChoice, error) {
+	return call[core.MaskChoice](cl, ctx, "MaskFor", accountID, recipient, own)
 }
 
 func (cl *Client) MaskedMail(ctx context.Context, addresses []string, cursor string, limit int) (core.MessagePage, error) {

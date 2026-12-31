@@ -95,6 +95,11 @@ func (s *Service) RequestMCPSend(ctx context.Context, draftID, revision int64) (
 		return false, err
 	}
 	revision = max(revision, 0) // a negative one would mean any
+	if d, err := s.GetDraft(ctx, draftID); err != nil {
+		return false, err
+	} else if d.Masked {
+		return false, ErrDraftMasked
+	}
 	switch level := cmp.Or(st.MCPSend, MCPSendConfirm); {
 	case level == MCPSendDirect:
 		if _, err := s.GetDraft(ctx, draftID); err != nil { // out of the scope (ADR 0045), or gone: whether a window has it is no one's business

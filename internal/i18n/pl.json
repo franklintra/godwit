@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit łączy się tylko z tym adresem i tylko wtedy, gdy SimpleLogin jest włączony.",
   "settings_simplelogin_mailbox": "Skrzynka",
   "settings_simplelogin_mailbox_row": "Przekazana poczta",
-  "settings_simplelogin_mailbox_help": "Jak pasek boczny pokazuje pocztę przekazaną przez SimpleLogin pod skrzynką odbiorczą każdego konta",
+  "settings_simplelogin_mailbox_help": "Czy przekazane wiadomości zostają też w skrzynce odbiorczej każdego konta; strona zamaskowanych adresów zawsze je pokazuje",
   "settings_simplelogin_mailbox_also": "Widoczna, poczta zostaje też w skrzynce odbiorczej",
   "settings_simplelogin_mailbox_only": "Widoczna, poczta opuszcza skrzynkę odbiorczą",
   "settings_simplelogin_mailbox_off": "Niewidoczna",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Prywatny przekaźnik Apple przekazał tę wiadomość z {arg1}. Odpowiedzi trafiają tam i docierają do nadawcy z Twojego aliasu. Apple nie może wysłać nowej wiadomości z aliasu.",
   "settings_applerelay": "Prywatny przekaźnik Apple",
   "settings_applerelay_foot": "Poczta przekazywana przez adresy „Zaloguj się, używając Apple” i „Ukryj mój adres e-mail”. Godwit pokazuje ją tak tylko, gdy podpis Apple jest prawidłowy. Apple przekazuje odpowiedzi, ale nowej wiadomości nie można wysłać z aliasu.",
-  "settings_applerelay_mailbox_help": "Jak pasek boczny pokazuje pocztę przekazaną przez przekaźnik Apple, pod skrzynką odbiorczą każdego konta",
+  "settings_applerelay_mailbox_help": "Czy przekazane wiadomości zostają też w skrzynce odbiorczej każdego konta; strona zamaskowanych adresów zawsze je pokazuje",
   "compose_from_apple_relay": "Alias przekaźnika Apple",
   "compose_from_apple_relay_help": "Odpowiedzi idą przez Twój alias przekaźnika Apple: wychodzą z adresu tego konta, a Apple pokazuje alias. Apple nie może wysłać nowej wiadomości z aliasu.",
   "menu_file": "Plik",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "Powstanie przy wysyłaniu.",
   "compose_mask_known": "Masz już zamaskowany adres dla: {arg1}.",
   "error_mask_recipient": "Najpierw dodaj prawidłowego odbiorcę: od niego zależy zamaskowany adres. Nic nie wysłano.",
-  "masked_mails": "Wiadomości: {arg1, number, ::group-off}"
+  "masked_mails": "Wiadomości: {arg1, number, ::group-off}",
+  "error_draft_masked": "Ta wersja robocza ukrywa Twój adres. Tylko Ty możesz zmienić nadawcę lub ją wysłać."
 }

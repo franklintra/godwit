@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit 只连接这个地址，且只在 SimpleLogin 开启时连接。",
   "settings_simplelogin_mailbox": "邮箱",
   "settings_simplelogin_mailbox_row": "转发的邮件",
-  "settings_simplelogin_mailbox_help": "侧栏如何在各账户收件箱下显示 SimpleLogin 转发的邮件",
+  "settings_simplelogin_mailbox_help": "转发来的邮件是否也留在各账户的收件箱；隐藏地址页始终列出它们",
   "settings_simplelogin_mailbox_also": "显示，邮件也留在收件箱",
   "settings_simplelogin_mailbox_only": "显示，邮件移出收件箱",
   "settings_simplelogin_mailbox_off": "不显示",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Apple 私密中继从 {arg1} 转发了这封邮件。回复会发到那里，并以你的别名送达发件人。Apple 无法从别名发送新邮件。",
   "settings_applerelay": "Apple 私密中继",
   "settings_applerelay_foot": "“通过 Apple 登录”和“隐藏邮件地址”的地址转发的邮件。只有能证实邮件确实经过 Apple 时，Godwit 才这样显示。Apple 会中继回复，但无法从别名发送新邮件。",
-  "settings_applerelay_mailbox_help": "侧边栏如何在各账户收件箱下显示 Apple 中继转发的邮件",
+  "settings_applerelay_mailbox_help": "转发来的邮件是否也留在各账户的收件箱；隐藏地址页始终列出它们",
   "compose_from_apple_relay": "Apple 中继别名",
   "compose_from_apple_relay_help": "回复经由你的 Apple 中继别名：从此账户的地址发出，Apple 显示别名。Apple 无法从别名发送新邮件。",
   "menu_file": "文件",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "发送时创建。",
   "compose_mask_known": "你已经有一个用于 {arg1} 的隐藏地址。",
   "error_mask_recipient": "请先添加有效的收件人：隐藏地址取决于收件人。邮件未发送。",
-  "masked_mails": "{arg1, number, ::group-off} 封邮件"
+  "masked_mails": "{arg1, number, ::group-off} 封邮件",
+  "error_draft_masked": "这封草稿隐藏了你的地址。只有你能更改发件人或发送它。"
 }

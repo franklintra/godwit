@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit はこのアドレスにだけ、SimpleLogin がオンのときだけ接続します。",
   "settings_simplelogin_mailbox": "メールボックス",
   "settings_simplelogin_mailbox_row": "転送されたメール",
-  "settings_simplelogin_mailbox_help": "SimpleLogin が転送したメールを、各アカウントの受信トレイの下にサイドバーでどう表示するか",
+  "settings_simplelogin_mailbox_help": "転送されたメールを各アカウントの受信トレイにも残すかどうか。マスクアドレスのページには常に表示されます",
   "settings_simplelogin_mailbox_also": "表示し、受信トレイにも残す",
   "settings_simplelogin_mailbox_only": "表示し、受信トレイから外す",
   "settings_simplelogin_mailbox_off": "表示しない",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Apple のプライベートリレーがこのメールを {arg1} から転送しました。返信はそこへ送られ、あなたのエイリアスから送信者に届きます。Apple はエイリアスから新規メールを送れません。",
   "settings_applerelay": "Apple のプライベートリレー",
   "settings_applerelay_foot": "「Apple でサインイン」と「メールを非公開」のアドレスが転送するメール。Godwit は Apple の署名が正しい場合だけこのように表示します。Apple は返信を中継しますが、エイリアスから新規メールは送れません。",
-  "settings_applerelay_mailbox_help": "Apple のリレーが転送するメールを、各アカウントの受信トレイの下にどう表示するか",
+  "settings_applerelay_mailbox_help": "転送されたメールを各アカウントの受信トレイにも残すかどうか。マスクアドレスのページには常に表示されます",
   "compose_from_apple_relay": "Apple リレーのエイリアス",
   "compose_from_apple_relay_help": "返信は Apple リレーのエイリアスを通ります。このアカウントのアドレスから送信され、Apple がエイリアスを表示します。Apple はエイリアスから新規メールを送れません。",
   "menu_file": "ファイル",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "送信時に作成されます。",
   "compose_mask_known": "{arg1} 用のマスクアドレスがすでにあります。",
   "error_mask_recipient": "先に有効な宛先を追加してください。マスクアドレスは宛先によって決まります。何も送信されていません。",
-  "masked_mails": "メール {arg1, number, ::group-off} 件"
+  "masked_mails": "メール {arg1, number, ::group-off} 件",
+  "error_draft_masked": "この下書きはあなたのアドレスを隠しています。差出人の変更と送信はあなただけが行えます。"
 }

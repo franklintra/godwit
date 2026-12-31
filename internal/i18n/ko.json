@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit는 SimpleLogin이 켜져 있을 때만 이 주소에만 연결합니다.",
   "settings_simplelogin_mailbox": "메일함",
   "settings_simplelogin_mailbox_row": "전달된 메일",
-  "settings_simplelogin_mailbox_help": "SimpleLogin이 전달한 메일을 각 계정의 받은편지함 아래 사이드바에 어떻게 보여 줄지",
+  "settings_simplelogin_mailbox_help": "전달된 메일을 각 계정의 받은편지함에도 남길지 여부. 가린 주소 페이지에는 항상 표시됩니다",
   "settings_simplelogin_mailbox_also": "표시, 받은편지함에도 남김",
   "settings_simplelogin_mailbox_only": "표시, 받은편지함에서 뺌",
   "settings_simplelogin_mailbox_off": "표시 안 함",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Apple 비공개 릴레이가 {arg1}에서 이 메일을 전달했습니다. 답장은 그곳으로 가서 별칭에서 보낸 것으로 보낸 사람에게 도착합니다. Apple은 별칭에서 새 메일을 보낼 수 없습니다.",
   "settings_applerelay": "Apple 비공개 릴레이",
   "settings_applerelay_foot": "'Apple로 로그인'과 '나의 이메일 가리기' 주소가 전달하는 메일입니다. Godwit은 Apple 서명이 확인될 때만 이렇게 표시합니다. Apple은 답장을 전달하지만 별칭에서 새 메일을 보낼 수는 없습니다.",
-  "settings_applerelay_mailbox_help": "Apple 릴레이가 전달한 메일을 각 계정의 받은편지함 아래에 사이드바가 표시하는 방식",
+  "settings_applerelay_mailbox_help": "전달된 메일을 각 계정의 받은편지함에도 남길지 여부. 가린 주소 페이지에는 항상 표시됩니다",
   "compose_from_apple_relay": "Apple 릴레이 별칭",
   "compose_from_apple_relay_help": "답장은 Apple 릴레이 별칭을 거칩니다. 이 계정 주소에서 나가고 Apple이 별칭을 표시합니다. Apple은 별칭에서 새 메일을 보낼 수 없습니다.",
   "menu_file": "파일",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "보낼 때 만들어집니다.",
   "compose_mask_known": "{arg1}용 가린 주소가 이미 있습니다.",
   "error_mask_recipient": "먼저 올바른 받는 사람을 추가하세요. 가린 주소는 받는 사람에 따라 정해집니다. 아무것도 보내지 않았습니다.",
-  "masked_mails": "메일 {arg1, number, ::group-off}통"
+  "masked_mails": "메일 {arg1, number, ::group-off}통",
+  "error_draft_masked": "이 초안은 내 주소를 숨깁니다. 보낸 사람을 바꾸거나 보내는 것은 나만 할 수 있습니다."
 }

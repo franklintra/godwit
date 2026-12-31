@@ -29,10 +29,11 @@ const maskedIcon = "spy"
 
 // maskedUI is what the interface knows of the masked addresses.
 type maskedUI struct {
-	sites []core.MaskedSite
-	known bool // sites were read once
-	read  latest
-	busy  bool // a change is on its way to SimpleLogin
+	sites  []core.MaskedSite
+	known  bool // sites were read once
+	failed bool // the last read failed: the reader does not ask again by itself
+	read   latest
+	busy   bool // a change is on its way to SimpleLogin
 
 	// The dialog that renames an address (id) or makes one (id 0).
 	dlg  bool
@@ -41,20 +42,22 @@ type maskedUI struct {
 	err  error
 }
 
-// loadMasked reads the masked addresses again. Nothing reaches SimpleLogin.
-func (a *App) loadMasked(then func()) {
+// loadMasked reads the masked addresses again; their page follows. Nothing
+// reaches SimpleLogin.
+func (a *App) loadMasked() {
 	var sites []core.MaskedSite
 	a.masked.read.Run(a, func(ctx context.Context) (err error) {
 		sites, err = a.svc.MaskedSites(ctx)
 		return err
 	}, func(err error) {
+		a.masked.failed = err != nil
 		if err != nil {
 			a.toastErr(err)
 			return
 		}
 		a.masked.sites, a.masked.known = sites, true
-		if then != nil {
-			then()
+		if p, ok := a.page().(*maskedPage); ok {
+			p.sitesRead()
 		}
 	})
 }
@@ -81,7 +84,7 @@ func (a *App) maskedDo(fn func(ctx context.Context) error, done func(err error))
 	a.do(fn, func(err error) {
 		a.masked.busy = false
 		done(err)
-		a.loadMasked(nil)
+		a.loadMasked()
 	})
 }
 
@@ -158,7 +161,11 @@ func (a *App) maskedDialog() {
 }
 
 func (a *App) renameMasked(m core.MaskedAddress) {
-	a.masked.dlg, a.masked.id, a.masked.text, a.masked.err = true, m.AliasID, m.Label, nil
+	name := m.Label
+	if !strings.Contains(m.Note, name) {
+		name = "" // the site's name, not one the user gave
+	}
+	a.masked.dlg, a.masked.id, a.masked.text, a.masked.err = true, m.AliasID, name, nil
 }
 
 // maskedFilters are the page's filters: each keeps the sites with such an address.
@@ -203,14 +210,15 @@ func (p *maskedPage) refresh(dirty []events.Event) {
 	p.load()
 }
 
-// load reads the sites, then the chosen one's mail: as much as was read before.
-func (p *maskedPage) load() {
-	p.a.loadMasked(func() {
-		if _, ok := p.current(); !ok && len(p.a.masked.sites) > 0 && p.a.route.Page == PageMasked {
-			p.a.route.Site = p.a.masked.sites[0].Key
-		}
-		p.loadMail()
-	})
+// load reads the sites, then (sitesRead) the chosen one's mail: as much as
+// was read before.
+func (p *maskedPage) load() { p.a.loadMasked() }
+
+func (p *maskedPage) sitesRead() {
+	if _, ok := p.current(); !ok && len(p.a.masked.sites) > 0 {
+		p.a.route.Site = p.a.masked.sites[0].Key
+	}
+	p.loadMail()
 }
 
 const maskedMailPage = 50
@@ -405,7 +413,13 @@ func (p *maskedPage) row(site core.MaskedSite) {
 	c := ui.Current()
 	t, th := theme.Of(), ui.Untrack(c.Theme)
 	ui.Row().Style(style.Gap(th.Space(2.5)), style.Align(style.Center), style.Padding(th.Space(2.5), th.Space(2))).Children(func() {
-		kit.Avatar(site.Name)
+		ui.Box().Style(style.NoShrink(true)).Children(func() {
+			kit.Avatar(site.Name)
+			if site.Unread > 0 { // the mail list's corner dot
+				ui.Box().Style(style.Position(style.Absolute), style.Left(-th.Space(1.25)), style.Top(-th.Space(1.25)), style.Radius(th.Space(1.5)), style.Background(t.Unread), style.BorderWidth(th.Space(0.5)), style.BorderColor(t.Background)).
+					Style(style.Width(th.Space(3)), style.Height(th.Space(3))).Label(i18n.Tf("mail.row.unread", site.Unread))
+			}
+		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(func() {
 			ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() {
 				ui.Text(site.Name).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1))
@@ -571,8 +585,8 @@ func (a *App) maskedSwitch(m core.MaskedAddress) {
 // and opens its card.
 func (r *reader) maskedBadge(m core.MessageSummary) {
 	a, address := r.p.a, m.Via.Alias
-	if !a.masked.known && !a.masked.read.loading {
-		a.loadMasked(nil)
+	if !a.masked.known && !a.masked.failed && !a.masked.read.loading {
+		a.loadMasked()
 	}
 	live.On(func() string { _, x, _ := a.maskedAddress(address); return cmp.Or(x.Label, address) }, func(label string) {
 		badge := kit.BadgeButton(i18n.Tf("masked.received", label), kit.BadgeOpts{Icon: maskedIcon})
@@ -580,7 +594,7 @@ func (r *reader) maskedBadge(m core.MessageSummary) {
 			defer live.Bump()
 			r.maskedOpen, r.maskedID = !(r.maskedOpen && r.maskedID == m.ID), m.ID
 			if r.maskedOpen {
-				a.loadMasked(nil)
+				a.loadMasked()
 			}
 		})
 		live.On(func() bool { return r.maskedOpen && r.maskedID == m.ID }, func(open bool) {
@@ -617,7 +631,7 @@ func (r *reader) maskedCard(site core.MaskedSite, m core.MaskedAddress) {
 	ui.Column().Style(style.Width(theme.DetailsWidth), style.Gap(th.Space(3))).Label(m.Address).Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(1))).Children(func() {
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
-				ui.Text(m.Label).Style(style.FontWeight(600), style.SingleLine(true))
+				ui.Text(m.Label).Style(style.FontWeight(500), style.SingleLine(true))
 				kit.Text(m.Address, t.Text.Xs).Style(style.TextColor(t.Muted), style.SingleLine(true))
 			})
 			a.maskedButtons(m)
@@ -659,31 +673,34 @@ func (r *reader) maskedCard(site core.MaskedSite, m core.MaskedAddress) {
 	})
 }
 
-// maskedNav is the sidebar's one row for the masked addresses, with the
-// unread mail of every account's; none while the user has none.
+// maskedUnread is the unread mail of the masked addresses, as their page counts it.
+func (a *App) maskedUnread() int {
+	n := 0
+	for _, site := range a.masked.sites {
+		n += site.Unread
+	}
+	return n
+}
+
+// maskedNav is the sidebar's one row for the masked addresses, with their
+// unread mail; none while the user has none.
 func (p *mailPage) maskedNav() {
-	unread, apple := 0, false
-	for _, b := range p.simpleLogin {
-		if b.Alias == "" {
-			unread += b.Unread
-		}
-	}
-	for _, b := range p.appleRelay {
-		if b.Alias == "" {
-			unread, apple = unread+b.Unread, true
-		}
-	}
-	if !p.a.sl.state.Enabled && !apple {
+	if !p.a.sl.state.Enabled && len(p.a.masked.sites) == 0 {
 		return
 	}
 	t := theme.Of()
 	on := p.a.route.Page == PageMasked
-	item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, OnClick: func() { defer live.Bump(); p.a.openMasked("") }})
+	item := kit.SidebarItem(kit.SidebarItemOpts{Selected: on, OnClick: func() {
+		defer live.Bump()
+		if p.a.route.Page != PageMasked {
+			p.a.openMasked("")
+		}
+	}})
 	item.Children(func() {
 		kit.SidebarIcon(item, maskedIcon, on)
 		ui.Text(i18n.T("masked.title")).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
-		if unread > 0 {
-			kit.Text(strconv.Itoa(unread), t.Text.Xs).Style(style.TextColor(t.Muted))
+		if n := p.a.maskedUnread(); n > 0 {
+			kit.Text(strconv.Itoa(n), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 }

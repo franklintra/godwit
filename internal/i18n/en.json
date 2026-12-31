@@ -4928,7 +4928,7 @@
   "settings_simplelogin_foot": "Godwit connects only to this address, and only while SimpleLogin is on.",
   "settings_simplelogin_mailbox": "Mailbox",
   "settings_simplelogin_mailbox_row": "Forwarded mail",
-  "settings_simplelogin_mailbox_help": "How the sidebar shows the mail SimpleLogin forwards, under each account's inbox",
+  "settings_simplelogin_mailbox_help": "Whether forwarded mail stays in each account's inbox too; the masked addresses' page always lists it",
   "settings_simplelogin_mailbox_also": "Shown, mail stays in the inbox too",
   "settings_simplelogin_mailbox_only": "Shown, mail leaves the inbox",
   "settings_simplelogin_mailbox_off": "Not shown",
@@ -4990,7 +4990,7 @@
   },
   "settings_applerelay": "Apple private relay",
   "settings_applerelay_foot": "Mail that \"Sign in with Apple\" and \"Hide My Email\" addresses forward. Godwit shows it only when Apple's signature checks out. Apple relays replies, but new mail cannot be sent from an alias.",
-  "settings_applerelay_mailbox_help": "How the sidebar shows the mail Apple's relay forwards, under each account's inbox",
+  "settings_applerelay_mailbox_help": "Whether forwarded mail stays in each account's inbox too; the masked addresses' page always lists it",
   "compose_from_apple_relay": "Apple relay alias",
   "compose_from_apple_relay_help": "Replies go through your Apple relay alias: they leave from this account's address, and Apple shows the alias. Apple cannot send new mail from an alias.",
   "menu_file": "File",
@@ -5130,5 +5130,6 @@
         "type": "int"
       }
     }
-  }
+  },
+  "error_draft_masked": "This draft hides your address. Only you can change its sender or send it."
 }

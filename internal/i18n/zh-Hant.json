@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit 只連線到這個位址，且只在 SimpleLogin 開啟時連線。",
   "settings_simplelogin_mailbox": "信箱",
   "settings_simplelogin_mailbox_row": "轉寄的郵件",
-  "settings_simplelogin_mailbox_help": "側欄如何在各帳號收件匣下顯示 SimpleLogin 轉寄的郵件",
+  "settings_simplelogin_mailbox_help": "轉寄來的郵件是否也留在各帳號的收件匣；隱藏地址頁一律列出它們",
   "settings_simplelogin_mailbox_also": "顯示，郵件也留在收件匣",
   "settings_simplelogin_mailbox_only": "顯示，郵件移出收件匣",
   "settings_simplelogin_mailbox_off": "不顯示",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Apple 私密轉送從 {arg1} 轉寄了這封郵件。回覆會寄到那裡，並以你的別名送達寄件人。Apple 無法從別名傳送新郵件。",
   "settings_applerelay": "Apple 私密轉送",
   "settings_applerelay_foot": "「使用 Apple 登入」與「隱藏我的電子郵件」地址轉寄的郵件。只有 Apple 的簽章驗證通過時，Godwit 才會這樣顯示。Apple 會轉送回覆，但無法從別名傳送新郵件。",
-  "settings_applerelay_mailbox_help": "側邊欄如何在各帳號收件匣下顯示 Apple 轉送轉寄的郵件",
+  "settings_applerelay_mailbox_help": "轉寄來的郵件是否也留在各帳號的收件匣；隱藏地址頁一律列出它們",
   "compose_from_apple_relay": "Apple 轉送別名",
   "compose_from_apple_relay_help": "回覆會經由你的 Apple 轉送別名：從此帳號的地址寄出，Apple 會顯示別名。Apple 無法從別名傳送新郵件。",
   "menu_file": "檔案",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "傳送時建立。",
   "compose_mask_known": "你已經有一個用於 {arg1} 的隱藏地址。",
   "error_mask_recipient": "請先新增有效的收件人：隱藏地址取決於收件人。郵件未傳送。",
-  "masked_mails": "{arg1, number, ::group-off} 封郵件"
+  "masked_mails": "{arg1, number, ::group-off} 封郵件",
+  "error_draft_masked": "這封草稿隱藏了你的地址。只有你能變更寄件人或傳送它。"
 }

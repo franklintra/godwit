@@ -176,6 +176,7 @@ export function Fields({
   onAlias,
   onNewAlias,
   onPickAlias,
+  hidden = false,
   masked = false,
   mask,
   onMask,
@@ -216,7 +217,9 @@ export function Fields({
   onNewAlias?(account: number): void;
   /** Asks which of all the aliases to send from ("Other alias…"). */
   onPickAlias?(): void;
-  /** The draft hides the account's address, from an alias or from one that sending makes (ADR 0073). */
+  /** The recipient sees an alias, not the account's address. */
+  hidden?: boolean;
+  /** Hidden by the switch: sending chooses the alias by the first recipient, or makes one (ADR 0073). */
   masked?: boolean;
   /** What hiding it does for the first recipient; unset with none. */
   mask?: Mask;
@@ -260,15 +263,12 @@ export function Fields({
       : fromEmail === own.email
         ? own.title
         : fromEmail;
-  // Masked with no alias yet: the account's address must not read as what the recipient sees.
-  const unmade = masked && alias === 0;
-  const maskHelp = !onMask
-    ? ""
-    : unmade
-      ? t("compose.mask.new")
-      : !masked && mask?.address
-        ? t("compose.mask.known", mask.site || mask.address)
-        : "";
+  // Hidden by the switch, From says who the recipient will see, never the account's own address.
+  const shownFrom = masked ? mask?.address || t("compose.mask.address") : fromEmail;
+  let maskHelp = "";
+  if (onMask && masked && !mask?.address) maskHelp = t("compose.mask.new");
+  else if (onMask && !hidden && mask?.address)
+    maskHelp = t("compose.mask.known", mask.site || mask.address);
   const aliasLabels = onAlias
     ? {
         header: t("compose.from.alias"),
@@ -398,7 +398,7 @@ export function Fields({
             type="button"
             id={`${id}from`}
             aria-label={t("compose.from.select")}
-            title={unmade ? t("compose.mask.address") : fromTitle}
+            title={masked ? shownFrom : fromTitle}
             disabled={frozen}
             className="flex h-6 min-w-0 items-center gap-1 rounded-md bg-(--hover-tint) px-2 font-medium text-xs transition-colors hover:bg-(--tint-2) focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
             onClick={async (e) => {
@@ -429,15 +429,19 @@ export function Fields({
               }
               const account = Number(head);
               const ident = Number(rest);
-              if (account !== from || ident !== identity || alias !== 0 || relay !== undefined)
+              if (
+                account !== from ||
+                ident !== identity ||
+                alias !== 0 ||
+                masked ||
+                relay !== undefined
+              )
                 onFrom(account, ident);
               else onKeepFrom?.();
             }}
           >
-            {masked && <RiSpyLine className="size-3.5 shrink-0" />}
-            <span className="min-w-0 truncate">
-              {unmade ? t("compose.mask.address") : fromEmail}
-            </span>
+            {hidden && <RiSpyLine className="size-3.5 shrink-0" />}
+            <span className="min-w-0 truncate">{shownFrom}</span>
             <RiArrowDownSLine className="size-3.5 shrink-0" />
           </button>
           {onMask && (
@@ -448,10 +452,10 @@ export function Fields({
               <button
                 type="button"
                 role="switch"
-                aria-checked={masked}
+                aria-checked={hidden}
                 disabled={frozen}
                 className="group flex shrink-0 items-center gap-2 rounded-md text-xs focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
-                onClick={() => onMask(!masked)}
+                onClick={() => onMask(!hidden)}
               >
                 {t("compose.mask")}
                 <span className="flex h-4 w-7 items-center rounded-full bg-(--idle) p-0.5 transition-colors group-aria-checked:bg-primary">

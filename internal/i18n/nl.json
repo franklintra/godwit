@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit maakt alleen verbinding met dit adres, en alleen als SimpleLogin aan staat.",
   "settings_simplelogin_mailbox": "Postvak",
   "settings_simplelogin_mailbox_row": "Doorgestuurde e-mail",
-  "settings_simplelogin_mailbox_help": "Hoe de zijbalk de door SimpleLogin doorgestuurde e-mail onder de inbox van elk account toont",
+  "settings_simplelogin_mailbox_help": "Of doorgestuurde e-mail ook in de inbox van elk account blijft; de pagina met gemaskeerde adressen toont die altijd",
   "settings_simplelogin_mailbox_also": "Getoond, e-mail blijft ook in de inbox",
   "settings_simplelogin_mailbox_only": "Getoond, e-mail verlaat de inbox",
   "settings_simplelogin_mailbox_off": "Niet getoond",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Apples privérelay heeft deze mail van {arg1} doorgestuurd. Antwoorden gaan daarheen en bereiken de afzender vanaf je alias. Apple kan geen nieuwe mail vanaf een alias versturen.",
   "settings_applerelay": "Apples privérelay",
   "settings_applerelay_foot": "Mail die adressen van 'Log in met Apple' en 'Verberg mijn e-mailadres' doorsturen. Godwit toont die zo alleen als Apples handtekening klopt. Apple stuurt antwoorden door, maar nieuwe mail kan niet vanaf een alias worden verstuurd.",
-  "settings_applerelay_mailbox_help": "Hoe de zijbalk de mail toont die Apples relay doorstuurt, onder de inbox van elk account",
+  "settings_applerelay_mailbox_help": "Of doorgestuurde e-mail ook in de inbox van elk account blijft; de pagina met gemaskeerde adressen toont die altijd",
   "compose_from_apple_relay": "Apple-relay-alias",
   "compose_from_apple_relay_help": "Antwoorden gaan via je Apple-relay-alias: ze vertrekken vanaf het adres van dit account en Apple toont de alias. Apple kan geen nieuwe mail vanaf een alias versturen.",
   "menu_file": "Archief",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "Het wordt gemaakt bij het verzenden.",
   "compose_mask_known": "Je hebt al een gemaskeerd adres voor {arg1}.",
   "error_mask_recipient": "Voeg eerst een geldige ontvanger toe: het gemaskeerde adres hangt daarvan af. Er is niets verzonden.",
-  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} e-mail} other {{arg1, number, ::group-off} e-mails}}"
+  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} e-mail} other {{arg1, number, ::group-off} e-mails}}",
+  "error_draft_masked": "Dit concept verbergt je adres. Alleen jij kunt de afzender wijzigen of het verzenden."
 }

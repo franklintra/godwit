@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "Godwit chỉ kết nối tới địa chỉ này, và chỉ khi SimpleLogin đang bật.",
   "settings_simplelogin_mailbox": "Hộp thư",
   "settings_simplelogin_mailbox_row": "Thư được chuyển tiếp",
-  "settings_simplelogin_mailbox_help": "Cách thanh bên hiển thị thư SimpleLogin chuyển tiếp, dưới hộp thư đến của từng tài khoản",
+  "settings_simplelogin_mailbox_help": "Thư được chuyển tiếp có ở lại hộp thư đến của từng tài khoản hay không; trang địa chỉ ẩn luôn hiển thị chúng",
   "settings_simplelogin_mailbox_also": "Hiển thị, thư vẫn ở hộp thư đến",
   "settings_simplelogin_mailbox_only": "Hiển thị, thư rời hộp thư đến",
   "settings_simplelogin_mailbox_off": "Không hiển thị",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "Bộ chuyển tiếp riêng của Apple đã chuyển thư này từ {arg1}. Thư trả lời gửi tới đó và đến người gửi từ bí danh của bạn. Apple không thể gửi thư mới từ một bí danh.",
   "settings_applerelay": "Chuyển tiếp riêng của Apple",
   "settings_applerelay_foot": "Thư do các địa chỉ \"Đăng nhập bằng Apple\" và \"Ẩn địa chỉ email\" chuyển tiếp. Godwit chỉ hiển thị như vậy khi chữ ký của Apple hợp lệ. Apple chuyển tiếp thư trả lời, nhưng không thể gửi thư mới từ một bí danh.",
-  "settings_applerelay_mailbox_help": "Cách thanh bên hiển thị thư do bộ chuyển tiếp của Apple chuyển, dưới hộp thư đến của mỗi tài khoản",
+  "settings_applerelay_mailbox_help": "Thư được chuyển tiếp có ở lại hộp thư đến của từng tài khoản hay không; trang địa chỉ ẩn luôn hiển thị chúng",
   "compose_from_apple_relay": "Bí danh chuyển tiếp Apple",
   "compose_from_apple_relay_help": "Thư trả lời đi qua bí danh chuyển tiếp Apple của bạn: chúng rời khỏi địa chỉ của tài khoản này và Apple hiển thị bí danh. Apple không thể gửi thư mới từ một bí danh.",
   "menu_file": "Tệp",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "Được tạo khi bạn gửi.",
   "compose_mask_known": "Bạn đã có địa chỉ ẩn cho {arg1}.",
   "error_mask_recipient": "Hãy thêm người nhận hợp lệ trước: địa chỉ ẩn phụ thuộc vào người nhận. Chưa gửi gì.",
-  "masked_mails": "{arg1, number, ::group-off} thư"
+  "masked_mails": "{arg1, number, ::group-off} thư",
+  "error_draft_masked": "Bản nháp này ẩn địa chỉ của bạn. Chỉ bạn mới có thể đổi người gửi hoặc gửi thư."
 }

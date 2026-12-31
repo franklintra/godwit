@@ -2898,7 +2898,7 @@
   "settings_simplelogin_foot": "O Godwit liga-se apenas a este endereço, e só enquanto o SimpleLogin está ativo.",
   "settings_simplelogin_mailbox": "Caixa",
   "settings_simplelogin_mailbox_row": "E-mail reencaminhado",
-  "settings_simplelogin_mailbox_help": "Como a barra lateral mostra o e-mail reencaminhado pelo SimpleLogin, sob a caixa de entrada de cada conta",
+  "settings_simplelogin_mailbox_help": "Se os e-mails encaminhados também ficam na caixa de entrada de cada conta; a página de endereços mascarados sempre os mostra",
   "settings_simplelogin_mailbox_also": "Visível, o e-mail fica também na caixa de entrada",
   "settings_simplelogin_mailbox_only": "Visível, o e-mail sai da caixa de entrada",
   "settings_simplelogin_mailbox_off": "Oculto",
@@ -2922,7 +2922,7 @@
   "reader_applerelay_via_help": "O relay privado da Apple reencaminhou este e-mail de {arg1}. As respostas vão para lá e chegam ao remetente a partir do seu alias. A Apple não pode enviar e-mails novos a partir de um alias.",
   "settings_applerelay": "Relay privado da Apple",
   "settings_applerelay_foot": "E-mails reencaminhados pelos endereços de «Iniciar sessão com a Apple» e «Ocultar o meu e-mail». O Godwit só os mostra assim quando a assinatura da Apple é válida. A Apple reencaminha respostas, mas não é possível enviar e-mails novos a partir de um alias.",
-  "settings_applerelay_mailbox_help": "Como a barra lateral mostra os e-mails reencaminhados pelo relay da Apple, sob a caixa de entrada de cada conta",
+  "settings_applerelay_mailbox_help": "Se os e-mails encaminhados também ficam na caixa de entrada de cada conta; a página de endereços mascarados sempre os mostra",
   "compose_from_apple_relay": "Alias do relay da Apple",
   "compose_from_apple_relay_help": "As respostas passam pelo seu alias do relay da Apple: saem do endereço desta conta e a Apple mostra o alias. A Apple não pode enviar e-mails novos a partir de um alias.",
   "menu_file": "Arquivo",
@@ -3007,5 +3007,6 @@
   "compose_mask_new": "É criado ao enviar.",
   "compose_mask_known": "Você já tem um endereço mascarado para {arg1}.",
   "error_mask_recipient": "Adicione primeiro um destinatário válido: o endereço mascarado depende dele. Nada foi enviado.",
-  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} e-mail} many {{arg1, number, ::group-off} e-mails} other {{arg1, number, ::group-off} e-mails}}"
+  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} e-mail} many {{arg1, number, ::group-off} e-mails} other {{arg1, number, ::group-off} e-mails}}",
+  "error_draft_masked": "Este rascunho oculta seu endereço. Só você pode mudar o remetente ou enviá-lo."
 }

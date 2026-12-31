@@ -867,7 +867,7 @@ function Compose({
         cur.current = snapshot;
         const next = {
           from: (masking && change.from) || account,
-          identity,
+          identity: masking ? (change.identity ?? 0) : identity,
           alias: masking ? (change.alias ?? 0) : alias,
           masked: change.masked ?? false,
           relay: undefined,
@@ -898,28 +898,25 @@ function Compose({
       ? chooseSender()
       : chooseSender({ account, identity: 0, alias });
   const onMask = (on: boolean) => chooseSender({ account: from, identity: 0, alias: 0, mask: on });
-  // What hiding the address does for the first recipient. A draft hidden before its recipient was
-  // known takes the alias they already have as soon as one is found, so From says who they see.
-  const canMask = relay === undefined && accounts.some((a) => a.id === from && a.simpleLogin);
+  // What hiding the address does for the first recipient: as the switch would choose while it is
+  // off, as the send will once it is on.
+  const knowsMasks = relay === undefined && accounts.some((a) => a.simpleLogin);
   const recipient = f.to[0] ?? f.cc[0] ?? f.bcc[0] ?? "";
   const [mask, setMask] = useState<Mask>();
   useEffect(() => {
     setMask(undefined);
-    if (!canMask || !recipient) return;
+    if (!knowsMasks || !recipient) return;
     let current = true;
     api
-      .maskFor(from, recipient)
+      .maskFor(from, recipient, masked)
       .then((m) => current && setMask(m))
       .catch(() => {}); // only a hint: sending decides, or refuses
     return () => {
       current = false;
     };
-  }, [canMask, recipient, from]);
-  const known = masked && alias === 0 ? (mask?.address ?? "") : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each alias found
-  useEffect(() => {
-    if (known) void onMask(true);
-  }, [known]);
+  }, [knowsMasks, recipient, from, masked]);
+  const canMask =
+    knowsMasks && (!!mask?.address || accounts.some((a) => a.id === from && a.simpleLogin));
   const createAlias = async (a: NewAlias) =>
     api.newAlias(aliasFor, a.random, a.prefix, a.signedSuffix, a.note);
   const onSignature = async (id: number) => {
@@ -1323,7 +1320,8 @@ function Compose({
                 onAlias={onAlias}
                 onNewAlias={setAliasFor}
                 onPickAlias={() => setPickAlias(true)}
-                masked={masked || alias !== 0}
+                hidden={masked || alias !== 0}
+                masked={masked}
                 mask={mask}
                 onMask={canMask || masked || alias !== 0 ? onMask : undefined}
                 to={f.to}

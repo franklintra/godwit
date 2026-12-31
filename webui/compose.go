@@ -648,14 +648,15 @@ func (p *ComposePage) SetMasked(ctx context.Context, on bool, revision int64) (F
 }
 
 // MaskFor is what hiding the user's address does for a mail from account to
-// recipient. It asks nothing of SimpleLogin.
-func (p *ComposePage) MaskFor(ctx context.Context, account int64, recipient string) (Mask, error) {
+// recipient: with masked, what sending the hidden draft does (only account's
+// aliases), else what the switch would. It asks nothing of SimpleLogin.
+func (p *ComposePage) MaskFor(ctx context.Context, account int64, recipient string, masked bool) (Mask, error) {
 	_, svc, s, err := p.open(ctx)
 	if err != nil {
 		return Mask{}, err
 	}
 	s.mu.Unlock()
-	c, err := svc.MaskFor(ctx, account, recipient)
+	c, err := svc.MaskFor(ctx, account, recipient, masked)
 	return Mask{Site: c.Site, Address: c.Address}, err
 }
 
@@ -849,7 +850,7 @@ func (s *session) changedFrom(ctx context.Context, svc Service, revision int64, 
 	s.adopt(d)
 	s.fromError = ""
 	s.confirmedFrom = nil
-	out := FromChange{Change: ch, FromAddress: s.fromAddress, From: d.AccountID, Masked: d.Masked, ReplyTo: d.ReplyTo, Cc: nz(d.Cc)}
+	out := FromChange{Change: ch, FromAddress: s.fromAddress, From: d.AccountID, Identity: d.IdentityID, Masked: d.Masked, ReplyTo: d.ReplyTo, Cc: nz(d.Cc)}
 	if d.SimpleLoginAlias != "" {
 		accs, err := senders(ctx, svc)
 		if err != nil {
