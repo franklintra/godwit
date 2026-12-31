@@ -23,6 +23,7 @@ struct SenderRows: View {
                 Menu { choices } label: {
                     HStack(spacing: 4) {
                         if session.isHidden { Image(systemName: "theatermasks").accessibilityHidden(true) }
+                        else if model.accounts.count > 1, let account = model.account(draft.accountID) { AccountMark(account, size: 22).padding(.trailing, 2) }
                         Text(verbatim: shown).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(.secondary)
                     }

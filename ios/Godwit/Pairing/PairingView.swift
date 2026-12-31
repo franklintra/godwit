@@ -208,7 +208,7 @@ private struct TransferAccountRow: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 12) {
-                AccountMark(name: account.name, email: account.email)
+                AccountMark(name: account.name, email: account.email, host: account.host)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: account.email).foregroundStyle(.primary)
                     if account.canBeAdded { Text(verbatim: hosts).font(.footnote).foregroundStyle(.secondary) }
