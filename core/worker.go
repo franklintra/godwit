@@ -292,6 +292,13 @@ func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 	var aw accountWatch
 	aw.live.init()
 	defer aw.reset()
+	pushCtx, stopPush := context.WithCancel(ctx)
+	pushDone := make(chan struct{})
+	go func() {
+		defer close(pushDone)
+		s.followGmailPush(pushCtx, id, &aw.live)
+	}()
+	defer func() { stopPush(); <-pushDone }()
 	var delay, pace time.Duration
 	var refused time.Duration    // the last wait before a refused login was tried again; 0 since a round went well
 	var only []backend.FolderRef // what the last server change touched; nil for a full round
@@ -766,7 +773,7 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 	wait:
 		select {
 		case <-aw.live.updates:
-			chatter := time.Since(start) < chatterWithin
+			chatter := time.Since(start) < chatterWithin && !aw.live.signaled()
 			switch {
 			case pending():
 				return chatter, landed(), nil

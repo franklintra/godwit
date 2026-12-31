@@ -39,6 +39,7 @@ type liveFolders struct {
 	watches map[backend.FolderRef]*liveWatch
 	mu      sync.Mutex
 	seen    []backend.FolderRef // changed since the last take
+	signal  bool                // a push signal is among what set updates last
 }
 
 type liveWatch struct {
@@ -61,6 +62,26 @@ func (l *liveFolders) changed(ref backend.FolderRef) {
 	case l.updates <- struct{}{}:
 	default:
 	}
+}
+
+// pushed is changed for a signal from outside the watches (Gmail push).
+func (l *liveFolders) pushed(refs []backend.FolderRef) {
+	l.mu.Lock()
+	l.signal = true
+	l.mu.Unlock()
+	for _, ref := range refs {
+		l.changed(ref)
+	}
+}
+
+// signaled reports, once, that a push signal was in the last wake. Signals
+// come spaced already (gmailPushSpacing), so they are no chatter.
+func (l *liveFolders) signaled() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	on := l.signal
+	l.signal = false
+	return on
 }
 
 // take returns the folders that changed since the last call.
