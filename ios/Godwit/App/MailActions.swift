@@ -47,6 +47,8 @@ final class MailActions {
         let id = UUID()
         var text: LocalizedStringKey
         var undo: (() async -> Void)?
+        /// How long it shows.
+        var seconds = 6.0
     }
 
     /// The last action, shown by UndoToast until it is replaced or times out.
@@ -494,7 +496,7 @@ extension Core.Folder {
     }
 }
 
-/// « Archivé · Annuler » for six seconds, or what went wrong.
+/// « Archivé · Annuler » for a few seconds, or what went wrong.
 struct UndoToast: View {
     @Environment(AppModel.self) private var model
 
@@ -522,7 +524,7 @@ struct UndoToast: View {
                 }
                 .modifier(Toast())
                 .task(id: done.id) {
-                    try? await Task.sleep(for: .seconds(6))
+                    try? await Task.sleep(for: .seconds(done.seconds))
                     if !Task.isCancelled { actions.dismiss(done.id) }
                 }
             }
