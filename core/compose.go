@@ -81,6 +81,7 @@ type Draft struct {
 	// keepSender: a new draft copies another's SimpleLoginAlias and Masked
 	// (createDraft); nothing outside core can set it.
 	keepSender bool
+	copyOf     int64 // the draft it copies, whose mask it keeps; 0 none
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
 	// 0058), made by replying to mail Apple's relay forwarded; AppleRelayAlias
 	// is the alias (lower case, "" when that mail named none), and From then

@@ -608,7 +608,7 @@ func (s *Service) serverDraftConflict(ctx context.Context, recv backend.Receiver
 		}
 	} else {
 		theirs.Mode, theirs.SourceMessageID, theirs.IdentityID, theirs.From = d.Mode, d.SourceMessageID, d.IdentityID, d.From
-		theirs.SimpleLoginAlias, theirs.Masked = d.SimpleLoginAlias, d.Masked
+		theirs.SimpleLoginAlias, theirs.Masked, theirs.copyOf = d.SimpleLoginAlias, d.Masked, d.ID
 		backup, err := s.createDraft(ctx, theirs, files, d.FromProgram)
 		if err != nil {
 			return err
@@ -776,6 +776,7 @@ func (s *Service) copyDraft(ctx context.Context, d Draft) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
+	d.copyOf = d.ID
 	return s.createDraft(ctx, d, files, d.FromProgram)
 }
 

@@ -258,9 +258,13 @@ func TestMaskedDraftRestoresSender(t *testing.T) {
 	d, err = e.s.SetDraftMasked(bg, d.ID, true, d.Revision)
 	require.NoError(t, err)
 	assert.Zero(t, d.IdentityID)
-	d, err = e.s.SetDraftMasked(bg, d.ID, false, d.Revision)
+	c, err := e.s.copyDraft(bg, d)
 	require.NoError(t, err)
-	assert.Equal(t, i.ID, d.IdentityID)
+	for _, d := range []Draft{d, c} {
+		d, err = e.s.SetDraftMasked(bg, d.ID, false, d.Revision)
+		require.NoError(t, err)
+		assert.Equal(t, i.ID, d.IdentityID)
+	}
 }
 
 func TestMaskForSameNameOtherSite(t *testing.T) {
@@ -289,4 +293,55 @@ func TestRenamedNote(t *testing.T) {
 	assert.Equal(t, "Used on tools.example", renamedNote("Old\nUsed on tools.example", ""))
 	assert.Equal(t, "tools", aliasSite("random102@sl.example", "Invoices\nUsed on tools.example", nil))
 	assert.Equal(t, "Invoices", noteName("Used on tools.example\nInvoices"))
+}
+
+// An alias turned off since it was chosen is not sent from: its replies
+// would be lost. Nor does another company of the same name get it.
+func TestMaskedDraftAliasOff(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	d := maskedDraft(t, e, "a@shop.example")
+	require.Equal(t, "shop.cat@sl.example", d.SimpleLoginAlias)
+	_, err := e.s.ToggleSimpleLoginAlias(bg, shop, false)
+	require.NoError(t, err)
+	made := countRequests(sl, "POST /api/v3/alias/custom/new")
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, made+1, countRequests(sl, "POST /api/v3/alias/custom/new"), "a new one")
+
+	delta := sl.AddAlias("delta.cat@sl.example", "", "alice@example.com")
+	_, err = e.s.RefreshSimpleLogin(bg)
+	require.NoError(t, err)
+	_, err = e.s.ReverseAliasFor(bg, delta, "info@delta.nl")
+	require.NoError(t, err)
+	c, err := e.s.MaskFor(bg, e.acc.ID, "hello@delta.nl", true)
+	require.NoError(t, err)
+	assert.Equal(t, delta, c.AliasID)
+	c, err = e.s.MaskFor(bg, e.acc.ID, "info@delta.com", true)
+	require.NoError(t, err)
+	assert.Zero(t, c.AliasID)
+
+	// A person SimpleLogin refuses as a contact gets one alias, not one a try.
+	made = countRequests(sl, "POST /api/v3/alias/custom/new")
+	for range 2 {
+		d := maskedDraft(t, e, "premium.friend@gmail.com")
+		assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrSimpleLoginRecipient)
+	}
+	assert.Equal(t, made+1, countRequests(sl, "POST /api/v3/alias/custom/new"))
+}
+
+func TestMaskedUnreadLeavesBin(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	e.put(t, "INBOX", eml("fw@x", slForward, "shop.cat@sl.example", "Your order", day, "shipped",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example"))
+	e.sync(t)
+	sites, err := e.s.MaskedSites(bg)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sites[0].Unread)
+	_, err = e.s.db.Execute(bg, "UPDATE folders SET role = 'trash' WHERE role = 'inbox'")
+	require.NoError(t, err)
+	sites, err = e.s.MaskedSites(bg)
+	require.NoError(t, err)
+	assert.Zero(t, sites[0].Unread)
+	assert.Equal(t, 1, sites[0].Messages)
 }

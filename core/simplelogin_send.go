@@ -160,6 +160,7 @@ func (s *Service) bindDraftAlias(ctx context.Context, draftID, revision int64, a
 		return Draft{}, fmt.Errorf("draft %d changed or was deleted meanwhile", draftID)
 	}
 	s.programChanged(ctx, draftID, nil)
+	s.draftChanged(ctx, draftID) // its server copy says whether it is masked
 	return s.GetDraft(ctx, draftID)
 }
 

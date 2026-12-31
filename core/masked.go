@@ -38,7 +38,8 @@ type MaskedAddress struct {
 	// Note is the note SimpleLogin keeps, which only the user sees.
 	Note    string
 	Enabled bool // Apple's are always true: Godwit cannot tell
-	// Messages is the stored mail it forwarded, Unread how much of it is;
+	// Messages is the stored mail it forwarded, Unread how much of it is,
+	// out of Trash and Junk;
 	// Last when the newest came.
 	Messages int
 	Unread   int
@@ -60,15 +61,16 @@ type MaskedSite struct {
 }
 
 // servesDomain reports whether mail to domain can leave from the address, of
-// a site named as domain's: it was made for that very domain, or heard from
-// it. An address nothing is known of but its prefix goes by the name.
-func (a MaskedAddress) servesDomain(domain string) bool {
+// a site named as domain's: it was made for that very domain, heard from it,
+// or wrote to it (wroteTo). An address nothing is known of but its prefix
+// goes by the name.
+func (a MaskedAddress) servesDomain(domain string, wroteTo []string) bool {
 	root := rootDomain(domain)
 	made := ""
 	if m := usedOn.FindStringSubmatch(a.Note); m != nil {
 		made = rootDomain(m[1])
 	}
-	return made == "" && len(a.Senders) == 0 || made == root || slices.Contains(a.Senders, root)
+	return made == "" && len(a.Senders) == 0 && len(wroteTo) == 0 || made == root || slices.Contains(a.Senders, root) || slices.Contains(wroteTo, root)
 }
 
 // rootDomain is the domain registered for host: "shop.co.uk" for "mail.shop.co.uk".
@@ -213,7 +215,7 @@ func (s *Service) maskedSites(ctx context.Context) ([]MaskedSite, error) {
 			list = append(list, d)
 		}
 		trust, args := slTrusted("f", list)
-		got, err := s.maskedMail(ctx, `SELECT f.alias, f.sender_email, count(*), max(m.date), sum(instr(m.flags, '\Seen') = 0) FROM simplelogin_mail f JOIN messages m ON m.id = f.message_id
+		got, err := s.maskedMail(ctx, `SELECT f.alias, f.sender_email, count(*), max(m.date), sum(instr(m.flags, '\Seen') = 0 AND `+notBinnedCond+`) FROM simplelogin_mail f JOIN messages m ON m.id = f.message_id
 			WHERE `+trust+" AND "+notPurgedCond+" GROUP BY f.alias, f.sender_email", args...)
 		if err != nil {
 			return nil, err
@@ -231,7 +233,7 @@ func (s *Service) maskedSites(ctx context.Context) ([]MaskedSite, error) {
 			add(aliasSite(al.Email, al.Note, a.Senders), a)
 		}
 	}
-	apple, err := s.maskedMail(ctx, `SELECT r.alias, r.sender_email, count(*), max(m.date), sum(instr(m.flags, '\Seen') = 0) FROM apple_relay_mail r JOIN messages m ON m.id = r.message_id
+	apple, err := s.maskedMail(ctx, `SELECT r.alias, r.sender_email, count(*), max(m.date), sum(instr(m.flags, '\Seen') = 0 AND `+notBinnedCond+`) FROM apple_relay_mail r JOIN messages m ON m.id = r.message_id
 		WHERE r.verified != 0 AND r.alias != '' AND `+notPurgedCond+" GROUP BY r.alias, r.sender_email")
 	if err != nil {
 		return nil, err

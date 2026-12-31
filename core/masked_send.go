@@ -76,6 +76,15 @@ func (s *Service) maskFor(ctx context.Context, accountID int64, addr string, own
 	if err != nil {
 		return out, err
 	}
+	contacts, err := s.db.Query(ctx, "SELECT a.email, c.contact FROM simplelogin_contacts c JOIN simplelogin_aliases a ON a.id = c.alias_id")
+	if err != nil {
+		return out, err
+	}
+	wroteTo := map[string][]string{} // the domains an alias was used to write to
+	for _, r := range contacts.Values {
+		k := store.Str(r[0])
+		wroteTo[k] = append(wroteTo[k], rootDomain(addrDomain(store.Str(r[1]))))
+	}
 	reverse, err := s.simpleLoginAliasOfReverse(ctx, []string{addr})
 	if err != nil {
 		return out, err
@@ -90,6 +99,9 @@ func (s *Service) maskFor(ctx context.Context, accountID int64, addr string, own
 	for _, v := range known.Values {
 		wrote[store.Str(v[0])] = true
 	}
+	for _, a := range all { // made for this person, whose contact SimpleLogin then refused
+		wrote[a.Email] = wrote[a.Email] || strings.EqualFold(strings.TrimSpace(a.Note), addr)
+	}
 	sites, err := s.maskedSites(ctx)
 	if err != nil {
 		return out, err
@@ -99,7 +111,7 @@ func (s *Service) maskFor(ctx context.Context, accountID int64, addr string, own
 	for _, x := range sites {
 		for _, a := range x.Addresses {
 			last[a.Address] = a.Last
-			site[a.Address] = out.Site != "" && x.Name == out.Site && a.servesDomain(domain)
+			site[a.Address] = out.Site != "" && x.Name == out.Site && a.servesDomain(domain, wroteTo[a.Address])
 		}
 	}
 	rank := func(a SimpleLoginAlias) int {
@@ -233,6 +245,15 @@ func (s *Service) SetDraftMasked(ctx context.Context, draftID int64, on bool, re
 		if err != nil {
 			return Draft{}, err
 		}
+		if c.AliasID != 0 && c.AccountID != d.AccountID {
+			acc, err := s.account(ctx, c.AccountID)
+			if err != nil {
+				return Draft{}, err
+			}
+			if acc.ReceiveOnly { // it cannot send: an alias of the draft's own account will do
+				c = MaskChoice{}
+			}
+		}
 		if c.AliasID != 0 {
 			from.accountID, from.alias, m.recipient = c.AccountID, c.Address, strings.ToLower(to)
 		}
@@ -297,7 +318,13 @@ func (s *Service) chooseMask(ctx context.Context, draftID, rev int64) error {
 		return err
 	}
 	if d.SimpleLoginAlias != "" && m.recipient == to {
-		return nil
+		kept, err := s.simpleLoginAliases(ctx, "email = ? AND enabled != 0", d.SimpleLoginAlias)
+		if err != nil {
+			return err
+		}
+		if len(kept) > 0 && slices.Contains(kept[0].AccountIDs, d.AccountID) {
+			return nil
+		} // turned off or deleted since: choose again
 	}
 	choice, err := s.maskFor(ctx, d.AccountID, to, true)
 	if err != nil {
@@ -418,8 +445,9 @@ func aliasPrefix(name string) string {
 func copiedSenderStmts(d Draft) []sqlite.Statement {
 	var out []sqlite.Statement
 	if d.Masked {
-		out = append(out, sqlite.Statement{SQL: "INSERT INTO masked_drafts(draft_id, account_id, identity_id) SELECT max(id), ?, ? FROM drafts",
-			Args: []any{d.AccountID, d.IdentityID}})
+		out = append(out, sqlite.Statement{SQL: `INSERT INTO masked_drafts(draft_id, account_id, identity_id) SELECT max(d.id),
+			COALESCE((SELECT account_id FROM masked_drafts WHERE draft_id = ?), ?), COALESCE((SELECT identity_id FROM masked_drafts WHERE draft_id = ?), ?) FROM drafts d`,
+			Args: []any{d.copyOf, d.AccountID, d.copyOf, d.IdentityID}})
 	}
 	if d.SimpleLoginAlias != "" {
 		out = append(out, sqlite.Statement{SQL: "INSERT INTO simplelogin_drafts(draft_id, alias) SELECT max(id), ? FROM drafts", Args: []any{d.SimpleLoginAlias}})
