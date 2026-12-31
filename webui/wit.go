@@ -570,7 +570,8 @@ type BodyChange struct {
 	Signatures []SignatureChoice `json:"signatures"`
 	From       int64             `json:"from"`
 	Identity   int64             `json:"identity"`
-	Alias      int64             `json:"alias,omitempty"` // the SimpleLogin alias it is sent from, as in ComposeState
+	Alias      int64             `json:"alias,omitempty"`  // the SimpleLogin alias it is sent from, as in ComposeState
+	Masked     bool              `json:"masked,omitempty"` // as in ComposeState (ADR 0072)
 	Quote      string            `json:"quote"`
 	QuoteHTML  string            `json:"quoteHtml,omitempty"`
 	To         []string          `json:"to"`
@@ -769,7 +770,7 @@ func bodyChange(ctx context.Context, svc Service, s *session, err error) (BodyCh
 	if err != nil {
 		return BodyChange{}, keyed(err)
 	}
-	return BodyChange{QuoteHTML: quoteHTMLOf(d, s.quote, images), Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, Quote: quoteOf(d, s.quote), To: nz(d.To), Cc: nz(d.Cc),
+	return BodyChange{QuoteHTML: quoteHTMLOf(d, s.quote, images), Change: ch, Accounts: accs, Signatures: sigs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), Masked: d.Masked, AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, Quote: quoteOf(d, s.quote), To: nz(d.To), Cc: nz(d.Cc),
 		FromAddress: s.fromAddress, Bcc: nz(d.Bcc), ReplyTo: d.ReplyTo, Subject: d.Subject, Body: body, FromProgram: d.FromProgram, Format: d.Format}, nil
 }
 

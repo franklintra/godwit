@@ -287,9 +287,9 @@ func TestComposeBoundSurface(t *testing.T) {
 		names = append(names, typ.Method(i).Name)
 	}
 	sort.Strings(names)
-	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "ConfirmFrom", "Decide", "DecideAll", "DecideWithArgs", "Editing", "Finish", "Follow", "Latest", "Load",
+	assert.Equal(t, []string{"AddAttachments", "AddImage", "AliasOptions", "Answer", "Ask", "AttachDropped", "CheckCited", "Closed", "ConfirmFrom", "Decide", "DecideAll", "DecideWithArgs", "Editing", "Finish", "Follow", "Latest", "Load", "MaskFor",
 		"Models", "NewAlias", "OpenAttachment", "OpenCited", "OpenLink", "OpenModels", "OpenPGPMissing", "PopupMenu", "RemoveAttachment", "Review", "Rewrite", "Save", "SearchContacts", "SearchMail", "Send", "SendLater", "SetAccount", "SetAlias",
-		"SetFormat", "SetFrom", "SetModel", "SetOpenPGP", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
+		"SetFormat", "SetFrom", "SetMasked", "SetModel", "SetOpenPGP", "SetSignature", "Skill", "Stop", "TitleBar", "Toast", "Undo", "WitInfo"}, names)
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -40,6 +40,9 @@ const (
 	DraftIDHeader     = "X-Godwit-Draft-ID"
 	DraftModeHeader   = "X-Godwit-Draft-Mode"
 	DraftSourceHeader = "X-Godwit-Draft-Source"
+	// DraftMaskedHeader is on the copy of a masked draft (ADR 0072): opened
+	// on another computer, it still hides the account's address.
+	DraftMaskedHeader = "X-Godwit-Draft-Masked"
 )
 
 // ServerDraftIdle is how long a draft stays unchanged before a sync stores
@@ -367,6 +370,9 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 	if err != nil {
 		return nil, "", err
 	}
+	if d.Masked {
+		o.Header[DraftMaskedHeader] = "1"
+	}
 	if d.Mode != "new" {
 		o.Header[DraftModeHeader] = d.Mode
 	}
@@ -602,6 +608,7 @@ func (s *Service) serverDraftConflict(ctx context.Context, recv backend.Receiver
 		}
 	} else {
 		theirs.Mode, theirs.SourceMessageID, theirs.IdentityID, theirs.From = d.Mode, d.SourceMessageID, d.IdentityID, d.From
+		theirs.SimpleLoginAlias, theirs.Masked, theirs.copyOf = d.SimpleLoginAlias, d.Masked, d.ID
 		backup, err := s.createDraft(ctx, theirs, files, d.FromProgram)
 		if err != nil {
 			return err
@@ -647,7 +654,8 @@ func (s *Service) parseServerDraft(ctx context.Context, accountID int64, raw []b
 	if err != nil {
 		return Draft{}, nil, err
 	}
-	d := Draft{AccountID: accountID, Mode: "new", To: p.To, Cc: p.Cc, ReplyTo: p.ReplyTo, Subject: p.Subject, HTML: p.HTML}
+	d := Draft{AccountID: accountID, Mode: "new", To: p.To, Cc: p.Cc, ReplyTo: p.ReplyTo, Subject: p.Subject, HTML: p.HTML,
+		Masked: strings.TrimSpace(h.Header.Get(DraftMaskedHeader)) == "1"}
 	if bcc, err := h.Header.AddressList("Bcc"); err == nil {
 		for _, a := range bcc {
 			d.Bcc = append(d.Bcc, mail.FormatAddress(a.Name, a.Address))
@@ -741,10 +749,11 @@ func (s *Service) addDraftFiles(ctx context.Context, id int64, body string, file
 	return err
 }
 
-// createDraft saves d as a new draft with files attached, marked as a
+// createDraft saves d as a new draft with files attached, sent from its
+// SimpleLoginAlias and Masked as d is, marked as a
 // program's when program is set; a failed attachment deletes it again.
 func (s *Service) createDraft(ctx context.Context, d Draft, files []mail.Attachment, program bool) (Draft, error) {
-	d.ID, d.Revision = 0, 0
+	d.ID, d.Revision, d.keepSender = 0, 0, true
 	nd, err := s.saveDraft(ctx, d)
 	if err != nil {
 		return Draft{}, err
@@ -767,6 +776,7 @@ func (s *Service) copyDraft(ctx context.Context, d Draft) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
+	d.copyOf = d.ID
 	return s.createDraft(ctx, d, files, d.FromProgram)
 }
 

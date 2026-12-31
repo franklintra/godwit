@@ -37,6 +37,9 @@ ListSignatures
 ListSimpleLoginAliases
 ListThreads
 ListTranslators
+MaskFor
+MaskedMail
+MaskedSites
 MessageLabels
 ModelName
 Move
@@ -57,6 +60,7 @@ Search
 SetDraftAccount
 SetDraftFrom
 SetDraftFromSimpleLoginAlias
+SetDraftMasked
 SetDraftSimpleLoginAlias
 SetFlags
 SetLabel

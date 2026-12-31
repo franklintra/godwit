@@ -4928,7 +4928,7 @@
   "settings_simplelogin_foot": "Godwit connects only to this address, and only while SimpleLogin is on.",
   "settings_simplelogin_mailbox": "Mailbox",
   "settings_simplelogin_mailbox_row": "Forwarded mail",
-  "settings_simplelogin_mailbox_help": "How the sidebar shows the mail SimpleLogin forwards, under each account's inbox",
+  "settings_simplelogin_mailbox_help": "Whether forwarded mail stays in each account's inbox too; the masked addresses' page always lists it",
   "settings_simplelogin_mailbox_also": "Shown, mail stays in the inbox too",
   "settings_simplelogin_mailbox_only": "Shown, mail leaves the inbox",
   "settings_simplelogin_mailbox_off": "Not shown",
@@ -4990,7 +4990,7 @@
   },
   "settings_applerelay": "Apple private relay",
   "settings_applerelay_foot": "Mail that \"Sign in with Apple\" and \"Hide My Email\" addresses forward. Godwit shows it only when Apple's signature checks out. Apple relays replies, but new mail cannot be sent from an alias.",
-  "settings_applerelay_mailbox_help": "How the sidebar shows the mail Apple's relay forwards, under each account's inbox",
+  "settings_applerelay_mailbox_help": "Whether forwarded mail stays in each account's inbox too; the masked addresses' page always lists it",
   "compose_from_apple_relay": "Apple relay alias",
   "compose_from_apple_relay_help": "Replies go through your Apple relay alias: they leave from this account's address, and Apple shows the alias. Apple cannot send new mail from an alias.",
   "menu_file": "File",
@@ -5028,5 +5028,84 @@
   "settings_account_parent_none": "None",
   "settings_account_parent_help": "Show this account in the sidebar as a mailbox of another account",
   "settings_account_parent_has_children": "Other accounts are attached to this one, so it stays at the top",
-  "error_account_parent": "Attach an account only to a top-level mail account, one level deep."
+  "error_account_parent": "Attach an account only to a top-level mail account, one level deep.",
+  "masked_title": "Masked addresses",
+  "masked_search": "Find a site or an address",
+  "masked_filter_all": "All",
+  "masked_filter_never": "Never used",
+  "masked_filter_many": "Several senders",
+  "masked_filter_off": "Off",
+  "masked_addresses": "{arg1, number, ::group-off} addresses",
+  "@masked_addresses": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "masked_none": "No mail yet",
+  "masked_no_match": "No matching address",
+  "masked_empty": "No masked addresses",
+  "masked_many_help": "{arg2} domains write to {arg1}: {arg3}. If you gave it to one site only, the site may have passed it on.",
+  "@masked_many_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      },
+      "arg3": {
+        "type": "String"
+      }
+    }
+  },
+  "masked_apple": "Manage at Apple",
+  "masked_rename": "Rename",
+  "masked_rename_help": "Only you see this name.",
+  "masked_create_title": "New masked address",
+  "masked_create_help": "It forwards to your SimpleLogin default mailbox. Godwit copies it once it is made.",
+  "masked_create_site": "Site, such as shop.com",
+  "masked_received": "received on {arg1}",
+  "@masked_received": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "masked_who": "Who writes",
+  "masked_on": "Address on",
+  "masked_on_help": "Turn it off if it gets spam.",
+  "masked_off": "Address off",
+  "masked_off_help": "Mail sent to it no longer reaches you.",
+  "masked_see_site": "See the addresses of {arg1}",
+  "@masked_see_site": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "compose_mask": "Hide my address",
+  "compose_mask_address": "New masked address",
+  "compose_mask_new": "It is made when you send.",
+  "compose_mask_known": "You already have a masked address for {arg1}.",
+  "@compose_mask_known": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "error_mask_recipient": "Add a valid recipient first: the masked address depends on who the mail is for. Nothing was sent.",
+  "masked_mails": "{arg1, plural, one {{arg1, number, ::group-off} email} other {{arg1, number, ::group-off} emails}}",
+  "@masked_mails": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "error_draft_masked": "This draft hides your address. Only you can change its sender or send it."
 }

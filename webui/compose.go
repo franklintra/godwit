@@ -319,7 +319,7 @@ func (p *ComposePage) Load(ctx context.Context) (ComposeState, error) {
 	if err != nil {
 		return ComposeState{}, err
 	}
-	out := ComposeState{SignatureHTML: sig, SignatureID: sigID, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
+	out := ComposeState{SignatureHTML: sig, SignatureID: sigID, Signatures: sigs, Wit: wit, DraftID: d.ID, Accounts: accs, From: d.AccountID, Identity: d.IdentityID, Alias: aliasOf(accs, d), Masked: d.Masked, AppleRelay: d.AppleRelay, AppleRelayAlias: d.AppleRelayAlias, To: nz(d.To), Cc: nz(d.Cc), Bcc: nz(d.Bcc),
 		FromAddress: s.fromAddress, FromError: s.fromError, ReplyTo: d.ReplyTo, Subject: d.Subject, Body: pageBody(d, editable), Quote: quoteOf(d, s.quote),
 		Attachments: attachments(d), Revision: d.Revision, Format: d.Format,
 		UpdatedAt: d.UpdatedAt.UnixMilli(), Theme: ThemeOf(st), Locale: i18n.Language(), FromProgram: d.FromProgram, OpenPGP: pgp}
@@ -604,6 +604,31 @@ func (p *ComposePage) SetAlias(ctx context.Context, account, alias, revision int
 	return s.changedFrom(ctx, svc, revision, d, err)
 }
 
+// SetMasked hides the user's address in the calling window's draft, or shows
+// it again (ADR 0072); revision must be the stored one, else Conflict.
+func (p *ComposePage) SetMasked(ctx context.Context, on bool, revision int64) (FromChange, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return FromChange{}, err
+	}
+	defer s.mu.Unlock()
+	d, err := svc.SetDraftMasked(ctx, s.draftID, on, revision)
+	return s.changedFrom(ctx, svc, revision, d, err)
+}
+
+// MaskFor is what hiding the user's address does for a mail from account to
+// recipient: with masked, what sending the hidden draft does (only account's
+// aliases), else what the switch would. It asks nothing of SimpleLogin.
+func (p *ComposePage) MaskFor(ctx context.Context, account int64, recipient string, masked bool) (Mask, error) {
+	_, svc, s, err := p.open(ctx)
+	if err != nil {
+		return Mask{}, err
+	}
+	s.mu.Unlock()
+	c, err := svc.MaskFor(ctx, account, recipient, masked)
+	return Mask{Site: c.Site, Address: c.Address}, err
+}
+
 // AliasOptions is what a new SimpleLogin alias can be: the suffixes a
 // custom one ends with. It asks SimpleLogin.
 func (p *ComposePage) AliasOptions(ctx context.Context) (AliasOptions, error) {
@@ -794,7 +819,15 @@ func (s *session) changedFrom(ctx context.Context, svc Service, revision int64, 
 	s.adopt(d)
 	s.fromError = ""
 	s.confirmedFrom = nil
-	return FromChange{Change: ch, FromAddress: s.fromAddress, ReplyTo: d.ReplyTo, Cc: nz(d.Cc)}, nil
+	out := FromChange{Change: ch, FromAddress: s.fromAddress, From: d.AccountID, Identity: d.IdentityID, Masked: d.Masked, ReplyTo: d.ReplyTo, Cc: nz(d.Cc)}
+	if d.SimpleLoginAlias != "" {
+		accs, err := senders(ctx, svc)
+		if err != nil {
+			return FromChange{Change: conflict}, nil
+		}
+		out.Alias = aliasOf(accs, d)
+	}
+	return out, nil
 }
 
 func (p *ComposePage) ConfirmFrom(ctx context.Context, revision int64, address string) (SaveResult, error) {

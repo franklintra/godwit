@@ -1291,6 +1291,16 @@ var Migrations = [][]string{{
 		WHEN (SELECT kind FROM accounts WHERE id = NEW.account_id) = 'local_archive'
 			AND NOT (NEW.kind = 'purge' AND json_extract(NEW.payload, '$.role') = 'local')
 		BEGIN SELECT RAISE(IGNORE); END`,
+}, {
+	// A draft that hides the account's address (ADR 0072): sending it
+	// chooses or makes the alias, and nothing sends it without one.
+	// recipient is who the alias bound so far was chosen for ('' none);
+	// account_id and identity_id the sender to go back to.
+	`CREATE TABLE masked_drafts (
+		draft_id INTEGER PRIMARY KEY REFERENCES drafts(id) ON DELETE CASCADE,
+		recipient TEXT NOT NULL DEFAULT '',
+		account_id INTEGER NOT NULL DEFAULT 0,
+		identity_id INTEGER NOT NULL DEFAULT 0)`,
 }}
 
 // HistoryRowsVersion is the schema version that keeps a conversation's

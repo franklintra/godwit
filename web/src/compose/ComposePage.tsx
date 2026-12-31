@@ -22,6 +22,7 @@ import {
   type ComposeEdit,
   type ComposeState,
   events,
+  type Mask,
   type Review as ReviewT,
   type RunStart,
   type SendWarning,
@@ -286,7 +287,7 @@ function senderOf(draft: ComposeState | BodyChange) {
   const relay = draft.appleRelay ? (draft.appleRelayAlias ?? "") : undefined;
   const address =
     draft.fromAddress ?? relay ?? fromAddress(draft.accounts, from, identity, alias).email ?? "";
-  return { from, identity, alias, relay, address };
+  return { from, identity, alias, relay, address, masked: draft.masked ?? false };
 }
 
 function senderAccounts(accounts: ComposeState["accounts"], sender: ReturnType<typeof senderOf>) {
@@ -427,7 +428,7 @@ function Compose({
   const [fieldsKey, setFieldsKey] = useState(0); // remounts the fields
   const [sender, setSender] = useState(() => senderOf(state));
   const [accounts, setAccounts] = useState(() => senderAccounts(state.accounts, sender));
-  const { from, identity, alias, relay, address } = sender;
+  const { from, identity, alias, relay, address, masked } = sender;
   const [fromCheck, setFromCheck] = useState({ pending: false, error: state.fromError ?? "" });
   const currentCheck = useRef(fromCheck);
   const checkFrom = (error: string, pending = false) => {
@@ -829,7 +830,12 @@ function Compose({
       setSending(false);
     }
   };
-  const chooseSender = async (choice?: { account: number; identity: number; alias: number }) => {
+  const chooseSender = async (choice?: {
+    account: number;
+    identity: number;
+    alias: number;
+    mask?: boolean;
+  }) => {
     if (!sv || gate.frozen || busy.current || doneRef.current || currentCheck.current.pending)
       return;
     if (currentCheck.current !== fromCheck || (!choice && !fromCheck.error)) return;
@@ -840,9 +846,12 @@ function Compose({
       const result = await sv.run(async (revision) => {
         if (!choice) return api.confirmFrom(revision, address);
         const { account, identity, alias } = choice;
-        const change = alias
-          ? await api.setAlias(account, alias, revision)
-          : await api.setFrom(account, identity, revision);
+        const masking = choice.mask !== undefined;
+        const change = masking
+          ? await api.setMasked(choice.mask === true, revision)
+          : alias
+            ? await api.setAlias(account, alias, revision)
+            : await api.setFrom(account, identity, revision);
         if (change.conflict) return change;
         const snapshot = {
           ...cur.current,
@@ -852,9 +861,10 @@ function Compose({
         };
         cur.current = snapshot;
         const next = {
-          from: account,
-          identity,
-          alias,
+          from: (masking && change.from) || account,
+          identity: masking ? (change.identity ?? 0) : identity,
+          alias: masking ? (change.alias ?? 0) : alias,
+          masked: change.masked ?? false,
           relay: undefined,
           address:
             change.fromAddress ?? fromAddress(accounts, account, identity, alias).email ?? "",
@@ -882,6 +892,26 @@ function Compose({
     account === from && alias === sender.alias
       ? chooseSender()
       : chooseSender({ account, identity: 0, alias });
+  const onMask = (on: boolean) => chooseSender({ account: from, identity: 0, alias: 0, mask: on });
+  // What hiding the address does for the first recipient: as the switch would choose while it is
+  // off, as the send will once it is on.
+  const knowsMasks = relay === undefined && accounts.some((a) => a.simpleLogin);
+  const recipient = f.to[0] ?? f.cc[0] ?? f.bcc[0] ?? "";
+  const [mask, setMask] = useState<Mask>();
+  useEffect(() => {
+    setMask(undefined);
+    if (!knowsMasks || !recipient) return;
+    let current = true;
+    api
+      .maskFor(from, recipient, masked)
+      .then((m) => current && setMask(m))
+      .catch(() => {}); // only a hint: sending decides, or refuses
+    return () => {
+      current = false;
+    };
+  }, [knowsMasks, recipient, from, masked]);
+  const canMask =
+    knowsMasks && (!!mask?.address || accounts.some((a) => a.id === from && a.simpleLogin));
   const createAlias = async (a: NewAlias) =>
     api.newAlias(aliasFor, a.random, a.prefix, a.signedSuffix, a.note);
   const onSignature = async (id: number) => {
@@ -1283,6 +1313,10 @@ function Compose({
                 onAlias={onAlias}
                 onNewAlias={setAliasFor}
                 onPickAlias={() => setPickAlias(true)}
+                hidden={masked || alias !== 0}
+                masked={masked}
+                mask={mask}
+                onMask={canMask || masked || alias !== 0 ? onMask : undefined}
                 to={f.to}
                 cc={f.cc}
                 bcc={f.bcc}

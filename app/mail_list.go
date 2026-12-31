@@ -495,6 +495,7 @@ func (p *mailPage) reloadList(cached bool) {
 		mailboxes    map[int64]int
 		slBoxes      []core.SimpleLoginBox
 		arBoxes      []core.AppleRelayBox
+		masked       []core.MaskedSite
 		outbox       []outboxEntry
 		scheduled    []outboxEntry
 		drafts       []core.Draft
@@ -564,6 +565,9 @@ func (p *mailPage) reloadList(cached bool) {
 				return err
 			}
 			if arBoxes, err = a.svc.AppleRelayMailboxes(ctx); err != nil {
+				return err
+			}
+			if masked, err = a.svc.MaskedSites(ctx); err != nil {
 				return err
 			}
 		}
@@ -648,6 +652,7 @@ func (p *mailPage) reloadList(cached bool) {
 			p.mailboxUnread = mailboxes
 			p.simpleLogin = slBoxes
 			p.appleRelay = arBoxes
+			a.masked.sites, a.masked.known = masked, true
 			p.countsKnown = true
 		}
 		if viewList && !readViews && !rows {

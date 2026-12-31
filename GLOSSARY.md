@@ -35,6 +35,10 @@ _Avoid_: 身份（指别名时）、alias（单独用时）
 “通过 Apple 登录”和“隐藏邮件地址”给出的转发地址（`privaterelay.appleid.com` 或 `icloud.com` 上的别名）。Apple 转来的信，发件人是一个写明原发件人的中继地址；只有接收服务器的认证结果显示 Apple 的 DKIM 或 DMARC 通过时，Godwit 才相信它。回复只能从别名转发到的账户地址发给中继地址，Apple 再把 From 换成别名；不能从别名写新邮件（ADR 0058）。Apple 没有 API，所有信息都来自邮件本身。
 _Avoid_: SimpleLogin 别名（指 Apple 时）、身份
 
+**隐藏地址**（masked address，`MaskedAddress`）：
+代替用户真实地址交给别人的地址：**SimpleLogin 别名**或 **Apple 私密中继**的别名。界面按**网站**（`MaskedSite`，它是给谁的）列出，不按账户。草稿打开「隐藏我的地址」（`Draft.Masked`）后，用哪个别名由第一个收件人决定，发送时才定下来，没有就新建（ADR 0072）。
+_Avoid_: 别名（泛指时）、虚拟地址
+
 **账户收件箱**：
 单个**账户**的收件箱。**身份邮箱**、**SimpleLogin 别名**和 **Apple 私密中继**都归在实际收信的账户下。同一**会话**匹配多个邮箱时，只要有一个选择「留在收件箱」（`also`），会话就留在这里并计入未读数。仅匹配「移出收件箱」（`only`）的会话仍在「全部收件箱」里。
 
