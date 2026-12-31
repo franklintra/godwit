@@ -1105,6 +1105,14 @@ func (cl *Client) SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginB
 	return call[[]core.SimpleLoginBox](cl, ctx, "SimpleLoginMailboxes")
 }
 
+func (cl *Client) Snooze(ctx context.Context, threadIDs []int64, until time.Time) (core.SnoozeUndo, error) {
+	return call[core.SnoozeUndo](cl, ctx, "Snooze", threadIDs, until)
+}
+
+func (cl *Client) Snoozed(ctx context.Context) ([]core.SnoozedThread, error) {
+	return call[[]core.SnoozedThread](cl, ctx, "Snoozed")
+}
+
 func (cl *Client) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
 	return call2[map[int64]int, int](cl, ctx, "StarredCounts")
 }
@@ -1253,8 +1261,16 @@ func (cl *Client) UndoSetThreadDeadline(ctx context.Context, before core.Removed
 	return callErr(cl, ctx, "UndoSetThreadDeadline", before)
 }
 
+func (cl *Client) UndoSnooze(ctx context.Context, u core.SnoozeUndo) error {
+	return callErr(cl, ctx, "UndoSnooze", u)
+}
+
 func (cl *Client) UninstallPlugin(ctx context.Context, name string) error {
 	return callErr(cl, ctx, "UninstallPlugin", name)
+}
+
+func (cl *Client) Unsnooze(ctx context.Context, threadIDs []int64) error {
+	return callErr(cl, ctx, "Unsnooze", threadIDs)
 }
 
 func (cl *Client) Unsubscribe(ctx context.Context, messageID int64) (core.UnsubscribeResult, error) {

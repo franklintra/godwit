@@ -2053,6 +2053,7 @@ extension Core {
         public var to: [String] = []
         public var cc: [String] = []
         public var date: GoTime = GoTime()
+        public var returned: GoTime = GoTime()
         public var sentAt: GoTime = GoTime()
         public var flags: [String] = []
         public var hasAttachments: Bool = false
@@ -2076,6 +2077,7 @@ extension Core {
             case to = "To"
             case cc = "Cc"
             case date = "Date"
+            case returned = "Returned"
             case sentAt = "SentAt"
             case flags = "Flags"
             case hasAttachments = "HasAttachments"
@@ -2100,6 +2102,7 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .to) { to = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .cc) { cc = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .sentAt) { sentAt = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .flags) { flags = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
@@ -2124,6 +2127,7 @@ extension Core {
             if !to.isEmpty { try c.encode(to, forKey: .to) }
             if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
             try c.encode(date, forKey: .date)
+            try c.encode(returned, forKey: .returned)
             try c.encode(sentAt, forKey: .sentAt)
             if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
             try c.encode(hasAttachments, forKey: .hasAttachments)
@@ -2386,6 +2390,7 @@ extension Core {
         public var to: [String] = []
         public var cc: [String] = []
         public var date: GoTime = GoTime()
+        public var returned: GoTime = GoTime()
         public var sentAt: GoTime = GoTime()
         public var flags: [String] = []
         public var hasAttachments: Bool = false
@@ -2415,6 +2420,7 @@ extension Core {
             case to = "To"
             case cc = "Cc"
             case date = "Date"
+            case returned = "Returned"
             case sentAt = "SentAt"
             case flags = "Flags"
             case hasAttachments = "HasAttachments"
@@ -2445,6 +2451,7 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .to) { to = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .cc) { cc = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .sentAt) { sentAt = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .flags) { flags = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
@@ -2475,6 +2482,7 @@ extension Core {
             if !to.isEmpty { try c.encode(to, forKey: .to) }
             if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
             try c.encode(date, forKey: .date)
+            try c.encode(returned, forKey: .returned)
             try c.encode(sentAt, forKey: .sentAt)
             if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
             try c.encode(hasAttachments, forKey: .hasAttachments)
@@ -2510,6 +2518,7 @@ extension Core {
         public var to: [String] = []
         public var cc: [String] = []
         public var date: GoTime = GoTime()
+        public var returned: GoTime = GoTime()
         public var sentAt: GoTime = GoTime()
         public var flags: [String] = []
         public var hasAttachments: Bool = false
@@ -2536,6 +2545,7 @@ extension Core {
             case to = "To"
             case cc = "Cc"
             case date = "Date"
+            case returned = "Returned"
             case sentAt = "SentAt"
             case flags = "Flags"
             case hasAttachments = "HasAttachments"
@@ -2563,6 +2573,7 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .to) { to = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .cc) { cc = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .sentAt) { sentAt = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .flags) { flags = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
@@ -2590,6 +2601,7 @@ extension Core {
             if !to.isEmpty { try c.encode(to, forKey: .to) }
             if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
             try c.encode(date, forKey: .date)
+            try c.encode(returned, forKey: .returned)
             try c.encode(sentAt, forKey: .sentAt)
             if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
             try c.encode(hasAttachments, forKey: .hasAttachments)
@@ -3173,7 +3185,7 @@ extension Core {
 
 extension Core {
     /// View selects what a list shows: one folder, a unified view ("inbox",
-    /// "starred"), an identity's mailbox ("identity:<id>", IdentityView) or one
+    /// "starred", "snoozed"), an identity's mailbox ("identity:<id>", IdentityView) or one
     /// label's mail across accounts. Exactly one is set.
     public struct View: Codable, Hashable, Sendable {
         public var folderID: Int = 0
@@ -4146,6 +4158,7 @@ extension Core {
         public var to: [String] = []
         public var cc: [String] = []
         public var date: GoTime = GoTime()
+        public var returned: GoTime = GoTime()
         public var sentAt: GoTime = GoTime()
         public var flags: [String] = []
         public var hasAttachments: Bool = false
@@ -4167,6 +4180,7 @@ extension Core {
             case to = "To"
             case cc = "Cc"
             case date = "Date"
+            case returned = "Returned"
             case sentAt = "SentAt"
             case flags = "Flags"
             case hasAttachments = "HasAttachments"
@@ -4189,6 +4203,7 @@ extension Core {
             if let v = try c.decodeIfPresent([String].self, forKey: .to) { to = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .cc) { cc = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .sentAt) { sentAt = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .flags) { flags = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
@@ -4211,6 +4226,7 @@ extension Core {
             if !to.isEmpty { try c.encode(to, forKey: .to) }
             if !cc.isEmpty { try c.encode(cc, forKey: .cc) }
             try c.encode(date, forKey: .date)
+            try c.encode(returned, forKey: .returned)
             try c.encode(sentAt, forKey: .sentAt)
             if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
             try c.encode(hasAttachments, forKey: .hasAttachments)
@@ -4602,17 +4618,49 @@ extension Core {
     /// SnoozeUndo is what UndoSnooze needs.
     public struct SnoozeUndo: Codable, Hashable, Sendable {
         public var messageIDs: [Int] = []
+        public var retimed: [Core.SnoozeRetimed] = []
         public init() {}
         enum CodingKeys: String, CodingKey {
             case messageIDs = "MessageIDs"
+            case retimed = "Retimed"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Int].self, forKey: .messageIDs) { messageIDs = v }
+            if let v = try c.decodeIfPresent([Core.SnoozeRetimed].self, forKey: .retimed) { retimed = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             if !messageIDs.isEmpty { try c.encode(messageIDs, forKey: .messageIDs) }
+            if !retimed.isEmpty { try c.encode(retimed, forKey: .retimed) }
+        }
+    }
+}
+
+extension Core {
+    /// SnoozeTime is a time to offer: Kind is later, tomorrow, weekend, monday or
+    /// next_monday.
+    public struct SnoozeTime: Codable, Hashable, Sendable {
+        public var kind: String = ""
+        public var label: String = ""
+        public var at: GoTime = GoTime()
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case kind = "Kind"
+            case label = "Label"
+            case at = "At"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .label) { label = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .at) { at = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(label, forKey: .label)
+            try c.encode(at, forKey: .at)
         }
     }
 }
@@ -4851,6 +4899,8 @@ extension Core {
         public var lastDate: GoTime = GoTime()
         public var hasAttachments: Bool = false
         public var security: Core.SecurityReport = Core.SecurityReport()
+        public var returned: GoTime = GoTime()
+        public var snoozedUntil: GoTime = GoTime()
         public var unsubscribeMessageID: Int = 0
         public init() {}
         enum CodingKeys: String, CodingKey {
@@ -4866,6 +4916,8 @@ extension Core {
             case lastDate = "LastDate"
             case hasAttachments = "HasAttachments"
             case security = "Security"
+            case returned = "Returned"
+            case snoozedUntil = "SnoozedUntil"
             case unsubscribeMessageID = "UnsubscribeMessageID"
         }
         public init(from decoder: any Decoder) throws {
@@ -4882,6 +4934,8 @@ extension Core {
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .lastDate) { lastDate = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
             if let v = try c.decodeIfPresent(Core.SecurityReport.self, forKey: .security) { security = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .snoozedUntil) { snoozedUntil = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unsubscribeMessageID) { unsubscribeMessageID = v }
         }
         public func encode(to encoder: any Encoder) throws {
@@ -4898,6 +4952,8 @@ extension Core {
             try c.encode(lastDate, forKey: .lastDate)
             try c.encode(hasAttachments, forKey: .hasAttachments)
             try c.encode(security, forKey: .security)
+            try c.encode(returned, forKey: .returned)
+            try c.encode(snoozedUntil, forKey: .snoozedUntil)
             try c.encode(unsubscribeMessageID, forKey: .unsubscribeMessageID)
         }
     }
@@ -6779,6 +6835,29 @@ extension Core {
 }
 
 extension Core {
+    /// SnoozeRetimed is a message that a Snooze gave another time, and the time it had.
+    public struct SnoozeRetimed: Codable, Hashable, Sendable {
+        public var messageID: Int = 0
+        public var until: GoTime = GoTime()
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case messageID = "MessageID"
+            case until = "Until"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .messageID) { messageID = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .until) { until = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(until, forKey: .until)
+        }
+    }
+}
+
+extension Core {
     /// FolderUsage is one folder's mail, mail held to be deleted (in Trash) included.
     /// A Gmail message is in each of its labels.
     public struct FolderUsage: Codable, Hashable, Sendable {
@@ -7051,6 +7130,8 @@ extension Core {
         public var lastDate: GoTime = GoTime()
         public var hasAttachments: Bool = false
         public var security: Core.SecurityReport = Core.SecurityReport()
+        public var returned: GoTime = GoTime()
+        public var snoozedUntil: GoTime = GoTime()
         public var unsubscribeMessageID: Int = 0
         public var status: String = ""
         public var newReply: Bool = false
@@ -7071,6 +7152,8 @@ extension Core {
             case lastDate = "LastDate"
             case hasAttachments = "HasAttachments"
             case security = "Security"
+            case returned = "Returned"
+            case snoozedUntil = "SnoozedUntil"
             case unsubscribeMessageID = "UnsubscribeMessageID"
             case status = "Status"
             case newReply = "NewReply"
@@ -7092,6 +7175,8 @@ extension Core {
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .lastDate) { lastDate = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasAttachments) { hasAttachments = v }
             if let v = try c.decodeIfPresent(Core.SecurityReport.self, forKey: .security) { security = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .snoozedUntil) { snoozedUntil = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unsubscribeMessageID) { unsubscribeMessageID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .status) { status = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .newReply) { newReply = v }
@@ -7113,6 +7198,8 @@ extension Core {
             try c.encode(lastDate, forKey: .lastDate)
             try c.encode(hasAttachments, forKey: .hasAttachments)
             try c.encode(security, forKey: .security)
+            try c.encode(returned, forKey: .returned)
+            try c.encode(snoozedUntil, forKey: .snoozedUntil)
             try c.encode(unsubscribeMessageID, forKey: .unsubscribeMessageID)
             try c.encode(status, forKey: .status)
             try c.encode(newReply, forKey: .newReply)

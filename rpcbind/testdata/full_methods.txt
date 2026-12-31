@@ -282,6 +282,7 @@ SimpleLogin
 SimpleLoginAliasOptions
 SimpleLoginMailboxes
 Snooze
+SnoozeTimes
 Snoozed
 StarredCounts
 StartStorageAnalysis
