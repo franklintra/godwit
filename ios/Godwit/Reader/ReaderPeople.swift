@@ -65,25 +65,36 @@ struct ReaderDetails: View {
         .presentationDetents([.medium, .large])
     }
 
-    @ViewBuilder private func section(_ title: LocalizedStringKey, _ headers: [String], name: String = "") -> some View {
+    private func section(_ title: LocalizedStringKey, _ headers: [String], name: String = "") -> some View {
+        ReaderAddresses(title: title, headers: headers, name: name) { header in
+            var request = ComposeRequest.new(accountID: talk.account(of: mail))
+            request.to = [header]
+            compose(request)
+        }
+    }
+}
+
+/// The addresses of one header, each with what can be done with it.
+struct ReaderAddresses: View {
+    let title: LocalizedStringKey
+    let headers: [String]
+    /// The one address's name, when the header has none or another one.
+    var name = ""
+    let write: (String) -> Void
+
+    var body: some View {
         if !headers.isEmpty {
             Section(title) {
-                ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                    row(ReaderText.Address(header), name: name, header: header)
-                }
+                ForEach(Array(headers.enumerated()), id: \.offset) { _, header in row(ReaderText.Address(header), header) }
             }
         }
     }
 
-    private func row(_ a: ReaderText.Address, name: String, header: String) -> some View {
+    private func row(_ a: ReaderText.Address, _ header: String) -> some View {
         let shown = name.isEmpty ? a.shown : name
         return Menu {
             Button("Copier l'adresse", systemImage: "doc.on.doc") { UIPasteboard.general.string = a.address }
-            Button("Nouveau message", systemImage: "square.and.pencil") {
-                var request = ComposeRequest.new(accountID: talk.account(of: mail))
-                request.to = [header]
-                compose(request)
-            }
+            Button("Nouveau message", systemImage: "square.and.pencil") { write(header) }
         } label: {
             VStack(alignment: .leading) {
                 Text(verbatim: shown).foregroundStyle(.primary)

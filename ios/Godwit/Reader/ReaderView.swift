@@ -52,7 +52,7 @@ private struct ReaderPane: View {
     @State private var next: ComposeRequest?
     /// A move to do once its sheet has closed: the reader then goes away.
     @State private var move: MailOperation?
-    @State private var doubt: Doubt?
+    @State private var doubt: ReaderDoubt?
     @State private var leaving: ReaderMail?
     @State private var purging = false
     @State private var preview: URL?
@@ -61,9 +61,6 @@ private struct ReaderPane: View {
     @State private var followed: Int?
     @State private var moved = false
     @State private var onScreen = false
-
-    /// A link to ask about before it opens.
-    private struct Doubt { let url: URL; let shown: String? }
 
     private var actions: ReaderActions {
         ReaderActions(answer: answer, openLink: openLink, show: { sheet = $0 }, preview: show, export: export, unsubscribe: { leaving = $0 })
@@ -88,14 +85,7 @@ private struct ReaderPane: View {
             .onChange(of: model.settings.remoteImages) { talk.reload() }
             .sheet(item: $sheet, onDismiss: closed) { sheet($0).showsFailures() }
             .quickLookPreview($preview, in: previews)
-            .alert("Ouvrir ce lien ?", isPresented: Binding { doubt != nil } set: { if !$0 { doubt = nil } }, presenting: doubt) { doubt in
-                Button("Annuler", role: .cancel) {}
-                Button("Copier le lien") { UIPasteboard.general.string = doubt.url.absoluteString }
-                Button("Ouvrir", role: .destructive) { UIApplication.shared.open(doubt.url) }
-            } message: { doubt in
-                let host = doubt.url.host(percentEncoded: true) ?? ""
-                Text(verbatim: (doubt.shown.map { "Le texte du lien indique \($0), mais il ouvre \(host)." } ?? "L'expéditeur de ce message est suspect. Le lien ouvre \(host).") + "\n\n\(doubt.url.absoluteString.prefix(300))")
-            }
+            .asksBeforeLink($doubt)
             .alert("Se désabonner ?", isPresented: Binding { leaving != nil } set: { if !$0 { leaving = nil } }, presenting: leaving) { mail in
                 Button("Annuler", role: .cancel) {}
                 Button(mail.unsubscribe.method == "one_click" ? "Se désabonner" : "Continuer") { unsubscribe(mail) }
@@ -324,7 +314,7 @@ private struct ReaderPane: View {
         case "http", "https":
             let shown = mail?.lies[url.absoluteString]
             let suspect = mail.flatMap { ReaderVerdict($0.security, settings: model.settings)?.warns } ?? false
-            if shown != nil || suspect { doubt = Doubt(url: url, shown: shown) } else { UIApplication.shared.open(url) }
+            if shown != nil || suspect { doubt = ReaderDoubt(url: url, shown: shown) } else { UIApplication.shared.open(url) }
         // Only iOS makes these, of a number, a date or an address in the text: the engine leaves no such link in a mail.
         case "tel", "x-apple-data-detectors": UIApplication.shared.open(url)
         default: break

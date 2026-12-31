@@ -15,7 +15,7 @@ final class ReaderImages: NSObject, WKURLSchemeHandler {
     private nonisolated static let maxPixels = 12_000_000
     private static let maxTotalPixels = 100_000_000
 
-    private weak var mail: ReaderMail?
+    private weak var mail: (any ReaderBody)?
     private let engine: Engine
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var pixels: [String: Int] = [:]
@@ -26,7 +26,7 @@ final class ReaderImages: NSObject, WKURLSchemeHandler {
     private var stream: Task<Void, Never>?
     private var streamed = false
 
-    init(mail: ReaderMail, engine: Engine) { (self.mail, self.engine) = (mail, engine) }
+    init(mail: any ReaderBody, engine: Engine) { (self.mail, self.engine) = (mail, engine) }
 
     /// For a new body: what was charged and could not be had is forgotten.
     func reset() {
@@ -78,15 +78,16 @@ final class ReaderImages: NSObject, WKURLSchemeHandler {
         return found
     }
 
-    private func mayLoad(_ mail: ReaderMail) async -> Bool {
+    private func mayLoad(_ mail: any ReaderBody) async -> Bool {
         if mail.allowsImages { return true }
-        return (try? await engine.imagesAllowed(message: mail.id)) ?? false
+        guard let id = mail.messageID else { return false }
+        return (try? await engine.imagesAllowed(message: id)) ?? false
     }
 
     private func inlinePath(_ cid: String) async -> String? {
         if let path = inline[cid] { return path }
-        if streamed { return nil }
-        if stream == nil, let id = mail?.id {
+        guard !streamed, let id = mail?.messageID else { return nil }
+        if stream == nil {
             stream = Task { [weak self, engine] in
                 // It holds the account's connection: two minutes at most.
                 let limit = Task { try await Task.sleep(for: .seconds(120)); self?.stop() }

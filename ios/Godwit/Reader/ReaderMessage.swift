@@ -59,9 +59,6 @@ struct ReaderMessage: View {
     let actions: ReaderActions
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
-    @Environment(\.self) private var environment
-    /// The body text style's size at the user's text size.
-    @ScaledMetric(relativeTo: .body) private var textSize = 17.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -205,9 +202,7 @@ struct ReaderMessage: View {
 
     @ViewBuilder private var page: some View {
         if let body = mail.body {
-            ReaderWebView(mail: mail, page: document(body), revision: mail.revision, size: mail.size) { actions.openLink($0, mail) }
-                .opacity(mail.size == nil ? 0 : 1)
-                .overlay { if mail.size == nil { ProgressView() } }
+            ReaderBodyView(mail: mail, content: body) { actions.openLink($0, mail) }
         } else if let failure = mail.failure {
             ReaderNotice(icon: "exclamationmark.triangle", color: .orange) {
                 Text(verbatim: failure).font(.subheadline)
@@ -218,29 +213,6 @@ struct ReaderMessage: View {
         } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: 120)
         }
-    }
-
-    private func document(_ body: ReaderHTML.Prepared) -> ReaderHTML.Page {
-        var p = ReaderHTML.Page()
-        p.html = body.html
-        p.text = mail.message?.text ?? ""
-        p.dark = environment.colorScheme == .dark
-        if p.dark {
-            // As they are here: iPadOS lightens a window beside another.
-            p.night.background = css(.systemBackground)
-            p.night.text = css(.label)
-            p.night.surface = css(.secondarySystemBackground)
-        }
-        p.foldsQuotes = model.settings.collapseQuotes
-        p.textSize = textSize
-        p.css = ReaderScript.css
-        return p
-    }
-
-    private func css(_ color: UIColor) -> String {
-        let c = Color(uiColor: color).resolve(in: environment)
-        func hex(_ v: Float) -> String { String(format: "%02x", Int((min(max(v, 0), 1) * 255).rounded())) }
-        return "#" + hex(c.red) + hex(c.green) + hex(c.blue)
     }
 
     @ViewBuilder private var rest: some View {
