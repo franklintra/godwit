@@ -15,9 +15,10 @@ struct InboxEntry: TimelineEntry {
     var date: Date
     var unread: Int
     var mail: [InboxMail]
+    var marks: AccountMarks = [:]
 
     static func now(_ date: Date = .now) -> InboxEntry {
-        InboxEntry(date: date, unread: SharedStore.get(.unread) ?? 0, mail: InboxSnapshot.stored.mail)
+        InboxEntry(date: date, unread: SharedStore.get(.unread) ?? 0, mail: InboxSnapshot.stored.mail, marks: SharedStore.get(.marks) ?? [:])
     }
 }
 
@@ -86,7 +87,7 @@ struct InboxWidgetView: View {
                     Text("Aucun message").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ForEach(entry.mail.prefix(family == .systemMedium ? 2 : 6)) { mail in
-                        Link(destination: mail.link) { MailLine(mail: mail, now: entry.date) }
+                        Link(destination: mail.link) { MailLine(mail: mail, mark: mail.account.flatMap { entry.marks[$0.lowercased()] }, now: entry.date) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -97,6 +98,8 @@ struct InboxWidgetView: View {
 
 struct MailLine: View {
     let mail: InboxMail
+    /// The picture of its account, when there are several.
+    let mark: Data?
     let now: Date
 
     var body: some View {
@@ -109,7 +112,13 @@ struct MailLine: View {
                     Spacer(minLength: 4)
                     Text(verbatim: when).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(verbatim: mail.subject.isEmpty ? "(Sans objet)" : mail.subject).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(verbatim: mail.subject.isEmpty ? "(Sans objet)" : mail.subject).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let mark = mark.flatMap(UIImage.init(data:)) {
+                        Image(uiImage: mark).resizable().widgetAccentedRenderingMode(.desaturated).frame(width: 14, height: 14).accessibilityHidden(true)
+                    }
+                }
             }
         }
         .privacySensitive()

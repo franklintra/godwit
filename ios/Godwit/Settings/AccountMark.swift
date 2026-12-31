@@ -114,6 +114,15 @@ final class MarkStore {
         await task.value
     }
 
+    /// The mark as an image, for where no view of the app can draw it; nil while its image cannot be read.
+    func png(_ account: Core.Account) async -> Data? {
+        await load(account)
+        if account.icon.hasPrefix("image:"), case .loading = state(account) { return nil }
+        let renderer = ImageRenderer(content: AccountMark(account, size: 20))
+        renderer.scale = 3
+        return renderer.uiImage?.pngData()
+    }
+
     /// The image cut to what shows of it, and the tile it needs.
     private nonisolated static func read(_ data: Data) -> Logo? {
         let options: [CFString: Any] = [

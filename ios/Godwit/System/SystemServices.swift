@@ -15,6 +15,8 @@ final class SystemServices {
     private let router = Router.shared
     private var engine: Engine { model.engine }
     private var publishing: Task<Void, Never>?
+    /// The accounts whose marks the widgets have.
+    private var marked: [String]?
     /// The last tap on a notification: an older one that still waits gives way.
     private var opening = UUID()
 
@@ -23,10 +25,12 @@ final class SystemServices {
         model.observers.append { Snoozes.shared.take($0) }
         NewMailIntent.open = { [router] in router.sheet = .compose(.new()) }
         let (model, router) = (model, router)
+        watch { model.accounts.map { "\($0.email) \($0.icon)" } } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.state == .ready ? 1 : 0, model.changes, model.unread] } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.settings.notifyPreview, model.settings.unreadOnAppIcon] } then: { [weak self] _ in self?.publishSoon() }
         // Which mail came back while the app was closed, and what still waits.
         watch { [model.state == .ready, model.settings.notifyPreview] } then: { state in if state[0] { await Snoozes.shared.refresh() } }
+        watch { model.state == .ready } then: { ready in if ready { await KeptRange.shared.moveOnce() } }
         watch { router.thread } then: { thread in if let thread { Snoozes.shared.seen(thread) } }
         watch { model.views.map(\.name) } then: { _ in GodwitShortcuts.updateAppShortcutParameters() }
         watch { PushRegistration.Wish(model) } then: { wish in if wish.isReady { await PushRegistration.shared.refresh(model: model) } }
@@ -200,17 +204,35 @@ final class SystemServices {
         let snapshot = InboxSnapshot(mail: page.items.map { thread in
             InboxMail(
                 link: appLink("thread", id: String(thread.id)), sender: Self.name(of: thread.from),
-                subject: thread.subject, snippet: thread.snippet, date: thread.lastDate.date, isUnread: thread.unread > 0)
+                subject: thread.subject, snippet: thread.snippet, date: thread.lastDate.date, isUnread: thread.unread > 0,
+                account: model.account(thread.accountID)?.email)
         })
         let preferences = SharedPreferences(showsContent: settings.notifyPreview, showsBadge: settings.unreadOnAppIcon)
         if SharedStore.get(.preferences) != preferences { SharedStore.set(preferences, .preferences) }
-        if SharedStore.get(.unread) != unread || SharedStore.get(.inbox) != snapshot {
+        let redrawn = await publishMarks()
+        if redrawn || SharedStore.get(.unread) != unread || SharedStore.get(.inbox) != snapshot {
             SharedStore.set(unread, .unread)
             SharedStore.set(snapshot, .inbox)
             WidgetCenter.shared.reloadAllTimelines()
         }
         try? await UNUserNotificationCenter.current().setBadgeCount(preferences.showsBadge ? unread : 0)
         await clearDelivered(inboxes: Set(inboxes.map(\.id)))
+    }
+
+    /// Draws the accounts' marks for the widgets; true when they changed.
+    private func publishMarks() async -> Bool {
+        let accounts = model.accounts.count > 1 ? model.accounts : []
+        let now = accounts.map { "\($0.id) \($0.email) \($0.icon) \($0.provider)" }
+        guard now != marked else { return false }
+        var marks: AccountMarks = [:], whole = true
+        for account in accounts {
+            if let png = await MarkStore.shared.png(account) { marks[account.email.lowercased()] = png } else { whole = false }
+        }
+        // One that could not be read yet is tried again the next time.
+        if whole { marked = now }
+        guard SharedStore.get(.marks) != marks else { return false }
+        SharedStore.set(marks, .marks)
+        return true
     }
 
     /// Takes away the notifications of mail that was read, archived or deleted, here or elsewhere.
