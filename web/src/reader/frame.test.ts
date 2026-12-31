@@ -181,6 +181,30 @@ test("the document colour scheme follows the reader, including automatically ada
   expect(render(aware, "dark").querySelector("style")?.textContent).toContain("color-scheme:dark");
 });
 
+test("where WebKit darkens light pages, it gets only the mail adaptDarkMode would adapt", () => {
+  const scheme = (b: Partial<ReaderBody>, mode: Theme["mode"], sys = false) =>
+    frameScheme(body(b), theme({ mode }), sys);
+  const plain = { html: "", plain: "x" };
+  history.replaceState(null, "", "?enginedark");
+  try {
+    expect(scheme({}, "dark")).toBe("light");
+    expect(scheme({}, "system", true)).toBe("light");
+    const wrap = render({}, "dark").getElementById("godwit-body");
+    expect(wrap?.className).toMatch(/^godwit-light(?! godwit-auto)/);
+    expect(wrap?.hasAttribute("data-auto-dark")).toBe(false);
+    // The rest opts out: WebKit would darken it in the light appearance too.
+    expect(scheme({}, "light")).toBe("light only");
+    expect(scheme({}, "system", false)).toBe("light only");
+    expect(scheme(plain, "light")).toBe("light only");
+    expect(scheme(plain, "system", false)).toBe("light only");
+    expect(scheme(plain, "system", true)).toBe("dark");
+    expect(scheme(aware, "dark")).toBe("dark");
+    expect(cls(render(aware, "dark"))).toBe("godwit-dark");
+  } finally {
+    history.replaceState(null, "", location.pathname);
+  }
+});
+
 test("plain text uses theme and body size, escaped and pre-wrapped", () => {
   const plain = body({ html: "", plain: "a <b> & c\n  d" });
   const doc = parse(buildSrcdoc(plain, theme({ mode: "dark" })));

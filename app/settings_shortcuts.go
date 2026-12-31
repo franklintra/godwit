@@ -16,7 +16,7 @@ type shortcut struct {
 
 // shortcutGroups are the window's keys, by where they act. Each is a key
 // the window handles: the list's single keys (mail_list.go), the sidebar's
-// arrows (sidebar_keys.go), the reader's (reader.go), the shell's
+// arrows (sidebar_keys.go), the reader's (reader.go, where the list's act too), the shell's
 // (shell.go, mail_list.go's ⌘F) and the search box's (palette.go). A menu
 // cannot show the single keys; on a Mac the menu bar shows the others too.
 var shortcutGroups = []struct {
@@ -37,6 +37,10 @@ var shortcutGroups = []struct {
 		{"settings.shortcuts.to_list", []string{"→"}},
 	}},
 	{"settings.shortcuts.message", []shortcut{
+		{"mail.action.archive", []string{"E"}},
+		{"mail.action.delete", []string{"#", "⌦"}},
+		{"settings.shortcuts.toggle_read", []string{"U"}},
+		{"settings.shortcuts.toggle_star", []string{"S"}},
 		{"reader.reply", []string{"⌘R"}},
 		{"reader.reply_all", []string{"⇧⌘R"}},
 		{"reader.save", []string{"⌘S"}},
@@ -45,9 +49,12 @@ var shortcutGroups = []struct {
 	{"settings.shortcuts.window", []shortcut{
 		{"mail.compose", []string{"⌘N"}},
 		{"mail.search", []string{"⌘K", "⌘F"}},
+		{"shell.sidebar.collapse", []string{"⌘B"}},
 		{"shell.back", []string{"⌘["}},
 		{"shell.forward", []string{"⌘]"}},
 		{"shell.nav.settings", []string{"⌘,"}},
+		{"settings.search", []string{"⌘F"}},
+		{"settings.shortcuts.close_settings", []string{"Esc"}},
 		{"settings.shortcuts.contacts_sync", []string{"⌘R"}},
 	}},
 	{"settings.shortcuts.search", []shortcut{

@@ -10,6 +10,7 @@ import (
 	"mime"
 	"mime/quotedprintable"
 	netmail "net/mail"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -527,6 +528,8 @@ func ParseStructure(p *backend.Part) (textParts []Attachment, atts []Attachment)
 func Snippet(text string) string {
 	if LooksLikeHTML(text) { // markup sent as the plain text: its text, not its tags
 		text = HTMLToText(text)
+	} else { // or only its character references: "Hello:&nbsp; you"
+		text = unescapeRefs(text)
 	}
 	words := strings.Fields(StripInvisible(text))
 	kept := words[:0]
@@ -540,6 +543,22 @@ func Snippet(text string) string {
 		s = string(r[:200])
 	}
 	return s
+}
+
+// charRef is a whole HTML character reference. Without the semicolon it may be
+// a link's parameter ("&copy=2"), which html.UnescapeString would decode too.
+var charRef = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);`)
+
+// unescapeRefs decodes the character references some senders leave in their
+// plain text, made from the HTML part by dropping its tags.
+func unescapeRefs(text string) string {
+	return charRef.ReplaceAllStringFunc(text, func(ref string) string {
+		s := html.UnescapeString(ref)
+		if len(s) > 1 && strings.HasSuffix(s, ";") { // only a prefix is a name ("&notify;"), or none is
+			return ref
+		}
+		return s
+	})
 }
 
 // LooksLikeHTML reports whether text, sent as plain text, is HTML markup: it

@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.50.0](https://github.com/godwit-email/godwit/compare/v1.49.0...v1.50.0) (2026-12-29)
+
+
+### Features
+
+* **app:** act on the open mail with the list's keys, and add keys for the sidebar and settings ([#1214](https://github.com/godwit-email/godwit/issues/1214)) (@Volzhanka63) ([ef0850a](https://github.com/godwit-email/godwit/commit/ef0850ab253b205a49fcab00a6a2a9402f28e047))
+* **mcp:** read attachments and save a copy ([#1210](https://github.com/godwit-email/godwit/issues/1210)) ([@ko-stack](https://github.com/ko-stack)) ([3a13d06](https://github.com/godwit-email/godwit/commit/3a13d064f93016ef41bb37c5da2b4611f76db215))
+* **reader:** let WebKit darken mail where the system can ([#1216](https://github.com/godwit-email/godwit/issues/1216)) ([@baranwang](https://github.com/baranwang)) ([416bf29](https://github.com/godwit-email/godwit/commit/416bf29a727488ce5c2da107bb38c6a234cb9d71))
+
+
+### Bug Fixes
+
+* **app:** bring the badge back with the Dock icon ([#1209](https://github.com/godwit-email/godwit/issues/1209)) ([@baranwang](https://github.com/baranwang)) ([63d8fd6](https://github.com/godwit-email/godwit/commit/63d8fd6458de1e1cfb8dfb084a69f3057a1d9936))
+* **app:** remake nothing while the window is hidden ([#1205](https://github.com/godwit-email/godwit/issues/1205)) ([@franklintra](https://github.com/franklintra)) ([aa1304e](https://github.com/godwit-email/godwit/commit/aa1304ec0a0f479645673e5a020d2646aef19d86))
+* **app:** show a spinner while an account dialog's action runs ([#1219](https://github.com/godwit-email/godwit/issues/1219)) ([@baranwang](https://github.com/baranwang)) ([e7c174c](https://github.com/godwit-email/godwit/commit/e7c174c9c0fc4b4f53a7b28640942c6b0553a299)), refs [#1193](https://github.com/godwit-email/godwit/issues/1193)
+* **compose:** name the signature that is in the mail ([#1227](https://github.com/godwit-email/godwit/issues/1227)) ([@baranwang](https://github.com/baranwang)) ([6e676a5](https://github.com/godwit-email/godwit/commit/6e676a5f51274a5917ae2ee470935246bcea9138)), refs [#1226](https://github.com/godwit-email/godwit/issues/1226)
+* **mail:** decode HTML character references in snippets ([#1245](https://github.com/godwit-email/godwit/issues/1245)) ([@baranwang](https://github.com/baranwang)) ([898a079](https://github.com/godwit-email/godwit/commit/898a07999671a3a4e447745093e3ae8ee54f03d7))
+* **mcp:** refuse a network path for a draft's image ([#1231](https://github.com/godwit-email/godwit/issues/1231)) ([@baranwang](https://github.com/baranwang)) ([0fad99d](https://github.com/godwit-email/godwit/commit/0fad99dc274818577d01893847a7c24968f4a4d7))
+* **reader:** keep !important in a mail's inline styles ([#1221](https://github.com/godwit-email/godwit/issues/1221)) ([@baranwang](https://github.com/baranwang)) ([269ee9e](https://github.com/godwit-email/godwit/commit/269ee9e5c3b38156a318b51df55f8de3881ad77c))
+* **reader:** show long and undownloaded mail whole ([#1213](https://github.com/godwit-email/godwit/issues/1213)) ([@franklintra](https://github.com/franklintra)) ([412abd5](https://github.com/godwit-email/godwit/commit/412abd5526db6a1ab956f9ffcfd7b5124197685c))
+* **storage:** treat a quota no mailbox has as none ([#1208](https://github.com/godwit-email/godwit/issues/1208)) ([@baranwang](https://github.com/baranwang)) ([fa9aee6](https://github.com/godwit-email/godwit/commit/fa9aee69fa7907f20c5b165cf579b1f00ee41d30))
+* **wit:** send a run's interrupt before what follows its approval ([#1217](https://github.com/godwit-email/godwit/issues/1217)) ([@baranwang](https://github.com/baranwang)) ([3da6bdb](https://github.com/godwit-email/godwit/commit/3da6bdb81589d80fa6fc5879b387d2ab48792779))
+
 ## [1.49.0](https://github.com/godwit-email/godwit/compare/v1.48.0...v1.49.0) (2026-12-22)
 
 

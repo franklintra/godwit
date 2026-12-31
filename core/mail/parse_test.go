@@ -191,6 +191,10 @@ func TestSnippet(t *testing.T) {
 	// HTML sent as the plain text (and a stored snippet of it, cut mid-markup): its text
 	assert.Equal(t, "wang.baran, 感谢您进行Bitfinex身份认证。 提醒您，开通所需三十分钟。", mail.Snippet("<p>wang.baran, 感谢您进行Bitfinex身份认证。 </p><p>提醒您，开通所需三十分钟。 </p><a href=“https://cs."))
 	assert.Equal(t, "if a < b then </p> stays", mail.Snippet("if a < b then </p> stays"), "text that only mentions a tag is not markup")
+	// an HTML part's text sent as the plain text with its character references left in (and a stored snippet of it)
+	assert.Equal(t, "各位领导、同事： 以下是会议纪要……", mail.Snippet("各位领导、同事：\n&nbsp; &nbsp; &nbsp; 以下是会议纪要……"))
+	assert.Equal(t, "Tom & Jerry's “day” ok", mail.Snippet("Tom &amp; Jerry&#39;s &ldquo;day&#x201D;&#8203;&zwnj; ok"))
+	assert.Equal(t, "a&b; R&D https://e.com/?a=1&copy=2&notify=3 &notify; &amp", mail.Snippet("a&b; R&D https://e.com/?a=1&copy=2&notify=3 &notify; &amp"), "an ampersand that begins no whole reference stays")
 }
 
 func TestParseTruncationRuneBoundary(t *testing.T) {

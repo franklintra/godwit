@@ -199,23 +199,27 @@ func (s *Service) prefetchImages(ctx context.Context, message int64) {
 	}
 }
 
-// imageRetentionEvery is how often the cached images are checked against
-// Settings.ImageRetentionDays, once at start and then on this beat.
-const imageRetentionEvery = 6 * time.Hour
+// retentionEvery is how often startRetention looks, once at start and then on
+// this beat.
+const retentionEvery = 6 * time.Hour
 
-// startImageRetention deletes the cached remote images that have gone unread for
-// Settings.ImageRetentionDays, when the user set one.
-func (s *Service) startImageRetention() {
+// startRetention deletes the cached remote images that have gone unread for
+// Settings.ImageRetentionDays, when the user set one, and the attachment copies
+// older than attachmentCopyAge.
+func (s *Service) startRetention() {
 	ctx, end, err := s.begin(context.Background(), 0)
 	if err != nil {
 		return
 	}
 	go func() {
 		defer end()
-		t := time.NewTicker(imageRetentionEvery)
+		t := time.NewTicker(retentionEvery)
 		defer t.Stop()
 		for {
 			s.pruneImageCache(ctx)
+			s.copiesMu.Lock()
+			s.sweepAttachmentCopies(time.Now().Add(-attachmentCopyAge), attachmentCopyBytes)
+			s.copiesMu.Unlock()
 			select {
 			case <-ctx.Done():
 				return

@@ -1,12 +1,12 @@
 # franklintra/godwit fork
 
-This branch, `main`, is upstream Godwit (`godwit-email/godwit`) v1.49.0 plus the fork's features that
+This branch, `main`, is upstream Godwit (`godwit-email/godwit`) v1.50.0 plus the fork's features that
 upstream does not have, merged for one local build. Upstream PRs come from the `up/*` branches, never
 from here. A `build/**` branch at the same commit starts the macOS build.
 
 ## Branches
 
-- Base: upstream v1.49.0, merged into the 1.48 fork. `store.ForkBase` is 107.
+- Base: upstream v1.50.0, merged into the 1.49 fork (no new migration). `store.ForkBase` is 107.
 - Merged, in this order: `up/headers`, `up/privacy`, `up/server-drafts`, `up/automation`, `up/openpgp`,
   `up/attached-accounts`, `up/plaintext`.
 - Cherry-picked from the earlier fork builds (`build/perf-arch-sl` and the `feat/*` branches merged into

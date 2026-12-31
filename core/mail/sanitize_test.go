@@ -79,6 +79,20 @@ func TestSanitizeStyles(t *testing.T) {
 	assert.NotContains(t, safe, "url(")
 }
 
+// An inline !important stays, or the mail's own <style> beats it: Stripe resets
+// span's padding there and sets its button's inline, both !important.
+func TestSanitizeKeepsInlineImportant(t *testing.T) {
+	safe, _, _ := mail.Sanitize(`<style>span{padding:0 !important}</style><span style="margin:0;padding:10px 16px !important;color:red! IMPORTANT;position:fixed !important">a</span>`, nil, false)
+	assert.Contains(t, safe, "#godwit-body span{padding:0 !important;}")
+	assert.Contains(t, safe, `style="margin: 0; padding: 10px 16px !important; color: red !important"`)
+
+	safe, _, _ = mail.Sanitize(`<img src="cid:a" style="max-width:900px !important;width:900px !important">`, nil, false)
+	assert.Contains(t, safe, `style="max-width: 900px; width: 900px !important"`, "the reader's limit on images holds")
+
+	safe, _, _ = mail.Sanitize(`<img src="cid:a" style="!important;width:9px">`, nil, false)
+	assert.Contains(t, safe, `style="width: 9px"`, "an !important of nothing")
+}
+
 func TestSanitizeComposeStripsRemote(t *testing.T) {
 	in := `<p><b>b</b><i>i</i><a href="https://x">a</a><img src="https://t.example/p"><img src="//t.example/q"></p><ul><li>l</li></ul><ol><li>o</li></ol><blockquote>q</blockquote><br><script>x</script>`
 	safe := mail.SanitizeCompose(in)

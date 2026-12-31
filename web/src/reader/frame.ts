@@ -547,11 +547,28 @@ export const opensWithText = (html: string) => {
 const hasDarkStyles = (b: ReaderBody) => b.html.startsWith('<style data-dark="">');
 
 /**
+ * Whether WebKit darkens light pages itself here (reader.html?enginedark: enableEngineDark in Go).
+ * It does so in the light appearance too, except where the color-scheme in use is dark or
+ * "light only" ("light dark" in use as light does not count).
+ */
+export const engineDark = () => new URLSearchParams(location.search).has("enginedark");
+
+/** The colour scheme under engineDark of what already has the theme's colours: WebKit leaves it alone. */
+export const ownScheme = (t: Theme, systemDark: boolean) =>
+  isDark(t, systemDark) ? "dark" : "light only";
+
+/** Whether b shows as its light self for WebKit to darken, in place of adaptDarkMode. */
+export const engineDarkens = (b: ReaderBody, t: Theme, systemDark: boolean) =>
+  engineDark() && b.html !== "" && isDark(t, systemDark) && !hasDarkStyles(b);
+
+/**
  * The colour scheme of a body's document, also set on its iframe element (a scheme differing from
  * the iframe's would give it an opaque canvas). HTML follows the selected appearance; plain text
  * can follow the system directly.
  */
 export function frameScheme(b: ReaderBody, t: Theme, systemDark = false): string {
+  if (engineDarkens(b, t, systemDark)) return "light";
+  if (engineDark()) return ownScheme(t, systemDark);
   if (b.html !== "") return isDark(t, systemDark) ? "dark" : "light";
   return t.mode === "light" || t.mode === "dark" ? t.mode : "light dark";
 }
@@ -598,7 +615,7 @@ export function buildSrcdoc(
     base(size(t.bodyFontSize), html ? "normal" : "1.5") +
     (html ? htmlCSS(t, scheme) : plainCSS(t, scheme)) +
     (linux ? selectionCSS(t, scheme) : "");
-  const dark = isDark(t, systemDark);
+  const dark = isDark(t, systemDark) && !engineDarkens(b, t, systemDark);
   const auto = html && dark && !hasDarkStyles(b);
   const cls =
     (!html

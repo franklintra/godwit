@@ -35,6 +35,10 @@ var table = []Error{
 	{Code: "use_assist", Err: core.ErrUseAssist},
 	{Code: "stale_approval", Err: core.ErrStaleApproval},
 	{Code: "too_large", Err: core.ErrTooLarge},
+	{Code: "attachment_not_found", Err: core.ErrAttachmentNotFound},
+	{Code: "attachment_no_text", Err: core.ErrAttachmentNoText},
+	{Code: "attachment_corrupt", Err: core.ErrAttachmentCorrupt},
+	{Code: "attachment_blocked", Err: core.ErrAttachmentBlocked},
 	// The Local API's own: a request, result or stream event over one message's budget.
 	{Code: "message_too_large", Err: rpc.ErrTooLarge},
 	{Code: "link_ref", Err: core.ErrLinkRef},
@@ -111,6 +115,7 @@ var table = []Error{
 	{Code: "signature_image", Err: core.ErrSignatureImage},
 	{Code: "signature_image_count", Err: core.ErrSignatureImageCount},
 	{Code: "inline_image", Err: core.ErrInlineImage},
+	{Code: "network_path", Err: core.ErrNetworkPath},
 	{Code: "signature_not_found", Err: core.ErrSignatureNotFound},
 	{Code: "signature_name", Err: core.ErrSignatureName},
 	{Code: "identity_not_found", Err: core.ErrIdentityNotFound},
