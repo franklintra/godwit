@@ -24,6 +24,11 @@ import (
 // alias, d.From to the alias (its name, else the account's), as GetDraft
 // returns it.
 func (s *Service) simpleLoginDraft(ctx context.Context, d *Draft) error {
+	masked, err := s.db.Query(ctx, "SELECT 1 FROM masked_drafts WHERE draft_id = ?", d.ID)
+	if err != nil {
+		return err
+	}
+	d.Masked = len(masked.Values) > 0
 	rows, err := s.db.Query(ctx, `SELECT sd.alias, COALESCE(NULLIF(sa.name, ''), a.name, '')
 		FROM simplelogin_drafts sd JOIN drafts d ON d.id = sd.draft_id LEFT JOIN accounts a ON a.id = d.account_id
 		LEFT JOIN simplelogin_aliases sa ON sa.email = sd.alias WHERE sd.draft_id = ?`, d.ID)
@@ -142,7 +147,7 @@ func (s *Service) bindDraftAlias(ctx context.Context, draftID, revision int64, a
 	}, draftAliasStmt(draftID, address), { // an alias ends a reply through an Apple relay alias (ADR 0058)
 		SQL:  "DELETE FROM apple_relay_drafts WHERE draft_id = ? AND ? != '' AND changes() > 0",
 		Args: []any{draftID, address},
-	}})
+	}, unmaskStmt(draftID, revision+1)})
 	if err != nil {
 		return Draft{}, err
 	}
@@ -352,6 +357,17 @@ func (s *Service) prepareSimpleLoginSend(ctx context.Context, draftID, rev int64
 	if rev >= 0 && d.Revision != rev {
 		return errSendChanged
 	}
+	if d.Masked {
+		if err := s.expandDraft(ctx, &d); err != nil {
+			return err
+		}
+		if err := s.chooseMask(ctx, d); err != nil {
+			return err
+		}
+		if d, err = s.GetDraft(ctx, draftID); err != nil {
+			return err
+		}
+	}
 	if d.SimpleLoginAlias == "" {
 		return nil
 	}
@@ -391,6 +407,9 @@ func (s *Service) prepareSimpleLoginSend(ctx context.Context, draftID, rev int64
 // outbox item, that the alias was used to send (the From menu lists the
 // aliases used last).
 func (s *Service) simpleLoginOutgoing(ctx context.Context, d *Draft) ([]sqlite.Statement, error) {
+	if d.Masked { // no alias yet: it would leave from the account's own address
+		return nil, ErrMaskRecipient
+	}
 	if d.SimpleLoginAlias == "" {
 		return nil, nil
 	}

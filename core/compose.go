@@ -73,6 +73,10 @@ type Draft struct {
 	// the account's own address to the recipients' reverse aliases (ADR
 	// 0053). SaveDraft ignores this field.
 	SimpleLoginAlias string
+	// Masked: the draft hides the account's address, but from which alias is
+	// settled only as it is sent (SetDraftMasked, ADR 0073); From still shows
+	// the account's. SaveDraft ignores this field.
+	Masked bool
 	// AppleRelay: the draft is a reply through an Apple relay alias (ADR
 	// 0058), made by replying to mail Apple's relay forwarded; AppleRelayAlias
 	// is the alias (lower case, "" when that mail named none), and From then

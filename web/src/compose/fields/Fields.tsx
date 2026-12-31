@@ -1,9 +1,9 @@
-import { RiArrowDownSLine } from "@remixicon/react";
+import { RiArrowDownSLine, RiSpyLine } from "@remixicon/react";
 import { type ReactNode, type Ref, useId, useImperativeHandle, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { type PopupMenu, popupUnder, separator } from "@/components/wit-menu";
-import type { Account, Alias, ContactHit, MenuEntry, SignatureChoice } from "@/mygo";
+import type { Account, Alias, ContactHit, Mask, MenuEntry, SignatureChoice } from "@/mygo";
 import type { T } from "@/shared/i18n";
 import { AddressInput } from "./AddressInput";
 import { commit, invalid } from "./address";
@@ -176,6 +176,9 @@ export function Fields({
   onAlias,
   onNewAlias,
   onPickAlias,
+  masked = false,
+  mask,
+  onMask,
   menu,
   to,
   cc,
@@ -213,6 +216,12 @@ export function Fields({
   onNewAlias?(account: number): void;
   /** Asks which of all the aliases to send from ("Other alias…"). */
   onPickAlias?(): void;
+  /** The draft hides the account's address, from an alias or from one that sending makes (ADR 0073). */
+  masked?: boolean;
+  /** What hiding it does for the first recipient; unset with none. */
+  mask?: Mask;
+  /** Hides or shows the account's address; unset, SimpleLogin is off and there is no switch. */
+  onMask?(on: boolean): void;
   /** Shows the accounts and their identities as the system's menu (the pages' PopupMenu). */
   menu: PopupMenu;
   to: string[];
@@ -251,6 +260,15 @@ export function Fields({
       : fromEmail === own.email
         ? own.title
         : fromEmail;
+  // Masked with no alias yet: the account's address must not read as what the recipient sees.
+  const unmade = masked && alias === 0;
+  const maskHelp = !onMask
+    ? ""
+    : unmade
+      ? t("compose.mask.new")
+      : !masked && mask?.address
+        ? t("compose.mask.known", mask.site || mask.address)
+        : "";
   const aliasLabels = onAlias
     ? {
         header: t("compose.from.alias"),
@@ -375,49 +393,74 @@ export function Fields({
         t("compose.from"),
         // The sending account or identity: the pill is the value; the system's menu lists the
         // accounts and their identities, the one in use checked, as the design's menus are the system's.
-        <button
-          type="button"
-          id={`${id}from`}
-          aria-label={t("compose.from.select")}
-          title={fromTitle}
-          disabled={frozen}
-          className="flex h-6 min-w-0 items-center gap-1 rounded-md bg-(--hover-tint) px-2 font-medium text-xs transition-colors hover:bg-(--tint-2) focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
-          onClick={async (e) => {
-            const chosen = await popupUnder(
-              menu,
-              e.currentTarget,
-              fromEntries(
-                accounts,
-                from,
-                identity,
-                alias,
-                aliasLabels,
-                relay === undefined ? undefined : relayLabel,
-              ),
-            );
-            if (!chosen || frozenNow.current) return;
-            const [head, rest] = chosen.split(":");
-            if (head === "ar") return onKeepFrom?.();
-            if (head === "sl") {
-              if (rest === "new") onNewAlias?.(newAliasAccount(accounts, from));
-              else if (rest === "other") onPickAlias?.();
-              else {
-                const al = Number(rest);
-                if (al !== alias) onAlias?.(aliasAccount(accounts, al, from), al);
-                else onKeepFrom?.();
+        <>
+          <button
+            type="button"
+            id={`${id}from`}
+            aria-label={t("compose.from.select")}
+            title={unmade ? t("compose.mask.address") : fromTitle}
+            disabled={frozen}
+            className="flex h-6 min-w-0 items-center gap-1 rounded-md bg-(--hover-tint) px-2 font-medium text-xs transition-colors hover:bg-(--tint-2) focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+            onClick={async (e) => {
+              const chosen = await popupUnder(
+                menu,
+                e.currentTarget,
+                fromEntries(
+                  accounts,
+                  from,
+                  identity,
+                  alias,
+                  aliasLabels,
+                  relay === undefined ? undefined : relayLabel,
+                ),
+              );
+              if (!chosen || frozenNow.current) return;
+              const [head, rest] = chosen.split(":");
+              if (head === "ar") return onKeepFrom?.();
+              if (head === "sl") {
+                if (rest === "new") onNewAlias?.(newAliasAccount(accounts, from));
+                else if (rest === "other") onPickAlias?.();
+                else {
+                  const al = Number(rest);
+                  if (al !== alias) onAlias?.(aliasAccount(accounts, al, from), al);
+                  else onKeepFrom?.();
+                }
+                return;
               }
-              return;
-            }
-            const account = Number(head);
-            const ident = Number(rest);
-            if (account !== from || ident !== identity || alias !== 0 || relay !== undefined)
-              onFrom(account, ident);
-            else onKeepFrom?.();
-          }}
-        >
-          <span className="min-w-0 truncate">{fromEmail}</span>
-          <RiArrowDownSLine className="size-3.5 shrink-0" />
-        </button>,
+              const account = Number(head);
+              const ident = Number(rest);
+              if (account !== from || ident !== identity || alias !== 0 || relay !== undefined)
+                onFrom(account, ident);
+              else onKeepFrom?.();
+            }}
+          >
+            {masked && <RiSpyLine className="size-3.5 shrink-0" />}
+            <span className="min-w-0 truncate">
+              {unmade ? t("compose.mask.address") : fromEmail}
+            </span>
+            <RiArrowDownSLine className="size-3.5 shrink-0" />
+          </button>
+          {onMask && (
+            <>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
+                {maskHelp}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={masked}
+                disabled={frozen}
+                className="group flex shrink-0 items-center gap-2 rounded-md text-xs focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+                onClick={() => onMask(!masked)}
+              >
+                {t("compose.mask")}
+                <span className="flex h-4 w-7 items-center rounded-full bg-(--idle) p-0.5 transition-colors group-aria-checked:bg-primary">
+                  <span className="size-3 rounded-full bg-background transition-transform group-aria-checked:translate-x-3" />
+                </span>
+              </button>
+            </>
+          )}
+        </>,
       )}
       {signatures.length > 0 &&
         row(

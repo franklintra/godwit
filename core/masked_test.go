@@ -1,0 +1,174 @@
+package core
+
+import (
+	"testing"
+
+	"github.com/godwit-email/godwit/core/simplelogin/simplelogintest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAliasSite(t *testing.T) {
+	for _, c := range []struct {
+		address, note string
+		senders       []string
+		want          string
+	}{
+		{"venice.swell520@simplelogin.com", "Used on venice.ai", nil, "venice"},
+		{"handelsregister@abcd.example", "Used on www.handelsregister.ai", nil, "handelsregister"},
+		{"northdata.duty895@simplelogin.com", "northdata 2", nil, "northdata"},
+		{"kagi.com.word767@passinbox.com", "", nil, "kagi"},
+		{"data.word772@simplelogin.com", "", []string{"insee.fr", "nbb.be"}, "data"},
+		{"q7x2m4p@privaterelay.appleid.com", "", []string{"gmail.com", "airbnb.com"}, "airbnb"},
+		{"word_099@simplelogin.com", "", nil, "word_099"},
+	} {
+		assert.Equal(t, c.want, aliasSite(c.address, c.note, c.senders), c.address)
+	}
+	assert.Equal(t, "shop", siteOfDomain("Mail.Shop.co.uk"))
+	assert.Empty(t, siteOfDomain("gmail.com"))
+	assert.Empty(t, siteOfDomain("laposte.net"), "people's addresses, not the site laposte.fr")
+	assert.Equal(t, "laposte", siteOfDomain("moncompte.laposte.fr"))
+}
+
+func TestMaskedSites(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	sl.AddAlias("shop.dog@sl.example", "", "alice@example.com")
+	sl.AddAlias("news.cat@sl.example", "", "alice@example.com")
+	e.enableSimpleLogin(t, sl)
+	e.put(t, "INBOX", eml("fw@x", slForward, "shop.cat@sl.example", "Your order", day, "shipped",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: shop.cat@sl.example",
+		"X-SimpleLogin-Original-From: Bob <bob@example.org>"))
+	e.put(t, "INBOX", eml("forged@x", `"PayPal" <evil@attacker.example>`, "news.cat@sl.example", "Pay", day, "pay",
+		"X-SimpleLogin-Type: Forward", "X-SimpleLogin-Envelope-To: news.cat@sl.example"))
+	e.sync(t)
+
+	sites, err := e.s.MaskedSites(bg)
+	require.NoError(t, err)
+	require.Len(t, sites, 2)
+	assert.Equal(t, "shop", sites[0].Key, "the site with mail first")
+	assert.Equal(t, "Shop", sites[0].Name)
+	require.Len(t, sites[0].Addresses, 2)
+	a := sites[0].Addresses[0]
+	assert.Equal(t, "Shop 1", a.Label)
+	assert.Equal(t, 1, a.Messages)
+	assert.Equal(t, []string{"example.org"}, a.Senders)
+	assert.Zero(t, sites[1].Messages, "a forged forward is not counted")
+
+	page, err := e.s.MaskedMail(bg, []string{"shop.cat@sl.example", "news.cat@sl.example"}, "", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1, "nor listed")
+	assert.Equal(t, "Your order", page.Items[0].Subject)
+
+	al, err := e.s.RenameSimpleLoginAlias(bg, shop, " Invoices ")
+	require.NoError(t, err)
+	assert.Equal(t, "Invoices", al.Note)
+	assert.Equal(t, "Shop", al.Name, "the name recipients see stays")
+	sites, err = e.s.MaskedSites(bg)
+	require.NoError(t, err)
+	assert.Equal(t, "Invoices", sites[0].Addresses[0].Label)
+
+	made, err := e.s.CreateMaskedAddress(bg, "https://www.books.example/account")
+	require.NoError(t, err)
+	assert.Equal(t, "books.cat@sl.example", made.Email)
+	assert.Equal(t, "Used on www.books.example", made.Note)
+}
+
+// maskedDraft is a masked draft from alice to someone.
+func maskedDraft(t *testing.T, e *sendEnv, to string) Draft {
+	t.Helper()
+	d, err := e.s.NewDraft(bg, e.acc.ID, "new", 0)
+	require.NoError(t, err)
+	d.Subject, d.HTML = "hello", "<p>hi</p>"
+	if to != "" {
+		d.To = []string{to}
+	}
+	d, err = e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	d, err = e.s.SetDraftMasked(bg, d.ID, true, d.Revision)
+	require.NoError(t, err)
+	return d
+}
+
+// A masked draft to a new site makes its alias as it is sent, once; the next
+// one there leaves from the same alias.
+func TestMaskedDraftSend(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	d := maskedDraft(t, e, "help@books.example")
+	assert.True(t, d.Masked)
+	assert.Zero(t, countRequests(sl, "POST"), "nothing is made before the send")
+
+	require.NoError(t, e.s.Send(bg, d.ID))
+	assert.Equal(t, 1, countRequests(sl, "POST /api/v3/alias/custom/new"))
+	e.clock.Advance(UndoSendWindow)
+	e.sync(t)
+	got := e.smtp.Messages()
+	require.Len(t, got, 1)
+	choice, err := e.s.MaskFor(bg, e.acc.ID, "sales@books.example")
+	require.NoError(t, err)
+	assert.Equal(t, "books.cat@sl.example", choice.Address)
+	assert.Equal(t, "Books", choice.Site)
+	assert.Equal(t, []string{simplelogintest.ReverseAlias(choice.AliasID, "help@books.example")}, got[0].To, "never the recipient's own address")
+
+	next := maskedDraft(t, e, "sales@books.example")
+	assert.False(t, next.Masked, "its alias is known at once")
+	assert.Equal(t, "books.cat@sl.example", next.SimpleLoginAlias)
+	require.NoError(t, e.s.Send(bg, next.ID))
+	assert.Equal(t, 1, countRequests(sl, "POST /api/v3/alias/custom/new"), "no second alias")
+}
+
+// Nothing sends a masked draft from the account's own address.
+func TestMaskedDraftNeverLeaks(t *testing.T) {
+	e, sl, _ := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	queued := func(id int64) int64 { return int64(e.count(t, "SELECT count(*) FROM outbox WHERE draft_id = ?", id)) }
+
+	d := maskedDraft(t, e, "")
+	assert.Error(t, e.s.Send(bg, d.ID), "no recipient to choose an alias by")
+	assert.Zero(t, queued(d.ID))
+
+	// A save keeps the mark; a person at a free mail provider gets an alias of their own.
+	d.To = []string{"premium.friend@gmail.com"}
+	d, err := e.s.SaveDraft(bg, d)
+	require.NoError(t, err)
+	d, err = e.s.GetDraft(bg, d.ID)
+	require.NoError(t, err)
+	require.True(t, d.Masked)
+	assert.ErrorIs(t, e.s.Send(bg, d.ID), ErrSimpleLoginRecipient, "SimpleLogin refuses the contact")
+	assert.Zero(t, queued(d.ID))
+
+	// Turned off at SimpleLogin's side, it is refused too.
+	d = maskedDraft(t, e, "help@books.example")
+	_, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{BaseURL: sl.URL})
+	require.NoError(t, err)
+	assert.Error(t, e.s.Send(bg, d.ID))
+	assert.Zero(t, queued(d.ID))
+}
+
+func TestMaskedDraftOff(t *testing.T) {
+	e, sl, shop := simpleLoginEnv(t)
+	e.enableSimpleLogin(t, sl)
+	d := maskedDraft(t, e, "help@books.example")
+	_, err := e.s.SetDraftMasked(bg, d.ID, false, d.Revision-1)
+	assert.ErrorIs(t, err, ErrStaleDraft)
+	d, err = e.s.SetDraftMasked(bg, d.ID, false, d.Revision)
+	require.NoError(t, err)
+	assert.False(t, d.Masked)
+	assert.Empty(t, d.SimpleLoginAlias)
+
+	d = maskedDraft(t, e, "help@books.example")
+	d, err = e.s.SetDraftSimpleLoginAlias(bg, d.ID, shop, d.Revision)
+	require.NoError(t, err)
+	assert.False(t, d.Masked, "an alias picked by hand settles it")
+
+	d = maskedDraft(t, e, "help@books.example")
+	d, err = e.s.SetDraftFrom(bg, d.ID, e.acc.ID, 0, d.Revision)
+	require.NoError(t, err)
+	assert.False(t, d.Masked, "so does the account's own address")
+
+	// Without SimpleLogin there is nothing to hide behind.
+	_, err = e.s.SetSimpleLogin(bg, SimpleLoginSetup{BaseURL: sl.URL})
+	require.NoError(t, err)
+	_, err = e.s.SetDraftMasked(bg, d.ID, true, d.Revision)
+	assert.ErrorIs(t, err, ErrSimpleLoginOff)
+}

@@ -241,7 +241,7 @@ func (s *Service) resign(ctx context.Context, id, revision int64, sig string, fr
 	if from != nil {
 		stmts = append(stmts, draftAliasStmt(id, from.alias))
 		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM apple_relay_drafts WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND revision = ?)",
-			Args: []any{id, id, revision + 1}})
+			Args: []any{id, id, revision + 1}}, unmaskStmt(id, revision+1))
 	}
 	res, err := s.db.Transaction(ctx, stmts)
 	if err != nil {

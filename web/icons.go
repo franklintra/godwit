@@ -190,6 +190,8 @@ var RemixIcons = map[string]string{
 	"skull-fill":                     "node_modules/remixicon/icons/User & Faces/skull-fill.svg",
 	"sliders-horizontal":             "node_modules/remixicon/icons/Media/equalizer-3-line.svg",
 	"sliders-horizontal-fill":        "node_modules/remixicon/icons/Media/equalizer-3-fill.svg",
+	"spy":                            "node_modules/remixicon/icons/User & Faces/spy-line.svg",
+	"spy-fill":                       "node_modules/remixicon/icons/User & Faces/spy-fill.svg",
 	"spam":                           "node_modules/remixicon/icons/System/spam-2-line.svg",
 	"spam-fill":                      "node_modules/remixicon/icons/System/spam-2-fill.svg",
 	"sparkles":                       "node_modules/remixicon/icons/Weather/sparkling-line.svg",
@@ -390,6 +392,8 @@ var BrandIcons = map[string]string{
 //go:embed node_modules/remixicon/icons/System/shield-fill.svg
 //go:embed node_modules/remixicon/icons/System/shield-keyhole-line.svg
 //go:embed node_modules/remixicon/icons/System/shield-line.svg
+//go:embed "node_modules/remixicon/icons/User & Faces/spy-fill.svg"
+//go:embed "node_modules/remixicon/icons/User & Faces/spy-line.svg"
 //go:embed node_modules/remixicon/icons/System/spam-2-fill.svg
 //go:embed node_modules/remixicon/icons/System/spam-2-line.svg
 //go:embed node_modules/remixicon/icons/System/star-fill.svg

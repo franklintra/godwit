@@ -188,6 +188,7 @@ const (
 	PageOnboarding
 	PageKit // dev builds only
 	PageContacts
+	PageMasked
 )
 
 // Route is where the App is.
@@ -197,6 +198,7 @@ type Route struct {
 	ThreadID, MessageID, ConversationID int64
 	Settings                            string
 	Contact                             string // the contact the contacts page shows, by address
+	Site                                string // the site the masked addresses' page shows, by key
 }
 
 // loadSnap is what a load read that the mail list reads too: a reload in
@@ -243,6 +245,7 @@ type App struct {
 	signatures    []core.Signature       // oldest first, as the last load read them
 	identities    []core.Identity        // every account's 发件身份, as the last load read them
 	sl            simpleLoginUI          // the SimpleLogin integration (ADR 0053), as the last load read it
+	masked        maskedUI               // the masked addresses (ADR 0073)
 	appleRelay    core.AppleRelayState   // how Apple's relayed mail shows (ADR 0058), as the last load read it
 	addressBooks  []core.AddressBook     // in priority order, as the last load read them
 	trusted       []string               // the senders whose remote images load at once, as the last load read them
@@ -413,7 +416,7 @@ func New(d Deps) *App {
 	a.saveSettings = a.svc.SetSettings
 	a.writes = newWriteQueue(a)
 	a.mail = newMailPage(a)
-	a.pages = map[Page]pageView{PageMail: a.mail, PageWit: newAskPage(a), PageSettings: newSettingsPage(a), PageContacts: newContactsPage(a)}
+	a.pages = map[Page]pageView{PageMail: a.mail, PageWit: newAskPage(a), PageSettings: newSettingsPage(a), PageContacts: newContactsPage(a), PageMasked: newMaskedPage(a)}
 	a.pages[PageOnboarding] = newOnboarding(a, false)
 	a.pages[PageKit] = &kitPage{}
 	a.dev = d.Dev

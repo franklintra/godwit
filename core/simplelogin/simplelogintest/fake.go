@@ -166,6 +166,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			if n, ok := body["name"].(string); ok {
 				a.Name = n
 			}
+			if n, ok := body["note"].(string); ok {
+				a.Note = n
+			}
 			if ids, ok := body["mailbox_ids"].([]any); ok {
 				a.Mailboxes = nil
 				for _, id := range ids {
