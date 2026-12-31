@@ -11,9 +11,10 @@ codesign -s - --force --deep "$app" 2>/dev/null
 run() {
   local kind=$1 status=0 id out
   id=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 d = json.load(sys.stdin)["devices"]
-print([x["udid"] for k in sorted(d) if "iOS" in k for x in d[k] if sys.argv[1] in x["name"]][0])' $kind) || { echo "no $kind simulator"; return 1; }
+newest = sorted((k for k in d if ".iOS-" in k), key=lambda k: [int(n) for n in re.findall(r"\d+", k)], reverse=True)
+print([x["udid"] for k in newest for x in d[k] if sys.argv[1] in x["name"]][0])' $kind) || { echo "no $kind simulator"; return 1; }
   xcrun simctl boot "$id"
   xcrun simctl bootstatus "$id" -b | tail -1
   xcrun simctl install "$id" "$app" || return 1
