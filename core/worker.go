@@ -284,7 +284,8 @@ func (s *Service) armWorker(id int64, w *worker) {
 func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 	wake := w.wake
 	var aw accountWatch
-	defer aw.close()
+	aw.live.init()
+	defer aw.reset()
 	var delay, pace time.Duration
 	var only []backend.FolderRef // what the last server change touched; nil for a full round
 	var fullBy time.Time         // the next full round is due; rounds of only some folders keep it
@@ -314,6 +315,7 @@ func (s *Service) runWorker(ctx context.Context, id int64, w *worker) {
 			fullBy = time.Now().Add(idleMax)
 		}
 		if s.inboxRounds.Load() && !full {
+			aw.live.close() // the next full round follows them again
 			if refs := s.inboxOnly(ctx, id); len(refs) > 0 {
 				only = refs
 				fullBy = time.Now().Add(idleMax) // a full round waits for the window
@@ -487,9 +489,11 @@ type accountWatch struct {
 	active   bool
 	poll     time.Duration
 	expires  time.Time
+	live     liveFolders // the other folders mail lands in; unlike Watch, kept past watchMaxAge
 }
 
 func (aw *accountWatch) reset() {
+	aw.live.close()
 	aw.close()
 	aw.poll = 0
 	aw.expires = time.Time{}
@@ -663,6 +667,14 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 			}
 		default:
 		}
+		// Every live folder is in a full round already.
+		if extra := aw.live.take(); only != nil {
+			for _, f := range extra {
+				if !slices.Contains(only, f) {
+					only = append(slices.Clip(only), f)
+				}
+			}
+		}
 	}
 	if err := s.syncNow(ctx, id, false, only); err != nil {
 		return false, nil, err // syncNow announced it
@@ -671,6 +683,9 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 		afterWorkerSync(id, only)
 	}
 	if poll == 0 {
+		if only == nil && !s.inboxRounds.Load() {
+			aw.live.follow(ctx, s, id)
+		}
 		start := time.Now()
 		waitUntil := fullBy
 		if aw.active && !aw.expires.IsZero() && aw.expires.Before(waitUntil) {
@@ -678,9 +693,19 @@ func (s *Service) syncRound(ctx context.Context, id int64, aw *accountWatch, wak
 		}
 		t := time.NewTimer(time.Until(waitUntil))
 		defer t.Stop()
+	wait:
 		select {
+		case <-aw.live.updates:
+			if live := aw.live.take(); len(live) > 0 {
+				return time.Since(start) < chatterWithin, live, nil
+			}
+			goto wait // a round took what this wake was for before it began
 		case <-aw.updates:
-			return time.Since(start) < chatterWithin, aw.touched(), nil
+			out := aw.touched()
+			if live := aw.live.take(); out != nil {
+				out = append(out, live...)
+			}
+			return time.Since(start) < chatterWithin, out, nil
 		case err := <-aw.watched:
 			aw.detach()
 			return false, nil, s.workerFailed(ctx, id, err)
