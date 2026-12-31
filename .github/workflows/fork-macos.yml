@@ -7,6 +7,10 @@ on:
   push:
     branches: [franklin/integration, 'build/**']
   workflow_dispatch:
+  # GitHub shares a cache with other branches only when it comes from the default
+  # branch. This nightly build of main gives every new build/** branch a warm one.
+  schedule:
+    - cron: '17 2 * * *'
 
 permissions:
   contents: read
@@ -18,24 +22,32 @@ concurrency:
 jobs:
   app:
     if: github.repository != 'godwit-email/godwit'
-    # An Intel runner that cross-compiles the darwin/arm64 app (the native
-    # helpers and mygo build both target arm64 from x86_64): GitHub's hosted
-    # arm64 macOS pool (macos-15, macos-26, macos-latest) kept failing to
-    # acquire a runner ("not acquired by Runner of type hosted", 15 minutes,
-    # several runs in a row), while macos-15-intel starts at once.
-    runs-on: macos-15-intel
+    # GitHub often takes 5 to 15 minutes to give a Mac, and which kind comes first
+    # changes from day to day. So ask for three kinds: the first that finishes
+    # wins, and `mac-app` cancels the others. The Intel one cross-compiles.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - id: go-cache
-        run: echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # A saved entry never changes, so the key has the commit: each build saves
+      # its own and starts from the newest one.
       - uses: actions/cache@v6
         with:
-          path: ${{ steps.go-cache.outputs.dir }}
-          key: fork-macos-gocache-intel-${{ hashFiles('go.sum') }}
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: fork-macos-go-${{ matrix.runner }}-${{ github.sha }}
           restore-keys: |
-            fork-macos-gocache-intel-
+            fork-macos-go-${{ matrix.runner }}-
       # The same steps as ci.yml's package job, for one architecture and
       # without the DMG: MyGo signs ad hoc when MACOS_SIGNING_IDENTITY is unset.
       # The native helpers need the macOS 26 SDK (Translation, Foundation
@@ -47,9 +59,17 @@ jobs:
           if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
           xcodebuild -version
       - run: mise run web:install
-      - run: mise run native:translate
-      - run: mise run native:apple-intelligence
-      - run: mise run native:guard-coreml
+      - id: native
+        uses: actions/cache@v6
+        with:
+          path: |
+            resources/darwin-*/libgodwit-translate.dylib
+            resources/darwin-*/apple-intelligence-helper
+            resources/darwin-*/libgodwit-guard-coreml.dylib
+          key: fork-macos-native-${{ matrix.runner }}-${{ hashFiles('native/**', 'scripts/build-*.sh') }}
+      - if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          mise run native:translate ::: native:apple-intelligence ::: native:guard-coreml
       - run: go tool mygo build -platform darwin/arm64 -skip-dmg -skip-notarize
       - name: Zip Godwit.app
         id: zip
@@ -68,7 +88,7 @@ jobs:
           echo "zip=$RUNNER_TEMP/Godwit-macOS-arm64.zip" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: Godwit-macOS-arm64-${{ github.sha }}
+          name: Godwit-macOS-arm64-${{ matrix.runner }}
           path: ${{ steps.zip.outputs.zip }}
           if-no-files-found: error
           retention-days: 14
