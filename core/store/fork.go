@@ -314,6 +314,54 @@ var ForkMigrations = []ForkMigration{{
 			send_username TEXT NOT NULL DEFAULT '',
 			password_set INTEGER NOT NULL DEFAULT 0)`,
 	},
+}, {
+	Name: "snooze",
+	Stmts: []string{
+		// Mail put away until a time (ADR 0076). One row per state message in
+		// an account's snooze folder, this device's and the others', by its
+		// token; the message itself is never in messages. kind is
+		// mail.SnoozeState's; of the rows that name a message the one with the
+		// highest (seq, created_at, token) counts. until and created_at are Unix
+		// seconds, noticed_at this device's clock when it met the row. status:
+		// '' (on the server), queued (this device's, still to be stored there),
+		// appending (its APPEND may have gone through) or dropped (to be
+		// removed there; it no longer counts). checked_at: when it was last
+		// looked into whether the row is still of use.
+		`CREATE TABLE snoozes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			token TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			seq INTEGER NOT NULL DEFAULT 0,
+			until INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT '',
+			server_id TEXT,
+			noticed_at INTEGER NOT NULL,
+			checked_at INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(account_id, token))`,
+		`CREATE INDEX snoozes_server_id ON snoozes(account_id, server_id)`,
+		// The mail a state names, by Message-ID without angle brackets.
+		`CREATE TABLE snooze_mail (
+			snooze_id INTEGER NOT NULL REFERENCES snoozes(id) ON DELETE CASCADE,
+			message_id_hdr TEXT NOT NULL,
+			PRIMARY KEY(snooze_id, message_id_hdr))`,
+		`CREATE INDEX snooze_mail_hdr ON snooze_mail(message_id_hdr)`,
+		// Where the server has a state message (Gmail: All Mail too). deleted:
+		// flagged \\Deleted and not expunged, so it no longer counts.
+		`CREATE TABLE snooze_locations (
+			folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+			server_ref TEXT NOT NULL,
+			snooze_id INTEGER NOT NULL REFERENCES snoozes(id) ON DELETE CASCADE,
+			deleted INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(folder_id, server_ref))`,
+		`CREATE INDEX snooze_locations_snooze ON snooze_locations(snooze_id)`,
+		// Mail in a snooze folder that no state names, and since when this
+		// device has known: another app put it there, or its state was lost.
+		`CREATE TABLE snooze_strays (
+			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			since INTEGER NOT NULL)`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

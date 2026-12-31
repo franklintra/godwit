@@ -50,7 +50,8 @@ type Parsed struct {
 	AuthenticationResults string
 	AuthenticationTrace   []AuthenticationHeader
 	DKIMSigned            bool
-	RuleSent              bool // it has RuleHeader: a Godwit rule forwarded it
+	RuleSent              bool   // it has RuleHeader: a Godwit rule forwarded it
+	Snooze                string // its SnoozeHeader (ParseSnooze)
 	// SimpleLoginAlias is the alias (lower case) a mail SimpleLogin forwarded
 	// was sent to, by its X-SimpleLogin-Envelope-To; "" for other mail.
 	// SimpleLoginOriginalFrom is its X-SimpleLogin-Original-From, if any.
@@ -214,6 +215,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	p.AuthenticationResults = ReceiverAuthenticationResults(p.AuthenticationTrace)
 	p.DKIMSigned = strings.TrimSpace(h.Get("DKIM-Signature")) != ""
 	p.RuleSent = h.Get(RuleHeader) != ""
+	p.Snooze = h.Get(SnoozeHeader)
 	p.simpleLoginForward(h.Get(SimpleLoginTypeHeader), h.Get(SimpleLoginEnvelopeToHeader), headerText(&h, SimpleLoginOriginalFromHeader))
 	fromFields := h.FieldsByKey("From")
 	fromCount := 0

@@ -31,6 +31,12 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 		}
 		return err
 	}
+	if arrival { // mail put away, or back from there, is not new
+		var err error
+		if arrival, err = notSnoozed(ctx, db, a.id, f, p.MessageID); err != nil {
+			return err
+		}
+	}
 	plan, err := planThread(ctx, db, a, p, r.core)
 	if err != nil {
 		return err
@@ -299,18 +305,22 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 // deleted; the copy in the destination was imported as a message of its own.
 // A Gmail message still in another folder stays, shown where the server has it.
 func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	rows, err := db.Query(ctx, `SELECT o.message_id, f.name FROM ops o LEFT JOIN folders f ON f.id = o.dst_folder_id
+	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opBack+` FROM ops o LEFT JOIN folders f ON f.id = o.dst_folder_id
 		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.message_id IS NOT NULL`, accountID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
 	}
 	var msgs []any
 	var names []string
+	loud := 0
 	for _, v := range rows.Values {
-		msgs, names = append(msgs, v[0]), append(names, fmt.Sprintf("%q", store.Str(v[1])))
+		msgs = append(msgs, v[0])
+		if store.Int(v[2]) == 0 { // another device brought it back: nothing to tell
+			loud, names = loud+1, append(names, fmt.Sprintf("%q", store.Str(v[1])))
+		}
 	}
 	msg := fmt.Sprintf("%d message(s) moved to %s could not be matched to the copy there; the copy is kept as a new message and changes queued for the original were not applied",
-		len(msgs), strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
+		loud, strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
 	// One transaction per deleteBatch messages: each message's ops, delete
 	// and settle commit together, so a failed batch leaves the next round
 	// its messages, still awaiting their claim. Each batch tidies its own
@@ -318,7 +328,7 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	// the single transaction did.
 	done := 0
 	defer func() {
-		if done > 0 { // the committed batches' messages are in conflict now
+		if done > 0 && loud > 0 { // the committed batches' messages are in conflict now
 			r.conflicts = append(r.conflicts, msg)
 		}
 	}()
@@ -411,6 +421,9 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}},
 				id: id, tids: []int64{store.Int(v[3])}}) // a change names its thread (ADR 0051)
 		}
+	}
+	if err := applySnoozeFlags(ctx, db, f, snap, refs, r); err != nil {
+		return err
 	}
 	if BeforeFlagsWrite != nil {
 		BeforeFlagsWrite()
