@@ -95,7 +95,7 @@ final class AppModel {
 
     /// Asks every account for new mail; the lists follow the events.
     func syncAll() async {
-        for account in accounts { try? await engine.syncNow(accountID: account.id) }
+        await sync(accounts.filter { $0.kind != "local_archive" }.map(\.id))
     }
 
     func account(_ id: Int) -> Core.Account? { accounts.first { $0.id == id } }
@@ -126,6 +126,7 @@ final class AppModel {
         case "labels.changed": mark([.labels, .mail])
         case "settings.changed": mark([.settings, .views, .mail])
         case "drafts.changed", "outbox.changed", "drafts.conflict": mark([.drafts])
+        case "simplelogin.changed": mark([.mail, .folders]) // which mail the inbox shows, and the names of its senders
         case "events.dropped": mark([.accounts, .folders, .views, .labels, .codes, .settings, .mail, .drafts])
         default: break
         }

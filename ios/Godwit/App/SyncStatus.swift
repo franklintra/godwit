@@ -73,3 +73,24 @@ final class SyncStatus {
         account.kind != "local_archive" && synced[account.id] == nil
     }
 }
+
+extension AppModel {
+    /// Asks these accounts' servers for new mail, all at once as the desktop
+    /// does. It waits for them, but no more than 15 seconds for one that is
+    /// slow: its sync goes on, and the lists follow the events.
+    func sync(_ accounts: [Int]) async {
+        let engine = engine
+        let syncs = Task {
+            await withTaskGroup { group in
+                for id in accounts { group.addTask { try? await engine.syncNow(accountID: id) } }
+            }
+        }
+        // Not a task group, which would wait for the syncs all the same.
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        let done = Task { await syncs.value; end.finish() }
+        let limit = Task { try? await Task.sleep(for: .seconds(15)); end.finish() }
+        for await _ in ended {}
+        done.cancel()
+        limit.cancel()
+    }
+}

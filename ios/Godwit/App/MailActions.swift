@@ -132,18 +132,19 @@ final class MailActions {
     // MARK: Doing it
 
     /// Does op to the targets as the mailbox shows them; nil when they are in
-    /// no mailbox, as a search's results.
-    func perform(_ op: MailOperation, on targets: [MailTarget], in mailbox: Mailbox?) async {
-        guard !targets.isEmpty else { return }
+    /// no mailbox, as a search's results. false when a part of it failed.
+    @discardableResult
+    func perform(_ op: MailOperation, on targets: [MailTarget], in mailbox: Mailbox?) async -> Bool {
+        guard !targets.isEmpty else { return true }
         let op = plain(op, in: mailbox)
         if leaves(op, mailbox) { withAnimation { for t in targets { leaving[t.id] = false } } }
         let before = tail
         let work = Task {
             await before?.value
-            await run(op, targets, mailbox)
+            return await run(op, targets, mailbox)
         }
-        tail = work
-        await work.value
+        tail = Task { _ = await work.value }
+        return await work.value
     }
 
     /// A move to a folder with a role is that role's action, as on the desktop:
@@ -176,7 +177,7 @@ final class MailActions {
         struct Return: Hashable { var from: Int; var to: Int }
     }
 
-    private func run(_ op: MailOperation, _ targets: [MailTarget], _ mailbox: Mailbox?) async {
+    private func run(_ op: MailOperation, _ targets: [MailTarget], _ mailbox: Mailbox?) async -> Bool {
         var out = Outcome()
         if op == .archive, archivesConversations(targets, mailbox) {
             await archiveConversations(targets, &out)
@@ -192,6 +193,7 @@ final class MailActions {
             }
             if let done = done(op, out, targets) { last = done }
         }
+        return out.failed.isEmpty
     }
 
     /// The engine archives whole conversations in one call: it takes their mail
