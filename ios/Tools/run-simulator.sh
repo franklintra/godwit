@@ -1,18 +1,33 @@
 #!/bin/bash
-# Installs the app in an iPhone and an iPad simulator, starts it with
-# --self-test and waits for "GODWIT ready". Leaves build/console.log,
-# build/shot-*.png and, after a crash, build/crash/.
-# Usage: Tools/run-simulator.sh path/to/Godwit.app
+# Installs a debug build in an iPhone and an iPad simulator. First it starts the app
+# empty (--self-test: "GODWIT ready"), then with the made-up mail of
+# core/internal/testmail/demo, once per screen, and takes a picture of each.
+# Leaves build/console.log, build/shots/ and, after a crash, build/crash/.
+# Usage: Tools/run-simulator.sh path/to/Godwit.app   (build/demo is the mail server)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 app=$1
 bundle=org.tranie.godwit
+screens="inbox sidebar thread bill reply compose settings masked search inbox:dark thread:dark"
+mkdir -p build/shots
+rm -f build/shots/*
 codesign -s - --force --deep "$app" 2>/dev/null
 # A debug app also looks for its frameworks where it was built, and would load
 # SQLite twice on this machine: leave it only the copy inside the app.
 rm -rf "$(dirname "$app")/PackageFrameworks"
+
+start() { # simulator, output file; a simulator that has just booted refuses a launch now and then
+  : > "$2"
+  for _ in 1 2 3; do
+    xcrun simctl launch --terminate-running-process --stdout="$2" --stderr="$2" "$1" $bundle --self-test && return
+    sleep 3
+  done
+}
+
+waitfor() { for _ in $(seq "$3"); do grep -q "$1" "$2" && return; sleep 0.5; done; return 1; }
+
 run() {
-  local kind=$1 status=0 id out
+  local kind=$1 status=0 id out screen look demo
   id=$(xcrun simctl list devices available -j | python3 -c '
 import json, re, sys
 d = json.load(sys.stdin)["devices"]
@@ -20,31 +35,47 @@ newest = sorted((k for k in d if ".iOS-" in k), key=lambda k: [int(n) for n in r
 print([x["udid"] for k in newest for x in d[k] if sys.argv[1] in x["name"]][0])' $kind) || { echo "no $kind simulator"; return 1; }
   xcrun simctl boot "$id"
   xcrun simctl bootstatus "$id" -b | tail -1
+  xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100
   xcrun simctl install "$id" "$app" || return 1
   out="$PWD/build/console-$kind.log"
-  : > "$out"
-  # A simulator that has just booted refuses a launch now and then.
-  for _ in 1 2 3; do
-    xcrun simctl launch --terminate-running-process --stdout="$out" --stderr="$out" "$id" $bundle --self-test && break
-    sleep 5
-  done
-  for _ in $(seq 60); do grep -q '^GODWIT' "$out" && break; sleep 1; done
-  sleep 2
-  xcrun simctl io "$id" screenshot "build/shot-$kind.png" 2>/dev/null
-  if ! grep -q 'GODWIT ready' "$out"; then
-    status=1
+  start "$id" "$out"
+  if ! waitfor '^GODWIT ready' "$out" 120; then
     xcrun simctl spawn "$id" log show --last 3m --style compact --predicate 'process == "Godwit"' 2>/dev/null | tail -60
+    xcrun simctl shutdown "$id"
+    return 1
   fi
+  sleep 1
+  xcrun simctl io "$id" screenshot "build/shots/$kind-empty.png" 2>/dev/null
+
+  demo="$PWD/build/demo-$kind.json"
+  rm -f "$demo"
+  build/demo "$demo" & local server=$!
+  for _ in $(seq 50); do [ -s "$demo" ] && break; sleep 0.1; done
+  export SIMCTL_CHILD_GODWIT_DEMO=$demo
+  for screen in $screens; do
+    look=light
+    case $screen in *:dark) look=dark ;; esac
+    xcrun simctl ui "$id" appearance $look
+    export SIMCTL_CHILD_GODWIT_SCREEN=${screen%:*}
+    start "$id" "$out.$screen"
+    if ! waitfor '^GODWIT demo' "$out.$screen" 120 || ! grep -q '^GODWIT demo ready' "$out.$screen"; then
+      status=1
+      echo "$screen: $(grep '^GODWIT' "$out.$screen" | tr '\n' ' ')"
+    fi
+    xcrun simctl io "$id" screenshot "build/shots/$kind-${screen/:/-}.png" 2>/dev/null
+  done
+  kill $server
   xcrun simctl shutdown "$id"
   return $status
 }
+
 # Both at once, each with its own log.
 run iPhone > build/run-iPhone.log 2>&1 & phone=$!
 run iPad > build/run-iPad.log 2>&1 & pad=$!
 status=0
 wait $phone || status=1
 wait $pad || status=1
-for kind in iPhone iPad; do echo "== $kind"; cat "build/run-$kind.log" "build/console-$kind.log"; done | tee build/console.log
+for kind in iPhone iPad; do echo "== $kind"; cat "build/run-$kind.log" build/console-$kind.log*; done | tee build/console.log
 reports=$(find ~/Library/Logs/DiagnosticReports -name 'Godwit*' -mmin -20 2>/dev/null)
 if [ -n "$reports" ]; then
   mkdir -p build/crash

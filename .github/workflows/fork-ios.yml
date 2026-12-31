@@ -60,7 +60,9 @@ jobs:
           ls -R build/dd/Build/Products/Debug-iphonesimulator/Godwit.app | head -40
       - name: Run in the simulator
         working-directory: ios
-        run: Tools/run-simulator.sh build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
+        run: |
+          (cd .. && go build -o ios/build/demo ./core/internal/testmail/demo)
+          Tools/run-simulator.sh build/dd/Build/Products/Debug-iphonesimulator/Godwit.app
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -68,6 +70,6 @@ jobs:
           path: |
             ios/build/xcodebuild.log
             ios/build/console.log
-            ios/build/shot-*.png
+            ios/build/shots/
             ios/build/crash/
           retention-days: 7

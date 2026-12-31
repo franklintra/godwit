@@ -12,7 +12,12 @@ struct GodwitApp: App {
             RootView()
                 .environment(model)
                 .environment(router)
-                .task { await model.start() }
+                .task {
+                    await model.start()
+                    #if DEBUG
+                    await Demo.run(model, router)
+                    #endif
+                }
                 .onOpenURL { router.open($0) }
         }
         .onChange(of: phase) { _, now in model.phaseChanged(now) }
