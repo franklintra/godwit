@@ -101,8 +101,12 @@ func TestSettingsDeviceTransferEnds(t *testing.T) {
 		t.Error("a closed dialog still hands the accounts over")
 	}
 
-	h.click(i18n.T("settings.device.button"))
+	// Opened again at once, the new offer outlives the close before it.
+	h.post(func() { h.device().show(); h.device().closed(); h.device().open = false; h.device().show() })
 	h.see(i18n.T("settings.device.waiting"))
+	if st := h.deviceState(); st.Phase != core.DevicePhaseWaiting {
+		t.Errorf("the reopened dialog's offer is %+v", st)
+	}
 	h.post(func() { h.device().state = core.DeviceTransferState{Phase: core.DevicePhaseExpired} })
 	h.see(i18n.T("settings.device.expired"))
 	h.click(i18n.T("settings.device.new"))

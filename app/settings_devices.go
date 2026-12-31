@@ -55,6 +55,10 @@ type deviceRouteForm struct {
 // from half a metre.
 const deviceCodeMax = 264
 
+// deviceWrites runs the dialog's calls in order: a dialog opened again right
+// after it closed must not have its offer taken back by that close.
+const deviceWrites = "device_transfer"
+
 func (d *deviceDialog) show() {
 	if d.open {
 		return
@@ -73,7 +77,7 @@ func (d *deviceDialog) start() {
 	var routes []core.DeviceRoute
 	var code qr.Code
 	svc := d.a.svc
-	d.a.do(func(ctx context.Context) (err error) {
+	d.a.writes.Chain(deviceWrites, func(ctx context.Context) (err error) {
 		if offer, err = svc.StartDeviceTransfer(ctx); err != nil {
 			return err
 		}
@@ -110,7 +114,7 @@ func (d *deviceDialog) start() {
 
 // stop takes the offer back; an offer already over loses only its state.
 func (d *deviceDialog) stop() {
-	d.a.do(func(ctx context.Context) error { return d.a.svc.StopDeviceTransfer(ctx) }, func(err error) {
+	d.a.writes.Chain(deviceWrites, func(ctx context.Context) error { return d.a.svc.StopDeviceTransfer(ctx) }, func(err error) {
 		if err != nil {
 			d.a.toastErr(err)
 		}
@@ -407,7 +411,7 @@ func (d *deviceDialog) save(r core.DeviceRoute) {
 	f := &d.form
 	f.busy, f.err = true, nil
 	gen := d.gen
-	d.a.do(func(ctx context.Context) error { return d.a.svc.SetDeviceRoute(ctx, r) }, func(err error) {
+	d.a.writes.Chain(deviceWrites, func(ctx context.Context) error { return d.a.svc.SetDeviceRoute(ctx, r) }, func(err error) {
 		if gen != d.gen || d.form.account != r.AccountID {
 			return
 		}
