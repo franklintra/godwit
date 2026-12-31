@@ -1,4 +1,521 @@
 import GodwitKit
 import SwiftUI
 
-struct ThreadListView: View { let mailbox: Mailbox; var body: some View { Text(verbatim: "list") } }
+/// The middle column: the mail of a mailbox, the drafts, the outbox or the masked addresses.
+struct ThreadListView: View {
+    let mailbox: Mailbox
+    @Environment(AppModel.self) private var model
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        content.onChange(of: isGone, initial: true) { if isGone { router.mailbox = .inbox } }
+    }
+
+    /// A view, a label, a folder or an account that was removed meanwhile.
+    private var isGone: Bool {
+        switch mailbox {
+        case .view(let id): !model.views.contains { $0.id == id }
+        case .label(let id): !model.labels.contains { $0.id == id }
+        case .folder(let account, let id): model.account(account) == nil || model.folders[account].map { !$0.contains { $0.id == id } } ?? false
+        case .unified, .masked: false
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch mailbox {
+        case .unified("outbox"): OutboxListView()
+        case .masked: MaskedListView()
+        case .unified("drafts"): DraftListView(mailbox: mailbox, account: nil)
+        // An account whose server has no drafts folder keeps them here all the same.
+        case .unified(let role) where role.hasPrefix("drafts:"): DraftListView(mailbox: mailbox, account: Int(role.dropFirst(7)))
+        case .folder(let account, _) where mailbox.role(model) == "drafts": DraftListView(mailbox: mailbox, account: account)
+        default: MailListView(mailbox: mailbox)
+        }
+    }
+}
+
+/// The rows of a mailbox and all that is done to them.
+struct MailListView: View {
+    let mailbox: Mailbox
+
+    @Environment(AppModel.self) private var model
+    @Environment(Router.self) private var router
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var phase
+    @State private var list: MailList
+    @State private var search = MailSearch()
+    @State private var selection: Set<MailRowID> = []
+    @State private var editing = EditMode.inactive
+    @State private var sheet: Sheet?
+    /// The row whose « Plus » is open.
+    @State private var more: MailRow?
+    /// Rows to delete for good, once confirmed.
+    @State private var purging: [MailRow] = []
+    /// The row whose conversation another part of the app has just closed.
+    @State private var closed: MailRowID?
+    @FocusState private var focused: Bool
+
+    private enum Sheet: Identifiable {
+        case move([MailRow]), labels([MailRow])
+        var id: String { switch self { case .move: "move"; case .labels: "labels" } }
+    }
+
+    init(mailbox: Mailbox) {
+        self.mailbox = mailbox
+        _list = State(initialValue: MailList(mailbox: mailbox))
+    }
+
+    private var isSearching: Bool { router.searching && search.isOn }
+    /// Where the rows on screen are, for the actions; nil for a search.
+    private var place: Mailbox? { isSearching ? nil : mailbox }
+    private var role: String { isSearching ? "" : mailbox.role(model) }
+
+    /// The rows shown: those an action is taking away are already gone.
+    private func shown(_ rows: [MailRow]) -> [MailRow] {
+        let leaving = model.actions.leaving
+        return leaving.isEmpty ? rows : rows.filter { leaving[$0.id] == nil }
+    }
+    private var visible: [MailRow] {
+        isSearching ? search.mail : shown(list.groups.isEmpty ? list.rows : list.groups.flatMap(\.rows))
+    }
+    private var chosen: [MailRow] { visible.filter { selection.contains($0.id) } }
+
+    var body: some View {
+        @Bindable var router = router
+        @Bindable var search = search
+        ScrollViewReader { scroll in
+            content(scroll)
+        }
+        .overlay { if isSearching { SearchResults(search: search, mailbox: mailbox, selection: $selection, openFile: open(file:)) { row($0) }.background(.background) } }
+        .safeAreaInset(edge: .top, spacing: 0) { CodeBanner() }
+        .environment(\.editMode, $editing)
+        .navigationTitle(Text(verbatim: editing.isEditing && !selection.isEmpty ? "\(selection.count) sélectionnés" : mailbox.title(model)))
+        .navigationSubtitle(Text(verbatim: subtitle))
+        .toolbar { toolbar }
+        .navigationBarBackButtonHidden(editing.isEditing)
+        .searchable(text: $search.text, tokens: $search.people, isPresented: $router.searching, prompt: "Rechercher") { person in
+            Text(verbatim: person.name.isEmpty ? person.address : person.name)
+        }
+        .searchScopes($search.scope, activation: .onSearchPresentation) {
+            Text("Cette boîte").tag(MailSearch.Scope.mailbox)
+            Text("Partout").tag(MailSearch.Scope.everywhere)
+        }
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .refreshable { await sync() }
+        .task(id: model.changes) { await list.refresh(model) }
+        .task(id: search.request(model.changes)) { await search.run(search.request(model.changes), in: mailbox, model) }
+        .task { await newDays() }
+        .onChange(of: phase) { if phase == .active { Task { await list.refresh(model) } } }
+        .onChange(of: model.sync.synced) { list.synced() }
+        .onChange(of: router.searching) { _, on in if !on { search.clear(); follow(router.thread) } }
+        .onChange(of: place, initial: true) { model.actions.mailbox = place }
+        .onChange(of: selection) { _, now in if !editing.isEditing { open(now) } }
+        .onChange(of: editing.isEditing) { selection = []; follow(router.thread) }
+        .onChange(of: router.thread) { _, now in follow(now) }
+        .onChange(of: model.actions.leaving) { _, leaving in
+            // The reader or a menu took the open conversation away: the next one opens.
+            if let closed, leaving[closed] != nil, width == .regular, !editing.isEditing { openNext(after: [closed]) }
+        }
+        .onChange(of: router.compactColumn) { _, column in
+            // Back on the iPhone: nothing is open, and the row can be tapped again.
+            if width == .compact, column != .detail { selection = editing.isEditing ? selection : []; router.thread = nil }
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .move(let rows): MoveSheet(targets: rows.map(\.target), from: place) { act($0, rows) }
+            case .labels(let rows): LabelSheet(targets: rows.map(\.target)) { await perform($0, rows) }
+            }
+        }
+        .confirmationDialog(Text(verbatim: more?.subject ?? ""), isPresented: Binding { more != nil } set: { if !$0 { more = nil } }, titleVisibility: .visible, presenting: more) { row in
+            Button(row.starred > 0 ? "Retirer le suivi" : "Suivre") { act(.star(row.starred == 0), [row]) }
+            Button("Déplacer…") { sheet = .move([row]) }
+            Button("Étiquettes…") { sheet = .labels([row]) }
+            if role != "junk" { Button("Déplacer dans les indésirables") { act(.junk, [row]) } }
+            Button("Annuler", role: .cancel) {}
+        }
+        .confirmationDialog("Supprimer définitivement ?", isPresented: Binding { !purging.isEmpty } set: { if !$0 { purging = [] } }, titleVisibility: .visible) {
+            Button("Supprimer définitivement", role: .destructive) { act(.purge, purging) }
+            Button("Annuler", role: .cancel) {}
+        } message: { Text("Les messages choisis seront aussi supprimés du serveur.") }
+    }
+
+    // MARK: The list
+
+    private func content(_ scroll: ScrollViewProxy) -> some View {
+        List(selection: $selection) {
+            if list.groups.isEmpty {
+                ForEach(shown(list.rows)) { row($0) }
+            } else {
+                ForEach(list.groups) { group in
+                    let rows = shown(group.rows), gone = group.rows.count - rows.count
+                    if group.total > gone {
+                        Section {
+                            ForEach(rows) { row($0) }
+                            if !group.cursor.isEmpty {
+                                spinner.task(id: group.rows.count) { Task { await list.loadMore(group: group.id) } }
+                            }
+                        } header: {
+                            HStack {
+                                Text(verbatim: group.name)
+                                Spacer()
+                                Text(group.total - gone, format: .number).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            if !list.rows.isEmpty { foot }
+        }
+        .listStyle(.plain)
+        .overlay { if visible.isEmpty, !isSearching { empty } }
+        .focused($focused)
+        .onKeyPress(.downArrow) { step(1, scroll) }
+        .onKeyPress(.upArrow) { step(-1, scroll) }
+        .onAppear { if width == .regular { focused = true } }
+    }
+
+    private func row(_ row: MailRow) -> some View {
+        MailRowView(row: row).equatable()
+            .tag(row.id)
+            .onAppear { if row.id == list.pagingRow { Task { await list.loadMore() } } }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button(row.unread > 0 ? "Lu" : "Non lu", systemImage: row.unread > 0 ? "envelope.open" : "envelope.badge") { act(.read(row.unread > 0), [row]) }
+                    .tint(.blue)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) { swipes(row) }
+            .contextMenu { menu(row) } preview: { MailPreview(row: row).environment(model) }
+    }
+
+    @ViewBuilder private func swipes(_ row: MailRow) -> some View {
+        switch role {
+        case "trash", "junk":
+            Button("Supprimer", systemImage: "trash") { purging = [row] }.tint(.red)
+            Button("Boîte de réception", systemImage: "tray") { act(.inbox, [row]) }.tint(.indigo)
+        case "archive":
+            Button("Boîte de réception", systemImage: "tray") { act(.inbox, [row]) }.tint(.indigo)
+            Button("Supprimer", systemImage: "trash") { act(.trash, [row]) }.tint(.red)
+        case "sent":
+            Button("Supprimer", systemImage: "trash") { act(.trash, [row]) }.tint(.red)
+        default:
+            Button("Archiver", systemImage: "archivebox") { act(.archive, [row]) }.tint(.purple)
+            Button("Supprimer", systemImage: "trash") { act(.trash, [row]) }.tint(.red)
+        }
+        Button("Plus", systemImage: "ellipsis") { more = row }.tint(.gray)
+    }
+
+    @ViewBuilder private func menu(_ row: MailRow) -> some View {
+        // On one of several chosen rows, the menu is for all of them.
+        let rows = editing.isEditing && selection.contains(row.id) && selection.count > 1 ? chosen : [row]
+        let unread = rows.contains { $0.unread > 0 }, plain = rows.contains { $0.starred == 0 }
+        if rows.count == 1, role != "trash", role != "junk" {
+            Button("Répondre", systemImage: "arrowshape.turn.up.left") { answer("reply", row) }
+            Button("Répondre à tous", systemImage: "arrowshape.turn.up.left.2") { answer("reply_all", row) }
+            Button("Transférer", systemImage: "arrowshape.turn.up.right") { answer("forward", row) }
+            Divider()
+        }
+        Button(unread ? "Marquer comme lu" : "Marquer comme non lu", systemImage: unread ? "envelope.open" : "envelope.badge") { act(.read(unread), rows) }
+        Button(plain ? "Suivre" : "Retirer le suivi", systemImage: plain ? "star" : "star.slash") { act(.star(plain), rows) }
+        Button("Étiquettes…", systemImage: "tag") { sheet = .labels(rows) }
+        Button("Déplacer…", systemImage: "folder") { sheet = .move(rows) }
+        Divider()
+        if ["archive", "junk", "trash"].contains(role) {
+            Button("Déplacer dans la boîte de réception", systemImage: "tray") { act(.inbox, rows) }
+        } else if role != "sent" {
+            Button("Archiver", systemImage: "archivebox") { act(.archive, rows) }
+        }
+        if role != "junk" { Button("Déplacer dans les indésirables", systemImage: "xmark.bin") { act(.junk, rows) } }
+        Button(role == "trash" || role == "junk" ? "Supprimer définitivement" : "Supprimer", systemImage: "trash", role: .destructive) { remove(rows) }
+    }
+
+    private var spinner: some View {
+        ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
+    }
+
+    /// Under the last row: the next page, then the server's older mail.
+    @ViewBuilder private var foot: some View {
+        if !list.isComplete {
+            // Its own task: this one is cancelled as soon as a row comes in.
+            spinner.task(id: list.rows.count) { Task { await list.loadMore() } }
+        } else if case .folder = mailbox {
+            switch list.older {
+            case .idle, .loading:
+                VStack(spacing: 4) {
+                    ProgressView()
+                    Text("Chargement des messages plus anciens…").font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
+                .task(id: list.older) { Task { await list.loadOlder() } }
+            case .failed(let why):
+                VStack(spacing: 6) {
+                    Text(verbatim: why).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button("Réessayer") { Task { await list.loadOlder(retry: true) } }.buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
+            case .done, .waiting: EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder private var empty: some View {
+        if let first = firstSync {
+            ContentUnavailableView {
+                ProgressView().controlSize(.large)
+            } description: {
+                VStack(spacing: 4) {
+                    Text("Premier chargement du courrier")
+                    if first.messages > 0 { Text("\(first.messages) messages reçus") }
+                    if first.foldersTotal > 0 { Text("Dossier \(min(first.foldersDone + 1, first.foldersTotal)) sur \(first.foldersTotal)") }
+                }
+            }
+        } else if !list.isLoaded {
+            ProgressView()
+        } else if let problem = list.problem {
+            ContentUnavailableView {
+                Label("Impossible d'afficher cette boîte", systemImage: "exclamationmark.triangle")
+            } description: { Text(verbatim: problem) } actions: {
+                Button("Réessayer") { Task { await list.refresh(model, everything: true) } }
+            }
+        } else if !list.isComplete {
+            // All that was read has left: there is more after it.
+            ProgressView().task(id: list.rows.count) { Task { await list.loadMore() } }
+        } else if case .folder = mailbox, list.older == .idle || list.older == .loading {
+            // Nothing here from the days this device keeps: the server may have older mail.
+            ProgressView().task(id: list.older) { Task { await list.loadOlder() } }
+        } else {
+            ContentUnavailableView {
+                Label("Aucun message", systemImage: Mailbox.symbol(role: role))
+            } description: {
+                if case .failed(let why) = list.older { Text(verbatim: why) }
+                else if case .view = mailbox { Text("Aucune conversation ne correspond à cette vue.") }
+            } actions: {
+                if case .failed = list.older { Button("Réessayer") { Task { await list.loadOlder(retry: true) } } }
+            }
+        }
+    }
+
+    /// How far the first sync of the mailbox's accounts is, all together; nil when none is under way.
+    private var firstSync: Core.Progress? {
+        let accounts = switch mailbox {
+        case .folder(let account, _): model.accounts.filter { $0.id == account }
+        default: model.accounts
+        }
+        let syncing = accounts.filter { model.sync.isFirstSync($0) && (model.syncing.contains($0.id) || model.sync.progress[$0.id] != nil) }
+        guard !syncing.isEmpty else { return nil }
+        return syncing.compactMap { model.sync.progress[$0.id] }.reduce(into: Core.Progress()) {
+            $0.messages += $1.messages
+            $0.foldersDone += $1.foldersDone
+            $0.foldersTotal += $1.foldersTotal
+        }
+    }
+
+    // MARK: The bars
+
+    private var subtitle: String {
+        let unread: Int = switch mailbox {
+        case .unified("inbox"): model.folders.values.joined().filter { $0.role == "inbox" }.reduce(0) { $0 + $1.unread + $1.mailboxUnread }
+        case .folder(let account, let id): ["sent", "junk", "trash"].contains(role) ? 0 : model.folders[account]?.first { $0.id == id }?.unread ?? 0
+        case .view(let id): model.views.first { $0.id == id }?.unread ?? 0
+        case .label(let id): model.labels.first { $0.id == id }?.unread ?? 0
+        default: 0
+        }
+        return unread == 0 ? "" : unread == 1 ? "1 non lu" : "\(unread.formatted()) non lus"
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if editing.isEditing {
+            ToolbarItem(placement: .topBarLeading) {
+                let all = selection.count >= visible.count
+                Button(all ? "Tout désélectionner" : "Tout sélectionner") { selection = all ? [] : Set(visible.map(\.id)) }
+            }
+            ToolbarItem(placement: .topBarTrailing) { Button("OK") { withAnimation { editing = .inactive } } }
+            ToolbarItemGroup(placement: .bottomBar) { batch }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Plus", systemImage: "ellipsis") {
+                    Button("Sélectionner", systemImage: "checkmark.circle") { withAnimation { editing = .active } }.disabled(visible.isEmpty)
+                    if !isSearching, !["sent", "junk", "trash"].contains(role) {
+                        Button("Tout marquer comme lu", systemImage: "envelope.open") { readAll() }
+                    }
+                }
+            }
+            if width == .compact {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { compose }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { compose }
+            }
+        }
+    }
+
+    private var compose: some View {
+        Button("Nouveau message", systemImage: "square.and.pencil") {
+            let account = if case .folder(let id, _) = mailbox { id } else { 0 }
+            router.sheet = .compose(.new(accountID: account))
+        }
+    }
+
+    @ViewBuilder private var batch: some View {
+        let rows = chosen, unread = rows.contains { $0.unread > 0 }, plain = rows.contains { $0.starred == 0 }
+        Menu("Marquer", systemImage: "envelope.open") {
+            Button(unread ? "Marquer comme lu" : "Marquer comme non lu", systemImage: unread ? "envelope.open" : "envelope.badge") { act(.read(unread), rows) }
+            Button(plain ? "Suivre" : "Retirer le suivi", systemImage: plain ? "star" : "star.slash") { act(.star(plain), rows) }
+            Button("Étiquettes…", systemImage: "tag") { sheet = .labels(rows) }
+            if role != "junk" { Button("Déplacer dans les indésirables", systemImage: "xmark.bin") { act(.junk, rows) } }
+        }
+        .disabled(rows.isEmpty)
+        Spacer()
+        Button("Déplacer", systemImage: "folder") { sheet = .move(rows) }.disabled(rows.isEmpty)
+        Spacer()
+        if ["archive", "junk", "trash"].contains(role) {
+            Button("Déplacer dans la boîte de réception", systemImage: "tray") { act(.inbox, rows) }.disabled(rows.isEmpty)
+        } else if role != "sent" {
+            Button("Archiver", systemImage: "archivebox") { act(.archive, rows) }.disabled(rows.isEmpty)
+        }
+        Spacer()
+        Button("Supprimer", systemImage: "trash") { remove(rows) }.disabled(rows.isEmpty)
+    }
+
+    // MARK: Opening
+
+    private func open(_ now: Set<MailRowID>) {
+        guard now.count == 1, let row = visible.first(where: { now.contains($0.id) }), row.target.threadID != 0 else { return }
+        if router.thread != row.target.threadID || width == .compact { router.thread = row.target.threadID }
+    }
+
+    /// Another part of the app opened or closed a conversation: the list shows which.
+    private func follow(_ thread: Int?) {
+        if thread == nil, width == .compact, router.compactColumn == .detail { router.compactColumn = .content }
+        guard !editing.isEditing else { return }
+        closed = thread == nil && selection.count == 1 ? selection.first : nil
+        guard let thread else { selection = []; return }
+        if !chosen.contains(where: { $0.target.threadID == thread }) {
+            selection = visible.first { $0.target.threadID == thread }.map { [$0.id] } ?? []
+        }
+    }
+
+    private func open(file: Core.FoundAttachment) {
+        Task {
+            do {
+                let thread = try await model.engine.getMessageText(id: file.messageID).threadID
+                if thread != 0 { router.thread = thread }
+            } catch { model.actions.fail(error) }
+        }
+    }
+
+    private func step(_ by: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+        let rows = visible
+        guard !editing.isEditing, !rows.isEmpty else { return .ignored }
+        let at = rows.firstIndex { selection.contains($0.id) }.map { $0 + by } ?? 0
+        let next = rows[min(max(at, 0), rows.count - 1)].id
+        selection = [next]
+        scroll.scrollTo(next)
+        return .handled
+    }
+
+    private func answer(_ mode: String, _ row: MailRow) {
+        Task {
+            do {
+                var message = row.target.message?.id ?? 0
+                if message == 0 {
+                    // The desktop's draftSource: a reply answers the engine's target, a forward takes the newest.
+                    let thread = try await model.engine.getThread(id: row.target.threadID)
+                    message = mode == "forward" || thread.replyTarget == 0 ? thread.messages.last?.id ?? 0 : thread.replyTarget
+                }
+                if message != 0 { router.sheet = .compose(.init(start: .answer(accountID: row.target.accountID, mode: mode, messageID: message))) }
+            } catch { model.actions.fail(error) }
+        }
+    }
+
+    // MARK: Acting
+
+    private func remove(_ rows: [MailRow]) {
+        if role == "trash" || role == "junk" { purging = rows } else { act(.trash, rows) }
+    }
+
+    private func act(_ op: MailOperation, _ rows: [MailRow]) {
+        guard !rows.isEmpty else { return }
+        advance(past: rows, op)
+        Task { await perform(op, rows) }
+        if editing.isEditing { withAnimation { editing = .inactive } }
+    }
+
+    private func perform(_ op: MailOperation, _ rows: [MailRow]) async {
+        list.patch(op, Set(rows.map(\.id)), model)
+        // What was shown at once is not what the engine did: read it all again.
+        if await !model.actions.perform(op, on: rows.map(\.target), in: place) { await list.refresh(model, everything: true) }
+    }
+
+    /// On the iPad, the next conversation opens when the open one leaves the list, as in Mail.
+    private func advance(past rows: [MailRow], _ op: MailOperation) {
+        guard !editing.isEditing, let thread = router.thread, rows.contains(where: { $0.target.threadID == thread }), model.actions.leaves(op, place) else { return }
+        if width != .regular || !openNext(after: Set(rows.map(\.id))) { router.thread = nil }
+    }
+
+    /// Opens the row after these, else the one before; false when there is none.
+    @discardableResult
+    private func openNext(after gone: Set<MailRowID>) -> Bool {
+        closed = nil
+        let all = isSearching ? search.mail : list.groups.isEmpty ? list.rows : list.groups.flatMap(\.rows)
+        let leaving = model.actions.leaving
+        func stays(_ row: MailRow) -> Bool { !gone.contains(row.id) && leaving[row.id] == nil }
+        guard let at = all.lastIndex(where: { gone.contains($0.id) }),
+              let next = all[(at + 1)...].first(where: stays) ?? all[..<at].last(where: stays) else { return false }
+        selection = [next.id]
+        return true
+    }
+
+    private func readAll() {
+        Task {
+            do {
+                switch mailbox {
+                case .view(let id): _ = try await model.engine.markViewRead(id: id)
+                default: for view in list.views { _ = try await model.engine.markAllAsRead(v: view) }
+                }
+            } catch { model.actions.fail(error) }
+        }
+    }
+
+    // MARK: Time
+
+    private func sync() async {
+        if case .folder(let account, _) = mailbox { await model.syncNow([account]) } else { await model.syncAll() }
+    }
+
+    /// « hier » and « lundi » are other days after midnight.
+    private func newDays() async {
+        for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged).map({ _ in () }) {
+            await list.refresh(model, everything: true)
+        }
+    }
+}
+
+/// The start of a conversation's newest message, over its row.
+private struct MailPreview: View {
+    let row: MailRow
+    @Environment(AppModel.self) private var model
+    @State private var text: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: row.who).font(.headline).lineLimit(2)
+                Spacer()
+                Text(verbatim: row.time).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Text(verbatim: row.subject).font(.title3.weight(.semibold)).lineLimit(3)
+            Divider()
+            Text(verbatim: text ?? row.snippet).font(.body).frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .frame(idealWidth: 420, maxWidth: 480, minHeight: 260, idealHeight: 480, maxHeight: 560, alignment: .top)
+        .task {
+            var id = row.target.message?.id
+            if id == nil { id = try? await model.engine.getThread(id: row.target.threadID).messages.last?.id }
+            guard let id, let message = try? await model.engine.getMessageText(id: id) else { return }
+            let start = message.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1500)
+            if !start.isEmpty { text = String(start) }
+        }
+    }
+}

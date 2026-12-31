@@ -12,6 +12,7 @@ final class AppModel {
     /// Calls before `ready` fail with EngineError.closed.
     let engine: Engine
     @ObservationIgnored private(set) lazy var actions = MailActions(model: self)
+    let sync = SyncStatus()
 
     private(set) var accounts: [Core.Account] = []
     private(set) var folders: [Int: [Core.Folder]] = [:]
@@ -94,7 +95,7 @@ final class AppModel {
 
     /// Asks every account for new mail; the lists follow the events.
     func syncAll() async {
-        for account in accounts { try? await engine.syncNow(accountID: account.id) }
+        await syncNow(accounts.filter { $0.kind != "local_archive" }.map(\.id))
     }
 
     func account(_ id: Int) -> Core.Account? { accounts.first { $0.id == id } }
@@ -112,18 +113,20 @@ final class AppModel {
     }
 
     private func take(_ event: Core.Event) {
+        sync.take(event)
         switch event.type {
         case "sync.started": syncing.insert(event.accountID)
         case "sync.finished", "sync.failed":
             syncing.remove(event.accountID)
             mark([.accounts, .folders, .mail, .codes])
         case "message.received": mark([.mail, .codes, .folders, .views])
-        case "messages.changed": mark([.mail, .folders, .views])
+        case "messages.changed": mark(codes.isEmpty ? [.mail, .folders, .views] : [.mail, .folders, .views, .codes]) // a code's mail can leave the inbox
         case "accounts.changed", "identities.changed", "signatures.changed": mark([.accounts])
         case "folders.changed": mark([.folders])
         case "labels.changed": mark([.labels, .mail])
         case "settings.changed": mark([.settings, .views, .mail])
         case "drafts.changed", "outbox.changed", "drafts.conflict": mark([.drafts])
+        case "simplelogin.changed": mark([.mail, .folders]) // which mail the inbox shows, and the names of its senders
         case "events.dropped": mark([.accounts, .folders, .views, .labels, .codes, .settings, .mail, .drafts])
         default: break
         }
