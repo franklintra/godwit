@@ -108,6 +108,9 @@ func gui(ctx context.Context, dataDir, open string) int {
 	// redact its own by, so it keeps none for one.
 	log.SetOutput(bestEffort{os.Stderr})
 	mygo.App.SetName("Godwit")
+	if os.Getenv("MYGO_GENERATE") == "" {
+		memLog(dataDir, "ui")
+	}
 	if !packaged() { // the Microsoft Store updates the MSIX
 		mygo.Use(updater.Plugin) // checks GitHub releases daily; a no-op in dev builds
 	}
