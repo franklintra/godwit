@@ -1258,10 +1258,12 @@ func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail
 	return err
 }
 
-// ListFolders returns the account's folders with their unread counts, but the
-// one where mail put away waits (ADR 0076). Each role
-// is on one folder at most, the one mailsync.RoleFolder resolves; inbox and
-// Gmail's Starred (flagged) are detected only.
+// ListFolders returns the account's folders with their unread counts. The one
+// of role snoozed is where mail put away waits (ADR 0076): it tells the
+// account of a message there, and an interface shows Snoozed, not a row of
+// it, nor offers it as a place to move mail to. Each role
+// is on one folder at most, the one mailsync.RoleFolder resolves; inbox,
+// snoozed and Gmail's Starred (flagged) are detected only.
 func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, error) {
 	sc := s.accessScope(ctx)
 	// Roles resolve over every folder, as mailsync.RoleFolder does; the scope only hides rows (ADR 0045).
@@ -1341,12 +1343,12 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 	}
 	out := make([]Folder, 0, len(rows.Values))
 	for _, r := range rows.Values {
-		if store.Int(r[6]) == 0 || store.Str(r[3]) == mailsync.RoleSnoozed { // mail put away has its own list (Snoozed)
+		if store.Int(r[6]) == 0 {
 			continue
 		}
 		id := store.Int(r[0])
 		det := store.Str(r[3])
-		if det != "inbox" && det != "flagged" {
+		if det != "inbox" && det != "flagged" && det != mailsync.RoleSnoozed {
 			det = ""
 		}
 		cnt := byFolder[id]

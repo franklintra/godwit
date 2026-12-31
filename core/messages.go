@@ -955,15 +955,16 @@ type target struct {
 	in                 []shownAt // where it shows, in shownFolder's order
 }
 
-// shownAt is a folder a message shows in and its rank in shownFolder's order:
-// 0 the inbox, 1 another folder, 2 All Mail.
+// shownAt is a folder a message shows in and its rank as a place to leave:
+// 0 the inbox, or where mail put away waits to come back to it (ADR 0076), 1
+// another folder, 2 All Mail.
 type shownAt struct {
 	folder int64
 	rank   int
 }
 
 // shownAts is the column of message alias m that scanShownAts reads.
-const shownAts = `(SELECT group_concat(sl.folder_id || ':' || CASE sf.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 2 ELSE 1 END, ' ')
+const shownAts = `(SELECT group_concat(sl.folder_id || ':' || CASE sf.role WHEN 'inbox' THEN 0 WHEN '` + mailsync.RoleSnoozed + `' THEN 0 WHEN 'all' THEN 2 ELSE 1 END, ' ')
 	FROM message_locations sl JOIN folders sf ON sf.id = sl.folder_id WHERE sl.message_id = m.id AND sl.shown)`
 
 func scanShownAts(v any) []shownAt {

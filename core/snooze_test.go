@@ -213,7 +213,7 @@ func TestSnoozeOnTwoDevices(t *testing.T) {
 			fs, err := b.s.ListFolders(bg, b.acc.ID)
 			require.NoError(t, err)
 			for _, f := range fs {
-				assert.NotEqual(t, mail.SnoozeFolder, f.Name)
+				assert.Equal(t, f.Name == mail.SnoozeFolder, f.Role == "snoozed")
 			}
 			hits, err := b.s.Search(bg, 0, "Godwit", 10)
 			require.NoError(t, err)
@@ -876,4 +876,59 @@ func TestSnoozeTimesAt(t *testing.T) {
 		}
 		assert.Equal(t, c.want, strings.Join(got, ", "), c.name)
 	}
+}
+
+// A device that keeps one month of mail still knows of older mail put away,
+// and has it once it is back.
+func TestSnoozeOldMailOnShortWindow(t *testing.T) {
+	_, ds := newDevices(t, 2)
+	a, b := ds[0], ds[1]
+	_, err := b.s.UpdateAccount(bg, b.acc.ID, AccountPatch{Sync: &SyncRange{Months: 1}})
+	require.NoError(t, err)
+	a.put(t, "INBOX", eml("ancient@x", "Bob <bob@example.com>", "alice@example.org", "ancient", "Mon, 05 Oct 2020 09:00:00 +0000", "x"))
+	a.put(t, "INBOX", eml("fresh@x", "Bob <bob@example.com>", "alice@example.org", "fresh", time.Now().Format(time.RFC1123Z), "x"))
+	a.sync(t)
+	b.sync(t)
+	require.Equal(t, []string{"fresh"}, b.inbox(t))
+	a.snooze(t, a.clock.Now().Add(time.Hour), "ancient@x")
+	a.sync(t)
+	b.sync(t)
+	assert.Equal(t, []string{"ancient"}, b.waiting(t))
+	b.later(t, time.Hour) // b alone brings it back
+	b.sync(t)
+	a.later(t, time.Hour)
+	assert.Equal(t, []string{"ancient", "fresh"}, a.inbox(t))
+	assert.Equal(t, a.inbox(t), b.inbox(t))
+	clean(t, a, b)
+}
+
+// A conversation that waits asks nothing of the user: it is in no view until
+// it is back.
+func TestSnoozedLeavesViews(t *testing.T) {
+	_, ds := newDevices(t, 1)
+	a := ds[0]
+	a.put(t, "INBOX", eml("ask@x", "Bob <bob@example.com>", "alice@example.org", "ask", time.Now().Add(-time.Hour).Format(time.RFC1123Z), "Can you?"))
+	a.put(t, "INBOX", eml("ask2@x", "Bob <bob@example.com>", "alice@example.org", "ask2", time.Now().Format(time.RFC1123Z), "And you?"))
+	a.sync(t)
+	views, err := a.s.SavedViews(bg)
+	require.NoError(t, err)
+	require.NotEmpty(t, views)
+	in := func() []string {
+		c, err := a.s.ViewContents(bg, views[0].ID, 10)
+		require.NoError(t, err)
+		out := []string{}
+		for _, g := range c.Groups {
+			for _, r := range g.Items {
+				out = append(out, r.Subject)
+			}
+		}
+		return out
+	}
+	require.Equal(t, []string{"ask2", "ask"}, in())
+	a.snooze(t, a.clock.Now().Add(time.Hour), "ask@x")
+	assert.Equal(t, []string{"ask2"}, in())
+	a.sync(t)
+	assert.Equal(t, []string{"ask2"}, in())
+	a.later(t, time.Hour)
+	assert.Equal(t, []string{"ask", "ask2"}, in())
 }
