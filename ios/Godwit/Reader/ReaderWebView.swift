@@ -32,6 +32,8 @@ struct ReaderWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ReaderPageView {
         let c = Self.configuration(images: mail.images)
+        // On screen only: a link on paper is of no use. iOS finds them on the device, without the page's scripts.
+        c.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
         c.userContentController.add(context.coordinator, contentWorld: Self.world, name: "godwit")
         let view = ReaderPageView(frame: .zero, configuration: c)
         view.navigationDelegate = context.coordinator
@@ -106,14 +108,12 @@ struct ReaderWebView: UIViewRepresentable {
 
         /// A long press shows where a link goes, in full, and loads nothing.
         func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void) {
-            guard let url = element.linkURL else { completionHandler(nil); return }
-            let mailto = url.scheme?.lowercased() == "mailto"
+            // What iOS found in the text has iOS's own menu.
+            guard let url = element.linkURL, let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { completionHandler(nil); return }
+            let mailto = scheme == "mailto"
             let address = mailto ? ReaderWords.mailtoAddress(url) : url.absoluteString
             completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: { ReaderLinkPreview.controller(url) }, actionProvider: { [weak self] _ in
                 var actions = [UIAction(title: mailto ? "Nouveau message" : "Ouvrir", image: UIImage(systemName: mailto ? "square.and.pencil" : "safari")) { _ in self?.open(url) }]
-                if !mailto {
-                    actions.append(UIAction(title: "Ouvrir dans le navigateur", image: UIImage(systemName: "arrow.up.forward.app")) { _ in UIApplication.shared.open(url) })
-                }
                 actions.append(UIAction(title: mailto ? "Copier l'adresse" : "Copier le lien", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = address })
                 return UIMenu(children: actions)
             }))
