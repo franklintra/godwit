@@ -58,11 +58,10 @@ func (p *palette) archiveKey() string { return fmt.Sprintf("%q %v", p.query, p.f
 func (p *palette) archiveQuery() (q core.ArchiveQuery, without []string, ok bool) {
 	sf := p.sf()
 	q = core.ArchiveQuery{Text: strings.TrimSpace(p.query), Since: spanStart(p.a.clock.Now(), sf.span), HasAttachments: sf.attach}
-	if from := strings.TrimSpace(sf.from); strings.Contains(from, "@") {
-		_, addr := sender(from)
-		q.From = cmp.Or(addr, from)
-	} else { // a part of a name: words, as the archive's sender is an address
-		q.Text = strings.TrimSpace(q.Text + " " + from)
+	if _, addr := sender(sf.from); addr != "" {
+		q.From = addr
+	} else { // a part of one: words, as the archive's sender is a whole address
+		q.Text = strings.TrimSpace(q.Text + " " + strings.TrimSpace(sf.from))
 	}
 	acc, known := p.a.accountByID(sf.acc)
 	if known && acc.Kind != core.KindLocalArchive {

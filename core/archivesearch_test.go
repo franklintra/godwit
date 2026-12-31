@@ -180,7 +180,7 @@ func TestArchiveErrors(t *testing.T) {
 	}{
 		"key":         {status(401), ErrArchiveKey, ErrArchiveKey},
 		"gone":        {status(404), ErrArchiveAnswer, ErrArchiveGone},
-		"bad request": {status(400), ErrArchiveAnswer, ErrArchiveAnswer},
+		"bad request": {status(400), ErrArchiveQuery, ErrArchiveAnswer},
 		"unavailable": {status(503), ErrArchiveUnavailable, ErrArchiveUnavailable},
 		"broken":      {status(500), ErrArchiveAnswer, ErrArchiveAnswer},
 		"redirect":    {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL+r.URL.Path, 302) }, ErrArchiveAnswer, ErrArchiveAnswer},

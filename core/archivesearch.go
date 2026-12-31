@@ -230,8 +230,11 @@ func (s *Service) SearchArchive(ctx context.Context, q ArchiveQuery) (ArchivePag
 		Meaning bool         `json:"meaning"`
 	}
 	if err := s.archiveJSON(ctx, a, "/v1/search", v, archiveTimeout, archivePageBytes, &page); err != nil {
-		if errors.Is(err, ErrArchiveGone) {
+		switch {
+		case errors.Is(err, ErrArchiveGone):
 			err = ErrArchiveAnswer
+		case errors.Is(err, errArchiveRefused): // no letter or digit in it, or too long once in an address
+			err = ErrArchiveQuery
 		}
 		return ArchivePage{}, err
 	}

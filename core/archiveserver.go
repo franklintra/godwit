@@ -37,6 +37,10 @@ var (
 	ErrArchiveQuery       = errors.New("a search of the archive needs words or a sender")
 )
 
+// errArchiveRefused is the archive's 400: a search it cannot do, else an
+// answer no archive gives.
+var errArchiveRefused = fmt.Errorf("%w: HTTP 400", ErrArchiveAnswer)
+
 // Limits of the archive's answers. Variables so tests can lower them.
 var (
 	archiveTimeout           = 15 * time.Second // a check or a search
@@ -251,6 +255,8 @@ func (s *Service) archiveGet(ctx context.Context, a ArchiveServer, path string, 
 	}
 	res.Body.Close()
 	switch res.StatusCode {
+	case http.StatusBadRequest:
+		return nil, errArchiveRefused
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, ErrArchiveKey
 	case http.StatusNotFound:

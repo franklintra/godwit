@@ -117,7 +117,7 @@ func TestPaletteArchiveFilters(t *testing.T) {
 	p := palette{a: h.app, query: "devis"}
 	for _, c := range []struct {
 		from, text, sender string
-	}{{"Carol <carol@example.com>", "devis", "carol@example.com"}, {"carol@example.com", "devis", "carol@example.com"}, {"carol", "devis carol", ""}} {
+	}{{"Carol <carol@example.com>", "devis", "carol@example.com"}, {"carol@example.com", "devis", "carol@example.com"}, {"carol", "devis carol", ""}, {"@example.com", "devis @example.com", ""}} {
 		p.filters = []palFilter{{kind: "from", set: func(f *searchFilters) { f.from = c.from }}, {kind: "attach", set: func(f *searchFilters) { f.attach = true }}, {kind: "span", set: func(f *searchFilters) { f.span = 4 }}}
 		q, without, ok := p.archiveQuery()
 		if !ok || len(without) != 0 || q.Text != c.text || q.From != c.sender || !q.HasAttachments || q.Since.IsZero() {

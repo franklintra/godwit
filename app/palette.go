@@ -93,7 +93,7 @@ type palGroup struct {
 func (a *App) openPalette() {
 	// finding carries on: an answer still on its way from before must not match a new search
 	a.palette = palette{a: a, open: true, hover: -1, finding: a.palette.finding, arch: archiveFind{run: a.palette.arch.run}}
-	a.palette.arch.run.Stop() // but the archive is not asked for what nobody waits for
+	a.palette.arch.run.Stop() // an archive search nobody waits for ends
 	a.readArchive()
 }
 
