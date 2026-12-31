@@ -183,11 +183,11 @@ func TestLedgerResumeWaitsForEveryApproval(t *testing.T) {
 
 	ended, err := e.l.claimExternal(ctx, as[1])
 	require.NoError(t, err)
-	require.NoError(t, e.l.resume(ctx, job.id))
+	require.NoError(t, e.l.told(ctx, job, true))
 	assert.Equal(t, "interrupted", e.state(t, job.id), "one still executing")
 	require.NoError(t, e.l.finish(ctx, as[1], "done", "{}", nil, nil, "executed"))
 	require.NoError(t, ended(ctx, true))
-	require.NoError(t, e.l.resume(ctx, job.id))
+	require.NoError(t, e.l.told(ctx, job, true))
 	assert.Equal(t, []int64{job.id}, e.host.resumed, "resumed once")
 
 	require.NoError(t, e.l.unclaim(ctx, job.id))

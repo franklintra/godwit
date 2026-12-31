@@ -561,7 +561,7 @@ func (s *Service) applyUpdate(ctx context.Context, a Approval) ([]sqlite.Stateme
 // write an empty draft (the first generation is written directly), those that
 // change nothing (audited no_change), and those a session grant covers (audited auto:session). It returns the
 // approvals as they are now, and whether any was decided; the caller then
-// resumes the run (runLedger.resume).
+// resumes the run (runLedger.told).
 func (s *Service) applyInitial(ctx context.Context, as []Approval) ([]Approval, bool) {
 	applied := false
 	for i, a := range as {

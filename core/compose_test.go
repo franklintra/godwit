@@ -305,8 +305,9 @@ func TestCleanOrphansOtherDataDirSpelling(t *testing.T) {
 	if err := os.Symlink(e.dir, link); err != nil {
 		t.Skip(err)
 	}
-	e.s.dataDir = link
-	require.NoError(t, e.s.cleanOrphans(bg))
+	// Its own Service: e.s's background sweeps read dataDir.
+	moved := &Service{db: e.s.db, dataDir: link}
+	require.NoError(t, moved.cleanOrphans(bg))
 	entries, _ := os.ReadDir(filepath.Join(e.dir, "outbox"))
 	assert.Len(t, entries, 1)
 }

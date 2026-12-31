@@ -39,6 +39,7 @@ type witPageFixture struct {
 	messages []int64
 	models   int
 	searches int
+	sidebars int
 	asks     []string
 	navs     []int
 	urls     []string
@@ -76,6 +77,7 @@ func newWitPageFixture(t *testing.T, setup ...func(*coretest.Env)) *witPageFixtu
 		OpenMessage:         func(id int64) { f.record(func() { f.messages = append(f.messages, id) }) },
 		OpenModels:          func() { f.record(func() { f.models++ }) },
 		Navigate:            func(dir int) { f.record(func() { f.navs = append(f.navs, dir) }) },
+		Sidebar:             func() { f.record(func() { f.sidebars++ }) },
 		Search:              func() { f.record(func() { f.searches++ }) },
 		NewConversation:     func() { f.record(func() { f.navs = append(f.navs, 0) }) },
 		OnLink:              func(u string) { f.record(func() { f.urls = append(f.urls, u) }) },
@@ -261,6 +263,8 @@ func TestWitPageCallbacks(t *testing.T) {
 	assert.Equal(t, []int{-1, 1}, f.navs)
 	require.NoError(t, f.p.Search(f.ctx()))
 	assert.Equal(t, 1, f.searches)
+	require.NoError(t, f.p.Sidebar(f.ctx()))
+	assert.Equal(t, 1, f.sidebars)
 
 	// links go to native, which handles them as mail's: http(s) after its dialog, mailto as a draft
 	require.NoError(t, f.p.OpenLink(f.ctx(), "https://example.com/a"))

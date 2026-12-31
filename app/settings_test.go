@@ -376,6 +376,29 @@ func TestSettingsRemoveAccount(t *testing.T) {
 	}
 }
 
+// Removing an account can take a while: the confirm button spins until it ends (#1193).
+func TestSettingsRemoveAccountSpins(t *testing.T) {
+	h, acc := withAccount(t)
+	h.openSettings(accountRoute(acc.ID))
+	release := make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	h.app.writes.Chain(accountRoute(acc.ID), func(context.Context) error { <-release; return nil }, nil) // the removal waits its turn after it
+	h.clickRemove()
+	width := func() float32 { // the button's content is no node of its own: the spinner shows as the room it takes
+		b, ok := h.tt.AccessByRole(ui.RoleButton, "删除")
+		if !ok {
+			t.Fatalf("no confirm button: %q", h.tt.Texts())
+		}
+		return b.Bounds.W
+	}
+	idle := width()
+	h.click("删除")
+	h.until("the spinner", func() bool { return width() >= idle+theme.Icon })
+	free()
+	h.until("onboarding", func() bool { return h.app.route.Page == PageOnboarding })
+}
+
 func TestSettingsReauthBanner(t *testing.T) {
 	h, acc := withAccount(t)
 	h.openSettings(accountRoute(acc.ID))
@@ -1077,13 +1100,13 @@ func TestLocalAPICopyWarnsFullAccess(t *testing.T) {
 	h.aiTab(aiApps)
 	h.see("允许这台电脑上的 AI 工具（godwit mcp）和脚本（godwit call）连接 Godwit")
 	h.see("完整的本机 API 能读取邮件、发送邮件、修改账户和设置")
-	h.see("只能读取邮件和写草稿，能读哪些邮件看「AI 工具能访问的邮件」，能否发信看「通过 MCP 发送」")
+	h.see("只能读取邮件及附件、写草稿，能读哪些邮件看「AI 工具能访问的邮件」，能否发信看「通过 MCP 发送」")
 	i18n.SetLanguage("en")
 	live.Bump()
 	h.tt.Frame()
 	h.see("Lets AI tools (godwit mcp) and scripts (godwit call) on this computer connect to Godwit")
 	h.see("The full Local API can read mail, send mail, and change accounts and settings")
-	h.see("can only read mail and write drafts, Mail AI tools can access decides which mail, and Send through MCP decides whether they can send")
+	h.see("can only read mail and its attachments and write drafts, Mail AI tools can access decides which mail, and Send through MCP decides whether they can send")
 }
 
 // A data directory other than the default goes into the MCP config.

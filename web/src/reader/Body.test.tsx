@@ -30,6 +30,8 @@ vi.mock("@/mygo", () => ({
     search: vi.fn(async () => {}),
     save: vi.fn(async () => {}),
     print: vi.fn(async () => {}),
+    sidebar: vi.fn(async () => {}),
+    act: vi.fn(async () => {}),
   },
   events: {
     readerBinding: { on: h.on(h.binding) },
@@ -533,6 +535,42 @@ test("shortcuts from iframe: ⌘[ inside the iframe → navigate(-1)", async () 
   expect(api.navigate).toHaveBeenLastCalledWith(1, 1);
 });
 
+test("the list's single keys in the iframe act on the open mail, once while held", async () => {
+  const { doc, win } = await start(body(1, "<p>x</p>"));
+  const press = (init: KeyboardEventInit, on: Element = doc.body) => {
+    const e = new win.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    on.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  expect(press({ key: "e", code: "KeyE" })).toBe(true);
+  press({ key: "#", code: "Digit3", shiftKey: true });
+  press({ key: "Delete", code: "Delete" });
+  press({ key: "u", code: "KeyU" });
+  press({ key: "s", code: "KeyS" });
+  press({ key: "у", code: "KeyE" }); // Cyrillic layout
+  expect(vi.mocked(api.act).mock.calls).toEqual(
+    ["archive", "delete", "delete", "toggle_read", "toggle_star", "archive"].map((a) => [1, a]),
+  );
+  vi.mocked(api.act).mockClear();
+  press({ key: "e", code: "KeyE", repeat: true });
+  expect(press({ key: "E", code: "KeyE", shiftKey: true })).toBe(false);
+  expect(press({ key: ".", code: "KeyE" })).toBe(false); // Dvorak: the letter typed counts
+  press({ key: "e", code: "KeyE", altKey: true });
+  const field = doc.body.appendChild(doc.createElement("input"));
+  expect(press({ key: "e", code: "KeyE" }, field)).toBe(false);
+  expect(api.act).not.toHaveBeenCalled();
+});
+
+test("⌘B in the iframe or the page → sidebar()", async () => {
+  const { doc, win } = await start(body(1, "<p>x</p>"));
+  const init = { key: "b", code: "KeyB", metaKey: true, bubbles: true, cancelable: true };
+  doc.body.dispatchEvent(new win.KeyboardEvent("keydown", init));
+  expect(api.sidebar).toHaveBeenCalledExactlyOnceWith(1);
+  window.dispatchEvent(new KeyboardEvent("keydown", init));
+  window.dispatchEvent(new KeyboardEvent("keydown", { ...init, repeat: true }));
+  expect(api.sidebar).toHaveBeenCalledTimes(2);
+});
+
 test("area[data-href] in the iframe → openLink", async () => {
   const { doc } = await start(
     body(1, '<map name="m"><area data-href="https://a.example/m" alt="m"></map>'),
@@ -644,6 +682,20 @@ test("dark mail sits on the chosen dark theme's background, and follows a change
   expect(slate.backgroundColor).toBe("rgb(34, 39, 46)"); // Slate's #22272e, not a black box on a gray pane
   const text = next.win.getComputedStyle(next.doc.getElementById("primary") as HTMLElement).color;
   expect(Number(text.match(/\d+/)?.[0])).toBeGreaterThan(150);
+});
+
+test("where WebKit darkens light pages, dark mail keeps its own colours for it", async () => {
+  history.replaceState(null, "", "?enginedark");
+  try {
+    const html = `<div id="paper" style="background:#fff;color:#111">Order received</div>`;
+    const { frame, doc } = await start(body(1, html, { theme: darkTheme }));
+    expect(doc.getElementById("paper")?.getAttribute("style")).toBe("background:#fff;color:#111");
+    expect(frame.style.colorScheme).toBe("light");
+    expect(document.documentElement.style.colorScheme).toBe("dark"); // the page's own colours stay
+  } finally {
+    document.documentElement.style.colorScheme = "";
+    history.replaceState(null, "", location.pathname);
+  }
 });
 
 test("first-line and first-letter styles keep their complete original region while ordinary text adapts", async () => {

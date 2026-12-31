@@ -274,8 +274,14 @@ function draftHTML(args: string): string {
 const fmt = (d: Date) =>
   `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
-/** The read-only signature: Go's sanitized HTML (core.SignatureShown), "" for none. */
-const sigOf = (s: { signatureHtml: string }) => s.signatureHtml;
+/**
+ * The read-only signature: Go's sanitized HTML (core.SignatureShown), "" for none, and which of the
+ * signatures it is, 0 for none of them.
+ */
+const sigOf = (s: { signatureHtml: string; signatureId?: number }) => ({
+  html: s.signatureHtml,
+  id: s.signatureId ?? 0,
+});
 function senderOf(draft: ComposeState | BodyChange) {
   const { from, identity, alias = 0 } = draft;
   const relay = draft.appleRelay ? (draft.appleRelayAlias ?? "") : undefined;
@@ -1175,7 +1181,7 @@ function Compose({
   // After the body's text: the signature, then the quoted mail behind its toggle.
   const tail = (
     <>
-      {signature && (
+      {signature.html && (
         <div
           data-slot="signature-preview"
           className={cn(
@@ -1183,7 +1189,7 @@ function Compose({
             plain && "whitespace-pre-wrap font-mono", // the escaped text it is sent as
           )}
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Go sanitized it (SanitizeDraft) before inlining its images
-          dangerouslySetInnerHTML={{ __html: signature }}
+          dangerouslySetInnerHTML={{ __html: signature.html }}
         />
       )}
       {quote && (
@@ -1277,6 +1283,7 @@ function Compose({
                 onKeepFrom={fromCheck.error ? () => void chooseSender() : undefined}
                 onFrom={onFrom}
                 signatures={signatures}
+                signature={signature.id || (signature.html ? undefined : 0)}
                 onSignature={onSignature}
                 alias={alias}
                 relay={relay}

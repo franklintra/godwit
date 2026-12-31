@@ -233,6 +233,8 @@ type Service struct {
 	sendReqs  map[int64]*mcpSend // godwit mcp's send requests not ended (mcpsend.go), by ID
 	sendReqID int64              // the last send request ID handed out
 
+	copiesMu sync.Mutex // SaveAttachmentCopy's files: making, expiring and removing them
+
 	assistMu      sync.Mutex // finding or creating a draft's assist conversation
 	sessionGrants sync.Map   // grantKey -> true: session grants (本次对话都允许)
 	setAside      sync.Map   // run ID -> []grantKey: the grants a question asked again set aside till it replaces or not
@@ -494,7 +496,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	s.startExternalSync()
 	s.startReclaim()
 	s.startBackfills()
-	s.startImageRetention()
+	s.startRetention()
 	if err := s.startRules(ctx); err != nil {
 		s.Close()
 		return nil, err

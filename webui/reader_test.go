@@ -495,7 +495,8 @@ func assertReaderRefused(t *testing.T, p *ReaderPage, ctx context.Context, id in
 	assert.ErrorIs(t, err, ErrWrongPage)
 	assert.Zero(t, b)
 	for _, err := range []error{p.Height(ctx, id, 10), p.Painted(ctx, id), p.OpenLink(ctx, id, "https://example.com/"),
-		p.Navigate(ctx, id, 1), p.Search(ctx, id), p.Save(ctx, id), p.Print(ctx, id)} {
+		p.Navigate(ctx, id, 1), p.Search(ctx, id), p.Save(ctx, id), p.Print(ctx, id),
+		p.Act(ctx, id, "archive"), p.Sidebar(ctx, id)} {
 		assert.ErrorIs(t, err, ErrWrongPage)
 	}
 }
@@ -575,6 +576,22 @@ func TestReaderActionsCannotFollowOrBorrowAnAssignment(t *testing.T) {
 	require.NoError(t, f.p.Save(ctx, current))
 	require.NoError(t, f.p.Print(ctx, current))
 	assert.Equal(t, []int{current, current, current}, []int{painted, saved, printed})
+	var folded int
+	var acts []string
+	f.r.d.OnSidebar = func(id int) { folded = id }
+	f.r.d.OnAct = func(id int, act string) {
+		assert.Equal(t, current, id)
+		acts = append(acts, act)
+	}
+	require.NoError(t, f.p.Sidebar(ctx, current))
+	for _, act := range readerActs {
+		require.NoError(t, f.p.Act(ctx, current, act))
+	}
+	for _, act := range []string{"", "purge", "empty_trash"} {
+		assert.ErrorIs(t, f.p.Act(ctx, current, act), ErrBadAct)
+	}
+	assert.Equal(t, current, folded)
+	assert.Equal(t, readerActs, acts)
 }
 
 func TestReaderLoadAfterRebind(t *testing.T) {

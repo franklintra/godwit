@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -25,3 +26,8 @@ func sysPhysicalMemory() uint64 {
 }
 
 func quarantined(string) bool { return false }
+
+// markFromInternet gives path the Mark of the Web (the Internet zone).
+func markFromInternet(path string) error {
+	return os.WriteFile(path+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0o644)
+}

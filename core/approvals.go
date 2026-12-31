@@ -413,7 +413,7 @@ func (s *Service) resolveApproval(ctx context.Context, id int64, accept bool) er
 
 // decide claims and ends a pending approval. Accepted, it applies args when
 // set (an edited proposal) instead of the recorded arguments. With resume
-// false the caller resumes the run (runLedger.resume) afterwards.
+// false the caller resumes the run (runLedger.told) afterwards.
 func (s *Service) decide(ctx context.Context, id int64, accept bool, args json.RawMessage, resume bool) error {
 	return s.decideAs(ctx, id, accept, args, resume, "executed")
 }

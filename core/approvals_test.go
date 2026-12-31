@@ -544,6 +544,39 @@ func TestCrashBeforeResume(t *testing.T) {
 	assert.Equal(t, 1, e.count(t, "SELECT COUNT(*) FROM drafts"))
 }
 
+// An approval is saved, and so can be decided, before its run's interrupted
+// event goes out: what the resumed run sends still comes after that event, or
+// a follower would take the run for one still waiting.
+func TestDecidedBeforeInterruptIsTold(t *testing.T) {
+	e := newApprovalEnv(t)
+	conv := e.newConv(t, "ask", 0)
+	evs, stop := e.s.SubscribeConversation(conv.ID)
+	defer stop()
+	e.s.ledger.beforeTell = func(run int64) {
+		e.s.ledger.beforeTell = nil // the resume's own end is not held
+		as, err := e.s.approvals(context.Background(), "a.run_id = ?", run)
+		if assert.NoError(t, err) && assert.Len(t, as, 1) {
+			assert.NoError(t, e.s.ResolveApproval(context.Background(), as[0].ID, true))
+		}
+		time.Sleep(200 * time.Millisecond) // a resume not held back ends meanwhile
+	}
+	in := e.interrupt(t, conv, testllm.Call{Name: "fake_draft", Args: `{"subject":"Hi"}`})
+	var ends []string
+	for len(ends) < 2 {
+		select {
+		case ev := <-evs:
+			if ev.Terminal() {
+				ends = append(ends, ev.Kind)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the run never ended; got %v", ends)
+		}
+	}
+	assert.Equal(t, []string{"interrupted", "done"}, ends)
+	e.waitRun(t, in.RunID, "done")
+	assert.Len(t, e.srv.Requests(), 2, "resumed exactly once")
+}
+
 func TestCancelRunClosesHistory(t *testing.T) {
 	e := newApprovalEnv(t)
 	conv := e.newConv(t, "ask", 0)
@@ -894,6 +927,12 @@ func TestResumeClaimFailureFailsRun(t *testing.T) {
 	conv := e.newConv(t, "ask", 0)
 	in := e.interrupt(t, conv, testllm.Call{Name: "fake_draft", Args: `{"subject":"A"}`})
 	failClaims(t, e.s)
+	require.Eventually(t, func() bool { // until its drive is told, the resume is held back and its failure only logged
+		e.s.ledger.mu.Lock()
+		defer e.s.ledger.mu.Unlock()
+		job := e.s.ledger.active[in.RunID]
+		return job == nil || job.told
+	}, 10*time.Second, 5*time.Millisecond)
 	err := e.s.ResolveApproval(t.Context(), in.Approvals[0].ID, true)
 	require.ErrorContains(t, err, "injected claim failure")
 	assert.Equal(t, "done", e.approval(t, in.Approvals[0].ID).State)
