@@ -121,7 +121,7 @@ final class AppModel {
         case "messages.changed": mark([.mail, .folders, .views])
         case "accounts.changed", "identities.changed", "signatures.changed": mark([.accounts])
         case "folders.changed": mark([.folders])
-        case "labels.changed": mark([.labels, .mail])
+        case "labels.changed": mark([.labels, .views, .mail]) // the engine announces a view's change with it too
         case "settings.changed": mark([.settings, .views, .mail])
         case "drafts.changed", "outbox.changed", "drafts.conflict": mark([.drafts])
         case "events.dropped": mark([.accounts, .folders, .views, .labels, .codes, .settings, .mail, .drafts])
