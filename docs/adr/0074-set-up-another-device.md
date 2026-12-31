@@ -15,10 +15,20 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
   the computer's private IPv4 addresses, and the code holds the addresses, the port and 32 random bytes:
   `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key, base64url>`. Nothing goes through a server.
 - **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs. A new offer replaces
-  it, and closing the dialog takes it back. A transfer counts as done when the phone confirms that it has read the
-  payload, so a connection that breaks leaves the code usable.
+  it, and closing the dialog takes it back.
+- **The offer ends when the last byte of the payload leaves**, whatever the phone answers. A connection that breaks
+  before that leaves the code usable, because the phone can read nothing of it yet. The dialog says which device took
+  the accounts, with its address. When that device did not confirm, the dialog says so: the user changes nothing if it
+  was his phone, makes a new code to try again, or changes his passwords if it was not.
 - **The phone previews, then the user picks** (`ReceiveDeviceTransfer`, `ApplyDeviceTransfer`). The payload stays in
   memory for 10 minutes. Nothing is saved before the second call.
+- **The preview shows every server the phone would use**: those of each account, the proxy, SimpleLogin and the push
+  relay. It also shows the security settings that would protect less. A name and addresses prove nothing: anyone who
+  knows the user can write them into a payload.
+- **Only a code scanned or pasted in Godwit counts.** The app refuses a `godwit://setup` link that another app or a web
+  page opens, and does not contact its host. Such a link could lead to a stranger's computer on a shared network.
+- **What accounts share is all or nothing.** The phone checks the settings, the proxy, SimpleLogin and the relay before
+  the preview. If one of them cannot be saved, all of them go back to what they were and no account is added.
 - **An address the phone has is skipped, never overwritten.** An account is added without asking its server, which
   may be out of reach at that moment (Tailscale off). Its row and its keychain entries are written together or not
   at all, and one failure does not stop the others.
@@ -27,11 +37,15 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 
 - Listeners are bound to the private addresses themselves (RFC 1918, then Tailscale's 100.64.0.0/10), never to all
   interfaces. A receiver refuses a code that names any other address, a name or IPv6.
-- Raw TCP, frames with a length. The sender speaks first with a fresh nonce; the receiver answers with its own
-  nonce, its name and an HMAC-SHA256. No byte of the payload leaves before that proof is checked.
-- HKDF-SHA256 makes two keys from the code's key, one to authenticate and one to encrypt, salted with both nonces.
-  So a recorded request fails on the next connection, and a recorded payload has a key of its own. The payload is
-  AES-256-GCM.
+- Raw TCP, frames with a length. The sender speaks first with an X25519 public key, new for each connection. The
+  receiver answers with its own, its name and an HMAC-SHA256. No byte of the payload leaves before that proof is
+  checked. The sender then proves the code to the receiver in the same way.
+- HKDF-SHA256 makes two keys, one to authenticate and one to encrypt, from the code's key and the X25519 secret, salted
+  with both public keys. So a recorded request fails on the next connection, and a proof covers both public keys. A
+  recording stays closed even to someone who gets the code later, because the private keys are gone.
+- The payload is AES-256-GCM under a random key, and that key goes last, sealed with the connection's. AES-GCM can be
+  read as it arrives, without its tag. With the connection's key alone, a receiver that stops just before the end would
+  have most of the passwords, and the offer would go on.
 - A connection that says nothing is not an attempt: the phone tries every address at once and drops all but one.
 - The code's key is added to what `Redact` hides as soon as it exists, on both sides. It is never in an audit row, a
   log or an error.
@@ -60,8 +74,10 @@ reference, signatures by name and text, labels by slug. A label the user made ha
 nothing, or something else.
 
 **A device with no account takes over the other one's labels, views and settings. A device that has accounts keeps
-its own**, and only gets the labels, views, SimpleLogin and push relay it does not have. So a second code adds a
-forgotten account and changes nothing else.
+its own**, and only gets the labels, views and SimpleLogin it does not have. So a second code adds a forgotten account
+and changes nothing else, with one exception: **another push relay, or another key, replaces the phone's** once the user
+accepts the preview, which names both. Without that, a leaked key could not be changed. The phone's settings can also
+forget the relay and turn off the proxy.
 
 **A phone keeps at most 3 months.** A range of 1 to 3 months stays. Any other becomes 3 months, also a number of
 messages: the newest 2000 of a quiet folder go back years.
@@ -102,13 +118,16 @@ The transfer hands every credential to another machine, so it follows ADR 0003.
 - What this does not stop: a program of the same user can present the interface's token (ADR 0002) and ask for a
   code. The audit row is then the trace.
 - Whoever photographs the code within 3 minutes, and is on the same network before the phone, gets the mail. The
-  dialog says so.
+  dialog warns before, and names the device after. A photo is worth nothing later, even with a recording of the
+  connection.
 
 ## Considered
 
 - **HTTPS with a self-signed certificate.** The code would have to carry the certificate's hash, for the same result
   with more parts.
 - **SRP or a short code to type.** The camera reads 32 random bytes, so a key exchange made for weak passwords adds
-  nothing.
+  nothing. The X25519 exchange is there for another reason: a code read from a picture later.
+- **An offer that lives until the phone confirms.** Whoever has the code could then take everything, hang up without a
+  word, and leave the user with a dialog that says that his phone took it.
 - **Testing each account before it is added**, as `AddAccount` does. Every account behind Tailscale would fail when
   the phone is off it.
