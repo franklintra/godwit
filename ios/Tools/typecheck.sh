@@ -1,5 +1,6 @@
 #!/bin/bash
-# Type-checks the app against the iOS SDK, without building it, on a Mac.
+# Checks the app against the iOS SDK, without building it, on a Mac: types, and
+# what the compiler finds after them (exclusive access, use before a value).
 # Usage: Tools/typecheck.sh [target]   (default: Godwit; see project.yml)
 # It takes well under a minute and 1 GB, so it may run on Franklin's Mac;
 # a real build runs on GitHub (.github/workflows/fork-ios.yml).
@@ -22,6 +23,6 @@ dirs=$target
 [ -d Shared ] && dirs="$dirs Shared"
 flags=()
 [ "$target" = Godwit ] || flags+=(-application-extension)
-/usr/bin/time -l xcrun swiftc -typecheck -parse-as-library -module-name "$target" -swift-version 6 -target $triple -sdk "$sdk" \
+/usr/bin/time -l xcrun swiftc -emit-sil -wmo -Onone -o /dev/null -parse-as-library -module-name "$target" -swift-version 6 -target $triple -sdk "$sdk" \
   -I "$mods" -I "$mods/engine" ${flags[@]+"${flags[@]}"} $(find $dirs -name '*.swift') 2> >(tee "$mods/out.txt" | grep -v -E '^ +[0-9]+  ' >&2)
 grep -E 'real|maximum resident|peak memory' "$mods/out.txt" || true

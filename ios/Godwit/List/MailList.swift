@@ -230,7 +230,7 @@ final class MailList {
         for i in ranges.indices where ranges[i].rows.contains(where: { ids.contains($0.id) }) {
             ranges[i].replace(ranges[i].rows.map(patched), cursor: ranges[i].cursor)
         }
-        flatView?.rows = flatView?.rows.map(patched) ?? []
+        if let rows = flatView?.rows { flatView?.rows = rows.map(patched) }
         show(rows: rows.map(patched), groups: groups.map { g in var g = g; g.rows = g.rows.map(patched); return g })
     }
 }
