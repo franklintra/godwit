@@ -32,6 +32,8 @@ struct ComposeRequest: Identifiable, Hashable, Sendable {
     var subject = ""
     var text = ""
     var files: [URL] = []
+    /// What the sheet says above the mail: files of a share that were lost.
+    var warning = ""
 
     /// accountID 0 is the default account.
     static func new(accountID: Int = 0) -> ComposeRequest { .init(start: .new(accountID: accountID)) }
@@ -68,7 +70,12 @@ final class Router {
     var thread: Int? { didSet { if thread != nil { compactColumn = .detail } } }
     /// The conversations the list shows, in its order: the reader's next and previous.
     var listed: [Int] = []
-    var sheet: AppSheet?
+    var sheet: AppSheet? { didSet { if case .compose = sheet, sheet?.id != oldValue?.id { composeDetent = .large } } }
+    /// How much of the compose sheet shows: all, or its title over the mail behind it.
+    var composeDetent = PresentationDetent.large
+    static let titleOnly = PresentationDetent.height(76)
+    /// A sheet hides the mail.
+    var isCovered: Bool { if case .compose = sheet { composeDetent != Self.titleOnly } else { sheet != nil } }
     var searching = false
     /// What a shortcut searches for; the list takes it with `searching` and clears it.
     var pendingSearch: String?
@@ -81,7 +88,11 @@ final class Router {
 
     /// Leads to a list from outside the app, over whatever was open.
     func show(_ mailbox: Mailbox) {
-        if sheet == .settings { sheet = nil }
+        switch sheet {
+        case .compose: composeDetent = Self.titleOnly
+        case .settings, .addAccount: sheet = nil
+        case .pairing, nil: break
+        }
         self.mailbox = mailbox
         thread = nil
         compactColumn = .content
