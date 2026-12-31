@@ -41,6 +41,7 @@ enum Demo {
             case "compose": router.sheet = .compose(.new())
             case "settings": router.sheet = .settings(account: nil)
             case "masked": router.mailbox = .masked
+            case "snoozed": router.mailbox = .snoozed
             case "search": router.searching = true
             default: break
             }

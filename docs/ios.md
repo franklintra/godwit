@@ -98,6 +98,19 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - **6 months of mail** on the phone, not 3, with one setting for all accounts. 3 months took 240 MB for his 8 accounts.
 - **Search filters** on the phone: person, account, date, unread, starred, attachment, label.
 
+### How the phone does it
+
+- `AccountMark` draws an account everywhere, and `MarkStore` reads each uploaded image once. `LogoTone` measures
+  its pixels and picks a white or a dark tile. The widgets get the marks as PNG through `SharedStore`.
+- Swipes (`SwipeChoices`) stay on the device. The mailbox's role can change what a choice does: "Archiver" in the
+  trash puts the mail back.
+- `Snoozes` follows `snoozed.changed` and plans a local notification for each return. iOS keeps 64 for an app and
+  drops the rest in silence, so only the next 48 are planned. iOS wakes nobody when another device changes a snooze:
+  a suspended app corrects its notifications at its next refresh.
+- "De retour" marks a conversation that this device saw waiting and that left the list past its time.
+- `KeptRange` moves the accounts with exactly 3 months to 6, once. A shorter range never deletes stored mail
+  (`backfill` in `backend/imapbackend/sync.go`), and an Exchange account does not fetch older mail for a longer one.
+
 ### godwit-archive (contract)
 
 `vps/godwit-archive` in the user's chezmoi repo: a read-only door to msgvault, mail sources only, on the tailnet at
