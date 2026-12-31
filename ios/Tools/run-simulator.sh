@@ -8,6 +8,9 @@ cd "$(dirname "$0")/.."
 app=$1
 bundle=org.tranie.godwit
 codesign -s - --force --deep "$app" 2>/dev/null
+# A debug app also looks for its frameworks where it was built, and would load
+# SQLite twice on this machine: leave it only the copy inside the app.
+rm -rf "$(dirname "$app")/PackageFrameworks"
 run() {
   local kind=$1 status=0 id out
   id=$(xcrun simctl list devices available -j | python3 -c '
