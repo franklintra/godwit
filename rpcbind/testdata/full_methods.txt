@@ -146,6 +146,7 @@ MarkAllAsRead
 MarkViewRead
 MaskFor
 MaskedMail
+MaskedPrefix
 MaskedSites
 MaskingLog
 MessageExists

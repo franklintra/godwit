@@ -568,6 +568,11 @@ extension Engine {
     /// past the last page.
     public nonisolated func maskedMail(addresses: [String], cursor: String, limit: Int) async throws -> Core.MessagePage { try await call("MaskedMail", [addresses, cursor, limit], zero: Core.MessagePage()) }
 
+    /// MaskedPrefix is what a new masked address given to site starts with unless
+    /// the user says otherwise, "" while site names nothing: an interface that runs
+    /// apart from core shows it as the site is typed. It asks nothing of SimpleLogin.
+    public nonisolated func maskedPrefix(site: String) async throws -> String { try await call("MaskedPrefix", [site], zero: "") }
+
     /// MaskedSites are the user's masked addresses by site, the site with the
     /// newest mail first and those with none last, by name. SimpleLogin's are
     /// every cached alias while the integration is on; Apple's are those that
