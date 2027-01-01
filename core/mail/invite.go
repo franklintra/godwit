@@ -183,7 +183,9 @@ func readEvent(c *icalComp, z *icalZones) (InviteEvent, bool) {
 			e.Stamp = t.t.UTC()
 		}
 	}
-	e.Rule = parseRule(c.value("RRULE"))
+	if e.Rule = parseRule(c.value("RRULE")); e.Rule != nil && !e.Rule.Until.IsZero() {
+		e.Rule.Until = lastOfSeries(e.Rule.Until, c.value("RRULE"), start, e.AllDay)
+	}
 	_, dates := c.prop("RDATE")
 	e.Repeats = c.value("RRULE") != "" || dates
 	if p, ok := c.prop("ORGANIZER"); ok {
@@ -209,6 +211,32 @@ func readEvent(c *icalComp, z *icalZones) (InviteEvent, bool) {
 	}
 	e.Link = meetingLink(c, e)
 	return e, true
+}
+
+var untilForm = regexp.MustCompile(`(?i)UNTIL\s*=\s*\d{8}(T\d{6})?(Z)?`)
+
+// lastOfSeries is until, read as UTC by parseRule from rrule, as the sender
+// means it for an event that starts at start: a time without a Z is his
+// clock's, and a day alone counts to its end. Of days it is the last one, at
+// midnight UTC as they all are.
+func lastOfSeries(until time.Time, rrule string, start icalTime, allDay bool) time.Time {
+	m := untilForm.FindStringSubmatch(rrule)
+	if m == nil || start.isDate {
+		return until
+	}
+	loc := start.t.Location()
+	switch {
+	case m[2] != "" && !allDay:
+		return until
+	case m[2] != "":
+		until = until.In(loc)
+	case m[1] == "":
+		until = until.Add(24*time.Hour - time.Second)
+	}
+	if allDay {
+		return time.Date(until.Year(), until.Month(), until.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	return time.Date(until.Year(), until.Month(), until.Day(), until.Hour(), until.Minute(), until.Second(), 0, loc)
 }
 
 func midnight(t time.Time) bool { return t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 }
