@@ -23,12 +23,14 @@ func ParseModelRef(s string) (ModelRef, error) {
 // ResolvedModel is a model reference resolved against a stored service, or
 // a plugin's model: Client, when set, is its own HTTP client, and the engine
 // does not check its version. OnDevice: the model runs on this device (Apple
-// Intelligence), so what it is sent is not masked.
+// Intelligence), so what it is sent is not masked. WitServer: the user's own
+// server answers for it (ADR 0077), and a failure's Detail says which of its
+// refusals it was.
 type ResolvedModel struct {
 	ServiceID, Version           int64
 	Kind, BaseURL, Model, APIKey string
 	Client                       *http.Client
-	OnDevice                     bool
+	OnDevice, WitServer          bool
 }
 
 // Message is a conversation message for display; it is never used to resume.
@@ -95,6 +97,20 @@ const (
 	// categories Detail lists (mask's names, comma-separated) the user set
 	// to 拦截.
 	CodeBlocked Code = "blocked"
+	// CodeCut: the answer stopped before its end: the connection broke, or
+	// the app was suspended or quit. Nothing of it is kept, and asking again
+	// is worth it.
+	CodeCut Code = "cut"
+)
+
+// Details of a failure on the user's Wit server (ResolvedModel.WitServer),
+// each the wire code of core's error of that name.
+const (
+	DetailWitKey         = "wit_key"         // on CodeUnauthorized: it refused the key
+	DetailWitModel       = "wit_model"       // on CodeUnauthorized: it does not allow the model
+	DetailWitBusy        = "wit_busy"        // on CodeRateLimited
+	DetailWitUnavailable = "wit_unavailable" // on CodeUnavailable: it answers, its models do not
+	DetailWitUnreachable = "wit_unreachable" // on CodeUnavailable: no connection to it
 )
 
 const DetailChatGPTUsage = "chatgpt_usage"
