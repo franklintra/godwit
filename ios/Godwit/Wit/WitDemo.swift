@@ -73,6 +73,7 @@ enum WitDemo {
     static let server: WitServer = {
         var s = WitServer()
         (s.url, s.keySet, s.models, s.tools) = ("https://wit.exemple.example", true, ["gpt-6.2-sol", "gpt-6.2-luna"], 4)
+        (s.defaultModel, s.smallModel) = ("gpt-6.2-sol", "gpt-6.2-luna")
         return s
     }()
 

@@ -122,16 +122,16 @@ struct WitChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "envelope").foregroundStyle(.secondary)
-            Text(verbatim: name).lineLimit(1).strikethrough(mail.gone)
+            // In a row that scrolls, nothing else would cut a long subject.
+            Text(verbatim: WitWords.clip(name, 36)).lineLimit(1).strikethrough(mail.gone)
             if let onRemove {
                 Button("Retirer \(name)", systemImage: "xmark.circle.fill", action: onRemove).labelStyle(.iconOnly).foregroundStyle(.secondary)
-                    .frame(minWidth: 28, minHeight: 32).contentShape(.rect)
+                    .frame(width: 36, height: 44).contentShape(.rect).padding(.vertical, -6)
             }
         }
         .font(.footnote)
         .padding(.leading, 10).padding(.trailing, onRemove == nil ? 10 : 2).frame(minHeight: 32)
         .background(.fill.tertiary, in: .capsule)
-        .frame(maxWidth: 260, alignment: .trailing).fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: onRemove == nil ? .combine : .contain)
     }
 }
@@ -159,9 +159,9 @@ private struct WitWork: View {
                     Text(verbatim: line).lineLimit(1)
                     Image(systemName: "chevron.right").imageScale(.small).rotationEffect(.degrees(isOpen ? 90 : 0))
                 }
-                .frame(minHeight: 32).contentShape(.rect)
+                .frame(minHeight: 44).contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).padding(.vertical, -6)
             .accessibilityHint(isOpen ? "Cache les étapes" : "Montre les étapes")
             if isOpen { VStack(alignment: .leading, spacing: 10) { ForEach(parts.indices, id: \.self) { step(parts[$0]) } }.padding(.leading, 24) }
         }

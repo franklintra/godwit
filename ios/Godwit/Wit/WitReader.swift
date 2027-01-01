@@ -88,7 +88,7 @@ struct WitSummary: View {
                     if wit.summaryPhase == .running { ProgressView().controlSize(.mini) }
                     Spacer(minLength: 4)
                     Button("Masquer le résumé", systemImage: "xmark") { withAnimation(.snappy) { wit.hidesSummary = true } }
-                        .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).buttonStyle(.plain).frame(width: 44, height: 32, alignment: .trailing).contentShape(.rect)
+                        .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).buttonStyle(.plain).frame(width: 44, height: 44, alignment: .trailing).contentShape(.rect).padding(.vertical, -8)
                 }
                 content
                 if wit.summaryPhase == .done, wit.summarised != talk.summarised {
@@ -173,7 +173,7 @@ struct WitReplies: View {
                     Label("Réponses proposées", systemImage: "sparkles").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Button("Masquer les réponses", systemImage: "xmark") { withAnimation(.snappy) { wit.hideReplies() } }
-                        .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).buttonStyle(.plain).frame(width: 44, height: 32, alignment: .trailing).contentShape(.rect)
+                        .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).buttonStyle(.plain).frame(width: 44, height: 44, alignment: .trailing).contentShape(.rect).padding(.vertical, -8)
                 }
                 switch wit.repliesPhase {
                 case .running: HStack(spacing: 8) { ProgressView(); Text("Wit lit la conversation…").font(.subheadline).foregroundStyle(.secondary) }

@@ -21,7 +21,7 @@ French interface, bundle `org.tranie.godwit`.
 | `ios/gen` | `go run ./ios/gen` writes `GodwitKit/Sources/GodwitKit/Generated` from core. Never edit those files. |
 | `ios/GodwitKit` | Types (`Core.*`), calls (`Engine`), JSON-RPC client. No UIKit. |
 | `ios/Godwit/App` | `AppModel` (engine, shared state, events), `Router` (where the user is), `MailActions` (actions with undo), root views. |
-| `ios/Godwit/{Sidebar,List,Search,Reader,Compose,Settings,Pairing,System}` | One folder per area. |
+| `ios/Godwit/{Sidebar,List,Search,Reader,Compose,Wit,Settings,Pairing,System}` | One folder per area. |
 | `ios/Shared` | Compiled into the app and its extensions. |
 | `ios/Widgets`, `ios/Share`, `ios/Notify` | The extensions. |
 | `ios/project.yml` | The Xcode project (XcodeGen). |
@@ -175,6 +175,23 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   `ArchiveServer` is (`core/archiveserver.go`). The computer stores it only to hand it over. On a phone it makes one managed model
   service and one managed MCP server, granted, whose tools have the trust that they have on the computer.
 - The set-up code carries it, with the user's instructions (`AGENTS.md`), masking settings and account profiles. The preview names the host.
+
+### How the phone shows Wit
+
+- `GodwitKit/Wit` is what the engine says, read and tested without a screen. `WitTalk` turns the events of a run and the saved
+  conversation into turns and their parts. `WitText` reads an answer's Markdown as it comes. `WitCard` reads an approval. The tests replay events of the real engine:
+  after a change of a run's events, write `Fixtures/wit.json` again (`core/wit_sequences_test.go`).
+- `Wit.shared` holds the conversations on screen, so an answer goes on while its view is away. `WitSession` is one conversation: it subscribes, reads, then asks.
+  Every entry point shows `WitSetup` while `Wit.isReady` is false.
+- Places: the mailbox `.wit` has the list and the page. `Router.showsWit` is the column beside the mail, and `AppSheet.wit` the sheet on a narrow window.
+  `Wit.openPanel` chooses between the two. `Wit.ask(_:_:)` asks a question from a shortcut, once the engine is ready.
+- The engine sorts mail at once (`archive_mail` and the like) and records it. The phone shows what was done with « Annuler » (`UndoCleanup`). Only `unstar_mail` asks first.
+- A rule stays on the computer: its card copies the words for the Mac, or has Wit do it once here.
+- Compose: `WitWriter` stores what is typed, locks the text, and starts the run at that revision. The user accepts a change before it is written, but for the first text of an
+  empty draft. `UndoLastAssist` works until something is typed. A selection goes as a range of bytes of the stored HTML (`WitSelection`): when the two texts do not match, nothing is rewritten.
+- The reader runs `RunSkill("summarize")`, `RunSkill("translate")` with `Target.Lang`, and `SuggestReplies`, each from a tap. `summaryMode` and `quickReplies` do the same as mail opens, when the user turned them on.
+- Away: `WitAway` asks for a `BGContinuedProcessingTask` as the user sends the question, because iOS takes one only while the app is on screen. Each has an identifier of its own under
+  `org.tranie.godwit.wit.*`: registering one twice ends the app. Without it iOS gives about 30 s.
 
 ### The Godwit account (contract; ADR 0078)
 

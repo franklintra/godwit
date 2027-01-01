@@ -68,21 +68,26 @@ struct WitSettings: View {
         }
     }
 
-    private var models: some View {
-        Section {
-            Picker("Modèle", selection: draft.binding(\.defaultModel)) { options(draft.value.defaultModel) }
-            Picker("Petit modèle", selection: draft.binding(\.smallModel)) {
-                Text("Le même").tag("")
-                options(draft.value.smallModel)
-            }
-        } header: { Text("Modèles") } footer: { Text("Le petit modèle fait les résumés, les traductions et les réponses proposées : il est plus rapide.") }
+    @ViewBuilder private var models: some View {
+        if let server, !server.models.isEmpty {
+            Section {
+                Picker("Modèle", selection: Binding { server.defaultModel } set: { new in choose { $0.defaultModel = new } }) { options(server.models) }
+                Picker("Petit modèle", selection: Binding { server.smallModel.isEmpty ? server.defaultModel : server.smallModel } set: { new in choose { $0.smallModel = new } }) { options(server.models) }
+            } header: { Text("Modèles") } footer: { Text("Le petit modèle fait les résumés, les traductions et les réponses proposées : il est plus rapide.") }
+        }
     }
 
-    /// The one in use stays in the list, should the server no longer name it.
-    @ViewBuilder private func options(_ now: String) -> some View {
-        let all = Wit.shared.models
-        ForEach(all) { Text(verbatim: $0.name).tag($0.id) }
-        if !now.isEmpty, !all.contains(where: { $0.id == now }) { Text(verbatim: Wit.name(ofModel: now)).tag(now) }
+    private func options(_ models: [String]) -> some View { ForEach(models, id: \.self) { Text(verbatim: Wit.name(ofModel: $0)).tag($0) } }
+
+    /// The server keeps the choice, and the engine's settings follow it.
+    private func choose(_ edit: (inout WitServer) -> Void) {
+        guard let before = server else { return }
+        var now = before
+        edit(&now)
+        server = now
+        Task {
+            do { try await model.engine.saveWitServer(now); server = try await model.engine.witServer() } catch { (server, failure) = (before, WitWords.sentence(error)) }
+        }
     }
 
     /// Off until the user wants them; each says what leaves the device.
@@ -124,7 +129,7 @@ struct WitSettings: View {
         state = .running
         Task {
             do {
-                server = try await model.engine.checkWitServer()
+                server = try await model.engine.askWitServer()
                 state = .works
                 AccessibilityNotification.Announcement("Wit répond").post()
                 await Wit.shared.loadChoices()
@@ -134,7 +139,7 @@ struct WitSettings: View {
     }
 
     private func forget() {
-        Task { do { try await model.engine.setWitServer(WitServer()); await load() } catch { failure = WitWords.sentence(error) } }
+        Task { do { try await model.engine.saveWitServer(WitServer()); await load() } catch { failure = WitWords.sentence(error) } }
     }
 }
 

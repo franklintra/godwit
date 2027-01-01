@@ -8,7 +8,6 @@ struct WitConversation: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(\.windowWidth) private var width
-    @State private var position = ScrollPosition(edge: .bottom)
     /// The list follows the answer only while the user is at its end.
     @State private var isAtEnd = true
     @State private var isTouched = false
@@ -18,20 +17,33 @@ struct WitConversation: View {
     @State private var shown = 20
 
     private struct Extent: Equatable { var height: CGFloat; var window: CGFloat; var left: CGFloat }
+    private static let end = "end"
 
-    var body: some View {
+    var body: some View { ScrollViewReader { talk($0) } }
+
+    private func talk(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                let turns = session.talk.turns
-                if turns.count > shown { Button("Afficher les messages précédents") { shown += 30 }.frame(maxWidth: .infinity, minHeight: 44) }
-                ForEach(turns.suffix(shown)) { turn in
-                    WitTurnView(turn: turn, mail: session.talk.mail, session: session, isLast: turn.id == turns.last?.id).equatable()
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 28) {
+                    let turns = session.talk.turns
+                    if turns.count > shown {
+                        Button("Afficher les messages précédents") {
+                            // They come above: what was first stays in sight.
+                            let first = turns.suffix(shown).first?.id
+                            shown += 30
+                            Task { proxy.scrollTo(first, anchor: .top) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    ForEach(turns.suffix(shown)) { turn in
+                        WitTurnView(turn: turn, mail: session.talk.mail, session: session, isLast: turn.id == turns.last?.id).equatable()
+                    }
                 }
+                .padding(.horizontal).padding(.vertical, 16)
+                .frame(maxWidth: 760).frame(maxWidth: .infinity)
+                Color.clear.frame(height: 1).id(Self.end).accessibilityHidden(true)
             }
-            .padding(.horizontal).padding(.vertical, 16)
-            .frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
-        .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollDismissesKeyboard(.interactively)
         .onScrollPhaseChange { _, now in isTouched = now == .tracking || now == .interacting || now == .decelerating }
@@ -41,13 +53,13 @@ struct WitConversation: View {
             // The user's finger says where they want to be; growth only follows them there.
             if isTouched { isAtEnd = now.left < 60; return }
             let grows = old.height != now.height && (session.talk.isLive || Date.now < followsUntil)
-            if isAtEnd, grows || old.window != now.window { position.scrollTo(edge: .bottom) } else if old.height != now.height { isAtEnd = now.left < 60 }
+            if isAtEnd, grows || old.window != now.window { proxy.scrollTo(Self.end, anchor: .bottom) } else if old.height != now.height { isAtEnd = now.left < 60 }
         }
-        .onChange(of: session.talk.turns.last?.id) { toEnd() }
+        .onChange(of: session.talk.turns.last?.id) { toEnd(proxy) }
         .overlay { if session.talk.turns.isEmpty { empty } }
         .overlay(alignment: .bottom) {
             if !isAtEnd {
-                Button("Aller à la fin", systemImage: "arrow.down") { toEnd() }
+                Button("Aller à la fin", systemImage: "arrow.down") { toEnd(proxy) }
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).padding(.bottom, 8).transition(.opacity)
             }
         }
@@ -65,9 +77,9 @@ struct WitConversation: View {
         }
     }
 
-    private func toEnd() {
+    private func toEnd(_ proxy: ScrollViewProxy) {
         (isAtEnd, followsUntil) = (true, .now + 1)
-        withAnimation(.snappy) { position.scrollTo(edge: .bottom) }
+        withAnimation(.snappy) { proxy.scrollTo(Self.end, anchor: .bottom) }
     }
 
     /// On a wide screen the mail opens beside Wit; else in its place.
@@ -131,7 +143,7 @@ struct WitField: View {
                 HStack {
                     Label("La nouvelle question remplace l'ancienne et la suite.", systemImage: "pencil").font(.footnote).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Button("Annuler") { session.stopEditing() }.font(.footnote.weight(.semibold)).frame(minHeight: 32)
+                    Button("Annuler") { session.stopEditing() }.font(.footnote.weight(.semibold)).frame(minWidth: 44, minHeight: 44).padding(.vertical, -6)
                 }
             }
             if !session.quoted.isEmpty {

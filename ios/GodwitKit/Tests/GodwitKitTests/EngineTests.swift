@@ -50,6 +50,41 @@ final class Peer: @unchecked Sendable {
     #expect(got[0].threadIDs == [1, 2])
 }
 
+/// Wit's runs: the stream is open once the call returns, and a refusal is thrown there.
+@Test func aStreamIsOpenOnceItReturns() async throws {
+    let p = Peer { line, id in
+        guard let id else { return [] }
+        if line.contains("AskWith") { return [#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"busy","data":{"code":"run_active"}}}"#] }
+        return [#"{"jsonrpc":"2.0","id":\#(id),"result":{"stream":4}}"#, #"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Kind":"start","RunID":9}]}"#]
+    }
+    let events = try await p.engine.witEvents(id: 1)
+    await p.engine.receive(Data((#"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Kind":"text","Text":"a"}]}"# + "\n").utf8))
+    await p.engine.receive(Data((#"{"jsonrpc":"2.0","method":"$/stream.end","params":[4]}"# + "\n").utf8))
+    var kinds: [String] = []
+    for try await e in events { kinds.append(e.kind) }
+    #expect(kinds == ["start", "text"])
+    await #expect(throws: EngineError.self) { _ = try await p.engine.startAsk(conversationID: 1, input: "?", quoted: []) }
+}
+
+@Test func aStreamLetGoOfIsCancelled() async throws {
+    let p = Peer { _, id in id.map { [#"{"jsonrpc":"2.0","id":\#($0),"result":{"stream":4}}"#] } ?? [] }
+    let events = try await p.engine.witEvents(id: 1)
+    let reader = Task { for try await _ in events {} }
+    try await Task.sleep(for: .milliseconds(20))
+    reader.cancel()
+    for _ in 0..<200 where !p.sent.contains(where: { $0.contains("stream.cancel") }) { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(p.sent.last?.contains("$/stream.cancel") == true && p.sent.last?.contains("[4]") == true)
+}
+
+/// An engine from before the Wit server says so, and that is no failure.
+@Test func anEngineWithoutAWitServerHasNone() async throws {
+    let p = Peer { _, id in [#"{"jsonrpc":"2.0","id":\#(id!),"error":{"code":-32601,"message":"method not found"}}"#] }
+    #expect(try await p.engine.witServer() == nil)
+    let q = Peer { _, id in [#"{"jsonrpc":"2.0","id":\#(id!),"result":{"URL":"https://w.example","KeySet":true,"DefaultModel":"a","Models":["a","b"],"Tools":4}}"#] }
+    let server = try await q.engine.witServer()
+    #expect(server?.models == ["a", "b"] && server?.tools == 4 && server?.keySet == true)
+}
+
 @Test func closingFailsWaitingCalls() async throws {
     let p = Peer { _, _ in [] }
     let call = Task { try await p.engine.listAccounts() }

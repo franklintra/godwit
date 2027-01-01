@@ -105,7 +105,7 @@ public enum WitWords {
         "search_person_files": "Recherche de fichiers", "search_media": "Recherche de fichiers", "get_meeting_context": "Lecture d'une réunion",
     ]
 
-    static func clip(_ s: String, _ n: Int) -> String { s.count > n ? s.prefix(n).trimmingWhitespace + "…" : s }
+    public static func clip(_ s: String, _ n: Int) -> String { s.count > n ? s.prefix(n).trimmingWhitespace + "…" : s }
 
     /// What a thought is about: its last title while it goes on, then its first,
     /// else its first sentence (the desktop's thoughtTitle).

@@ -378,9 +378,9 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 	return s.quickReplies(ctx, messageID, false)
 }
 
-// SuggestReplies is QuickReplies when the user asks for them: whatever
-// Settings.QuickReplies says, which is about offering them unasked, and under
-// any label. Still none for the account's own message.
+// SuggestReplies is QuickReplies as the user asks for them, whatever
+// Settings.QuickReplies says: that one is about replies that come by
+// themselves as mail opens (ADR 0010).
 func (s *Service) SuggestReplies(ctx context.Context, messageID int64) ([]QuickReply, error) {
 	return s.quickReplies(ctx, messageID, true)
 }

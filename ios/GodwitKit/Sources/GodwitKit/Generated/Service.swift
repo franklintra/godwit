@@ -1543,9 +1543,9 @@ extension Engine {
     /// After Close the channel is closed.
     public nonisolated func subscribeConversation(id: Int) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("SubscribeConversation", [id]) }
 
-    /// SuggestReplies is QuickReplies when the user asks for them: whatever
-    /// Settings.QuickReplies says, which is about offering them unasked, and under
-    /// any label. Still none for the account's own message.
+    /// SuggestReplies is QuickReplies as the user asks for them, whatever
+    /// Settings.QuickReplies says: that one is about replies that come by
+    /// themselves as mail opens (ADR 0010).
     public nonisolated func suggestReplies(messageID: Int) async throws -> [Core.QuickReply] { try await call("SuggestReplies", [messageID], zero: []) }
 
     /// SummarizeUnreplied queues the conversations CountUnrepliedToSummarize

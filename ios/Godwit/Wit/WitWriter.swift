@@ -31,7 +31,8 @@ final class WitWriter: Identifiable {
 
     init(_ draft: DraftSession, selection: Range<Int>? = nil) {
         (self.draft, self.selection) = (draft, selection.flatMap { $0.isEmpty ? nil : $0 })
-        selected = self.selection.map { r in String(Array(String(draft.text.characters))[r]) } ?? ""
+        let all = Array(String(draft.text.characters))
+        selected = self.selection.map { String(all[$0.clamped(to: 0..<all.count)]) } ?? ""
     }
 
     var hasText: Bool { draft.text.characters.contains { !$0.isWhitespace } }

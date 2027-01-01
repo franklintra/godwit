@@ -32,9 +32,10 @@ extension Engine {
     public nonisolated func witServer() async throws -> WitServer? {
         do { return try await call("GetWitServer", [], zero: WitServer()) } catch let e as EngineError where e.isUnknownCall { return nil }
     }
-    public nonisolated func setWitServer(_ server: WitServer) async throws { try await send("SetWitServer", [server]) }
+    /// Without a key it keeps the saved one: another choice of models is saved so. An empty one forgets the server.
+    public nonisolated func saveWitServer(_ server: WitServer) async throws { try await send("SetWitServer", [server]) }
     /// Asks the server now, with the key it has: what it lists, or why not.
-    public nonisolated func checkWitServer() async throws -> WitServer { try await call("CheckWitServer", [], zero: WitServer()) }
+    public nonisolated func askWitServer() async throws -> WitServer { try await call("CheckWitServer", [], zero: WitServer()) }
 }
 
 extension EngineError {
