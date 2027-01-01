@@ -53,6 +53,12 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   `claim`, `unclaimable`) or `QueueMove`, keep `movePayload.Asked`, `After`, `follow`, `leftInbox`, `putAway` and `rejoin`.
   The tables are in `store.ForkMigrations`. After such a merge, run the storm (`core/snooze_storm_test.go`) with many seeds.
 
+- Fork only: the offer to translate mail in a language the user does not read (`core/lang`, `core/mail/languages.go`,
+  `core/maillanguage.go`, `app/reader_language.go`). The language is found on the device. `translationLine` replaces the
+  reader's line for a translation: when upstream changes that part of `aiArea`, change it there. `RunSkill("translate")`
+  goes to `Settings.TranslateTo`, and `Target.Again` passes over the cache. After a change of what `mail.Languages`
+  answers, raise `languageVersion`. The table `message_languages` is in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

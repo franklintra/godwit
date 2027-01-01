@@ -180,6 +180,18 @@ var languages = []struct{ tag, name string }{
 	{"ru", "Русский"}, {"tr", "Türkçe"}, {"vi", "Tiếng Việt"}, {"zh-Hans", "简体中文"}, {"zh-Hant", "繁體中文"},
 }
 
+// languagesWith is languages and those of tags that are not among them: ones
+// the reader met in mail, or another device chose.
+func (p *settingsPage) languagesWith(tags ...string) []struct{ tag, name string } {
+	all := slices.Clone(languages)
+	for _, t := range tags {
+		if t != "" && !slices.ContainsFunc(all, func(l struct{ tag, name string }) bool { return l.tag == t }) {
+			all = append(all, struct{ tag, name string }{t, languageName(t)})
+		}
+	}
+	return all
+}
+
 func isZhTW(tag string) bool {
 	t, _, _ := strings.Cut(strings.ToLower(strings.ReplaceAll(tag, "_", "-")), ".")
 	return strings.HasPrefix(t, "zh-") && (t == "zh-tw" || strings.HasSuffix(t, "-tw"))
@@ -557,6 +569,23 @@ func (p *settingsPage) aiFeaturesView() {
 		sel(i18n.T("settings.translator"), i18n.T("settings.translator.help"), func() ui.Element {
 			return settingSelect(i18n.T("settings.translator"), &st.Translator, p.translatorOptions(st.Translator))
 		}),
+		sel(i18n.T("settings.translate_to"), i18n.T("settings.translate_to.help"), func() ui.Element {
+			opts := []kit.Option[string]{{Value: "", Label: i18n.T("settings.translate_to.reading")}}
+			for _, l := range p.languagesWith(st.TranslateTo) {
+				opts = append(opts, kit.Option[string]{Value: l.tag, Label: p.langLabel(l)})
+			}
+			return settingSelect(i18n.T("settings.translate_to"), &st.TranslateTo, opts)
+		}),
+		func() {
+			mode := cmp.Or(st.TranslateMode, core.TranslateOffer)
+			settingRow(i18n.T("settings.translate_mode"), i18n.T("settings.translate_mode."+mode+".help"), func() ui.Element {
+				var opts []kit.Option[string]
+				for _, m := range []string{core.TranslateOffer, core.TranslateAuto, core.TranslateOff} {
+					opts = append(opts, kit.Option[string]{Value: m, Label: i18n.T("settings.translate_mode." + m)})
+				}
+				return settingSelect(i18n.T("settings.translate_mode"), &st.TranslateMode, opts)
+			})
+		},
 		func() {
 			settingRow(i18n.T("settings.no_translate"), i18n.T("settings.no_translate.help"), func() ui.Element { return p.noTranslate() })
 		})
@@ -778,8 +807,9 @@ func (p *settingsPage) tilePicture(label string, on bool, light, dark theme.Toke
 func (p *settingsPage) noTranslate() ui.Element {
 	c := ui.Current()
 	th := ui.Untrack(c.Theme)
+	all := p.languagesWith(p.st.NoTranslate...)
 	var names []string
-	for _, l := range languages {
+	for _, l := range all {
 		if slices.Contains(p.st.NoTranslate, l.tag) {
 			names = append(names, p.langLabel(l))
 		}
@@ -792,9 +822,10 @@ func (p *settingsPage) noTranslate() ui.Element {
 		Label(i18n.T("settings.no_translate")).OnClick(func() { defer live.Bump(); p.noTrans = !p.noTrans })
 	kit.Popover(anchor, live.Sig(&p.noTrans), func() {
 		ui.Column().Style(s.Gap(th.Space(2))).Children(func() {
-			for _, l := range languages {
-				on := slices.Contains(p.st.NoTranslate, l.tag)
-				kit.Checkbox(live.Sig(&on), p.langLabel(l)).OnChange(func() {
+			to := p.a.mail.reader.translateLang()
+			for _, l := range all {
+				on := slices.Contains(p.st.NoTranslate, l.tag) || l.tag == to // mail is not translated from the language it goes to
+				kit.Checkbox(live.Sig(&on), p.langLabel(l)).Disabled(l.tag == to).OnChange(func() {
 					live.Sync()
 					defer live.Bump()
 					if i := slices.Index(p.st.NoTranslate, l.tag); i >= 0 {

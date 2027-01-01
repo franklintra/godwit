@@ -1042,6 +1042,32 @@
   },
   "reader_ai_quick": "Quick replies · pick one, then edit it in the composer",
   "reader_ai_show_original": "Show original",
+  "reader_language": "This mail is in {arg1}.",
+  "@reader_language": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_language_never": "Don''t offer for {arg1} again",
+  "@reader_language_never": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_language_never_done": "Godwit no longer offers to translate mail in {arg1}",
+  "@reader_language_never_done": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_translate_again": "Translate again",
+  "reader_translate_no_model": "Set up a model to translate this mail.",
   "reader_ai_summarize": "Summary",
   "reader_ai_summary": "Summary",
   "reader_ai_thinking": "Thinking",
@@ -1125,6 +1151,7 @@
   "reader_lang_ja": "Japanese",
   "reader_lang_ko": "Korean",
   "reader_lang_nl": "Dutch",
+  "reader_lang_no": "Norwegian",
   "reader_lang_pl": "Polish",
   "reader_lang_pt": "Portuguese",
   "reader_lang_ru": "Russian",
@@ -2511,6 +2538,16 @@
   "settings_no_translate": "Languages not to translate",
   "settings_no_translate_help": "Mail in these languages shows no translation offer",
   "settings_no_translate_none": "None",
+  "settings_translate_to": "Translate into",
+  "settings_translate_to_help": "The language mail is translated into",
+  "settings_translate_to_reading": "Same as the reading language",
+  "settings_translate_mode": "Mail in other languages",
+  "settings_translate_mode_offer": "Offer to translate",
+  "settings_translate_mode_offer_help": "Godwit finds the language of a mail on this computer. The text of a mail goes to the translator chosen above only when you ask for its translation.",
+  "settings_translate_mode_auto": "Translate when opened",
+  "settings_translate_mode_auto_help": "The text of each mail in a language you do not read goes to the translator chosen above as soon as you open the mail, except in Junk.",
+  "settings_translate_mode_off": "Off",
+  "settings_translate_mode_off_help": "No button over the mail. Translate at the top of the mail stays.",
   "settings_notifications": "Notifications",
   "settings_notify_new_mail": "Notify about new mail",
   "settings_notify_preview": "Show a preview in notifications",

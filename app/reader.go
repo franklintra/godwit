@@ -56,11 +56,12 @@ type readerPane struct {
 	prev   *session
 	visits uint64 // the sessions it has shown, numbering each (session.visit)
 
-	ai        map[int64]*msgAI         // by message; kept across switches so a summary runs once
-	skills    fetch[[]core.SkillInfo]  // the skill menu: skills on messages but summarize and translate
-	actions   fetch[[]core.ActionInfo] // and plugin actions on messages
-	barBottom float32                  // the floating reply bar's height as the last frame laid it out: the messages end above it
-	pane      ui.Rect                  // the messages' scroll box as the last frame laid it out, in the window: the bars float at its top and bottom
+	ai          map[int64]*msgAI         // by message; kept across switches so a summary runs once
+	skills      fetch[[]core.SkillInfo]  // the skill menu: skills on messages but summarize and translate
+	actions     fetch[[]core.ActionInfo] // and plugin actions on messages
+	languagesAt string                   // the languageSettings that what they offer follows (languagesChanged)
+	barBottom   float32                  // the floating reply bar's height as the last frame laid it out: the messages end above it
+	pane        ui.Rect                  // the messages' scroll box as the last frame laid it out, in the window: the bars float at its top and bottom
 
 	getThread  func(ctx context.Context, id int64) (core.Thread, error)                       // tests wrap it
 	getMessage func(ctx context.Context, id int64, remote bool) (core.Message, error)         // tests wrap it
@@ -69,6 +70,7 @@ type readerPane struct {
 	cardsFn    func(ctx context.Context, messageID int64) ([]core.Card, error)                // tests wrap it
 	tagsFn     func(ctx context.Context, messageID int64) ([]core.Tag, error)
 	quickFn    func(ctx context.Context, messageID int64) ([]core.QuickReply, error) // tests wrap it
+	languageFn func(ctx context.Context, messageID int64) (core.MailLanguage, error) // tests wrap it
 	gistFn     func(ctx context.Context, messageID int64) (string, error)            // tests wrap it
 	skillsFn   func(ctx context.Context) ([]core.SkillInfo, error)                   // tests wrap it
 	actionsFn  func(ctx context.Context, kind string) ([]core.ActionInfo, error)     // tests wrap it
@@ -229,7 +231,7 @@ type msgBody struct {
 func newReader(p *mailPage) *reader {
 	r := &reader{readerPane: &readerPane{p: p, ai: map[int64]*msgAI{},
 		getThread: p.a.svc.GetThread, openThread: p.a.svc.OpenThread, deadlineFn: p.a.svc.ThreadDeadline, getMessage: p.a.svc.GetMessageLazyImages, getAvatar: p.a.svc.SenderAvatar, runSkill: p.a.svc.RunSkill,
-		cardsFn: p.a.svc.PluginCards, tagsFn: p.a.svc.PluginTags, quickFn: p.a.svc.QuickReplies, gistFn: p.a.svc.MessageGist, skillsFn: p.a.svc.ListSkills, actionsFn: p.a.svc.ListActions}}
+		cardsFn: p.a.svc.PluginCards, tagsFn: p.a.svc.PluginTags, quickFn: p.a.svc.QuickReplies, gistFn: p.a.svc.MessageGist, languageFn: p.a.svc.MailLanguage, skillsFn: p.a.svc.ListSkills, actionsFn: p.a.svc.ListActions}}
 	r.session = r.newSession([2]int64{})
 	return r
 }
@@ -637,6 +639,7 @@ func (r *reader) bodyRead(b *msgBody, id int64, m core.Message, trusted bool) {
 	b.allowed, b.allowedFresh = trusted, true
 	b.timing.readDone()
 	b.avatarBlocked = !trusted
+	r.loadLanguage(id, false) // before the page paints, so that its line moves nothing
 	r.openView(id, &m)
 	r.whenPainted(b, func() {
 		if !r.has(s) || r.bodies[id] != b {
@@ -3021,6 +3024,8 @@ func (r *reader) loadRest(id int64) {
 			b.restState = restTooLong
 		default: // loading until BodyBuilt tells the whole body is in
 			b.msg.RemoteImagesBlocked, b.msg.TrackersBlocked = got.RemoteImagesBlocked, got.TrackersBlocked
+			r.state(id).language.restart()
+			r.loadLanguage(id, true)
 			if b.view != nil {
 				a.plat.ReloadImages(id, b.manualImages)
 			}
