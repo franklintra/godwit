@@ -157,6 +157,10 @@ final class Router {
     var isSheetSmall: Bool { if case .compose = sheet { composeDetent == Self.titleOnly } else { false } }
     /// Wit's column beside the mail, on a wide screen; on a narrow one it is a sheet.
     var showsWit = false
+    /// The column is on screen: the page « Wit » and a narrow window have none (WitColumn).
+    @ObservationIgnored var hasWitColumn = false
+    /// The mail that this window's reader shows: a question asked here is about it.
+    @ObservationIgnored var reads: WitMail?
     var searching = false
     /// What a shortcut searches for; the list takes it with `searching` and clears it.
     var pendingSearch: String?

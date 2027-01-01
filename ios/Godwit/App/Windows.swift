@@ -45,6 +45,8 @@ final class Windows {
 
     /// The main window in front, or the one to come.
     var front: Router { all.last { $0.isMain }?.router ?? waiting }
+    /// The window used last, whatever it is for.
+    func isFront(_ router: Router) -> Bool { all.last?.router === router }
     /// What the windows show, whichever they are.
     var threads: Set<Int> { Set(all.compactMap(\.router.thread)) }
 
@@ -86,6 +88,7 @@ final class Windows {
     private func used(_ scene: UIWindowScene?) {
         guard let scene, let i = all.firstIndex(where: { $0.scene === scene }), i != all.count - 1 else { return }
         all.append(all.remove(at: i))
+        Wit.shared.came(all[all.count - 1].router)
     }
 
     private func closed(_ scene: UIWindowScene?) {

@@ -63,8 +63,8 @@ private struct WitReads: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: talk.focus?.id, initial: true) { Wit.shared.reads(talk.focus.map { Core.Citation($0.summary) }, thread: talk.id, router) }
-            .onDisappear { Wit.shared.reads(nil, thread: talk.id, router) }
+            .onChange(of: talk.focus?.id, initial: true) { Wit.shared.reads(talk.focus.map { .init(thread: talk.id, mail: Core.Citation($0.summary)) }, router) }
+            .onDisappear { if router.reads?.thread == talk.id { Wit.shared.reads(nil, router) } }
             .task(id: talk.summarised) {
                 guard Wit.shared.isReady, !talk.acted.isEmpty, !talk.isOwn else { return }
                 if model.settings.summaryMode == "open" || model.settings.summaryMode == "arrive" { talk.wit.summarise(talk.summarised, isAsked: false) }

@@ -28,7 +28,7 @@ struct WitPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if wit.isReady {
-                ToolbarItem(placement: .topBarTrailing) { Button("Nouvelle conversation", systemImage: "square.and.pencil") { wit.newConversation(inPanel: false) }.disabled(wit.page.isNew) }
+                ToolbarItem(placement: .topBarTrailing) { Button("Nouvelle conversation", systemImage: "square.and.pencil") { wit.newPage() }.disabled(wit.page.isNew) }
             }
         }
         .onDisappear { wit.leavePage() }
@@ -48,7 +48,7 @@ struct WitList: View {
                 if wit.isReady {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Nouvelle conversation", systemImage: "square.and.pencil") {
-                            wit.newConversation(inPanel: false)
+                            wit.newPage()
                             router.compactColumn = .detail
                         }
                     }
@@ -66,6 +66,7 @@ struct WitColumn: ViewModifier {
         // The page has Wit already, and a narrow window has the sheet.
         let fits = isWide && router.mailbox != .wit
         content
+            .onChange(of: router.showsWit && fits, initial: true) { _, now in router.hasWitColumn = now }
             .inspector(isPresented: Binding { router.showsWit && fits } set: { if !$0, fits { router.showsWit = false } }) {
                 WitPanel(isColumn: true).inspectorColumnWidth(min: 320, ideal: 380, max: 520)
             }
@@ -101,7 +102,7 @@ struct WitPanel: View {
                 if wit.isReady {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button("Conversations", systemImage: "clock.arrow.circlepath") { showsList = true }
-                        Button("Nouvelle conversation", systemImage: "square.and.pencil") { wit.newConversation(inPanel: true) }.disabled(wit.panel.isNew)
+                        Button("Nouvelle conversation", systemImage: "square.and.pencil") { wit.newPanel(router) }.disabled(wit.panel.isNew)
                     }
                 }
             }
