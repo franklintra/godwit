@@ -34,6 +34,10 @@ var stormServers = map[string][]testmail.Option{
 	"no UIDPLUS":  {testmail.WithoutUIDPlus()},
 	"copy delete": {testmail.WithoutMove()},
 	"gmail":       {testmail.Gmail()},
+	// With CONDSTORE a device counts what left a folder instead of listing it.
+	"move condstore":        {testmail.WithCondStore()},
+	"copy delete condstore": {testmail.WithoutMove(), testmail.WithCondStore()},
+	"gmail condstore":       {testmail.Gmail(), testmail.WithCondStore()},
 }
 
 // stormMail is a mail: every message with its Message-ID, which the states name.
@@ -109,7 +113,7 @@ func (s *storm) now() time.Time { return s.ds[0].clock.Now() }
 
 func newStorm(t *testing.T, server string, seed uint64) *storm {
 	im, ds := newDevices(t, 0, stormServers[server]...)
-	s := &storm{t: t, rng: rand.New(rand.NewPCG(seed, 1)), gmail: server == "gmail", moves: server != "copy delete", im: im, labels: map[string][]*testmail.GmailMessage{}}
+	s := &storm{t: t, rng: rand.New(rand.NewPCG(seed, 1)), gmail: strings.HasPrefix(server, "gmail"), moves: !strings.HasPrefix(server, "copy delete"), im: im, labels: map[string][]*testmail.GmailMessage{}}
 	smtpAddr, _ := testmail.StartSMTP(t)
 	for i := range 2 + s.rng.IntN(2) {
 		clock, dir := useTestClock(t), t.TempDir()

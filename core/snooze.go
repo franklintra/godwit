@@ -800,12 +800,13 @@ type snoozeChange struct {
 	s     *Service
 	stmts []sqlite.Statement
 	mail  map[int64][]snoozeMail // by account
-	seq   int64
-	kind  string // the event's Kind
+	seq   int64                  // the last state's
+	named map[string]int64       // the seq of the last state here that names a message, by account and Message-ID
+	kind  string                 // the event's Kind
 }
 
 func (s *Service) newSnoozeChange() *snoozeChange {
-	return &snoozeChange{s: s, mail: map[int64][]snoozeMail{}}
+	return &snoozeChange{s: s, mail: map[int64][]snoozeMail{}, named: map[string]int64{}}
 }
 
 func (c *snoozeChange) touch(ms ...snoozeMail) {
@@ -855,7 +856,17 @@ func (c *snoozeChange) wait(ctx context.Context, accountID int64, names []string
 		return nil, err
 	}
 	now := c.s.clk().Now().Unix()
-	c.seq = max(c.seq+1, store.Int(rows.Values[0][0])+1, now)
+	// States of other messages made by this call share their number: one higher
+	// each would date the last of a hundred conversations minutes from now, and
+	// beat what the user does meanwhile on another device.
+	c.seq = max(store.Int(rows.Values[0][0])+1, now)
+	key := func(name string) string { return strconv.FormatInt(accountID, 10) + " " + name }
+	for _, n := range names {
+		c.seq = max(c.seq, c.named[key(n)]+1)
+	}
+	for _, n := range names {
+		c.named[key(n)] = c.seq
+	}
 	for part := range slices.Chunk(names, mail.MaxSnoozeIDs) {
 		token := mail.SnoozeToken()
 		c.stmts = append(c.stmts, sqlite.Statement{SQL: `INSERT INTO snoozes(account_id, token, kind, seq, until, created_at, status, noticed_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,

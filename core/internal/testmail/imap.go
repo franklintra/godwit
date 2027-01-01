@@ -30,7 +30,8 @@ type config struct {
 	sent                                             *IMAP                   // SMTP only: SaveToSent target
 	loginOnly                                        bool                    // SMTP only: AUTH LOGIN instead of PLAIN
 	quota                                            *[2]int64               // IMAP only: STORAGE usage and limit, in KiB
-	noKeywords                                       bool                    // IMAP only: PERMANENTFLAGS without \*
+	condstore                                        bool
+	noKeywords                                       bool // IMAP only: PERMANENTFLAGS without \*
 }
 
 // Option customises StartIMAP and StartSMTP; each option says which servers it affects.
@@ -70,6 +71,16 @@ func WithoutCOPYUID() Option { return func(c *config) { c.copyuid = false } }
 // WithoutKeywords makes the IMAP server say that it keeps no keywords of a
 // client's.
 func WithoutKeywords() Option { return func(c *config) { c.noKeywords = true } }
+
+// WithCondStore has the server offer CONDSTORE, as Gmail does: a HIGHESTMODSEQ
+// that moves at every SELECT, and a CHANGEDSINCE that answers every message.
+func WithCondStore() Option { return func(c *config) { c.condstore = true } }
+
+var (
+	csSelect = regexp.MustCompile(`(?i)^([^ ]+ (?:SELECT|EXAMINE) .*) \(CONDSTORE\)`)
+	csFetch  = regexp.MustCompile(`(?i)^([^ ]+ (?:UID )?FETCH .*) \(CHANGEDSINCE \d+\)`)
+	csSeq    atomic.Uint64
+)
 
 // WithoutIdle removes IDLE from the advertised capabilities (the server adds it
 // on its own, so the connection strips it from CAPABILITY lines).
@@ -308,6 +319,9 @@ func (c *tconn) Read(p []byte) (int, error) {
 				fmt.Fprintf(c.Conn, "* QUOTAROOT INBOX \"\"\r\n* QUOTA \"\" (STORAGE %d %d)\r\n%s OK GETQUOTAROOT completed\r\n", q[0], q[1], m[1])
 				continue
 			}
+			if c.s.cfg.condstore && !c.midCmd {
+				line = csFetch.ReplaceAll(csSelect.ReplaceAll(line, []byte("$1")), []byte("$1"))
+			}
 			if c.s.cfg.gmail && !c.midCmd {
 				line = c.gmailCmd(line)
 			}
@@ -381,6 +395,9 @@ func (c *tconn) rewrite(b []byte) []byte {
 			if c.s.cfg.gmail {
 				l = append(l[:len(l):len(l)], " X-GM-EXT-1"...)
 			}
+			if c.s.cfg.condstore {
+				l = append(l[:len(l):len(l)], " CONDSTORE"...)
+			}
 			if c.s.cfg.quota != nil {
 				l = append(l[:len(l):len(l)], " QUOTA"...) // imapserver advertises only what it implements
 			}
@@ -396,6 +413,9 @@ func (c *tconn) rewrite(b []byte) []byte {
 			line = gmailList(c.gmailFetch(line, c.gmWant.Load()))
 		}
 		out = append(out, line...)
+		if c.s.cfg.condstore && bytes.HasPrefix(line, []byte("* OK [UIDVALIDITY")) {
+			out = append(out, fmt.Sprintf("* OK [HIGHESTMODSEQ %d] ok\r\n", 100+csSeq.Add(1))...)
+		}
 	}
 	return out
 }
