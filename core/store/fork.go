@@ -333,10 +333,11 @@ var ForkMigrations = []ForkMigration{{
 		// token; the message itself is never in messages. kind is
 		// mail.SnoozeState's; of the rows that name a message the one with the
 		// highest (seq, created_at, token) counts. until and created_at are Unix
-		// seconds, noticed_at this device's clock when it met the row. status:
-		// '' (on the server), queued (this device's, still to be stored there),
-		// appending (its APPEND may have gone through) or dropped (to be
-		// removed there; it no longer counts). checked_at: when it was last
+		// seconds (a claim's until is when the server received it), noticed_at
+		// this device's clock when it met the row. status: '' (on the server),
+		// queued (this device's, still to be stored there), appending (its
+		// APPEND may have gone through) or dropped (to be removed there; it no
+		// longer counts). checked_at: when it was last
 		// looked into whether the row is still of use.
 		`CREATE TABLE snoozes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

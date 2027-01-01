@@ -296,6 +296,7 @@ SubscribeConversation
 SwitchToGraph
 SyncAddressBook
 SyncNow
+SyncSnoozed
 SystemLanguage
 SystemTranslator
 TaskModel
@@ -314,6 +315,7 @@ UndoLastAssist
 UndoPurge
 UndoRuleRun
 UndoSnooze
+UndoUnsnooze
 UninstallPlugin
 Unsnooze
 Unsubscribe

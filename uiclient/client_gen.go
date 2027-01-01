@@ -1293,8 +1293,8 @@ func (cl *Client) UninstallPlugin(ctx context.Context, name string) error {
 	return callErr(cl, ctx, "UninstallPlugin", name)
 }
 
-func (cl *Client) Unsnooze(ctx context.Context, threadIDs []int64) error {
-	return callErr(cl, ctx, "Unsnooze", threadIDs)
+func (cl *Client) Unsnooze(ctx context.Context, threadIDs []int64) (core.UnsnoozeUndo, error) {
+	return call[core.UnsnoozeUndo](cl, ctx, "Unsnooze", threadIDs)
 }
 
 func (cl *Client) Unsubscribe(ctx context.Context, messageID int64) (core.UnsubscribeResult, error) {

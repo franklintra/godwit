@@ -119,7 +119,7 @@ func TestSnoozeReturnNotifies(t *testing.T) {
 		}
 	}
 	snooze(time.Hour)
-	if err := r.env.Svc.Unsnooze(t.Context(), ids); err != nil {
+	if _, err := r.env.Svc.Unsnooze(t.Context(), ids); err != nil {
 		t.Fatal(err)
 	}
 	snooze(2 * time.Hour)

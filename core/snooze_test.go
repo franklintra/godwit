@@ -15,6 +15,7 @@ import (
 	"github.com/godwit-email/godwit/core/internal/testclock"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,6 +34,7 @@ func newDevices(t *testing.T, n int, opts ...testmail.Option) (*testmail.IMAP, [
 	t.Helper()
 	keyring.MockInit()
 	setFor(t, &snoozeFindWaits, []time.Duration{0})
+	setFor(t, &mailsync.TwinSettles, 0)
 	im := testmail.StartIMAP(t, opts...)
 	smtpAddr, in := testmail.StartSMTP(t)
 	var out []*snoozeDevice
@@ -98,6 +100,7 @@ func (d *snoozeDevice) snooze(t *testing.T, until time.Time, mids ...string) Sno
 type served struct {
 	subject, mid string
 	flags        []imap.Flag
+	delivered    bool // a mail server brought it (the test's, delivered)
 }
 
 func serverFolder(t *testing.T, d *snoozeDevice, folder string) []served {
@@ -111,11 +114,12 @@ func serverFolder(t *testing.T, d *snoozeDevice, folder string) []served {
 	var all imap.SeqSet
 	all.AddRange(1, 0)
 	var msgs []*imapclient.FetchMessageBuffer
-	msgs, err = c.Fetch(all, &imap.FetchOptions{Flags: true, Envelope: true}).Collect()
+	trace := &imap.FetchItemBodySection{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"Return-Path"}, Peek: true}
+	msgs, err = c.Fetch(all, &imap.FetchOptions{Flags: true, Envelope: true, BodySection: []*imap.FetchItemBodySection{trace}}).Collect()
 	require.NoError(t, err)
 	var out []served
 	for _, m := range msgs {
-		out = append(out, served{m.Envelope.Subject, m.Envelope.MessageID, m.Flags})
+		out = append(out, served{m.Envelope.Subject, m.Envelope.MessageID, m.Flags, bytes.Contains(m.FindBodySection(trace), []byte("eve@"))})
 	}
 	return out
 }
@@ -463,7 +467,12 @@ func TestSnoozeCutOff(t *testing.T) {
 
 			cut(im)
 			a.snooze(t, a.clock.Now().Add(10*time.Hour), "old@x")
-			require.Error(t, a.s.SyncNow(bg, a.acc.ID))
+			err := a.s.SyncNow(bg, a.acc.ID)
+			if name == "after the append" { // tried again in the same round, once the other mail is here
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 			im.DropBeforeAppend(false)
 			// The device restarts and goes on.
 			require.NoError(t, a.s.Close())
@@ -715,7 +724,8 @@ func TestUnsnooze(t *testing.T) {
 	a.sync(t)
 	b.sync(t)
 	// From the other device, while it is offline.
-	require.NoError(t, b.s.Unsnooze(bg, []int64{b.threadOf(t, "old@x")}))
+	_, err := b.s.Unsnooze(bg, []int64{b.threadOf(t, "old@x")})
+	require.NoError(t, err)
 	assert.Equal(t, []string{"old", "new", "mid"}, b.inbox(t))
 	b.sync(t)
 	a.clock.Advance(time.Minute)
@@ -965,7 +975,8 @@ func TestSnoozeAgain(t *testing.T) {
 	for _, synced := range []bool{true, false} {
 		a.snooze(t, a.clock.Now().Add(100*time.Hour), "old@x")
 		a.sync(t)
-		require.NoError(t, a.s.Unsnooze(bg, old))
+		_, err := a.s.Unsnooze(bg, old)
+		require.NoError(t, err)
 		if synced {
 			a.sync(t)
 			b.sync(t)

@@ -281,7 +281,7 @@ type Service interface {
 	UndoRuleRun(ctx context.Context, runID int64) (kept int, err error)
 	UninstallPlugin(ctx context.Context, name string) error
 	UndoSnooze(ctx context.Context, u core.SnoozeUndo) error
-	Unsnooze(ctx context.Context, threadIDs []int64) error
+	Unsnooze(ctx context.Context, threadIDs []int64) (core.UnsnoozeUndo, error)
 	Unsubscribe(ctx context.Context, messageID int64) (core.UnsubscribeResult, error)
 	UnsubscribeMethod(ctx context.Context, messageID int64) (core.Unsubscribe, error)
 	UntrustImageSender(ctx context.Context, addr string) error

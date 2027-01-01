@@ -74,6 +74,7 @@ ThreadDeadline
 ThreadLabels
 TrustedImageSenders
 UndoSnooze
+UndoUnsnooze
 Unsnooze
 UnsubscribeMethod
 ViewContents

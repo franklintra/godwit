@@ -189,7 +189,10 @@ func (p *mailPage) unsnooze(rows []mailItem) {
 		return
 	}
 	p.ls().deselect(rows)
-	p.changeSnooze(rows, p.snoozedShown(), func(ctx context.Context) error { return p.a.svc.Unsnooze(ctx, threads) }, func() {})
+	p.changeSnooze(rows, p.snoozedShown(), func(ctx context.Context) error {
+		_, err := p.a.svc.Unsnooze(ctx, threads)
+		return err
+	}, func() {})
 }
 
 // changeSnooze runs write, the rows out of the list at once when they leave it.

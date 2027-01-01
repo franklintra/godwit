@@ -5004,6 +5004,26 @@ extension Core {
 }
 
 extension Core {
+    /// UnsnoozeUndo is what UndoUnsnooze needs: each message an Unsnooze brought
+    /// back, as it waited.
+    public struct UnsnoozeUndo: Codable, Hashable, Sendable {
+        public var messages: [Core.UnsnoozedMail] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case messages = "Messages"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent([Core.UnsnoozedMail].self, forKey: .messages) { messages = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !messages.isEmpty { try c.encode(messages, forKey: .messages) }
+        }
+    }
+}
+
+extension Core {
     /// UnsubscribeResult is what Unsubscribe did. A one-click one was sent when
     /// Failure is "", else it is why not (an UnsubscribeFailed* value, Status
     /// the HTTP status for a redirect or a refusal); a mailto one made DraftID.
@@ -7084,6 +7104,34 @@ extension Core {
             try c.encode(elapsed, forKey: .elapsed)
             try c.encode(foldersDone, forKey: .foldersDone)
             try c.encode(foldersTotal, forKey: .foldersTotal)
+        }
+    }
+}
+
+extension Core {
+    /// UnsnoozedMail is a message that an Unsnooze brought back: when it was to
+    /// return, and whether it was read, since it comes back unread.
+    public struct UnsnoozedMail: Codable, Hashable, Sendable {
+        public var messageID: Int = 0
+        public var until: GoTime = GoTime()
+        public var read: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case messageID = "MessageID"
+            case until = "Until"
+            case read = "Read"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .messageID) { messageID = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .until) { until = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .read) { read = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(until, forKey: .until)
+            try c.encode(read, forKey: .read)
         }
     }
 }
