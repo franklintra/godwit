@@ -90,6 +90,14 @@ enum Demo {
                 }
                 router.mailbox = .snoozed
                 try await wait("the mail that waits") { !Snoozes.shared.waiting.isEmpty }
+            case let screen where screen.hasPrefix("wit"):
+                WitDemo.start(screen, router)
+                guard screen == "wit-panel" || screen == "wit-summary", let trip else { break }
+                router.thread = trip
+                try await Task.sleep(for: .seconds(2))
+                if screen == "wit-panel" { WitDemo.showPanel(router, wide: UIDevice.current.userInterfaceIdiom == .pad) } else {
+                    WitDemo.summarise(trip, try await engine.getThread(id: trip).messages.map(\.id))
+                }
             case "search": router.searching = true
             case "filters":
                 let search = try await search(router) {
