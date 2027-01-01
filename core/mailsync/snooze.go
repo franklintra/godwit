@@ -313,8 +313,8 @@ func FolderLost(ctx context.Context, db *store.DB, accountID int64, stable bool)
 // QueueSnooze queues moving message msg out of src into the snooze folder
 // dst, held until ReleaseSnooze says that the state token names, whose Seq is
 // seq, is on the server: no mail is put away that nothing would bring back.
-// instead is its return, if one is queued that nothing has sent yet: that is cancelled, and
-// the message stays where it waits.
+// instead is its return, if one is queued that nothing has sent yet: that is
+// cancelled, and the message stays where it waits.
 func QueueSnooze(accountID, msg, src, dst int64, token string, seq int64, instead Back) []sqlite.Statement {
 	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
 	p, args := asking(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}, msg, time.Time{})
@@ -425,7 +425,7 @@ const (
 // cancelled instead: the message never left dst on the server, where the user
 // may have read it since, so what the server says of its flags holds from the
 // next sync on. But he may have moved it from there on another device, before he
-// put it away here: QueueHome.
+// put it away here (queueHome).
 func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool, why BackWhy, now time.Time) ([]sqlite.Statement, error) {
 	r, err := db.Query(ctx, `SELECT id FROM ops WHERE message_id = ? AND kind = 'move' AND dst_folder_id = ? AND src_folder_id = ?
 		AND state = 'pending' AND attempts = 0 ORDER BY id DESC LIMIT 1`, msg, src, dst)
