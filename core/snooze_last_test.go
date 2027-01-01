@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ var snoozeDeeds = []snoozeDeed{
 // placesOf are the folders of a server of this kind, by what the user did last.
 func placesOf(name string) map[string]string {
 	p := map[string]string{"away": mail.SnoozeFolder, "back": "INBOX", "archive": "Archive", "trash": "Trash"}
-	if name == "gmail" {
+	if strings.HasPrefix(name, "gmail") {
 		p["archive"], p["trash"] = testmail.GmailAllMail, testmail.GmailTrash
 	}
 	return p
@@ -54,7 +55,7 @@ func (d *snoozeDevice) where(t *testing.T, name, mid string) string {
 	t.Helper()
 	p := placesOf(name)
 	in := everywhere(t, d, mid, p["away"], p["back"], p["trash"], p["archive"])
-	if name == "gmail" && len(in) == 2 {
+	if strings.HasPrefix(name, "gmail") && len(in) == 2 {
 		in = in[:1]
 	}
 	require.Len(t, in, 1)
@@ -65,7 +66,7 @@ func (d *snoozeDevice) where(t *testing.T, name, mid string) string {
 func putOld(t *testing.T, name string, im *testmail.IMAP, d *snoozeDevice, flags ...imap.Flag) {
 	t.Helper()
 	raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "x")
-	if name == "gmail" {
+	if strings.HasPrefix(name, "gmail") {
 		im.AppendInAllMail()
 		im.AddGmail(raw, flags, "INBOX", testmail.GmailAllMail)
 		return
