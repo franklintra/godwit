@@ -375,8 +375,20 @@ func putSyncIdentities(ctx context.Context, r *syncRound, changes []*syncChange)
 		if err != nil {
 			return false, err
 		}
-		if err := s.checkIdentityUnique(ctx, account, id, clean); err != nil {
+		twin, err := r.identityTwin(ctx, account, id, clean, changes)
+		if err != nil {
 			return false, err
+		}
+		if twin != nil && !twin.leaves && twin.record != "" && twin.record < ch.row.id { // that one stays, on every device
+			ch.dropped = true
+			if id == 0 {
+				return true, nil
+			}
+			stmts := twin.takes(id, twin.ID)
+			if clean.IsDefault {
+				stmts = append(stmts, sqlite.Statement{SQL: "UPDATE identities SET is_default = 1 WHERE id = ?", Args: []any{twin.ID}})
+			}
+			return true, s.identityWrite(ctx, account, twin.ID, clean.IsDefault, stmts)
 		}
 		stmt := sqlite.Statement{SQL: "UPDATE identities SET name = ?, email = ?, reply_to = ?, signature_id = ?, is_default = ?, mailbox = ? WHERE id = ?",
 			Args: []any{clean.Name, clean.Email, clean.ReplyTo, nullID(sig), b2i(clean.IsDefault), clean.Mailbox, id}}
@@ -389,12 +401,55 @@ func putSyncIdentities(ctx context.Context, r *syncRound, changes []*syncChange)
 			stmt = sqlite.Statement{SQL: "INSERT INTO identities(id, account_id, name, email, reply_to, signature_id, is_default, mailbox) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 				Args: []any{id, account, clean.Name, clean.Email, clean.ReplyTo, nullID(sig), b2i(clean.IsDefault), clean.Mailbox}}
 		}
-		if err := s.identityWrite(ctx, account, id, clean.IsDefault, []sqlite.Statement{stmt}); err != nil {
+		stmts := []sqlite.Statement{stmt}
+		if twin != nil { // no two rows may say the same, not even for a moment
+			stmts = []sqlite.Statement{{SQL: "UPDATE identities SET name = name || ' ' || id WHERE id = ?", Args: []any{twin.ID}}, stmt}
+			if !twin.leaves {
+				stmts = append(stmts, twin.takes(twin.ID, id)...)
+			}
+		}
+		if err := s.identityWrite(ctx, account, id, clean.IsDefault, stmts); err != nil {
 			return false, err
 		}
 		ch.row.local = id
 		return true, nil
 	})
+}
+
+// identityTwin is an identity here with in's name and address, which an
+// account has once: two devices each gave them to another one.
+type identityTwin struct {
+	Identity
+	record string // "" for one that no record tells of yet
+	leaves bool   // it gets another name, or goes, with the same changes
+}
+
+// identityTwin finds the twin of identity id, nil for none.
+func (r *syncRound) identityTwin(ctx context.Context, account, id int64, in IdentityInput, changes []*syncChange) (*identityTwin, error) {
+	l, err := r.s.ListIdentities(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range l {
+		if i.ID == id || i.Name != in.Name || mail.AddrKey(i.Email) != mail.AddrKey(in.Email) {
+			continue
+		}
+		leaves := slices.ContainsFunc(changes, func(o *syncChange) bool {
+			if o.done || o.row.local != i.ID {
+				return false
+			}
+			next := syncData[syncIdentity](o.row.env.Data)
+			return o.row.gone || next.Name != i.Name || mail.AddrKey(next.Email) != mail.AddrKey(i.Email)
+		})
+		record, err := r.ref(ctx, kindIdentity, i.ID)
+		return &identityTwin{i, record, leaves}, err
+	}
+	return nil, nil
+}
+
+// takes gives the drafts of one of the two to the other, which stays.
+func (*identityTwin) takes(from, to int64) []sqlite.Statement {
+	return []sqlite.Statement{{SQL: "UPDATE drafts SET identity_id = ? WHERE identity_id = ?", Args: []any{to, from}}, {SQL: "DELETE FROM identities WHERE id = ?", Args: []any{from}}}
 }
 
 // Labels.
@@ -598,9 +653,16 @@ func listSyncViews(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 		return nil, err
 	}
 	seed := textToHandle.For(cmp.Or(st.UILanguage, r.s.opts.SystemLanguage))
+	told, err := r.s.syncRows(ctx, "kind = ? AND local_id != 0 AND (version > 0 OR pushes > 0)", kindView)
+	if err != nil {
+		return nil, err
+	}
 	var out []*syncItem
 	for _, v := range views {
 		in := syncView{Name: v.Name, Icon: v.Icon}
+		// A label that was deleted leaves its slug in the view. That alone is no
+		// change of the view, which another device may have changed meanwhile.
+		gone := false
 		var failed error
 		account := func(id int64) (int64, bool) {
 			email, ok := emails[id]
@@ -618,11 +680,12 @@ func listSyncViews(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 			return place(&in.Folders, folder, func(o deviceFolder) bool { return o == folder }), ok
 		}, func(slug string) (string, bool) {
 			rows, err := r.s.db.Query(ctx, "SELECT r.id FROM labels l JOIN sync_records r ON r.kind = 'label' AND r.local_id = l.id WHERE l.slug = ?", slug)
-			if err != nil || len(rows.Values) == 0 {
-				failed = errors.Join(failed, err)
-				return "", false
+			ref := ""
+			if failed = errors.Join(failed, err); err == nil && len(rows.Values) > 0 {
+				ref = store.Str(rows.Values[0][0])
+			} else {
+				gone = true
 			}
-			ref := store.Str(rows.Values[0][0])
 			return strconv.FormatInt(place(&in.Labels, ref, func(l string) bool { return l == ref }), 10), true
 		})
 		if failed != nil {
@@ -630,11 +693,52 @@ func listSyncViews(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 		}
 		in.Doc = doc
 		it := syncThing(v.ID, foldName(v.Name), in)
-		it.unsaid, it.seed = !ok, v.Name == seed && v.Revision == 1
+		it.unsaid = !ok || gone && slices.ContainsFunc(told, func(row *syncRow) bool {
+			return row.local == v.ID && !row.dirty() && row.env != nil && !row.gone && syncThing(0, "", r.withoutGone(ctx, syncData[syncView](row.env.Data))).hash == it.hash
+		})
+		it.seed = v.Name == seed && v.Revision == 1
 		out = append(out, it)
 	}
 	return doubled(out), nil
 }
+
+// withoutGone is in as this device would say it, were there no label that it
+// does not have.
+func (r *syncRound) withoutGone(ctx context.Context, in syncView) syncView {
+	out := syncView{Name: in.Name, Icon: in.Icon}
+	account := func(n int64) (int64, bool) {
+		if n < 1 || int(n) > len(in.Accounts) {
+			return 0, false
+		}
+		email := in.Accounts[n-1]
+		return place(&out.Accounts, email, func(e string) bool { return e == email }), true
+	}
+	out.Doc, _ = mapViewDoc(in.Doc, account, func(n int64) (int64, bool) {
+		if n < 1 || int(n) > len(in.Folders) {
+			return 0, false
+		}
+		f := in.Folders[n-1]
+		f.AccountID, _ = account(f.AccountID)
+		return place(&out.Folders, f, func(o deviceFolder) bool { return o == f }), true
+	}, func(v string) (string, bool) {
+		n, _ := strconv.Atoi(v)
+		if n < 1 || n > len(in.Labels) {
+			return "", false
+		}
+		ref := in.Labels[n-1]
+		if id, here, err := r.local(ctx, kindLabel, ref); err != nil || !here || id == 0 {
+			ref = ""
+		}
+		return strconv.FormatInt(place(&out.Labels, ref, func(l string) bool { return l == ref }), 10), true
+	})
+	return out
+}
+
+// goneLabel stands in a view for a label that was deleted: no label has this
+// slug. Only a view of another device's may name it (goneLabelKey).
+const goneLabel = "gone"
+
+type goneLabelKey struct{}
 
 func putSyncViews(ctx context.Context, r *syncRound, changes []*syncChange) error {
 	s := r.s
@@ -673,17 +777,23 @@ func putSyncViews(ctx context.Context, r *syncRound, changes []*syncChange) erro
 			if !ok {
 				return "", false
 			}
-			rows, err := s.db.Query(ctx, "SELECT l.slug FROM labels l JOIN sync_records r ON r.kind = 'label' AND r.local_id = l.id WHERE r.id = ?", in.Labels[i])
-			failed = errors.Join(failed, err)
-			if err != nil || len(rows.Values) == 0 {
-				return "", false
+			if in.Labels[i] == "" {
+				return goneLabel, true
 			}
-			return store.Str(rows.Values[0][0]), true
+			rows, err := s.db.Query(ctx, "SELECT l.slug, r.gone FROM sync_records r LEFT JOIN labels l ON l.id = r.local_id WHERE r.kind = 'label' AND r.id = ?", in.Labels[i])
+			failed = errors.Join(failed, err)
+			switch {
+			case err != nil || len(rows.Values) == 0:
+				return "", false // not here yet
+			case rows.Values[0][0] != nil:
+				return store.Str(rows.Values[0][0]), true
+			}
+			return goneLabel, store.Int(rows.Values[0][1]) != 0
 		})
 		if failed != nil || !ok {
 			return false, failed // it would show nothing, or something else
 		}
-		if err := s.validSavedView(ctx, in.Name, in.Icon, doc); err != nil {
+		if err := s.validSavedView(context.WithValue(ctx, goneLabelKey{}, true), in.Name, in.Icon, doc); err != nil {
 			return false, err
 		}
 		doc.Version = SavedViewVersion

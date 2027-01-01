@@ -26,7 +26,8 @@ import (
 // could see it; and no draft left twice.
 //
 // GODWIT_SYNC_STORM is how many seeds, or which ("101-200", "7-7" for the one
-// that failed). A failure logs its seed and what happened.
+// that failed). A failure logs its seed and what happened. The names of the
+// records come from random keys, so a seed that failed may need a few runs.
 
 type syncStorm struct {
 	t     *testing.T
@@ -46,6 +47,23 @@ type syncStorm struct {
 
 func (s *syncStorm) note(format string, args ...any) {
 	s.log = append(s.log, fmt.Sprintf(format, args...))
+}
+
+// report says what happened in a storm that failed, and what each device knows
+// of the records that matter.
+func (s *syncStorm) report(seed uint64) {
+	if !s.t.Failed() {
+		return
+	}
+	s.t.Logf("seed %d\n%s", seed, strings.Join(s.log, "\n"))
+	for _, d := range s.ds {
+		s.t.Log(d.name, "is", d.s.syncDevice())
+		rows, _ := d.s.db.Query(bg, `SELECT substr(id, 1, 6), kind, name, local_id, version, base, gone, applied, substr(seen, 1, 6), substr(changed, 1, 6), pushes, substr(pushed, 1, 6),
+			outbox_id, leave, held, substr(data, 1, 300) FROM sync_records WHERE kind != 'setting' OR changed != seen ORDER BY kind, id`)
+		for _, v := range rows.Values {
+			s.t.Log(d.name, fmt.Sprintf("%v", v))
+		}
+	}
 }
 
 func (s *syncStorm) one(in int) bool { return s.rng.IntN(in) == 0 }
@@ -469,17 +487,7 @@ func TestSyncAccountStorm(t *testing.T) {
 				s.out = map[*device]bool{}
 			}
 			s.ds = e.devices(t, []string{"mac", "phone", "pad"}[:2+s.rng.IntN(2)]...)
-			defer func() {
-				if t.Failed() {
-					t.Logf("seed %d\n%s", seed, strings.Join(s.log, "\n"))
-					for _, d := range s.ds {
-						rows, _ := d.s.db.Query(bg, "SELECT substr(r.id, 1, 6), r.local_id, r.version, r.base, r.gone, r.applied, r.seen, r.changed, r.pushes, r.pushed, r.outbox_id, r.leave, r.held, d.subject FROM sync_records r LEFT JOIN drafts d ON d.id = r.local_id WHERE r.kind IN ('draft', 'order', 'label') OR r.changed != r.seen")
-						for _, v := range rows.Values {
-							t.Log(d.name, fmt.Sprint(v...))
-						}
-					}
-				}
-			}()
+			defer s.report(seed)
 			for i, d := range s.ds {
 				d.clock.Advance(time.Duration(s.rng.IntN(7200)-3600*min(i, 1)) * time.Second)
 				ch, stop := d.s.Subscribe()
@@ -510,11 +518,7 @@ func TestSyncAccountLabelStorm(t *testing.T) {
 			e := newAccountTest(t)
 			ds := e.devices(t, "mac", "phone", "pad")
 			s := &syncStorm{t: t, e: e, rng: rand.New(rand.NewPCG(seed, 11)), ds: ds}
-			defer func() {
-				if t.Failed() {
-					t.Logf("seed %d\n%s", seed, strings.Join(s.log, "\n"))
-				}
-			}()
+			defer s.report(seed)
 			name := func() string { return []string{"Red", "red", "Blue", "Blue 2", "Green", "Green 3"}[s.rng.IntN(6)] }
 			for range 60 {
 				d := ds[s.rng.IntN(len(ds))]
@@ -561,6 +565,96 @@ func TestSyncAccountLabelStorm(t *testing.T) {
 				acct, err := d.s.GetSyncAccount(bg)
 				require.NoError(t, err)
 				require.Zero(t, acct.Pending)
+			}
+		})
+	}
+}
+
+// Signatures, identities, views and what an account says: each change reaches
+// every device, and what was made alike on two is one.
+func TestSyncAccountThingStorm(t *testing.T) {
+	from, to := syncStormSeeds(t)
+	for seed := from; seed <= to; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			e := newAccountTest(t)
+			ds := e.devices(t, "mac", "phone", "pad")
+			s := &syncStorm{t: t, e: e, rng: rand.New(rand.NewPCG(seed, 13)), ds: ds}
+			defer s.report(seed)
+			name := func() string { return []string{"Work", "work", "Home", "Club"}[s.rng.IntN(4)] }
+			for range 70 {
+				d := ds[s.rng.IntN(len(ds))]
+				d.clock.Advance(time.Second)
+				sigs, err := d.s.ListSignatures(bg)
+				require.NoError(t, err)
+				ids, err := d.s.ListIdentities(bg, 0)
+				require.NoError(t, err)
+				views, err := d.s.savedViews(bg, "")
+				require.NoError(t, err)
+				labels, err := d.s.ListLabels(bg)
+				require.NoError(t, err)
+				sig := int64(0)
+				if len(sigs) > 0 && s.one(2) {
+					sig = sigs[s.rng.IntN(len(sigs))].ID
+				}
+				n, what := name(), ""
+				switch op := s.rng.IntN(16); {
+				case op == 0:
+					_, err = d.s.CreateSignature(bg, n)
+					what = "makes the signature " + n
+				case op == 1 && len(sigs) > 0:
+					html := "<p>" + s.word() + "</p>"
+					_, err = d.s.UpdateSignature(bg, sigs[s.rng.IntN(len(sigs))].ID, SignaturePatch{Name: &n, HTML: &html})
+					what = "changes a signature to " + n + html
+				case op == 2 && len(sigs) > 0 && s.one(2):
+					x := sigs[s.rng.IntN(len(sigs))]
+					err, what = d.s.DeleteSignature(bg, x.ID), "deletes the signature "+x.Name
+				case op == 3 || op == 4:
+					in := IdentityInput{Name: n, Email: []string{"shop@example.org", "club@example.org"}[s.rng.IntN(2)], SignatureID: sig, IsDefault: s.one(2)}
+					_, err = d.s.AddIdentity(bg, d.acc.ID, in)
+					what = fmt.Sprintf("adds the identity %s %s default %v", in.Name, in.Email, in.IsDefault)
+				case op == 5 && len(ids) > 0:
+					def := s.one(2)
+					x := ids[s.rng.IntN(len(ids))]
+					_, err = d.s.UpdateIdentity(bg, x.ID, IdentityPatch{Name: &n, SignatureID: &sig, IsDefault: &def})
+					what = fmt.Sprintf("names the identity %s %s %s default %v", x.Name, x.Email, n, def)
+				case op == 6 && len(ids) > 0:
+					x := ids[s.rng.IntN(len(ids))]
+					err, what = d.s.RemoveIdentity(bg, x.ID), "removes the identity "+x.Name+" "+x.Email
+				case op == 7 && len(labels) > 0:
+					l := labels[s.rng.IntN(len(labels))]
+					_, err = d.s.SaveView(bg, SavedView{Name: n, Icon: "team", Doc: SavedViewDoc{Account: d.acc.ID, Match: MatchAll, Conditions: []RuleCondition{{Field: FieldLabel, Op: OpIs, Value: l.Slug}}}})
+					what = "makes the view " + n + " of " + l.Name
+				case op == 8 && len(views) > 0:
+					x := views[s.rng.IntN(len(views))]
+					what = "names the view " + x.Name + " " + n
+					x.Name = n
+					_, err = d.s.SaveView(bg, x)
+				case op == 9 && len(views) > 0 && s.one(2):
+					x := views[s.rng.IntN(len(views))]
+					err, what = d.s.DeleteView(bg, x.ID), "deletes the view "+x.Name
+				case op == 10:
+					_, err = d.s.UpdateAccount(bg, d.acc.ID, AccountPatch{Name: &n, SignatureID: &sig, AIInstructions: &n})
+					what = "says " + n + " of the account"
+				case op == 11 && len(labels) > 0 && s.one(3):
+					x := labels[s.rng.IntN(len(labels))]
+					err, what = d.s.DeleteLabel(bg, x.ID), "deletes the label "+x.Name
+				default:
+					s.talks(d)
+					continue
+				}
+				s.note("%s %s: %v", d.name, what, err)
+			}
+			for range 4 {
+				settle(ds...)
+			}
+			for _, d := range ds {
+				require.Equal(t, ds[0].state(), d.state(), "%s and %s", ds[0].name, d.name)
+				acct, err := d.s.GetSyncAccount(bg)
+				require.NoError(t, err)
+				require.Zero(t, acct.Pending, d.name)
+				rows, err := d.s.db.Query(bg, "SELECT kind, name FROM sync_records WHERE applied = 0")
+				require.NoError(t, err)
+				require.Empty(t, rows.Values, "what waits on %s", d.name)
 			}
 		})
 	}

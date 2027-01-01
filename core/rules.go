@@ -363,6 +363,9 @@ func (s *Service) validCondition(ctx context.Context, c RuleCondition) error {
 			return invalidRule("%s op %q", c.Field, c.Op)
 		}
 		if c.Field == FieldLabel {
+			if c.Value == goneLabel && ctx.Value(goneLabelKey{}) != nil {
+				return nil
+			}
 			return s.labelExists(ctx, c.Value)
 		}
 		if slices.Contains(ruleFolderRoles, c.Value) {

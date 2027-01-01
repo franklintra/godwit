@@ -168,6 +168,8 @@ type syncChange struct {
 	// aside: what was put in place is not all that row says (a label with
 	// another name, an order with one more), and the others are to hear of it.
 	aside bool
+	// dropped: it is here already under another record, so this one goes.
+	dropped bool
 }
 
 // syncKind is a kind of things that travel, in the order of syncKinds: what
@@ -195,6 +197,7 @@ const (
 	verdictAgree                    // both say the same
 	verdictWait                     // not now
 	verdictAgain                    // what is here changed: look again
+	verdictMine                     // this device wrote it itself, and changed it since
 )
 
 // syncRound is an exchange under way.
@@ -586,11 +589,10 @@ func (r *syncRound) applyKind(ctx context.Context, k *syncKind) (again bool, err
 		case verdictPut:
 			puts = append(puts, ch)
 			continue
-		case verdictKeep:
+		case verdictMine:
 			row.applied = true
-			if row.seen == "" || row.seen == row.changed {
-				row.seen = syncOther
-			}
+		case verdictKeep: // also should what is here go back to what it was before
+			row.applied, row.seen = true, syncOther
 		case verdictAgree:
 			row.agree()
 		case verdictAgain:
@@ -635,7 +637,10 @@ func (r *syncRound) applyKind(ctx context.Context, k *syncKind) (again bool, err
 			}
 		}
 		row.agree()
-		if ch.aside {
+		if ch.dropped {
+			row.local, row.changed = 0, syncGone
+		}
+		if ch.aside || ch.dropped {
 			row.seen, row.changedAt = syncOther, r.now()
 		}
 		save = append(save, row.save())
@@ -664,7 +669,7 @@ func (r *syncRound) decide(ctx context.Context, k *syncKind, ch *syncChange) (sy
 		if !row.dirty() {
 			return verdictAgree, nil
 		}
-		return verdictKeep, nil
+		return verdictMine, nil
 	}
 	if !row.dirty() || row.pushes > 0 && env.Seen[r.me()] >= row.pushes && row.changed == row.pushed {
 		if k.settle == nil || ch.item == nil || ch.item.draft == nil || row.outbox == 0 {
