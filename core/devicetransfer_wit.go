@@ -69,8 +69,9 @@ const (
 
 // deviceWitSettingNames are the settings Wit follows. Left out on purpose:
 // Masking itself, which no code turns off, and every AI feature that runs by
-// itself (SummaryMode, QuickReplies, AutoLabel, SecurityAI, RuleAI).
-var deviceWitSettingNames = []string{"ReplyLanguage", "AIDelete", "HoldDays",
+// itself (SummaryMode, QuickReplies, AutoLabel, SecurityAI, RuleAI). The
+// languages are deviceSettingNames' too: a device in use takes only these.
+var deviceWitSettingNames = []string{"ReplyLanguage", "NoTranslate", "TranslateTo", "TranslateMode", "AIDelete", "HoldDays",
 	"MaskCategories", "MaskWords", "MaskWordsCase", "MaskWordsWhole", "MaskRules", "MaskAllow"}
 
 // gatherWit is what this device hands over for Wit with accounts, nil without
@@ -102,7 +103,7 @@ func (s *Service) gatherWit(ctx context.Context, st Settings, accounts []deviceA
 	}
 	for _, n := range deviceWitSettingNames {
 		if v, ok := all[n]; ok { // an omitempty one has its default
-			out.Settings[n] = v
+			out.Settings[n] = portableSetting(n, v)
 		}
 	}
 	if out.SkillsOff, err = s.disabledSkills(ctx); err != nil {
