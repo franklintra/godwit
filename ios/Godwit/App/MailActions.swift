@@ -70,6 +70,11 @@ final class MailActions {
 
     /// Shows an action done elsewhere (a send with its undo).
     func show(_ done: Done) { withAnimation { (failure, last) = (nil, done) } }
+    /// Waits until no sheet hides the toast, and until the last one is over: the « Annuler » of a send.
+    func untilFree() async {
+        let router = Router.shared
+        for await isFree in Observations({ !router.isCovered && self.last == nil && self.failure == nil }) where isFree { break }
+    }
     func dismiss(_ id: UUID) { if last?.id == id { withAnimation { last = nil } } }
     func fail(_ error: any Error) { if let text = Self.explain(error) { withAnimation { failure = text } } }
 
