@@ -11,14 +11,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/egoist/mygo/plugins/sqlite"
 )
 
 // Scopes are what a device may be let into: shared is what a program's Godwit
@@ -66,10 +63,9 @@ var schema = []string{
 
 // Store is the server's database.
 type Store struct {
-	db   *sqlite.DB
-	path string
-	max  int64            // bytes it may take
-	now  func() time.Time // tests replace it
+	db  *database
+	max int64            // bytes it may take
+	now func() time.Time // tests replace it
 }
 
 // Open opens the database in dir, making it if there is none. maxBytes is how
@@ -84,11 +80,11 @@ func Open(ctx context.Context, dir string, maxBytes int64) (*Store, error) {
 		return nil, err
 	}
 	f.Close()
-	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{BusyTimeout: 10 * time.Second})
+	db, err := openDatabase(path)
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, path: path, max: maxBytes, now: time.Now}
+	s := &Store{db: db, max: maxBytes, now: time.Now}
 	// FULL: a version that was granted is never taken back by a power cut, or
 	// two devices could both be told that they may send a draft.
 	for _, q := range []string{"PRAGMA auto_vacuum = INCREMENTAL", "PRAGMA journal_mode = WAL", "PRAGMA synchronous = FULL", "PRAGMA journal_size_limit = 16777216"} {
@@ -97,13 +93,13 @@ func Open(ctx context.Context, dir string, maxBytes int64) (*Store, error) {
 			return nil, err
 		}
 	}
-	var stmts []sqlite.Statement
+	var stmts []statement
 	for _, q := range schema {
-		stmts = append(stmts, sqlite.Statement{SQL: q})
+		stmts = append(stmts, statement{SQL: q})
 	}
 	// A copy made by Backup has no epoch: restored, it gets a new one, and the
 	// devices compare all they have with it.
-	stmts = append(stmts, sqlite.Statement{SQL: "INSERT OR IGNORE INTO meta(key, value) VALUES ('epoch', ?), ('devices', '1')", Args: []any{token()}})
+	stmts = append(stmts, statement{SQL: "INSERT OR IGNORE INTO meta(key, value) VALUES ('epoch', ?), ('devices', '1')", Args: []any{token()}})
 	if _, err := db.Transaction(ctx, stmts); err != nil {
 		db.Close()
 		return nil, err
@@ -159,7 +155,7 @@ func (s *Store) device(ctx context.Context, bearer string) (Device, error) {
 func (s *Store) Enrol(ctx context.Context, scopes []string, program bool) (code string, expires time.Time, err error) {
 	code, expires = token(), s.now().Add(EnrolTTL)
 	list, _ := json.Marshal(scopes)
-	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+	_, err = s.db.Transaction(ctx, []statement{
 		{SQL: "DELETE FROM enrolments WHERE expires_at < ?", Args: []any{s.now().Add(-EnrolTTL).Unix()}},
 		{SQL: "INSERT INTO enrolments(code, scopes, program, expires_at) VALUES (?, ?, ?, ?)", Args: []any{hash(code), string(list), program, expires.Unix()}}})
 	return code, expires, err
@@ -178,7 +174,7 @@ type joinRequest struct {
 // key each scope has; any other must have the same.
 func (s *Store) join(ctx context.Context, bearer string, in joinRequest) (Device, error) {
 	var d Device
-	err := s.db.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+	err := s.db.TransactionFunc(ctx, func(tx *tx) error {
 		rows, err := tx.Query("SELECT scopes, program, expires_at, device FROM enrolments WHERE code = ?", hash(in.Code))
 		if err != nil {
 			return err
@@ -265,8 +261,8 @@ func (s *Store) Devices(ctx context.Context) ([]DeviceInfo, error) {
 
 // Remove takes a device out: its token is worth nothing from here.
 func (s *Store) Remove(ctx context.Context, id string) error {
-	rs, err := s.db.Transaction(ctx, []sqlite.Statement{{SQL: "DELETE FROM devices WHERE id = ?", Args: []any{id}}, {SQL: devicesMoved}})
-	if err == nil && rs[0].Changes == 0 {
+	rs, err := s.db.Transaction(ctx, []statement{{SQL: "DELETE FROM devices WHERE id = ?", Args: []any{id}}, {SQL: devicesMoved}})
+	if err == nil && rs[0] == 0 {
 		return errMissing
 	}
 	return err
@@ -275,45 +271,23 @@ func (s *Store) Remove(ctx context.Context, id string) error {
 // Reset forgets every record, file, device and key: the next device to join
 // starts the account again with what it has.
 func (s *Store) Reset(ctx context.Context) error {
-	var stmts []sqlite.Statement
+	var stmts []statement
 	for _, t := range []string{"records", "record_blobs", "blobs", "devices", "enrolments", "keys"} {
-		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM " + t})
+		stmts = append(stmts, statement{SQL: "DELETE FROM " + t})
 	}
-	_, err := s.db.Transaction(ctx, append(stmts, sqlite.Statement{SQL: "UPDATE meta SET value = ? WHERE key = 'epoch'", Args: []any{token()}}))
+	_, err := s.db.Transaction(ctx, append(stmts, statement{SQL: "UPDATE meta SET value = ? WHERE key = 'epoch'", Args: []any{token()}}))
 	return err
 }
 
 // Backup writes a copy of the database to path, which must not exist, while
-// the server runs: once the log is in the file, and nobody may write, the file
-// is the whole database.
+// the server runs.
 func (s *Store) Backup(ctx context.Context, path string) error {
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL, 0o600) // SQLite would make it readable by others
 	if err != nil {
 		return err
 	}
-	again := errors.New("written to meanwhile")
-	for range 50 {
-		if _, err = s.db.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-			break
-		}
-		err = s.db.TransactionFunc(ctx, func(*sqlite.Tx) error {
-			if st, err := os.Stat(s.path + "-wal"); err == nil && st.Size() > 0 {
-				return again
-			}
-			in, err := os.Open(s.path)
-			if err != nil {
-				return err
-			}
-			defer in.Close()
-			_, err = io.Copy(out, in)
-			return err
-		})
-		if !errors.Is(err, again) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err = errors.Join(err, out.Sync(), out.Close()); err == nil {
+	f.Close()
+	if _, err = s.db.Execute(ctx, "VACUUM INTO ?", path); err == nil {
 		err = forgetEpoch(ctx, path)
 	}
 	if err != nil {
@@ -325,14 +299,11 @@ func (s *Store) Backup(ctx context.Context, path string) error {
 // forgetEpoch makes the copy at path another database to the devices once it
 // is restored (Open).
 func forgetEpoch(ctx context.Context, path string) error {
-	db, err := sqlite.Open(ctx, path, sqlite.OpenOptions{})
+	db, err := openDatabase(path)
 	if err != nil {
 		return err
 	}
-	_, err = db.Query(ctx, "PRAGMA journal_mode = DELETE") // one file, not two
-	if err == nil {
-		_, err = db.Execute(ctx, "DELETE FROM meta WHERE key = 'epoch'")
-	}
+	_, err = db.Execute(ctx, "DELETE FROM meta WHERE key = 'epoch'")
 	return errors.Join(err, db.Close())
 }
 
@@ -366,7 +337,7 @@ const (
 // changes is what of d's scopes changed after since.
 func (s *Store) changes(ctx context.Context, d Device, since int64) (Changes, error) {
 	out := Changes{Records: []Record{}}
-	err := s.db.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+	err := s.db.TransactionFunc(ctx, func(tx *tx) error {
 		meta, err := tx.Query("SELECT (SELECT value FROM meta WHERE key = 'epoch'), CAST((SELECT value FROM meta WHERE key = 'devices') AS INTEGER), (SELECT IFNULL(max(seq), 0) FROM records)")
 		if err != nil {
 			return err
@@ -441,7 +412,7 @@ type Result struct {
 // write applies each of ws on its own, all in one transaction.
 func (s *Store) write(ctx context.Context, d Device, ws []Write) ([]Result, error) {
 	out := make([]Result, len(ws))
-	err := s.db.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
+	err := s.db.TransactionFunc(ctx, func(tx *tx) error {
 		if err := s.room(tx, ws); err != nil {
 			return err
 		}
@@ -495,7 +466,7 @@ func (s *Store) write(ctx context.Context, d Device, ws []Write) ([]Result, erro
 }
 
 // room is errFull when what ws bring does not fit. Deleting always does.
-func (s *Store) room(tx *sqlite.Tx, ws []Write) error {
+func (s *Store) room(tx *tx, ws []Write) error {
 	var more int64
 	for _, w := range ws {
 		if !w.Deleted {
@@ -505,7 +476,7 @@ func (s *Store) room(tx *sqlite.Tx, ws []Write) error {
 	return s.fits(tx, more)
 }
 
-func (s *Store) fits(tx *sqlite.Tx, more int64) error {
+func (s *Store) fits(tx *tx, more int64) error {
 	if more == 0 {
 		return nil
 	}
@@ -521,9 +492,9 @@ func (s *Store) fits(tx *sqlite.Tx, more int64) error {
 
 // putBlob keeps a file; one that is here already waits for its record anew.
 func (s *Store) putBlob(ctx context.Context, scope, id string, data []byte) error {
-	return s.db.TransactionFunc(ctx, func(tx *sqlite.Tx) error {
-		r, err := tx.Execute("UPDATE blobs SET created_at = ? WHERE scope = ? AND id = ?", s.now().Unix(), scope, id)
-		if err != nil || r.Changes > 0 {
+	return s.db.TransactionFunc(ctx, func(tx *tx) error {
+		n, err := tx.Execute("UPDATE blobs SET created_at = ? WHERE scope = ? AND id = ?", s.now().Unix(), scope, id)
+		if err != nil || n > 0 {
 			return err
 		}
 		if err := s.fits(tx, int64(len(data))); err != nil {
@@ -549,9 +520,9 @@ func (s *Store) blob(ctx context.Context, scope, id string) ([]byte, error) {
 // sweep drops the files that no record names any more, and gives their room
 // back to the disk.
 func (s *Store) sweep(ctx context.Context) error {
-	r, err := s.db.Execute(ctx, `DELETE FROM blobs WHERE created_at < ? AND NOT EXISTS
+	n, err := s.db.Execute(ctx, `DELETE FROM blobs WHERE created_at < ? AND NOT EXISTS
 		(SELECT 1 FROM record_blobs b WHERE b.scope = blobs.scope AND b.blob = blobs.id)`, s.now().Add(-blobGrace).Unix())
-	if err != nil || r.Changes == 0 {
+	if err != nil || n == 0 {
 		return err
 	}
 	_, err = s.db.Query(ctx, "PRAGMA incremental_vacuum")

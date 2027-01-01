@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/stretchr/testify/require"
 )
 
@@ -372,7 +371,7 @@ func TestNothingReadable(t *testing.T) {
 		require.NotContains(t, log.String(), secret)
 	}
 	e.stop()
-	db, err := sqlite.Open(context.Background(), filepath.Join(dir, "sync.db"), sqlite.OpenOptions{})
+	db, err := openDatabase(filepath.Join(dir, "sync.db"))
 	require.NoError(t, err)
 	defer db.Close()
 	rows, err := db.Query(context.Background(), "SELECT token FROM devices")
