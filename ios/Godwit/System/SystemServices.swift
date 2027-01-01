@@ -28,7 +28,7 @@ final class SystemServices {
         watch { model.accounts.map { "\($0.email) \($0.icon)" } } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.state == .ready ? 1 : 0, model.changes, model.unread] } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.settings.notifyPreview, model.settings.unreadOnAppIcon] } then: { [weak self] _ in self?.publishSoon() }
-        // Which mail came back while the app was closed, and what still waits.
+        // What still waits, and its notifications.
         watch { [model.state == .ready, model.settings.notifyPreview] } then: { state in if state[0] { await Snoozes.shared.refresh() } }
         watch { model.state == .ready } then: { ready in if ready { await KeptRange.shared.moveOnce() } }
         watch { router.thread } then: { thread in if let thread { Snoozes.shared.seen(thread) } }
@@ -272,4 +272,19 @@ func within(_ limit: Duration, _ body: @escaping @MainActor () async -> Void) as
     let clock = Task { try? await Task.sleep(for: limit); end.finish() }
     for await _ in over {}
     clock.cancel()
+}
+
+/// Keeps iOS from suspending the app, from its making to `end`: about 30 s at
+/// most once the user has left. Each one must end.
+@MainActor
+final class Awake {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() { id = UIApplication.shared.beginBackgroundTask { self.end() } }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
 }

@@ -173,6 +173,8 @@ final class MailActions {
         var labels = Core.ArchiveUndo()
         var purged: [Int] = []
         var snoozes: [Core.SnoozeUndo] = []
+        /// The accounts of those.
+        var snoozed: Set<Int> = []
         /// All of it was already where op puts mail.
         var wasThere = false
         struct Return: Hashable { var from: Int; var to: Int }
@@ -239,33 +241,33 @@ final class MailActions {
     /// The engine puts whole conversations away, of one account at a time so
     /// that one that refuses leaves the others. Only their mail in the inbox goes.
     private func snooze(_ targets: [MailTarget], _ until: Date, _ out: inout Outcome) async {
+        let awake = Awake() // the first time of an account asks its server
+        defer { awake.end() }
         for (account, targets) in Dictionary(grouping: targets, by: \.accountID).sorted(by: { $0.key < $1.key }) {
             let known = targets.filter { $0.threadID != 0 }
             do {
                 let undo = try await engine.snooze(threadIDs: Array(Set(known.map(\.threadID))), until: GoTime(until))
                 out.changed.formUnion(known.map(\.id))
                 out.snoozes.append(undo)
+                out.snoozed.insert(account)
             } catch {
                 out.failed.formUnion(targets.map(\.id))
                 note(error, account, &out)
             }
         }
+        Snoozes.shared.push(out.snoozed)
         await Snoozes.shared.refresh()
         if !out.changed.isEmpty { Task { await Snoozes.shared.allow() } }
     }
 
-    /// Brings conversations back to the inbox now; the undo puts them off again.
+    /// Brings conversations back to the inbox now. It has no undo: the engine's Snooze would also
+    /// put away the mail that came in the meantime.
     func unsnooze(_ threads: [Int]) async {
-        let until = Dictionary(grouping: threads.compactMap { id in Snoozes.shared.until(id).map { (id: id, until: $0) } }, by: \.until)
+        let accounts = Set(Snoozes.shared.waiting.filter { threads.contains($0.thread.id) }.map(\.thread.accountID))
         do {
             try await engine.unsnooze(threadIDs: threads)
-            show(Done(text: threads.count > 1 ? "\(threads.count) de retour dans la boîte de réception" : "De retour dans la boîte de réception", undo: { [weak self] in
-                guard let self else { return }
-                for (until, items) in until {
-                    do { _ = try await engine.snooze(threadIDs: items.map(\.id), until: GoTime(until)) } catch { fail(error) }
-                }
-                await Snoozes.shared.refresh()
-            }))
+            Snoozes.shared.push(accounts)
+            show(Done(text: threads.count > 1 ? "\(threads.count) de retour dans la boîte de réception" : "De retour dans la boîte de réception"))
         } catch { fail(error) }
         await Snoozes.shared.refresh()
     }
@@ -454,7 +456,7 @@ final class MailActions {
         let rows = Set(targets.map(\.id))
         switch op {
         case .read, .star, .label: return nil
-        case .snooze(let until): return Done(text: "\(SnoozeProposals.returns(until))", undo: back(rows, out))
+        case .snooze(let until): return Done(text: "\(SnoozeWords.returns(until))", undo: back(rows, out))
         case .purge: return Done(text: n > 1 ? "\(n) supprimés définitivement" : "Supprimé définitivement", undo: out.purged.isEmpty ? nil : back(rows, out))
         case .archive:
             // The engine moves nothing that is out of the inbox already.
@@ -479,7 +481,10 @@ final class MailActions {
             for undo in out.snoozes {
                 do { try await engine.undoSnooze(u: undo) } catch { fail(error) }
             }
-            if !out.snoozes.isEmpty { await Snoozes.shared.refresh() }
+            if !out.snoozes.isEmpty {
+                Snoozes.shared.push(out.snoozed)
+                await Snoozes.shared.refresh()
+            }
             for (way, ids) in out.returns {
                 do { try await engine.moveFrom(ids: ids, from: way.from, folderID: way.to) } catch { fail(error) }
             }

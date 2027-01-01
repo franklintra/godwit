@@ -41,7 +41,7 @@ struct MailRowView: View, Equatable {
                 if !row.snippet.isEmpty {
                     Text(verbatim: row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
-                if Snoozes.shared.isBack(row.target.threadID) {
+                if row.isBack {
                     Label("De retour", systemImage: "clock.arrow.circlepath").font(.caption.weight(.medium)).foregroundStyle(.tint)
                 }
                 if let note = row.note {

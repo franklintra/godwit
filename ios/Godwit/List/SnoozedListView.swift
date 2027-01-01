@@ -63,7 +63,7 @@ struct SnoozedListView: View {
             withAnimation {
                 rows = zip(read, waiting).map { row, item in
                     var row = row
-                    row.note = .init(symbol: "clock", text: SnoozeProposals.returns(item.until.date))
+                    row.note = .init(symbol: "clock", text: SnoozeWords.returns(item.until.date))
                     return row
                 }
             }

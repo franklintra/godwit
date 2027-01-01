@@ -3,7 +3,8 @@ import SwiftUI
 import UserNotifications
 
 /// The mail that waits (core/snooze.go, ADR 0076): what « En attente » lists,
-/// which conversations came back, and the notification of each return.
+/// and the notification of each return. The push relay announces no mail twice,
+/// so this device's own notification is the one of a return.
 @MainActor @Observable
 final class Snoozes {
     static let shared = Snoozes()
@@ -13,38 +14,42 @@ final class Snoozes {
     /// It was read once.
     private(set) var isLoaded = false
     private(set) var problem: String?
-    private var returns: SnoozeReturns {
-        didSet { if returns != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(returns), forKey: Self.key) } }
-    }
 
     @ObservationIgnored private let refresher = Refresher()
     @ObservationIgnored private let planner = Refresher()
     @ObservationIgnored private var soon: Task<Void, Never>?
-    private static let key = "snoozeReturns"
     private var model: AppModel { .shared }
 
-    private init() {
-        returns = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(SnoozeReturns.self, from: $0) } ?? SnoozeReturns()
-    }
+    private init() {}
 
     /// Until when a conversation waits, nil for one that does not.
     func until(_ thread: Int) -> Date? { waiting.first { $0.thread.id == thread }?.until.date }
-    /// A conversation came back and was not opened since.
-    func isBack(_ thread: Int) -> Bool { returns.back[thread] != nil }
 
-    /// The user opened it.
+    /// The user opened a conversation: the notification of its return has done its work.
     func seen(_ thread: Int) {
-        guard isBack(thread) else { return }
-        returns.seen(thread)
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.name(thread)])
+    }
+
+    /// Hands the servers of these accounts what was just put away or brought back, also when the user leaves
+    /// the app now: until then, the mail is where it was for the other devices. 0 is an account not known.
+    func push(_ accounts: Set<Int>) {
+        guard !accounts.isEmpty else { return }
+        let all = accounts.contains(0) ? model.accounts.filter { $0.kind != "local_archive" }.map(\.id) : Array(accounts)
+        let awake = Awake()
+        Task {
+            await model.syncNow(all, for: .seconds(25))
+            awake.end()
+        }
     }
 
     // MARK: Following the engine
 
     func take(_ event: Core.Event) {
-        // The server can refuse after the row has left: the mail is back already.
-        if event.type == "snoozed.changed", !event.error.isEmpty {
-            model.actions.failure = "Le serveur a refusé de mettre un message en attente. Il est de retour dans la boîte de réception."
+        if event.type == "snoozed.changed" {
+            // The server can refuse after the row has left: the mail is back already.
+            if !event.error.isEmpty { refused() }
+            // This device brought mail back, its time come.
+            if event.kind == "returned" { push([event.accountID]) }
         }
         switch event.type {
         // The words of a row can change too, and a conversation that waits can be deleted.
@@ -59,6 +64,15 @@ final class Snoozes {
         }
     }
 
+    private func refused() {
+        let text = "Le serveur a refusé de mettre un message en attente. Il est de retour dans la boîte de réception."
+        guard UIApplication.shared.applicationState == .background else { return model.actions.failure = text }
+        // Nobody sees the app: what it shows would be gone when it opens.
+        let content = UNMutableNotificationContent()
+        (content.title, content.body, content.sound) = ("Message non mis en attente", text, .default)
+        Task { try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "snooze-refused", content: content, trigger: nil)) }
+    }
+
     func refresh() async {
         guard model.state == .ready else { return }
         await refresher.run { await self.read() }
@@ -69,7 +83,6 @@ final class Snoozes {
         do {
             let now = try await model.engine.snoozed()
             if now != waiting { withAnimation { waiting = now } }
-            returns.take(Dictionary(now.map { ($0.thread.id, $0.until.date) }) { a, _ in a })
             problem = nil
         } catch { problem = MailActions.explain(error) }
         isLoaded = true

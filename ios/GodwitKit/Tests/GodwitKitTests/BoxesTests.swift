@@ -11,61 +11,17 @@ private let french = Locale(identifier: "fr_FR")
 
 private func at(_ text: String) -> Date { try! Date(text + "+01:00", strategy: .iso8601) }
 
-private func offers(_ now: String) -> [String] {
-    SnoozeProposals.at(at(now), calendar: paris).map { "\($0.id.rawValue) \(SnoozeProposals.when($0.date, now: at(now), calendar: paris, locale: french))" }
-}
-
-@Test func proposalsFollowTheClock() {
-    // Thursday 31 December 2026.
-    #expect(offers("2026-12-31T10:20:00") == ["laterToday 13:00", "thisEvening 18:00", "tomorrow ven. 08:00", "weekend sam. 09:00", "nextWeek lun. 08:00"])
-    #expect(offers("2026-12-31T19:00:00") == ["tomorrow ven. 08:00", "weekend sam. 09:00", "nextWeek lun. 08:00"])
-    #expect(offers("2026-12-31T01:30:00") == ["thisMorning 08:00", "thisEvening 18:00", "tomorrow ven. 08:00", "weekend sam. 09:00", "nextWeek lun. 08:00"])
-    // Friday, Sunday, Monday.
-    #expect(offers("2027-01-01T18:30:00") == ["tomorrow sam. 08:00", "nextWeek lun. 08:00"])
-    #expect(offers("2027-01-03T18:30:00") == ["tomorrow lun. 08:00"])
-    #expect(offers("2027-01-04T18:30:00") == ["tomorrow mar. 08:00", "weekend sam. 09:00", "nextWeek lun. 11 janv. 08:00"])
-    // Every proposal is ahead, at every hour of a week.
-    for hour in 0..<168 {
-        let now = at("2026-12-28T00:00:00") + Double(hour) * 3600
-        let all = SnoozeProposals.at(now, calendar: paris)
-        #expect(!all.isEmpty && all.allSatisfy { $0.date > now } && all.map(\.date) == all.map(\.date).sorted())
-    }
-}
-
-@Test func proposalsKeepTheirHourWhenTheClocksChange() {
-    // The night of 27 to 28 March 2027 has 23 hours.
-    let now = try! Date("2027-03-27T12:00:00+01:00", strategy: .iso8601)
-    let tomorrow = SnoozeProposals.at(now, calendar: paris).first { $0.id == .tomorrow }!.date
-    #expect(tomorrow == (try! Date("2027-03-28T08:00:00+02:00", strategy: .iso8601)))
-}
-
 @Test func returnsAreSaidInASentence() {
     let now = at("2026-12-31T10:00:00")
-    func say(_ t: String) -> String { SnoozeProposals.returns(at(t), now: now, calendar: paris, locale: french) }
+    func say(_ t: String) -> String { SnoozeWords.returns(at(t), now: now, calendar: paris, locale: french) }
     #expect(say("2026-12-31T18:00:00") == "Revient à 18:00")
     #expect(say("2027-01-01T08:00:00") == "Revient demain à 08:00")
     #expect(say("2027-01-02T09:00:00") == "Revient sam. à 09:00")
     #expect(say("2027-01-11T08:00:00") == "Revient lun. 11 janv. à 08:00")
-}
-
-@Test func mailThatCameBackHasAMark() throws {
-    let now = at("2026-12-31T10:00:00")
-    var r = SnoozeReturns()
-    r.take([1: now + 60, 2: now + 3600, 3: now + 60], at: now)
-    #expect(r.back.isEmpty)
-    // Closed meanwhile: 1 returned, 2 was brought back early, 3 waits longer.
-    r = try JSONDecoder().decode(SnoozeReturns.self, from: JSONEncoder().encode(r))
-    r.take([3: now + 7200], at: now + 120)
-    #expect(Set(r.back.keys) == [1])
-    r.take([3: now + 7200, 1: now + 7200], at: now + 180)
-    #expect(r.back.isEmpty)
-    r.take([:], at: now + 7300)
-    #expect(Set(r.back.keys) == [1, 3])
-    r.seen(3)
-    r.take([:], at: now + 7400)
-    #expect(Set(r.back.keys) == [1])
-    r.take([:], at: now + 7300 + SnoozeReturns.life)
-    #expect(r.back.isEmpty)
+    func short(_ t: String) -> String { SnoozeWords.when(at(t), now: now, calendar: paris, locale: french) }
+    #expect(short("2026-12-31T18:00:00") == "18:00")
+    #expect(short("2027-01-02T09:00:00") == "sam. 09:00")
+    #expect(short("2027-01-11T08:00:00") == "lun. 11 janv. 08:00")
 }
 
 @Test func alertsFollowWhatWaits() {
