@@ -3064,6 +3064,7 @@
   "error_archive_off": "설정된 보관소가 없습니다. 설정 › 보관소에서 추가하세요.",
   "error_archive_key": "보관소가 키를 거부했습니다. 설정 › 보관소에서 확인하세요.",
   "error_archive_unreachable": "보관소가 응답하지 않습니다. 연결과 Tailscale을 확인하세요.",
+  "error_archive_timeout": "보관소의 응답이 너무 오래 걸립니다. 다시 시도하세요.",
   "error_archive_unavailable": "지금은 보관소를 사용할 수 없습니다. 나중에 다시 시도하세요.",
   "error_archive_answer": "보관소의 응답이 아닙니다. 설정 › 보관소에서 주소를 확인하세요.",
   "error_archive_gone": "보관소에 이 항목이 더 이상 없습니다.",

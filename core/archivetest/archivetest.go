@@ -244,5 +244,5 @@ func (s *Server) search(w http.ResponseWriter, q url.Values, wordsOnly bool) {
 	if offset+PageSize < len(all) {
 		next = offset + PageSize
 	}
-	answer(w, map[string]any{"hits": hits, "next": next, "meaning": !wordsOnly})
+	answer(w, map[string]any{"hits": hits, "next": next, "meaning": !wordsOnly && q.Get("q") != ""})
 }

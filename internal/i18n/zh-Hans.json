@@ -3064,6 +3064,7 @@
   "error_archive_off": "尚未设置档案，请在「设置 › 邮件档案」中添加。",
   "error_archive_key": "档案拒绝了密钥，请在「设置 › 邮件档案」中检查。",
   "error_archive_unreachable": "档案没有响应，请检查网络连接和 Tailscale。",
+  "error_archive_timeout": "档案响应时间过长，请重试。",
   "error_archive_unavailable": "档案暂时不可用，请稍后重试。",
   "error_archive_answer": "这不是邮件档案的响应，请在「设置 › 邮件档案」中检查地址。",
   "error_archive_gone": "档案中已没有此项。",

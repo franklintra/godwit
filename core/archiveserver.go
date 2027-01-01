@@ -9,13 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
@@ -31,6 +34,7 @@ var (
 	ErrArchiveOff         = errors.New("no archive is set")
 	ErrArchiveKey         = errors.New("the archive refused the key")
 	ErrArchiveUnreachable = errors.New("the archive cannot be reached")
+	ErrArchiveTimeout     = errors.New("the archive took too long")
 	ErrArchiveUnavailable = errors.New("the archive is not available for now")
 	ErrArchiveAnswer      = errors.New("the archive did not answer as an archive does")
 	ErrArchiveGone        = errors.New("the archive no longer has this")
@@ -41,14 +45,15 @@ var (
 // answer no archive gives.
 var errArchiveRefused = fmt.Errorf("%w: HTTP 400", ErrArchiveAnswer)
 
-// Limits of the archive's answers. Variables so tests can lower them.
+// Limits of the archive's answers. Variables so tests can lower them. The
+// archive answers within 25 s (docs/ios.md), so archiveTimeout is above that.
 var (
-	archiveTimeout           = 15 * time.Second // a check or a search
-	archiveMailTimeout       = 30 * time.Second
-	archiveFileStall         = 30 * time.Second // a download without a byte
-	archiveFileTimeout       = 15 * time.Minute // a whole download
-	archivePageBytes   int64 = 2 << 20
-	archiveMailBytes   int64 = 32 << 20 // JSON may write each < of a body as six bytes
+	archiveConnectTimeout       = 10 * time.Second // past it the archive is out of reach, not slow
+	archiveTimeout              = 35 * time.Second // a check, a search, a mail, or the start of a file
+	archiveFileStall            = 30 * time.Second // a download without a byte
+	archiveFileTimeout          = 15 * time.Minute // a whole download
+	archivePageBytes      int64 = 2 << 20
+	archiveMailBytes      int64 = 32 << 20 // JSON may write each < of a body as six bytes
 )
 
 // archiveState is the Service's part of the archive.
@@ -60,6 +65,28 @@ type archiveState struct {
 	// files are the attachments of the mail read last, by its id: what
 	// ArchivedAttachment names a download by without reading the mail again.
 	files map[int64][]ArchivedFile
+	// held counts who still needs a file of archivedDir, by its path:
+	// trimArchived leaves it.
+	held map[string]int
+}
+
+// holdArchived keeps the files at paths, there or still to come, from
+// trimArchived until release.
+func (s *Service) holdArchived(paths []string) (release func()) {
+	add := func(n int) {
+		s.arch.mu.Lock()
+		defer s.arch.mu.Unlock()
+		if s.arch.held == nil {
+			s.arch.held = map[string]int{}
+		}
+		for _, p := range paths {
+			if s.arch.held[p] += n; s.arch.held[p] == 0 {
+				delete(s.arch.held, p)
+			}
+		}
+	}
+	add(1)
+	return func() { add(-1) }
 }
 
 // archiveUser is the keychain entry of the archive's key.
@@ -111,8 +138,8 @@ func (s *Service) GetArchiveServer(ctx context.Context) (ArchiveServer, error) {
 // Without a Key it keeps the saved one, for the saved address only: a key
 // never goes to another. The archive is asked first, and nothing is saved
 // when it does not answer or refuses: ErrArchiveServer (the address or the
-// key as typed), ErrArchiveUnreachable, ErrArchiveKey, ErrArchiveUnavailable
-// or ErrArchiveAnswer (something else answers there).
+// key as typed), ErrArchiveUnreachable, ErrArchiveTimeout, ErrArchiveKey,
+// ErrArchiveUnavailable or ErrArchiveAnswer (something else answers there).
 func (s *Service) SetArchiveServer(ctx context.Context, a ArchiveServer) error {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
@@ -222,7 +249,9 @@ func (s *Service) archiveClient() *http.Client {
 	s.arch.once.Do(func() {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.TLSClientConfig = &tls.Config{RootCAs: conn.TLSRoots}
-		t.ResponseHeaderTimeout = archiveFileStall
+		t.DialContext = (&net.Dialer{Timeout: archiveConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
+		t.TLSHandshakeTimeout = archiveConnectTimeout
+		t.ResponseHeaderTimeout = archiveTimeout
 		t.Proxy = func(r *http.Request) (*url.URL, error) {
 			if onTailnet(r.URL.Hostname()) {
 				return nil, nil
@@ -241,14 +270,20 @@ func (s *Service) archiveGet(ctx context.Context, a ArchiveServer, path string, 
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, u, nil)
 	if err != nil {
 		return nil, ErrArchiveServer
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Key)
 	res, err := s.archiveClient().Do(req)
 	if err != nil {
-		return nil, archiveNetErr(err)
+		err = archiveNetErr(err, connected.Load())
+		if errors.Is(err, ErrArchiveTimeout) { // the connection may be a dead one, from before the device slept
+			s.archiveClient().CloseIdleConnections()
+		}
+		return nil, err
 	}
 	if res.StatusCode == http.StatusOK {
 		return res, nil
@@ -268,13 +303,18 @@ func (s *Service) archiveGet(ctx context.Context, a ArchiveServer, path string, 
 }
 
 // archiveNetErr is a failed request's error without its URL, which holds
-// what the user searches.
-func archiveNetErr(err error) error {
+// what the user searches. An archive that was reached and then kept the user
+// waiting is ErrArchiveTimeout, one that was not is ErrArchiveUnreachable.
+func archiveNetErr(err error, connected bool) error {
 	if ue := (*url.Error)(nil); errors.As(err, &ue) {
 		err = ue.Err
 	}
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
+	}
+	var ne net.Error
+	if connected && (errors.Is(err, conn.ErrStalled) || errors.As(err, &ne) && ne.Timeout()) {
+		return fmt.Errorf("%w: %w", ErrArchiveTimeout, err)
 	}
 	return fmt.Errorf("%w: %w", ErrArchiveUnreachable, err)
 }
@@ -294,7 +334,7 @@ func (s *Service) archiveJSON(ctx context.Context, a ArchiveServer, path string,
 	case call.Err() != nil:
 		return call.Err()
 	case err != nil:
-		return archiveNetErr(err)
+		return archiveNetErr(err, true)
 	case int64(len(raw)) > limit:
 		return fmt.Errorf("%w: over %d bytes", ErrArchiveAnswer, limit)
 	}
@@ -311,7 +351,8 @@ func (s *Service) archivedDir() string { return filepath.Join(s.dataDir, "cache"
 
 // trimArchived removes the files of the archive used longest ago until they
 // take at most limit bytes, and returns what they take. The one used last
-// stays: it was just asked for. s.cacheMu is held.
+// stays: it was just asked for. So do those held (holdArchived). s.cacheMu is
+// held.
 func (s *Service) trimArchived(limit int64) int64 {
 	type file struct {
 		path string
@@ -330,9 +371,14 @@ func (s *Service) trimArchived(limit int64) int64 {
 		return nil
 	})
 	slices.SortFunc(files, func(a, b file) int { return a.used.Compare(b.used) })
+	s.arch.mu.Lock()
+	defer s.arch.mu.Unlock()
 	for i, f := range files {
 		if total <= limit || i == len(files)-1 {
 			break
+		}
+		if s.arch.held[f.path] > 0 {
+			continue
 		}
 		if store.RemoveAll(filepath.Dir(f.path)) == nil {
 			total -= f.size

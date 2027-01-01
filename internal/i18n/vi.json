@@ -3064,6 +3064,7 @@
   "error_archive_off": "Chưa đặt kho lưu trữ nào. Hãy thêm trong Cài đặt › Kho lưu trữ.",
   "error_archive_key": "Kho lưu trữ từ chối khóa. Hãy kiểm tra trong Cài đặt › Kho lưu trữ.",
   "error_archive_unreachable": "Kho lưu trữ không trả lời. Hãy kiểm tra kết nối và Tailscale.",
+  "error_archive_timeout": "Kho lưu trữ trả lời quá lâu. Hãy thử lại.",
   "error_archive_unavailable": "Kho lưu trữ hiện không khả dụng. Hãy thử lại sau.",
   "error_archive_answer": "Đây không phải câu trả lời của kho lưu trữ. Hãy kiểm tra địa chỉ trong Cài đặt › Kho lưu trữ.",
   "error_archive_gone": "Kho lưu trữ không còn mục này.",

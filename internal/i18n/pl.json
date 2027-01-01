@@ -3064,6 +3064,7 @@
   "error_archive_off": "Nie ustawiono archiwum. Dodaj je w Ustawienia › Archiwum.",
   "error_archive_key": "Archiwum odrzuca klucz. Sprawdź go w Ustawienia › Archiwum.",
   "error_archive_unreachable": "Archiwum nie odpowiada. Sprawdź połączenie i Tailscale.",
+  "error_archive_timeout": "Archiwum odpowiada zbyt długo. Spróbuj ponownie.",
   "error_archive_unavailable": "Archiwum jest teraz niedostępne. Spróbuj ponownie później.",
   "error_archive_answer": "To nie jest odpowiedź archiwum. Sprawdź adres w Ustawienia › Archiwum.",
   "error_archive_gone": "Archiwum nie ma już tego elementu.",

@@ -3064,6 +3064,7 @@
   "error_archive_off": "No hay ningún archivo configurado. Añádelo en Ajustes › Archivo.",
   "error_archive_key": "El archivo rechaza la clave. Compruébala en Ajustes › Archivo.",
   "error_archive_unreachable": "El archivo no responde. Comprueba tu conexión y Tailscale.",
+  "error_archive_timeout": "El archivo tarda demasiado en responder. Inténtalo de nuevo.",
   "error_archive_unavailable": "El archivo no está disponible ahora. Inténtalo más tarde.",
   "error_archive_answer": "La respuesta no es la de un archivo. Comprueba la dirección en Ajustes › Archivo.",
   "error_archive_gone": "El archivo ya no tiene este elemento.",

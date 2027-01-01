@@ -93,6 +93,78 @@ func TestPaletteArchiveOnlyWhenSetAndAsked(t *testing.T) {
 	}
 }
 
+// ↵ sends nothing to the archive unless the arrows chose its row: not when it
+// is the first, nor when it comes under a pointer that rests.
+func TestPaletteArchiveReturnKey(t *testing.T) {
+	h, a := archivePalette(t, true, archivedInvoice(1))
+	row, p := i18n.T("palette.archive"), &h.app.palette
+	h.until("the palette knows the archive", func() bool { return h.app.archiveSet })
+	h.typeText("zzz")
+	h.see(i18n.Tf("palette.empty.title", "zzz"))
+	h.seePalette(row)
+	if len(p.rows) != 1 || p.chosen(0) {
+		t.Fatalf("%d rows, the first chosen: %v", len(p.rows), p.chosen(0))
+	}
+	h.tt.Key(0, ui.KeyEnter)
+	h.hover(row)
+	h.until("the row under the pointer", func() bool { return p.chosen(0) })
+	h.tt.Key(0, ui.KeyEnter)
+	h.still()
+	if n := len(searches(a)); n != 0 || !paletteShown(h) || p.arch.key != "" {
+		t.Fatalf("↵ alone sent %d searches", n)
+	}
+	h.tt.MoveTo(ui.Point{X: 1, Y: 1})
+	h.until("the pointer gone", func() bool { return !p.chosen(0) })
+	h.tt.Key(0, ui.KeyDown)
+	h.until("the row chosen", func() bool { return p.sel == 0 && p.chosen(0) })
+	h.typeText("z") // another search: the choice starts over
+	h.see(i18n.Tf("palette.empty.title", "zzzz"))
+	h.tt.Key(0, ui.KeyEnter)
+	h.still()
+	if n := len(searches(a)); n != 0 {
+		t.Fatalf("a choice made for other words sent %d searches", n)
+	}
+	h.tt.Key(0, ui.KeyDown)
+	h.tt.Key(0, ui.KeyEnter)
+	h.seePalette(i18n.T("palette.archive.none"))
+	if s := searches(a); len(s) != 1 || s[0].Query.Get("q") != "zzzz" {
+		t.Fatalf("searches %+v", s)
+	}
+}
+
+// With nothing found here, ↵ runs the command below the archive's row, as it
+// does without an archive.
+func TestPaletteArchiveLeavesReturnToCommands(t *testing.T) {
+	h, a := archivePalette(t, true, archivedInvoice(1))
+	p := &h.app.palette
+	h.until("the palette knows the archive", func() bool { return h.app.archiveSet })
+	h.typeText(i18n.T("palette.action.settings"))
+	h.seePalette(i18n.T("palette.archive"))
+	h.until("the command chosen", func() bool {
+		return len(p.rows) == 2 && p.rows[0].asks && p.sel == 1 && p.hl != ""
+	})
+	h.tt.Key(0, ui.KeyEnter)
+	h.until("the settings", func() bool { return h.app.route.Page == PageSettings })
+	if n := len(searches(a)); n != 0 {
+		t.Fatalf("%d searches", n)
+	}
+}
+
+// A sender alone is not searched by meaning, and nothing was missed.
+func TestPaletteArchiveSenderAlone(t *testing.T) {
+	h, _ := archivePalette(t, true, archivedInvoice(1))
+	p := &h.app.palette
+	h.post(func() {
+		p.filters = []palFilter{{kind: "from", label: "Carol", set: func(f *searchFilters) { f.from = "carol@example.com" }}}
+		p.find()
+	})
+	h.click(i18n.T("palette.archive"))
+	h.seePalette("Old invoice 1")
+	if inPalette(h, i18n.T("palette.archive.words")) {
+		t.Error("the archive is said to have searched by words only, without words")
+	}
+}
+
 // The archive gets the filters it knows, and the row names the others.
 func TestPaletteArchiveFilters(t *testing.T) {
 	h, a := archivePalette(t, true, archivedInvoice(1))
@@ -293,6 +365,26 @@ func TestPaletteArchiveSearchReplaced(t *testing.T) {
 	h.typeText(" old")
 	h.click(i18n.T("palette.archive"))
 	h.seePalette("Second search")
+}
+
+// A search ends on the server too once the palette closes or has other words.
+func TestPaletteArchiveSearchLeft(t *testing.T) {
+	h, a := archivePalette(t, true, archivedInvoice(1))
+	left := make(chan struct{}, 2)
+	a.Answer(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done(); left <- struct{}{} })
+	gone := func() bool { return len(left) > 0 }
+	h.typeText("invoice")
+	h.click(i18n.T("palette.archive"))
+	h.seePalette(i18n.T("palette.archive.searching"))
+	h.typeText("s")
+	h.until("the first search ended", gone)
+	<-left
+	h.tt.Key(0, ui.KeyBackspace)
+	h.seePalette(i18n.T("palette.archive")) // not "nothing found"
+	h.click(i18n.T("palette.archive"))
+	h.seePalette(i18n.T("palette.archive.searching"))
+	h.tt.Key(0, ui.KeyEscape)
+	h.until("the second search ended", gone)
 }
 
 // The set-up of a phone says that the archive's key goes along.

@@ -3064,6 +3064,7 @@
   "error_archive_off": "Aucune archive n’est indiquée. Ajoutez-la dans Réglages › Archive.",
   "error_archive_key": "L’archive refuse la clé. Vérifiez-la dans Réglages › Archive.",
   "error_archive_unreachable": "L’archive ne répond pas. Vérifiez votre connexion et Tailscale.",
+  "error_archive_timeout": "L’archive met trop de temps à répondre. Réessayez.",
   "error_archive_unavailable": "L’archive n’est pas disponible pour le moment. Réessayez plus tard.",
   "error_archive_answer": "La réponse n’est pas celle d’une archive. Vérifiez l’adresse dans Réglages › Archive.",
   "error_archive_gone": "L’archive n’a plus cet élément.",

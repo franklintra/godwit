@@ -3064,6 +3064,7 @@
   "error_archive_off": "Nenhum arquivo configurado. Adicione-o em Configurações › Arquivo.",
   "error_archive_key": "O arquivo recusa a chave. Verifique-a em Configurações › Arquivo.",
   "error_archive_unreachable": "O arquivo não responde. Verifique sua conexão e o Tailscale.",
+  "error_archive_timeout": "O arquivo está demorando demais para responder. Tente de novo.",
   "error_archive_unavailable": "O arquivo não está disponível agora. Tente de novo mais tarde.",
   "error_archive_answer": "A resposta não é de um arquivo. Verifique o endereço em Configurações › Arquivo.",
   "error_archive_gone": "O arquivo não tem mais este item.",

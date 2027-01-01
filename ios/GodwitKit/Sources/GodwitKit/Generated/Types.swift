@@ -4301,7 +4301,7 @@ extension Core {
 
 extension Core {
     /// ArchivePage is a page of hits, best first. Meaning is false when the archive
-    /// could only search by words.
+    /// searched by words alone: its model was away or slow, or the query has no Text.
     public struct ArchivePage: Codable, Hashable, Sendable {
         public var hits: [Core.ArchiveHit] = []
         public var next: Int = 0

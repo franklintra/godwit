@@ -903,8 +903,8 @@ extension Engine {
     /// SearchArchive asks the archive. Only the user's own request may call it:
     /// what they search leaves this device, for their server. An error says why
     /// it did not answer: ErrArchiveOff, ErrArchiveQuery (neither words nor a
-    /// sender, or too long), ErrArchiveUnreachable, ErrArchiveKey,
-    /// ErrArchiveUnavailable or ErrArchiveAnswer.
+    /// sender, or too long), ErrArchiveUnreachable, ErrArchiveTimeout (reached, but
+    /// too slow), ErrArchiveKey, ErrArchiveUnavailable or ErrArchiveAnswer.
     public nonisolated func searchArchive(q: Core.ArchiveQuery) async throws -> Core.ArchivePage { try await call("SearchArchive", [q], zero: Core.ArchivePage()) }
 
     /// SearchContacts searches local mail-derived and cached address-book contacts
@@ -974,8 +974,8 @@ extension Engine {
     /// Without a Key it keeps the saved one, for the saved address only: a key
     /// never goes to another. The archive is asked first, and nothing is saved
     /// when it does not answer or refuses: ErrArchiveServer (the address or the
-    /// key as typed), ErrArchiveUnreachable, ErrArchiveKey, ErrArchiveUnavailable
-    /// or ErrArchiveAnswer (something else answers there).
+    /// key as typed), ErrArchiveUnreachable, ErrArchiveTimeout, ErrArchiveKey,
+    /// ErrArchiveUnavailable or ErrArchiveAnswer (something else answers there).
     public nonisolated func setArchiveServer(a: Core.ArchiveServer) async throws { try await send("SetArchiveServer", [a]) }
 
     /// SetComposeOpen records the draft IDs with open compose windows in the calling

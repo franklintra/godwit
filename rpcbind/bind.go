@@ -77,7 +77,8 @@ var table = []Error{
 	{Code: "archive_server", Err: core.ErrArchiveServer},
 	{Code: "archive_off", Err: core.ErrArchiveOff},
 	{Code: "archive_key", Err: core.ErrArchiveKey},
-	{Code: "archive_unreachable", Err: core.ErrArchiveUnreachable}, // before "deadline", which one that is too slow is as well
+	{Code: "archive_unreachable", Err: core.ErrArchiveUnreachable}, // this and the next before "deadline", which they can be as well
+	{Code: "archive_timeout", Err: core.ErrArchiveTimeout},
 	{Code: "archive_unavailable", Err: core.ErrArchiveUnavailable},
 	{Code: "archive_answer", Err: core.ErrArchiveAnswer},
 	{Code: "archive_gone", Err: core.ErrArchiveGone},

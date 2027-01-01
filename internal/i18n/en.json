@@ -5215,6 +5215,7 @@
   "error_archive_off": "No archive is set. Add it in Settings › Archive.",
   "error_archive_key": "The archive refuses the key. Check it in Settings › Archive.",
   "error_archive_unreachable": "The archive does not answer. Check your connection and Tailscale.",
+  "error_archive_timeout": "The archive took too long to answer. Try again.",
   "error_archive_unavailable": "The archive is not available right now. Try again later.",
   "error_archive_answer": "The answer is not an archive’s. Check the address in Settings › Archive.",
   "error_archive_gone": "The archive no longer has this item.",

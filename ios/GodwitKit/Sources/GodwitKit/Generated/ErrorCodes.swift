@@ -102,6 +102,8 @@ public enum ErrorCode {
     public static let archiveKey = "archive_key"
     /// the archive cannot be reached
     public static let archiveUnreachable = "archive_unreachable"
+    /// the archive took too long
+    public static let archiveTimeout = "archive_timeout"
     /// the archive is not available for now
     public static let archiveUnavailable = "archive_unavailable"
     /// the archive did not answer as an archive does
