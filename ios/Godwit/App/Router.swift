@@ -27,6 +27,8 @@ struct ComposeRequest: Identifiable, Hashable, Sendable {
     }
     let id = UUID()
     var start: Start
+    /// The draft of `draft` was made for this sheet: it goes when the user writes nothing in it.
+    var isFresh = false
     /// Added once to the new draft: a share, a shortcut.
     var to: [String] = []
     var subject = ""
@@ -76,13 +78,19 @@ final class Router {
     var thread: Int? {
         didSet {
             // A delete asked of the mail before must not reach this one.
-            (message, pendingFiling) = (nil, nil)
+            (message, pendingFiling, archived) = (nil, nil, nil)
             if thread != nil { compactColumn = .detail }
         }
     }
     /// The one message of it that the reader's actions are for (`open(_:)`).
     private(set) var message: Int?
     var place: Place? { thread.map { Place(thread: $0, message: message) } }
+    /// A mail of the archive that shows in the reader's place, as the search found
+    /// it. It is in no list and `place` is nil: no action on mail can reach it.
+    private(set) var archived: Core.ArchiveHit? {
+        // An answer asked of it must not reach the next mail.
+        didSet { if oldValue != nil, archived != oldValue { pendingAnswer = nil } }
+    }
     /// What the list shows, in its order: the reader's next and previous.
     var listed: [Place] = []
     var sheet: AppSheet? { didSet { if case .compose = sheet, sheet?.id != oldValue?.id { composeDetent = .large } } }
@@ -99,7 +107,7 @@ final class Router {
     /// The list stays beside the open mail, also on an upright iPad, as in Mail.
     var columns = NavigationSplitViewVisibility.doubleColumn
     var compactColumn = NavigationSplitViewColumn.content
-    /// Set by a menu or a shortcut; ReaderView answers the open message and clears it.
+    /// Set by a menu or a shortcut; ReaderView or ArchivedMailView answers the open message and clears it.
     var pendingAnswer: Answer?
     /// Set by a menu; ReaderView does it to what it shows and clears it.
     var pendingFiling: Filing?
@@ -126,7 +134,14 @@ final class Router {
 
     func open(_ place: Place) { (thread, message) = (place.thread, place.message) }
 
-    func reply(_ how: Answer) { if thread != nil { pendingAnswer = how } }
+    /// Opens a mail that the archive alone has.
+    func open(archived hit: Core.ArchiveHit) {
+        thread = nil
+        archived = hit
+        compactColumn = .detail
+    }
+
+    func reply(_ how: Answer) { if thread != nil || archived != nil { pendingAnswer = how } }
     func file(_ how: Filing) { if thread != nil { pendingFiling = how } }
 
     /// godwit://setup?…, godwit://compose, godwit://share, godwit://message?id=<Message-ID>, godwit://thread?id=<engine's id>, godwit://inbox, and mailto:.

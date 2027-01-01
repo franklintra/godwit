@@ -2,11 +2,30 @@ import GodwitKit
 import SwiftUI
 import WebKit
 
+/// A mail whose body a page shows: one of a conversation, or one of the archive.
+@MainActor
+protocol ReaderBody: AnyObject {
+    var body: ReaderHTML.Prepared? { get }
+    /// What shows when the mail has no HTML.
+    var text: String { get }
+    /// Moves with each body read.
+    var revision: Int { get }
+    /// The user or the settings let its remote images load.
+    var allowsImages: Bool { get }
+    /// The engine's number, for the images its server has; nil in the archive.
+    var messageID: Int? { get }
+    var images: ReaderImages { get }
+    var size: CGSize? { get set }
+    var lies: [String: String] { get set }
+    var web: WKWebView? { get set }
+    func imageFailed(_ src: String)
+}
+
 /// A mail's body. The mail runs no script and reaches no network: its page has a
 /// closed content policy, its images come from ReaderImages, and nothing
 /// navigates. The app's own script (Tools/reader-js) runs in a world apart.
 struct ReaderWebView: UIViewRepresentable {
-    let mail: ReaderMail
+    let mail: any ReaderBody
     let page: ReaderHTML.Page
     let revision: Int
     let size: CGSize?
@@ -71,12 +90,12 @@ struct ReaderWebView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIScrollViewDelegate {
-        private let mail: ReaderMail
+        private let mail: any ReaderBody
         var open: (URL) -> Void
         private var shown: (page: ReaderHTML.Page, revision: Int)?
         private var crashes = 0
 
-        init(mail: ReaderMail, open: @escaping (URL) -> Void) { (self.mail, self.open) = (mail, open) }
+        init(mail: any ReaderBody, open: @escaping (URL) -> Void) { (self.mail, self.open) = (mail, open) }
 
         func show(_ page: ReaderHTML.Page, revision: Int, in view: ReaderPageView) {
             if let shown, shown.revision == revision, shown.page == page { return }
@@ -168,6 +187,66 @@ final class ReaderPageView: WKWebView {
         width = bounds.width
         if pending != nil { loadPending() } else {
             evaluateJavaScript("globalThis.godwitResized?.()", in: nil, in: ReaderWebView.world) { _ in }
+        }
+    }
+}
+
+/// The body on screen, in the app's colours and at the user's text size.
+struct ReaderBodyView: View {
+    let mail: any ReaderBody
+    let content: ReaderHTML.Prepared
+    let open: (URL) -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.self) private var environment
+    /// The body text style's size at the user's text size.
+    @ScaledMetric(relativeTo: .body) private var textSize = 17.0
+
+    var body: some View {
+        ReaderWebView(mail: mail, page: document, revision: mail.revision, size: mail.size, open: open)
+            .opacity(mail.size == nil ? 0 : 1)
+            .overlay { if mail.size == nil { ProgressView() } }
+    }
+
+    private var document: ReaderHTML.Page {
+        var p = ReaderHTML.Page()
+        p.html = content.html
+        p.text = mail.text
+        p.dark = environment.colorScheme == .dark
+        if p.dark {
+            // As they are here: iPadOS lightens a window beside another.
+            p.night.background = css(.systemBackground)
+            p.night.text = css(.label)
+            p.night.surface = css(.secondarySystemBackground)
+        }
+        p.foldsQuotes = model.settings.collapseQuotes
+        p.textSize = textSize
+        p.css = ReaderScript.css
+        return p
+    }
+
+    private func css(_ color: UIColor) -> String {
+        let c = Color(uiColor: color).resolve(in: environment)
+        func hex(_ v: Float) -> String { String(format: "%02x", Int((min(max(v, 0), 1) * 255).rounded())) }
+        return "#" + hex(c.red) + hex(c.green) + hex(c.blue)
+    }
+}
+
+/// A link to ask about before it opens.
+struct ReaderDoubt {
+    let url: URL
+    /// The site its text names, when that is another one; nil when it is the sender who is in doubt.
+    let shown: String?
+}
+
+extension View {
+    func asksBeforeLink(_ doubt: Binding<ReaderDoubt?>) -> some View {
+        alert("Ouvrir ce lien ?", isPresented: Binding { doubt.wrappedValue != nil } set: { if !$0 { doubt.wrappedValue = nil } }, presenting: doubt.wrappedValue) { doubt in
+            Button("Annuler", role: .cancel) {}
+            Button("Copier le lien") { UIPasteboard.general.string = doubt.url.absoluteString }
+            Button("Ouvrir", role: .destructive) { UIApplication.shared.open(doubt.url) }
+        } message: { doubt in
+            let host = doubt.url.host(percentEncoded: true) ?? ""
+            Text(verbatim: (doubt.shown.map { "Le texte du lien indique \($0), mais il ouvre \(host)." } ?? "L'expéditeur de ce message est suspect. Le lien ouvre \(host).") + "\n\n\(doubt.url.absoluteString.prefix(300))")
         }
     }
 }

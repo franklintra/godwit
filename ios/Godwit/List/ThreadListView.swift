@@ -59,6 +59,7 @@ struct MailListView: View {
     @Environment(\.scenePhase) private var phase
     @State private var list: MailList
     @State private var search = MailSearch()
+    @AppStorage("recentSearches") private var recents = RecentSearches()
     @State private var selection: Set<MailRowID> = []
     @State private var editing = EditMode.inactive
     @State private var sheet: Sheet?
@@ -101,16 +102,28 @@ struct MailListView: View {
         ScrollViewReader { scroll in
             content(scroll)
         }
-        .overlay { if isSearching { SearchResults(search: search, mailbox: mailbox, selection: $selection, openFile: open(file:)) { row($0) }.background(.background) } }
-        .safeAreaInset(edge: .top, spacing: 0) { CodeBanner() }
+        .overlay {
+            if isSearching {
+                SearchResults(search: search, mailbox: mailbox, selection: $selection, openFile: open(file:), remember: remember) { row($0) }.background(.background)
+            } else if router.searching, !editing.isEditing, !recents.items.isEmpty {
+                RecentSearchList(recents: $recents) { search.start($0.words, $0.person, scope: search.scope) }.background(.background)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if router.searching { SearchChips(search: search, mailbox: mailbox) }
+                CodeBanner()
+            }
+        }
         .environment(\.editMode, $editing)
         .navigationTitle(Text(verbatim: editing.isEditing && !selection.isEmpty ? "\(selection.count) sélectionnés" : mailbox.title(model)))
         .navigationSubtitle(Text(verbatim: subtitle))
         .toolbar { toolbar }
         .navigationBarBackButtonHidden(editing.isEditing)
         .searchable(text: $search.text, tokens: $search.people, isPresented: $router.searching, prompt: "Rechercher") { person in
-            Text(verbatim: person.name.isEmpty ? person.address : person.name)
+            Text(verbatim: person.shown)
         }
+        .onSubmit(of: .search, remember)
         .searchScopes($search.scope, activation: .onSearchPresentation) {
             Text("Cette boîte").tag(MailSearch.Scope.mailbox)
             Text("Partout").tag(MailSearch.Scope.everywhere)
@@ -119,6 +132,7 @@ struct MailListView: View {
         .refreshable { await sync() }
         .task(id: model.changes) { await list.refresh(model) }
         .task(id: search.request(model.changes)) { await search.run(search.request(model.changes), in: mailbox, model) }
+        .task(id: router.searching && router.sheet == nil) { if router.searching, router.sheet == nil { await search.findArchive(model) } }
         .task { await newDays() }
         .onChange(of: phase) { if phase == .active { Task { await list.refresh(model) } } }
         .onChange(of: model.sync.synced) { list.synced() }
@@ -126,7 +140,7 @@ struct MailListView: View {
         .onChange(of: router.pendingSearch, initial: true) { _, words in
             guard let words else { return }
             router.pendingSearch = nil
-            (search.text, search.people, search.scope) = (words, [], .everywhere)
+            search.start(words, scope: .everywhere)
             router.searching = true
         }
         .onChange(of: visible.compactMap(\.opens), initial: true) { _, now in router.listed = now }
@@ -406,20 +420,26 @@ struct MailListView: View {
 
     private func open(_ now: Set<MailRowID>) {
         guard now.count == 1, let place = visible.first(where: { now.contains($0.id) })?.opens else { return }
-        if router.place != place || width == .compact { router.open(place) }
+        if router.place != place || width == .compact {
+            remember()
+            router.open(place)
+        }
     }
+
+    private func remember() { if isSearching { recents.add(words: search.words, person: search.filters.sender) } }
 
     /// Another part of the app opened or closed a conversation: the list shows which.
     private func follow(_ place: Router.Place?) {
-        if place == nil, width == .compact, router.compactColumn == .detail { router.compactColumn = .content }
+        if place == nil, router.archived == nil, width == .compact, router.compactColumn == .detail { router.compactColumn = .content }
         guard !editing.isEditing else { return }
-        closed = place == nil && selection.count == 1 ? selection.first : nil
+        closed = place == nil && router.archived == nil && selection.count == 1 ? selection.first : nil
         guard let place else { selection = []; return }
         // Its own row only: that of the whole conversation would open more than what is on screen.
         if !chosen.contains(where: { $0.opens == place }) { selection = visible.first { $0.opens == place }.map { [$0.id] } ?? [] }
     }
 
     private func open(file: Core.FoundAttachment) {
+        remember()
         Task {
             do {
                 let thread = try await model.engine.getMessageText(id: file.messageID).threadID

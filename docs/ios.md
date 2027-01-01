@@ -21,7 +21,7 @@ French interface, bundle `org.tranie.godwit`.
 | `ios/gen` | `go run ./ios/gen` writes `GodwitKit/Sources/GodwitKit/Generated` from core. Never edit those files. |
 | `ios/GodwitKit` | Types (`Core.*`), calls (`Engine`), JSON-RPC client. No UIKit. |
 | `ios/Godwit/App` | `AppModel` (engine, shared state, events), `Router` (where the user is), `MailActions` (actions with undo), root views. |
-| `ios/Godwit/{Sidebar,List,Reader,Compose,Settings,Pairing,System}` | One folder per area. |
+| `ios/Godwit/{Sidebar,List,Search,Reader,Compose,Settings,Pairing,System}` | One folder per area. |
 | `ios/Shared` | Compiled into the app and its extensions. |
 | `ios/Widgets`, `ios/Share`, `ios/Notify` | The extensions. |
 | `ios/project.yml` | The Xcode project (XcodeGen). |
@@ -39,6 +39,10 @@ French interface, bundle `org.tranie.godwit`.
 - The width is `\.windowWidth`: inside a split view, `horizontalSizeClass` is the column's, compact on an iPad too.
 - A row that is one message (a search, sent mail, no grouping) opens with `Router.open(_:)` and its message: the
   reader then acts on that message alone. `Router.thread` alone opens the whole conversation.
+- A mail of the archive opens with `Router.open(archived:)`. It shows in the reader's place while `Router.place` is
+  nil, so no action on mail can reach it.
+- A search's filters become queries in `SearchFilters` (GodwitKit), the engine's and the archive's. The archive is
+  asked only by `MailSearch.askArchive`, from the user's tap.
 - A sheet hides the lists' toast: `.showsFailures()` on its content shows there what goes wrong.
 - A list reloads with `.task(id: model.changes)`, keeps its rows while it does, and never jumps.
 - Errors: a sentence the user understands, and what to do. Never `print` mail, an address or a secret.
