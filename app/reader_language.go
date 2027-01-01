@@ -64,12 +64,8 @@ func theLanguage(tag string) string {
 
 // loadLanguage finds the language of an open message, on this device.
 func (r *reader) loadLanguage(id int64, force bool) {
-	st, s, get := r.state(id), r.session, r.languageFn
-	st.language.then = func() {
-		if r.has(s) {
-			r.autoTranslate(id)
-		}
-	}
+	st, a, get := r.state(id), r.p.a, r.languageFn
+	st.language.then = func() { a.mail.reader.autoTranslate(id) } // kept with the fetch, so it holds no session
 	fetchInto(r, &st.language, force, func(ctx context.Context) (core.MailLanguage, error) { return get(ctx, id) }, nil)
 }
 
