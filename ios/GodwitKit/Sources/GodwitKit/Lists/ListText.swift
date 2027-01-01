@@ -29,6 +29,15 @@ public struct ListText: Sendable {
         date.formatted(style.day().month(.abbreviated).hour().minute())
     }
 
+    /// For a sentence: à l'instant, à 10:42, hier, lundi, le 12/11/26.
+    public static func ago(_ date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale = french) -> String {
+        // Another device's clock can be a little ahead.
+        if abs(now.timeIntervalSince(date)) < 60 { return "à l'instant" }
+        let time = ListText(now: now, calendar: calendar, locale: locale).time(date)
+        if calendar.isDate(date, inSameDayAs: now) { return "à \(time)" }
+        return time.contains("/") ? "le \(time)" : time
+    }
+
     private var style: Date.FormatStyle { Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone) }
 
     /// The name of a From header, else its address.
