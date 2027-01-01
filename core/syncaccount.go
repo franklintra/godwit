@@ -1065,7 +1065,9 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 		polled  chan error
 		endPoll = func() {}
 		fails   int
-		device  string // whose request waits at the server
+		device  string    // whose request waits at the server
+		asked   time.Time // since when
+		cut     int       // how many of them in a row ended at once, whatever the exchanges between them do
 		often   = time.NewTicker(syncLookEvery)
 	)
 	defer settle.Stop()
@@ -1118,14 +1120,18 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 			polled = nil
 			switch {
 			case err == nil:
-				ask = true
+				ask, cut = true, 0
 				due(0)
 			case ctx.Err() == nil:
 				s.syncFailed(ctx, device, err)
+				if time.Since(asked) > syncSettled {
+					cut = 0
+				}
 				ask = true
 				since = time.Time{}
-				due(syncRetry[min(fails, len(syncRetry)-1)])
+				settle.Reset(syncRetry[min(cut, len(syncRetry)-1)])
 				fails++
+				cut++
 			}
 		case <-settle.C:
 			since = time.Time{}
@@ -1163,7 +1169,7 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 		if polled == nil && !ask && fails == 0 {
 			if cfg, _, srv, err := s.syncIdentity(); err == nil {
 				pctx, cancel := context.WithCancel(ctx)
-				endPoll, device = cancel, cfg.Device
+				endPoll, device, asked = cancel, cfg.Device, time.Now()
 				polled = make(chan error, 1)
 				go func(out chan<- error) {
 					defer cancel()

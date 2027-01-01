@@ -431,3 +431,19 @@ func TestSyncAccountNewerSetting(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"friend@example.org"}, l)
 }
+
+// A server, or a proxy before it, that lets no request wait is asked less and less.
+func TestSyncAccountNoWaiting(t *testing.T) {
+	setFor(t, &syncRetry, []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, time.Hour})
+	e := newAccountTest(t)
+	d := e.devices(t, "mac")[0]
+	require.NoError(t, d.s.Close())
+	d.net.fault = func(r *http.Request) (bool, bool) { return false, strings.Contains(r.URL.RawQuery, "peek=1") }
+	before := d.net.asked
+	d.opts.AutoSync = true
+	d.start()
+	time.Sleep(time.Second)
+	d.net.mu.Lock()
+	defer d.net.mu.Unlock()
+	require.LessOrEqual(t, d.net.asked-before, 8)
+}
