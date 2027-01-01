@@ -52,6 +52,73 @@ func TestSyncAccountFileNames(t *testing.T) {
 	}
 }
 
+// copyDB puts the database files of one closed Godwit in place of another's.
+func copyDB(t *testing.T, from, to string) {
+	t.Helper()
+	old, err := filepath.Glob(filepath.Join(to, "*.db*"))
+	require.NoError(t, err)
+	for _, f := range old {
+		require.NoError(t, os.Remove(f))
+	}
+	files, err := filepath.Glob(filepath.Join(from, "*.db*"))
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(to, filepath.Base(f)), b, 0o600))
+	}
+}
+
+// A device put back from its own backup does not take what it wrote since for
+// its own last word, and its old text over everyone's.
+func TestSyncAccountDeviceRestored(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	mac.write("changed", "monday")
+	mac.write("deleted", "monday")
+	settle(ds...)
+	keep := t.TempDir()
+	require.NoError(t, mac.s.Close())
+	copyDB(t, mac.opts.DataDir, keep)
+	mac.start()
+
+	mac.edit(mac.draft("changed"), "<p>tuesday</p>")
+	settle(ds...)
+	mac.edit(mac.draft("changed"), "<p>friday</p>")
+	require.NoError(t, mac.s.DeleteDraft(bg, mac.draft("deleted").ID))
+	settle(ds...)
+	require.Contains(t, phone.draft("changed").HTML, "friday")
+
+	require.NoError(t, mac.s.Close())
+	copyDB(t, keep, mac.opts.DataDir)
+	mac.start()
+	settle(ds...)
+	for _, d := range ds {
+		require.Len(t, d.drafts(), 1, d.name)
+		require.Contains(t, d.draft("changed").HTML, "friday", d.name)
+	}
+	mac.edit(mac.draft("changed"), "<p>saturday</p>") // and it is heard from then on
+	settle(ds...)
+	require.Contains(t, phone.draft("changed").HTML, "saturday")
+
+	require.NoError(t, mac.s.Close())
+	copyDB(t, keep, mac.opts.DataDir)
+	mac.start()
+	mac.edit(mac.draft("changed"), "<p>sunday</p>") // before it hears: two drafts, as of two devices
+	settle(ds...)
+	for _, d := range ds {
+		all := ""
+		for _, dr := range d.drafts() {
+			all += dr.HTML
+		}
+		require.Len(t, d.drafts(), 2, d.name)
+		require.Contains(t, all, "saturday", d.name)
+		require.Contains(t, all, "sunday", d.name)
+	}
+}
+
 // A Wit server that does not answer is not asked again and again.
 func TestSyncAccountWitServerDown(t *testing.T) {
 	setFor(t, &syncSettle, 10*time.Millisecond)

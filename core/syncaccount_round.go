@@ -520,6 +520,11 @@ func (r *syncRound) take(ctx context.Context, rec wireRecord) (*syncRow, error) 
 	row.version = max(row.version, rec.Version)
 	row.setEnv(env)
 	row.applied = false
+	if n := env.Seen[r.me()]; n > row.pushes {
+		// This device wrote more than it knows of: it was put back from a copy
+		// of itself. What it wrote then is another's to it now (decide).
+		row.pushes, row.pushed = n, syncOther
+	}
 	return row, nil
 }
 
@@ -660,7 +665,7 @@ func (r *syncRound) ownRow(kind string, local int64) *syncRow {
 // decide settles what a record says with what this device has.
 func (r *syncRound) decide(ctx context.Context, k *syncKind, ch *syncChange) (syncVerdict, error) {
 	row, env := ch.row, ch.row.env
-	if env.By == r.me() {
+	if env.By == r.me() && row.pushed != syncOther {
 		// Its own write, whose answer was lost: what is here came after it.
 		row.applied = true
 		if row.seen = syncOther; env.Seen[r.me()] == row.pushes {
