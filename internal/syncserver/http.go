@@ -24,6 +24,9 @@ const (
 	maxBlob   = 32 << 20 // a file of 25 MB, sealed
 	maxWait   = 55 * time.Second
 	maxPolls  = 4 // at once, of one device: each holds a connection
+	// maxJump is how far a version may go at once: more than one where the
+	// server lost some, and never to the last there is.
+	maxJump = 1 << 24
 )
 
 // Rates: how many requests may come at once, and how many a second after. The
@@ -350,7 +353,7 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request, d Device) error
 		return errBad
 	}
 	for _, x := range in.Writes {
-		if !d.may(x.Scope) || !idRE.MatchString(x.ID) || x.Base < 0 || x.Version <= x.Base || len(x.Data) == 0 || len(x.Data) > maxRecord ||
+		if !d.may(x.Scope) || !idRE.MatchString(x.ID) || x.Base < 0 || x.Version <= x.Base || x.Version-x.Base > maxJump || len(x.Data) == 0 || len(x.Data) > maxRecord ||
 			len(x.Blobs) > 200 || slices.ContainsFunc(x.Blobs, func(b string) bool { return !idRE.MatchString(b) }) {
 			return errBad
 		}
