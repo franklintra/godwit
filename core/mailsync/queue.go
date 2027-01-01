@@ -257,7 +257,8 @@ type flagsPayload struct {
 //
 // The rest is for mail that is put away (ADR 0076). Snooze is the token of the
 // state the move puts mail away for: it waits, due at heldAt, until that state is
-// on the server (ReleaseSnooze). Back marks a move that brings mail back from a
+// on the server (ReleaseSnooze). State is the token of one whose time has come
+// before its move was sent (queueHome). Back marks a move that brings mail back from a
 // snooze folder, which every device of the user's may do at once: it waits too,
 // until this device has read what the others said (ReleaseBacks). Asked says that
 // the user asked for the move, and when (asking); 0 is a move that the clock
@@ -270,6 +271,7 @@ type movePayload struct {
 	DueAt    int64                 `json:"due_at,omitempty"`
 	Before   *backend.MoveBaseline `json:"before,omitempty"`
 	Snooze   string                `json:"snooze,omitempty"`
+	State    string                `json:"state,omitempty"`
 	Back     bool                  `json:"back,omitempty"`
 	Asked    int64                 `json:"asked,omitempty"`
 	After    int64                 `json:"after,omitempty"`

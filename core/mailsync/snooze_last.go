@@ -64,10 +64,12 @@ func CancelStay(msg, folder int64) sqlite.Statement {
 // to itself, like QueueStay's: held until the inbox was fetched (ReleaseHome), it
 // does nothing when the message is there. When the user had moved the mail on
 // another device before he put it away here, it follows or is told (rejoin).
-// asked is when he wanted it back, 0 when its time has come.
+// asked is when he wanted it back, 0 when its time has come. Then the state is
+// still to be told, so that the others know that he did this last.
 func queueHome(msg, inbox, cancel, asked int64) sqlite.Statement {
 	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-		SELECT account_id, message_id, 'move', ?1, ?1, json_set(json_remove(payload, '$.snooze', '$.before'), '$.due_at', ?4, '$.asked', max(` + opAsked + `, ?5)), (SELECT max(id) FROM ops WHERE message_id = ?2 AND state IN ` + unfinished + `), unixepoch()
+		SELECT account_id, message_id, 'move', ?1, ?1, json_set(json_remove(payload, '$.snooze', '$.before'), '$.due_at', ?4, '$.asked', max(` + opAsked + `, ?5),
+			'$.state', CASE WHEN ?5 = 0 THEN json_extract(payload, '$.snooze') END), (SELECT max(id) FROM ops WHERE message_id = ?2 AND state IN ` + unfinished + `), unixepoch()
 		FROM ops WHERE id = ?3 AND state = 'cancelled'`, Args: []any{inbox, msg, cancel, heldAt, asked}}
 }
 

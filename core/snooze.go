@@ -124,7 +124,7 @@ func (r *snoozeRow) newer(o *snoozeRow) int {
 // that another device took away before this one moved the mail (pushSnoozes).
 const snoozeCounts = `s.kind = '` + mail.SnoozeWait + `' AND s.status != 'dropped' AND (s.status != '' OR EXISTS (SELECT 1 FROM snooze_locations l
 	JOIN folders f ON f.id = l.folder_id WHERE l.snooze_id = s.id AND l.deleted = 0 AND f.role = '` + mailsync.RoleSnoozed + `')
-	OR EXISTS (SELECT 1 FROM ops o WHERE o.account_id = s.account_id AND o.state = 'pending' AND ` + mailsync.PutsAway + ` = s.token))`
+	OR EXISTS (SELECT 1 FROM ops o WHERE o.account_id = s.account_id AND o.state = 'pending' AND ` + mailsync.StateOf + ` = s.token))`
 
 // snoozeRows reads the states that count, of accountID (0: every account), and
 // for each message they name the one that holds.

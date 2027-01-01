@@ -221,10 +221,12 @@ func broughtBack(msg, f int64) []sqlite.Statement {
 }
 
 // HoldBacks holds the account's moves out of a snooze folder that were not
-// sent, with their flags: what the other devices said has to be read first.
+// sent, with their flags: what the other devices said has to be read first. It
+// holds the moves into it too, also one that was tried, as long as their state
+// holds: another device may have taken that away meanwhile (pushSnoozes).
 func HoldBacks(accountID int64) sqlite.Statement {
-	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.due_at', ?) WHERE account_id = ? AND state = 'pending' AND attempts = 0 AND " + opReturn,
-		Args: []any{heldAt, accountID}}
+	return sqlite.Statement{SQL: `UPDATE ops SET payload = json_set(payload, '$.due_at', ?1) WHERE account_id = ?2 AND state = 'pending' AND (attempts = 0 AND ` + opReturn + `
+		OR ` + PutsAway + ` IN (SELECT token FROM snoozes WHERE account_id = ?2 AND status != 'dropped'))`, Args: []any{heldAt, accountID}}
 }
 
 // ReleaseBacks lets them go.
@@ -349,22 +351,21 @@ func ReleaseSnooze(token string) sqlite.Statement {
 	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE " + snoozeOps, Args: []any{token}}
 }
 
-// HoldSnooze holds the state's moves that have not been sent again.
+// HoldSnooze holds the state's moves that the server has not done yet again.
 func HoldSnooze(token string) sqlite.Statement {
-	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.due_at', ?) WHERE attempts = 0 AND " + snoozeOps, Args: []any{heldAt, token}}
+	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.due_at', ?) WHERE " + snoozeOps, Args: []any{heldAt, token}}
 }
 
 // RenameSnooze has the state's moves that have not been sent wait for the
 // state to, which says the same in its place.
 func RenameSnooze(token, to string) sqlite.Statement {
-	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.snooze', ?) WHERE " + snoozeOps, Args: []any{to, token}}
+	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_replace(payload, '$.snooze', ?, '$.state', ?) WHERE state = 'pending' AND " + StateOf + " = ?", Args: []any{to, to, token}}
 }
 
 // UnsentSnoozes are the tokens of the account's states whose moves wait to be
-// pushed.
+// pushed, or of which the time has come before they were.
 func UnsentSnoozes(ctx context.Context, db *store.DB, accountID int64) (map[string]bool, error) {
-	rows, err := db.Query(ctx, `SELECT DISTINCT json_extract(payload, '$.snooze') FROM ops WHERE account_id = ? AND kind = 'move' AND state = 'pending'
-		AND json_extract(payload, '$.snooze') IS NOT NULL`, accountID)
+	rows, err := db.Query(ctx, "SELECT DISTINCT "+StateOf+" FROM ops WHERE account_id = ? AND state = 'pending' AND "+StateOf+" IS NOT NULL", accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -386,8 +387,12 @@ const (
 )
 
 // PutsAway is the SQL expression on ops of the token of the state that a move
-// puts mail away for, NULL for none.
-const PutsAway = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN json_extract(payload, '$.snooze') END)"
+// puts mail away for, NULL for none, and StateOf the same with a move that was
+// to (movePayload.State).
+const (
+	PutsAway = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN json_extract(payload, '$.snooze') END)"
+	StateOf  = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN coalesce(json_extract(payload, '$.snooze'), json_extract(payload, '$.state')) END)"
+)
 
 // QueueBack queues moving message msg back out of the snooze folder src into
 // dst, for one transaction, and with unread marking it unread there first. Both
@@ -424,7 +429,17 @@ func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64
 	if why == BackDue || why == BackRefused {
 		now = time.Time{} // it gives way to any later time
 	}
-	p, args := asking(movePayload{Back: true, DueAt: heldAt}, msg, now)
+	back := movePayload{Back: true, DueAt: heldAt}
+	if why == BackDue { // of a time that no server knew: as if the user had asked for it then
+		stay, err := db.Query(ctx, "SELECT "+opAsked+" FROM ops WHERE message_id = ? AND kind = 'move' AND src_folder_id = ? AND dst_folder_id = ? AND state = 'pending'", msg, src, src)
+		if err != nil {
+			return nil, err
+		}
+		if len(stay.Values) > 0 {
+			back.Asked = store.Int(stay.Values[0][0])
+		}
+	}
+	p, args := asking(back, msg, now)
 	return append(out, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
 		SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
 		Args: append(append([]any{accountID, msg, src, dst}, args...), msg, cancel)}), nil
