@@ -197,7 +197,7 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - `Wit.shared` holds the conversations on screen, so an answer goes on while its view is away. `WitSession` is one conversation: it follows it (`FollowConversationStream`), then asks.
   Every entry point shows `WitSetup` while `Wit.isReady` is false.
 - Places: the mailbox `.wit` has the list and the page. `Router.showsWit` is the column beside the mail, and `AppSheet.wit` the sheet on a narrow window.
-  `Wit.openPanel` chooses between the two. `Wit.ask(_:_:)` asks a question from a shortcut, once the engine is ready.
+  `Wit.openPanel` chooses between the two. All windows share its one conversation; `Router.reads` is the mail of each, and the window in front puts its own in the question. `Wit.ask(_:_:)` asks a question from a shortcut, once the engine is ready.
 - The engine sorts mail at once (`archive_mail` and the like) and records it. The phone shows what was done with « Annuler » (`UndoCleanup`). Only `unstar_mail` asks first.
 - A rule stays on the computer: its card copies the words for the Mac, or has Wit do it once here.
 - Compose: `WitWriter` stores what is typed, locks the text, and starts the run at that revision. The user accepts a change before it is written, but for the first text of an
@@ -255,7 +255,7 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   in the sidebar. What a row says is 12 pt inside that shape, so the dot is 28 pt from the edge. Every list has one line for its text.
 - **Windows** (`App/Windows.swift`). Three kinds: main, a mail (`MailWindow`), a draft (`DraftWindow`, by its number). iOS keeps the value
   and opens the window again after a restart. `OpenDrafts` has one `DraftSession` for each draft, whatever shows it, so nothing is
-  saved twice. A mail is written in a window of its own where Godwit does not fill the screen, or always, by a setting.
+  saved twice. A window closed with a draft in its sheet ends that view of it (`Router.writes`). A mail is written in a window of its own where Godwit does not fill the screen, or always, by a setting.
 - **Keys** are the Mac's (`cmd/godwit/menubar.go`, `app/settings_shortcuts.go`). The menu asks with `Router.perform`: the list does it to the
   rows chosen (`listCommand`), else the reader to its mail (`readerCommand`).
 - **Drags.** `MailDrag` holds the mail while it is dragged, and `MailDrop` refuses what `canDropOnFolder` refuses on the desktop. Another app
