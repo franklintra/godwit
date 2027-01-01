@@ -44,7 +44,7 @@ jobs:
       - name: Select the newest Xcode
         run: |
           # Not a release candidate or a beta, which GitHub's image has too.
-          latest=$(for x in /Applications/Xcode_*.app; do case $(readlink -f "$x") in *Candidate*|*[Bb]eta*) ;; *) echo "$x" ;; esac; done | sort -V | tail -1)
+          latest=$(for x in /Applications/Xcode_*.app; do readlink -f "$x"; done | grep -vi 'candidate\|beta' | sort -uV | tail -1)
           if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
           xcodebuild -version
           xcrun simctl list runtimes
@@ -95,7 +95,7 @@ jobs:
       - name: Select the newest Xcode
         run: |
           # Not a release candidate or a beta, which GitHub's image has too.
-          latest=$(for x in /Applications/Xcode_*.app; do case $(readlink -f "$x") in *Candidate*|*[Bb]eta*) ;; *) echo "$x" ;; esac; done | sort -V | tail -1)
+          latest=$(for x in /Applications/Xcode_*.app; do readlink -f "$x"; done | grep -vi 'candidate\|beta' | sort -uV | tail -1)
           if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
           xcodebuild -version
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
