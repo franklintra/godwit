@@ -70,7 +70,9 @@ const (
 // deviceWitSettingNames are the settings Wit follows. Left out on purpose:
 // Masking itself, which no code turns off, and every AI feature that runs by
 // itself (SummaryMode, QuickReplies, AutoLabel, SecurityAI, RuleAI).
-var deviceWitSettingNames = []string{"ReplyLanguage", "AIDelete", "HoldDays",
+// The languages are in deviceSettingNames too, which only a fresh device takes:
+// without them a phone in use would offer to translate mail its user reads.
+var deviceWitSettingNames = []string{"ReplyLanguage", "NoTranslate", "TranslateTo", "AIDelete", "HoldDays",
 	"MaskCategories", "MaskWords", "MaskWordsCase", "MaskWordsWhole", "MaskRules", "MaskAllow"}
 
 // gatherWit is what this device hands over for Wit with accounts, nil without

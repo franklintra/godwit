@@ -582,7 +582,7 @@ func witComputer(t *testing.T, e *deviceEnv) *wittest.Server {
 	st, err := e.s.GetSettings(bg)
 	require.NoError(t, err)
 	st.DefaultModel, st.SmallModel = "cliproxy/"+wittest.Models[0], "cliproxy/"+wittest.Models[1]
-	st.ReplyLanguage, st.NoTranslate, st.AIDelete = "reading", []string{"en"}, AIDeleteConfirm
+	st.ReplyLanguage, st.NoTranslate, st.TranslateTo, st.AIDelete = "reading", []string{"fr", "en"}, "en", AIDeleteConfirm
 	st.MaskCategories.Names.On = true
 	st.MaskWords, st.MaskRules = []string{"Bluebird"}, []MaskRule{{Kind: "PROJECT", Regex: `PX-\d+`}}
 	st.SummaryMode, st.QuickReplies, st.AutoLabel, st.SecurityAI, st.RuleAI = SummaryOpen, true, true, true, true // none of it may travel
@@ -604,7 +604,7 @@ func checkWitMoved(t *testing.T, phone *Service, door *wittest.Server) {
 	assert.Equal(t, WitServer{URL: door.URL, Key: witKey, KeySet: true, DefaultModel: wittest.Models[0], SmallModel: wittest.Models[1], Models: wittest.Models, Tools: 1}, w)
 	st, err := phone.GetSettings(bg)
 	require.NoError(t, err)
-	assert.Equal(t, []any{"wit/" + wittest.Models[0], "wit/" + wittest.Models[1], "reading", []string{"en"}, AIDeleteConfirm}, []any{st.DefaultModel, st.SmallModel, st.ReplyLanguage, st.NoTranslate, st.AIDelete})
+	assert.Equal(t, []any{"wit/" + wittest.Models[0], "wit/" + wittest.Models[1], "reading", []string{"fr", "en"}, "en", AIDeleteConfirm}, []any{st.DefaultModel, st.SmallModel, st.ReplyLanguage, st.NoTranslate, st.TranslateTo, st.AIDelete})
 	assert.Equal(t, []any{true, true, []string{"Bluebird"}, []mask.Rule{{Kind: "PROJECT", Regex: `PX-\d+`}}}, []any{st.Masking, st.MaskCategories.Names.On, st.MaskWords, st.MaskRules})
 	assert.Equal(t, []any{SummaryOff, false, false, false, false}, []any{st.SummaryMode, st.QuickReplies, st.AutoLabel, st.SecurityAI, st.RuleAI}, "nothing runs by itself on a phone")
 	assert.Contains(t, phone.instructionsBlock(bg), "Write short answers.")
