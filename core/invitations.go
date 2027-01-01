@@ -90,11 +90,9 @@ type Invitation struct {
 	// mail has a newer version.
 	Cancelled, Outdated bool
 	// Recurrence says in words how it repeats, "" when it does not. Rule is
-	// the same for a calendar, nil when there is none it could take. Instance:
-	// the mail is about one date of a series.
+	// the same for a calendar, nil when there is none it could take.
 	Recurrence string
 	Rule       *gomail.InviteRule
-	Instance   bool
 	Comment    string // what a REPLY or a COUNTER says
 	// Others are more events of the same file (a return flight).
 	Others []InvitationEvent
@@ -238,7 +236,7 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 	_, offset := e.Start.Zone()
 	o.inv = Invitation{MessageID: messageID, UID: e.UID, Method: cal.Method, Summary: e.Summary, Location: e.Location, Description: e.Description,
 		Start: e.Start, End: e.End, AllDay: e.AllDay, Zone: e.Zone, ZoneOffset: offset, ZoneUnknown: e.ZoneUnknown, Link: e.Link, LinkHost: gomail.MeetingHost(e.Link),
-		Organizer: e.Organizer, Attendees: e.Attendees, More: e.More, Cancelled: e.Cancelled, Rule: e.Rule, Instance: e.Recurrence != "", Comment: e.Comment}
+		Organizer: e.Organizer, Attendees: e.Attendees, More: e.More, Cancelled: e.Cancelled, Rule: e.Rule, Comment: e.Comment}
 	for _, x := range cal.Others {
 		_, off := x.Start.Zone()
 		o.inv.Others = append(o.inv.Others, InvitationEvent{x.Summary, x.Location, x.Start, x.End, x.AllDay, off})
@@ -346,6 +344,9 @@ func (s *Service) keepInvite(ctx context.Context, m inviteMail, cal *gomail.Invi
 			attendee, status, trusted = strings.ToLower(e.Attendees[0].Email), e.Attendees[0].Status, true
 		}
 	} else if e.UID != "" {
+		if mine, ok := me.invited(e.Attendees); ok { // two of his addresses may be invited, by a mail each
+			attendee = strings.ToLower(mine.Email)
+		}
 		w, err := s.inviteWarning(ctx, m, e.Organizer)
 		if err != nil {
 			return err
@@ -366,9 +367,9 @@ func (s *Service) laterVersion(ctx context.Context, o *openInvite) error {
 		return nil
 	}
 	rows, err := s.db.Query(ctx, `SELECT method FROM invitation_mail WHERE uid = ? AND organizer = ? AND trusted = 1 AND message_id != ?
-		AND (method = 'REQUEST' AND recurrence = ? OR method = 'CANCEL' AND recurrence IN ('', ?))
+		AND attendee IN ('', ?) AND (method = 'REQUEST' AND recurrence = ? OR method = 'CANCEL' AND recurrence IN ('', ?))
 		AND (sequence > ? OR sequence = ? AND stamp > ?) ORDER BY sequence DESC, stamp DESC LIMIT 1`,
-		e.UID, strings.ToLower(e.Organizer.Email), o.mail.id, e.Recurrence, e.Recurrence, e.Sequence, e.Sequence, max(0, e.Stamp.Unix()))
+		e.UID, strings.ToLower(e.Organizer.Email), o.mail.id, strings.ToLower(o.inv.Mine), e.Recurrence, e.Recurrence, e.Sequence, e.Sequence, max(0, e.Stamp.Unix()))
 	if err != nil {
 		return err
 	}
@@ -727,6 +728,15 @@ func (s *Service) queueAnswer(ctx context.Context, o *openInvite, d Draft, answe
 		p, err := s.planSimpleLogin(ctx, d)
 		if err != nil {
 			return InvitationAnswer{}, err
+		}
+		if len(p.missing) > 0 { // the organizer's address goes to SimpleLogin: audited first (prepareSimpleLoginSend)
+			r, err := s.simpleLoginRow(ctx)
+			if err != nil {
+				return InvitationAnswer{}, err
+			}
+			if err := s.auditAPI(ctx, "SimpleLoginContacts", o.mail.id, simpleLoginHost(r.BaseURL)); err != nil {
+				return InvitationAnswer{}, err
+			}
 		}
 		for _, a := range p.missing {
 			if _, err := s.createSimpleLoginContact(ctx, p.alias, a); err != nil {

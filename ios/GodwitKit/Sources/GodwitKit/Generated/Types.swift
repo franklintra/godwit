@@ -3030,7 +3030,6 @@ extension Core {
         public var outdated: Bool = false
         public var recurrence: String = ""
         public var rule: Core.InviteRule? = nil
-        public var instance: Bool = false
         public var comment: String = ""
         public var others: [Core.InvitationEvent] = []
         public var warning: String = ""
@@ -3063,7 +3062,6 @@ extension Core {
             case outdated = "Outdated"
             case recurrence = "Recurrence"
             case rule = "Rule"
-            case instance = "Instance"
             case comment = "Comment"
             case others = "Others"
             case warning = "Warning"
@@ -3097,7 +3095,6 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .outdated) { outdated = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .recurrence) { recurrence = v }
             rule = try c.decodeIfPresent(Core.InviteRule.self, forKey: .rule)
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .instance) { instance = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .comment) { comment = v }
             if let v = try c.decodeIfPresent([Core.InvitationEvent].self, forKey: .others) { others = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .warning) { warning = v }
@@ -3131,7 +3128,6 @@ extension Core {
             try c.encode(outdated, forKey: .outdated)
             try c.encode(recurrence, forKey: .recurrence)
             try c.encodeIfPresent(rule, forKey: .rule)
-            try c.encode(instance, forKey: .instance)
             try c.encode(comment, forKey: .comment)
             if !others.isEmpty { try c.encode(others, forKey: .others) }
             try c.encode(warning, forKey: .warning)

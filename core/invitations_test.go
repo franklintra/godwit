@@ -415,6 +415,23 @@ func TestInvitationAnsweredElsewhere(t *testing.T) {
 	assert.Equal(t, "tentative", mac.invitation(t, mac.idOf(t, "inv@x")).Status)
 }
 
+// Two of his addresses are invited, by a mail each: neither mail is an older
+// version of the other, and each has its own answer.
+func TestInvitationOfTwoAddresses(t *testing.T) {
+	e := newSendEnv(t, true)
+	_, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Email: "team@example.com"})
+	require.NoError(t, err)
+	e.put(t, "INBOX", invitation("one@x", bob, "alice@example.com", calFile(t, "google.ics")))
+	e.put(t, "INBOX", invitation("two@x", bob, "team@example.com", calFile(t, "google.ics", "alice@demo.example", "team@example.com", "20270104T091500Z", "20270104T091501Z")))
+	e.sync(t)
+	two := e.invitation(t, e.idOf(t, "two@x"))
+	one := e.invitation(t, e.idOf(t, "one@x"))
+	assert.False(t, one.Outdated || two.Outdated)
+	_, err = e.s.AnswerInvitation(bg, one.MessageID, "accepted", "", "")
+	require.NoError(t, err)
+	assert.Equal(t, gomail.InviteNeedsAction, e.invitation(t, two.MessageID).Status)
+}
+
 // The answer leaves from the address that was invited, whichever of the
 // user's it is.
 func TestInvitationOfAnotherAddress(t *testing.T) {

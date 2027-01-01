@@ -380,7 +380,8 @@ var ForkMigrations = []ForkMigration{{
 		// What the calendar parts read so far say (ADR 0079), so that an older
 		// mail of an event knows that a newer one, or a cancellation, came.
 		// organizer and attendee are addresses in lower case, recurrence the
-		// date of a series ('' none), stamp Unix seconds. trusted: the mail came
+		// date of a series ('' none), stamp Unix seconds. attendee is the user as
+		// it was invited, or who answers, status his answer. trusted: the mail came
 		// from its organizer, as far as anyone can tell, or for a REPLY from the
 		// user. Without an event, uid is ''.
 		`CREATE TABLE invitation_mail (

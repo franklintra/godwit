@@ -348,7 +348,7 @@ func dayLeaf(v *core.Invitation, now time.Time) {
 	ui.Column().Style(style.Width(th.Space(12)), style.NoShrink(true), style.Radius(t.Radius.Lg), style.Overflow(style.Clip), style.Align(style.Center),
 		style.Background(t.Background), style.BorderWidth(theme.Hairline), style.BorderColor(t.Border)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center), style.Padding(th.Space(0.5), 0), style.Background(t.DangerBg)).Children(func() {
-			kit.Text(strings.ToUpper(strings.Trim(i18n.DateRange(day, day, "MMM"), ".")), t.Text.Xs).Style(style.FontWeight(600), style.TextColor(t.DangerText), style.SingleLine(true))
+			kit.Text(strings.ToUpper(strings.Trim(i18n.DateRange(day, day, "MMM"), ".")), t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.DangerText), style.SingleLine(true))
 		})
 		kit.Text(strconv.Itoa(day.Day()), t.Text.Xl).Style(style.FontWeight(600), style.Padding(th.Space(0.5), 0, th.Space(1)))
 	})
