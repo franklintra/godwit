@@ -278,7 +278,6 @@ struct MailListView: View {
         .overlay(alignment: .leading) {
             if MailDrag.shared.load != nil, router.columns != .all, width == .regular {
                 Color.clear.takesMail(nil, spring: ("sidebar", Binding { router.columns == .all } set: { router.columns = $0 ? .all : .doubleColumn }))
-                    .onTapGesture { MailDrag.shared.end() }
                     .frame(width: 28)
             }
         }

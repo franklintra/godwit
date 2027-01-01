@@ -63,7 +63,7 @@ final class MailDrag {
     }
 
     private func end(_ id: UUID) { if load?.id == id { end() } }
-    func end() {
+    private func end() {
         load = nil
         let close = sprung.values
         sprung = [:]
@@ -192,13 +192,13 @@ struct MailDragCard: View {
 }
 
 /// A row of the sidebar that takes mail, by the rules of the desktop (app/mail_sidebar.go, canDropOnFolder).
-struct MailDrop: DropDelegate {
+@MainActor
+struct MailDrop {
     /// nil for a row that only opens: an account, a section.
     let mailbox: Mailbox?
     var name = ""
     /// What opens when the mail stays over the row.
     var spring: (key: String, isOpen: Binding<Bool>)?
-    @Binding var isTargeted: Bool
 
     private var model: AppModel { .shared }
 
@@ -206,7 +206,7 @@ struct MailDrop: DropDelegate {
     static func takes(_ folder: Core.Folder) -> Bool { !["drafts", "sent", "flagged", "snoozed"].contains(folder.role) }
 
     /// What a drop here does; nil when it does nothing, or the engine would refuse it.
-    private var operation: MailOperation? {
+    var operation: MailOperation? {
         guard let load = MailDrag.shared.load, let mailbox, mailbox != load.mailbox else { return nil }
         let from = load.mailbox?.role(model) ?? ""
         switch mailbox {
@@ -228,37 +228,12 @@ struct MailDrop: DropDelegate {
 
     private func canMove(_ account: Int) -> Bool { model.account(account)?.features["move"]?.level != .unsupported }
 
-    func validateDrop(info: DropInfo) -> Bool { MailDrag.shared.load != nil && info.hasItemsConforming(to: [.godwitMail]) && (operation != nil || spring != nil) }
-
-    func dropEntered(info: DropInfo) {
-        isTargeted = operation != nil
-        guard let spring, !spring.isOpen.wrappedValue else { return }
-        let load = MailDrag.shared.load?.id
-        Task {
-            try? await Task.sleep(for: .milliseconds(600))
-            if Self.over == spring.key, MailDrag.shared.load?.id == load { MailDrag.shared.spring(spring.key, spring.isOpen) }
-        }
-        Self.over = spring.key
-    }
-
-    func dropExited(info: DropInfo) {
-        isTargeted = false
-        if Self.over == spring?.key { Self.over = nil }
-    }
-
-    /// The row that the drag is over, for what opens after a while.
-    private static var over: String?
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: operation == nil ? .forbidden : .move) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        isTargeted = false
-        Self.over = nil
-        guard let op = operation, let load = MailDrag.shared.load else { return false }
+    /// The mail was dropped here.
+    func perform() {
+        guard let op = operation, let load = MailDrag.shared.load else { return }
         if case .label(let id, _) = op {
             MailDrag.shared.drop(op, as: { Task { await label(id, load) } })
         } else { MailDrag.shared.drop(op) }
-        return true
     }
 
     /// Puts the label on the mail that lacks it, and says so: the undo takes it off that mail alone.
@@ -282,23 +257,87 @@ struct MailDrop: DropDelegate {
 
 /// Makes a row of the sidebar a place to drop mail.
 private struct DropRow: ViewModifier {
-    let mailbox: Mailbox?
-    let name: String
-    let spring: (key: String, isOpen: Binding<Bool>)?
+    let drop: MailDrop
     @State private var isTargeted = false
 
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-            .onDrop(of: [.godwitMail], delegate: MailDrop(mailbox: mailbox, name: name, spring: spring, isTargeted: $isTargeted))
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background { if isTargeted { RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.25)).padding(.horizontal, -8).padding(.vertical, -6) } }
+            // A little more than the words: the space between two rows is of use too.
+            .overlay { DropCatcher(drop: drop, isTargeted: $isTargeted).padding(.vertical, -6) }
     }
+}
+
+/// UIKit's own drop, over the row: it says before the drop whether the mail can
+/// go there, and a list keeps some drops from SwiftUI. Touches go through it.
+private struct DropCatcher: UIViewRepresentable {
+    let drop: MailDrop
+    @Binding var isTargeted: Bool
+
+    final class Cover: UIView {
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            guard MailDrag.shared.load != nil else { return false }
+            // A second finger still opens a mailbox while the first holds the mail.
+            if let event, NSStringFromClass(type(of: event)).contains("Touch") { return false }
+            return super.point(inside: point, with: event)
+        }
+    }
+
+    final class Coordinator: NSObject, UIDropInteractionDelegate {
+        var row: DropCatcher
+        private var hovering: Task<Void, Never>?
+        init(_ row: DropCatcher) { self.row = row }
+
+        func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+            // The type tells mail from an attachment dragged in the same app.
+            MailDrag.shared.load != nil && session.hasItemsConforming(toTypeIdentifiers: [UTType.godwitMail.identifier]) && (row.drop.operation != nil || row.drop.spring != nil)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: any UIDropSession) {
+            row.isTargeted = row.drop.operation != nil
+            guard let spring = row.drop.spring, !spring.isOpen.wrappedValue else { return }
+            hovering = Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { MailDrag.shared.spring(spring.key, spring.isOpen) }
+            }
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+            guard row.drop.operation != nil else { return UIDropProposal(operation: .forbidden) }
+            return UIDropProposal(operation: session.allowsMoveOperation ? .move : .copy)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) { left() }
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) { left() }
+        func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+            left()
+            row.drop.perform()
+        }
+
+        private func left() {
+            hovering?.cancel()
+            row.isTargeted = false
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> Cover {
+        let view = Cover()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        view.addInteraction(UIDropInteraction(delegate: context.coordinator))
+        return view
+    }
+
+    func updateUIView(_ view: Cover, context: Context) { context.coordinator.row = self }
 }
 
 extension View {
     /// Mail can be dropped on this row of the sidebar. spring opens when the mail stays over it.
     @ViewBuilder func takesMail(_ mailbox: Mailbox?, _ name: String = "", spring: (key: String, isOpen: Binding<Bool>)? = nil) -> some View {
-        if UIDevice.current.userInterfaceIdiom == .pad { modifier(DropRow(mailbox: mailbox, name: name, spring: spring)) } else { self }
+        if UIDevice.current.userInterfaceIdiom == .pad { modifier(DropRow(drop: MailDrop(mailbox: mailbox, name: name, spring: spring))) } else { self }
     }
 
     /// Something that can be dragged out, on the iPad: there is somewhere to drop it.

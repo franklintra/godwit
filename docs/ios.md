@@ -213,6 +213,7 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   rows chosen (`listCommand`), else the reader to its mail (`readerCommand`).
 - **Drags.** `MailDrag` holds the mail while it is dragged, and `MailDrop` refuses what `canDropOnFolder` refuses on the desktop. Another app
   gets a `.eml` (several mails: a zip of them) and their text. iOS says nothing of the end of a drag: the item provider's own end tells it.
+  The sidebar's rows use UIKit's drop interaction, which can refuse before the drop.
 - **Spotlight.** The engine keeps what the device's search was given in the table `device_index` and returns the difference in steps
   (`core/deviceindex.go`): `NextDeviceIndex`, then `DeviceIndexed` once iOS has it. So a pass that is cut short goes on, and mail that left
   is always taken back. The index is closed while the device is locked (`.complete`), so it waits for the unlock to change. An item
