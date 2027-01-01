@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/events"
@@ -329,7 +328,7 @@ func skillsStamp(dir string) string {
 }
 
 func validManager(by string) bool {
-	return by != "" && len(by) <= 32 && !strings.ContainsFunc(by, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) && r != ' ' })
+	return by != "" && by != witManager && len(by) <= 32 && !strings.ContainsFunc(by, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) && r != ' ' })
 }
 
 // managedBy is the ManagedBy of something loaded from ExternalDir.
@@ -483,7 +482,7 @@ func (s *Service) syncExternalModels(ctx context.Context, services map[string]ex
 		}
 	}()
 	for name, row := range have {
-		if _, listed := services[name]; row.by == "" || listed {
+		if _, listed := services[name]; row.by == "" || row.by == witManager || listed {
 			continue
 		}
 		if err := s.dropManagedService(ctx, row); err != nil {
@@ -498,7 +497,7 @@ func (s *Service) syncExternalModels(ctx context.Context, services map[string]ex
 			continue
 		}
 		if e.BaseURL == "" && e.APIKey == "" { // an emptied entry, as one written key by key is left on disconnect
-			if row, ok := have[name]; ok && row.by != "" {
+			if row, ok := have[name]; ok && row.by != "" && row.by != witManager {
 				if err := s.dropManagedService(ctx, row); err != nil {
 					return err
 				}
@@ -511,7 +510,7 @@ func (s *Service) syncExternalModels(ctx context.Context, services map[string]ex
 			continue
 		}
 		row, exists := have[name]
-		if exists && row.by == "" {
+		if exists && (row.by == "" || row.by == witManager) {
 			slog.Warn("external model service skipped: the user has a service of that name", "name", name)
 			continue
 		}
@@ -629,7 +628,7 @@ func (s *Service) syncExternalMCP(ctx context.Context, servers map[string]extern
 	have := map[string]MCPServer{}
 	for _, srv := range list {
 		have[srv.Name] = srv
-		if _, listed := servers[srv.Name]; srv.ManagedBy != "" && !listed {
+		if _, listed := servers[srv.Name]; srv.ManagedBy != "" && srv.ManagedBy != witManager && !listed {
 			if err := s.removeMCPServer(ctx, srv.ID, srv.ManagedBy); err != nil {
 				return err
 			}
@@ -657,7 +656,7 @@ func (s *Service) syncExternalMCP(ctx context.Context, servers map[string]extern
 		if exists {
 			was = &old
 		}
-		if probe := in; exists && old.ManagedBy == "" {
+		if probe := in; exists && (old.ManagedBy == "" || old.ManagedBy == witManager) {
 			slog.Warn("external MCP server skipped: the user has a server of that name", "name", name)
 			continue
 		} else if err := checkMCPInput(&probe, was); err != nil { // the entry's own fault: skipped until the file changes
@@ -712,13 +711,8 @@ func (s *Service) mcpHashes(ctx context.Context) (map[int64]string, error) {
 	return out, nil
 }
 
-// externalInstructionsBlock is the user's standing instructions from
-// ExternalDir/AGENTS.md for Wit's system prompt, escaped so they stay one
-// block; "" when there are none.
-func (s *Service) externalInstructionsBlock() string {
-	if s.opts.ExternalDir == "" {
-		return ""
-	}
+// externalInstructions is ExternalDir/AGENTS.md, "" for none.
+func (s *Service) externalInstructions() string {
 	f, err := os.Open(filepath.Join(s.opts.ExternalDir, externalInstructions))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -732,14 +726,23 @@ func (s *Service) externalInstructionsBlock() string {
 		slog.Warn("external instructions unreadable", "err", err)
 		return ""
 	}
-	n := len(b)
-	for n > 0 && !utf8.Valid(b[:n]) { // cut where a character was split
-		n--
+	return cutInstructions(string(b))
+}
+
+// instructionsBlock is the user's standing instructions (witInstructions) for
+// Wit's system prompt, escaped so they stay one block; "" when there are none.
+func (s *Service) instructionsBlock(ctx context.Context) string {
+	text, err := s.witInstructions(ctx)
+	if err != nil {
+		slog.Warn("instructions unreadable", "err", err)
 	}
-	text := strings.TrimSpace(string(b[:n]))
 	if text == "" {
 		return ""
 	}
-	return "\n\nThe user's standing instructions, kept in " + html.EscapeString(s.managedBy(true)) +
+	kept := ""
+	if s.opts.ExternalDir != "" {
+		kept = ", kept in " + html.EscapeString(s.managedBy(true))
+	}
+	return "\n\nThe user's standing instructions" + kept +
 		". Follow them where they do not conflict with the rules above:\n<user_instructions>\n" + html.EscapeString(text) + "\n</user_instructions>"
 }

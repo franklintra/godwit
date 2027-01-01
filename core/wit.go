@@ -60,6 +60,19 @@ var askTools = []string{
 	"reply_to_mail", "forward_mail", "list_drafts", "get_draft", "edit_draft", "delete_draft", "set_reply_deadline", proposeRuleTool, listRulesTool, askQuestionTool,
 }
 
+// elsewhereTools are those of askTools that do nothing on a phone: no other
+// program opens a link for the engine, and the rules stay on the computer, or
+// both devices would run them (ADR 0074).
+var elsewhereTools = []string{"open_link_in_browser", proposeRuleTool, listRulesTool}
+
+// toolsHere is askTools as this device can run them.
+func (s *Service) toolsHere() []string {
+	if !s.isPhone() {
+		return askTools
+	}
+	return slices.DeleteFunc(slices.Clone(askTools), func(n string) bool { return slices.Contains(elsewhereTools, n) })
+}
+
 const (
 	askSystem = `You are Wit, the assistant of the Godwit mail app. Use tools to search, read and manage the user's mail, and to use skills. ` +
 		`You cannot send mail: drafts and triage actions require user approval in the UI. ` +
@@ -137,7 +150,7 @@ func (s *Service) askAt(ctx context.Context, conversationID int64, input string,
 	setTitle := sqlite.Statement{SQL: "UPDATE conversations SET title = ? WHERE id = ? AND title = ''", Args: []any{title, conversationID}}
 	var w *witStream
 	if err == nil {
-		w, err = s.launch(ctx, end, conv, input, slices.Concat(s.registered(askTools...), s.pluginTools(true), s.mcpTools(ctx, true)), quoted, at, setTitle)
+		w, err = s.launch(ctx, end, conv, input, slices.Concat(s.registered(s.toolsHere()...), s.pluginTools(true), s.mcpTools(ctx, true)), quoted, at, setTitle)
 	}
 	if err != nil {
 		end()
@@ -198,7 +211,7 @@ func (s *Service) witSystem(ctx context.Context, job *runJob, tools []toolDesc) 
 	switch job.conv.Kind {
 	case "assist":
 		p, err := s.assistSystemPrompt(ctx, job, tools)
-		return p + s.externalInstructionsBlock(), err
+		return p + s.instructionsBlock(ctx), err
 	case "ask":
 	default:
 		return ai.UntrustedSystemNote, nil
@@ -212,7 +225,7 @@ func (s *Service) witSystem(ctx context.Context, job *runJob, tools []toolDesc) 
 	if st.ReplyLanguage == "match" {
 		drafts = "Write a new email in the language of the recipient's past emails to the user; if there are none, use " + lang + "."
 	}
-	return askSystem + " " + timeSystem + "\n\n" + ai.UntrustedSystemNote + "\n\nAnswer the user in " + lang + ". " + drafts + s.externalInstructionsBlock(), nil
+	return askSystem + " " + timeSystem + "\n\n" + ai.UntrustedSystemNote + "\n\nAnswer the user in " + lang + ". " + drafts + s.instructionsBlock(ctx), nil
 }
 
 // cite numbers and records the mail a read tool showed the model, for its

@@ -782,7 +782,7 @@ func (s *Service) testGenRun(ctx context.Context, id int64, in ModelServiceInput
 		return err
 	}
 	defer e.Close()
-	e.SetTransport(modelTransport())
+	e.SetTransport(s.modelTransport())
 	if e.Masker, err = s.masker(); err != nil {
 		return err
 	}
@@ -892,7 +892,7 @@ func (s *Service) aiEngine() (*ai.Engine, error) {
 		if err != nil {
 			return nil, err
 		}
-		e.SetTransport(modelTransport())
+		e.SetTransport(s.modelTransport())
 		if e.Masker, err = s.masker(); err != nil {
 			return nil, err
 		}
@@ -1028,7 +1028,7 @@ func (s *Service) serviceModelRef(ctx context.Context, ref string) (ai.ResolvedM
 	if m.Kind == "" || !slices.Contains(m.Models, r.Model) { // generate off: its models don't resolve
 		return ai.ResolvedModel{}, "", fmt.Errorf("%w: %s", ErrModelNotFound, ref)
 	}
-	return ai.ResolvedModel{ServiceID: m.ID, Version: m.Version, Kind: m.Kind, BaseURL: m.BaseURL, Model: r.Model, APIKey: key},
+	return ai.ResolvedModel{ServiceID: m.ID, Version: m.Version, Kind: m.Kind, BaseURL: m.BaseURL, Model: r.Model, APIKey: key, WitServer: m.ManagedBy == witManager},
 		m.Slug + "/" + r.Model, nil
 }
 

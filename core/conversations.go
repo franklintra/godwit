@@ -155,6 +155,16 @@ func (s *Service) FailQuestion(ctx context.Context, conv int64, question string,
 	return s.exec(ctx, failQuestion(conv, question, quoted, reason))
 }
 
+// failReason is FailQuestion's reason for a run that ended with e: "ai:" and
+// its code, then ":" and its detail where the Wit server failed it.
+func failReason(e *ai.Error) string {
+	r := "ai:" + string(e.Code)
+	if strings.HasPrefix(e.Detail, "wit_") {
+		r += ":" + e.Detail
+	}
+	return r
+}
+
 func failQuestion(conv int64, question string, quoted []int64, reason string) sqlite.Statement {
 	ids, _ := json.Marshal(append([]int64{}, quoted...)) // [] for none
 	return sqlite.Statement{SQL: `UPDATE conversations SET failed_question = ?, failed_quoted = ?, failed_reason = ?,
@@ -846,6 +856,48 @@ func (s *Service) FollowConversation(ctx context.Context, id int64) (Conversatio
 	return c, w.ch, stop, nil
 }
 
+// WitFollow is an item of FollowConversationStream: the conversation as it is
+// when the stream starts, or an event of its runs since.
+type WitFollow struct {
+	Conversation *Conversation `json:",omitempty"`
+	Event        *WitEvent     `json:",omitempty"`
+}
+
+// FollowConversationStream is FollowConversation as one stream, for an
+// interface in another language: the conversation first, then each event of
+// its runs, none missed and none twice. It ends with the Service, or as ctx does.
+func (s *Service) FollowConversationStream(ctx context.Context, id int64) (<-chan WitFollow, error) {
+	c, events, stop, err := s.FollowConversation(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan WitFollow)
+	go func() {
+		defer close(out)
+		defer stop()
+		next := WitFollow{Conversation: &c}
+		for {
+			select {
+			case out <- next:
+			case <-ctx.Done():
+				return
+			case <-s.streamsEnd:
+				return
+			}
+			select {
+			case ev, ok := <-events:
+				if !ok {
+					return
+				}
+				next = WitFollow{Event: &ev}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
 // runStates is where conversation id's runs stand, to tell whether one
 // moved between two reads.
 func (s *Service) runStates(ctx context.Context, id int64) (string, error) {
@@ -1018,6 +1070,10 @@ type snapshot struct {
 	// MailIDs: the run's tools know a mail by its citation number, its id (blocks);
 	// a run from before took message IDs
 	MailIDs bool `json:"mail_ids,omitempty"`
+	// Question and Quoted are an ask run's question until it first stops: a run
+	// cut off with the app keeps it as a failed one (runLedger.recover).
+	Question string  `json:"question,omitempty"`
+	Quoted   []int64 `json:"quoted,omitempty"`
 }
 
 type runKey struct{}
@@ -1136,8 +1192,14 @@ func (s *Service) launch(ctx context.Context, end func(), conv Conversation, pro
 			if err = s.exec(ctx, claimRewind(job.id, *job.rewind)); err == nil { // claimed: only then are they set aside
 				s.setGrantsAside(conv.ID, job.id)
 			}
-		} else if err == nil && len(claimed) > 0 {
-			_, err = s.db.Transaction(ctx, claimed)
+		} else if err == nil {
+			if conv.Kind == "ask" {
+				snap, _ := json.Marshal(snapshot{MailIDs: true, Question: prompt, Quoted: quoted})
+				claimed = append(claimed, sqlite.Statement{SQL: "UPDATE runs SET snapshot = ? WHERE id = ?", Args: []any{snap, job.id}})
+			}
+			if len(claimed) > 0 {
+				_, err = s.db.Transaction(ctx, claimed)
+			}
 		}
 		if err != nil {
 			return err
@@ -1418,6 +1480,10 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 			return WitEvent{}, err
 		}
 	}
+	if res.Err != nil && res.Err.Code == ai.CodeCanceled && s.closing() {
+		// the app ends, not the user's patience: the question stays, to ask again
+		res.Err = &ai.Error{Code: ai.CodeCut, Msg: msgQuit}
+	}
 	switch {
 	case res.Err != nil:
 		if job.rewind != nil && len(req.Responses) == 0 { // it replaced nothing: the grants set aside come back
@@ -1438,7 +1504,7 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 				for _, q := range job.quoted {
 					ids = append(ids, q.MessageID)
 				}
-				err = s.exec(ctx, failQuestion(job.conv.ID, job.question, ids, "ai:"+string(res.Err.Code)))
+				err = s.exec(ctx, failQuestion(job.conv.ID, job.question, ids, failReason(res.Err)))
 			}
 		}
 		// a failed or cut-off call may still have taken tokens

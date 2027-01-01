@@ -189,6 +189,10 @@ func (cl *Client) CheckModelService(ctx context.Context, id int64, in core.Model
 	return call[core.ServiceCheck](cl, ctx, "CheckModelService", id, in)
 }
 
+func (cl *Client) CheckWitServer(ctx context.Context) (core.WitServer, error) {
+	return call[core.WitServer](cl, ctx, "CheckWitServer")
+}
+
 func (cl *Client) CleanupBatches(ctx context.Context) ([]core.CleanupBatch, error) {
 	return call[[]core.CleanupBatch](cl, ctx, "CleanupBatches")
 }
@@ -427,6 +431,10 @@ func (cl *Client) GetSettings(ctx context.Context) (core.Settings, error) {
 
 func (cl *Client) GetThread(ctx context.Context, id int64) (core.Thread, error) {
 	return call[core.Thread](cl, ctx, "GetThread", id)
+}
+
+func (cl *Client) GetWitServer(ctx context.Context) (core.WitServer, error) {
+	return call[core.WitServer](cl, ctx, "GetWitServer")
 }
 
 func (cl *Client) GrantMCPServer(ctx context.Context, id int64) error {
@@ -1111,6 +1119,10 @@ func (cl *Client) SetUIForeground(ctx context.Context, on bool) error {
 
 func (cl *Client) SetViewException(ctx context.Context, id int64, threadID int64, kind string) error {
 	return callErr(cl, ctx, "SetViewException", id, threadID, kind)
+}
+
+func (cl *Client) SetWitServer(ctx context.Context, w core.WitServer) error {
+	return callErr(cl, ctx, "SetWitServer", w)
 }
 
 func (cl *Client) SignatureCode(ctx context.Context, id int64) (string, error) {

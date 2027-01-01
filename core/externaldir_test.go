@@ -390,9 +390,9 @@ func TestExternalSkillsAndInstructions(t *testing.T) {
 		}
 	}
 
-	assert.Empty(t, s.externalInstructionsBlock())
+	assert.Empty(t, s.instructionsBlock(bg))
 	writeExternal(t, dir, externalInstructions, []byte("<!-- magpie -->\nAlways answer <briefly>.\n"+strings.Repeat("é", maxInstructions)))
-	b := s.externalInstructionsBlock()
+	b := s.instructionsBlock(bg)
 	assert.Contains(t, b, "Always answer &lt;briefly&gt;.")
 	assert.Contains(t, b, "kept in magpie")
 	assert.Less(t, len(b), maxInstructions+500)

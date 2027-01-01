@@ -326,6 +326,9 @@ type Service struct {
 
 	arch archiveState // the user's mail archive (archiveserver.go)
 
+	wit   witState // the user's server for Wit (witserver.go)
+	phone bool     // tests: this Service is a phone's (isPhone)
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -343,7 +346,9 @@ func ownerProxy(u *url.URL) *url.URL { return proxyOwner.Load().Proxy(u) }
 // fail or answer from the wrong region, e.g. HTTP 451 (#1021).
 // http.DefaultTransport follows *_PROXY only, which an app started from the
 // Dock or Start menu does not have.
-func modelTransport() *http.Transport { return conn.HTTPTransport() }
+//
+// The user's Wit server has a connection of its own (witDoor, ADR 0077).
+func (s *Service) modelTransport() http.RoundTripper { return witTransport{s, conn.HTTPTransport()} }
 
 // New creates DataDir if needed and opens DataDir/godwit.db.
 func New(ctx context.Context, opts Options) (*Service, error) {
@@ -412,7 +417,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	// set once and read the owner atomically, as an earlier Service's dial may still run
 	proxyOwner.Store(s)
 	proxyHooks.Do(func() { conn.SystemProxy, imagefetch.SystemProxy = ownerProxy, ownerProxy })
-	s.modelHTTP = &http.Client{Transport: modelTransport(), CheckRedirect: ai.NoRedirectClient.CheckRedirect}
+	s.modelHTTP = &http.Client{Transport: s.modelTransport(), CheckRedirect: ai.NoRedirectClient.CheckRedirect}
 	if opts.ImageClient == nil {
 		s.opts.ImageClient = imagefetch.NewClient(false)
 		if opts.LookupTXT == nil {
@@ -505,6 +510,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		return nil, err
 	}
 	perftrace.Mark("core.mcp_secrets")
+	s.openWit(ctx)
 	s.startJanitor()
 	s.startExternalSync()
 	s.startReclaim()
@@ -602,6 +608,13 @@ func (s *Service) Close() error {
 		s.closeErr = s.db.Close()
 	})
 	return s.closeErr
+}
+
+// closing is whether Close has begun.
+func (s *Service) closing() bool {
+	s.callsMu.Lock()
+	defer s.callsMu.Unlock()
+	return s.callsClosed
 }
 
 // call is an explicit network call in flight.

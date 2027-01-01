@@ -36,6 +36,7 @@ type mcpConn struct {
 	version int64
 	session *mcp.ClientSession
 	proc    *mcpProc
+	wit     bool // the user's Wit server (ADR 0077)
 	tools   []mcpDef
 	life    context.Context // ends at close: calls in flight end with it
 	stop    context.CancelFunc
@@ -143,7 +144,7 @@ func (s *Service) dialMCP(ctx context.Context, srv MCPServer) (*mcpConn, error) 
 	if err != nil {
 		return nil, err
 	}
-	c := &mcpConn{version: srv.Version}
+	c := &mcpConn{version: srv.Version, wit: srv.ManagedBy == witManager}
 	c.life, c.stop = context.WithCancel(context.Background())
 	var t mcp.Transport
 	switch {
@@ -251,9 +252,16 @@ func (s *Service) mcpHTTP(srv MCPServer, headers map[string]string) (mcp.Transpo
 	if err != nil {
 		return nil, err
 	}
-	tr := plugins.NewClient(s.pluginNet).Transport()
-	if loopbackHost(u.Hostname()) {
-		tr.DialContext = dialLoopback
+	var tr http.RoundTripper
+	switch {
+	case srv.ManagedBy == witManager: // the user's own server, mostly on their own network (ADR 0077)
+		tr = roundTripper(s.witToolTrip)
+	default:
+		t := plugins.NewClient(s.pluginNet).Transport()
+		if loopbackHost(u.Hostname()) {
+			t.DialContext = dialLoopback
+		}
+		tr = t
 	}
 	audit := func(ctx context.Context, dest, decision, reason string) error {
 		callID, _ := ctx.Value(mcpCallKey{}).(string)

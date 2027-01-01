@@ -89,6 +89,7 @@ FetchModels
 Find
 FindMessagesByMessageID
 FirstTimeRecipients
+FollowConversationStream
 GetAppleRelayForward
 GetAttachment
 GetCleanupList
@@ -293,6 +294,7 @@ StorageUsage
 StoredHTML
 Subscribe
 SubscribeConversation
+SuggestReplies
 SwitchToGraph
 SyncAddressBook
 SyncNow

@@ -84,6 +84,15 @@ var table = []Error{
 	{Code: "archive_answer", Err: core.ErrArchiveAnswer},
 	{Code: "archive_gone", Err: core.ErrArchiveGone},
 	{Code: "archive_query", Err: core.ErrArchiveQuery},
+	{Code: "wit_server", Err: core.ErrWitServer},
+	{Code: "wit_off", Err: core.ErrWitOff},
+	{Code: "wit_key", Err: core.ErrWitKey},
+	{Code: "wit_model", Err: core.ErrWitModel},
+	{Code: "wit_unreachable", Err: core.ErrWitUnreachable}, // as the archive's, before "deadline"
+	{Code: "wit_timeout", Err: core.ErrWitTimeout},
+	{Code: "wit_busy", Err: core.ErrWitBusy},
+	{Code: "wit_unavailable", Err: core.ErrWitUnavailable},
+	{Code: "wit_answer", Err: core.ErrWitAnswer},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
 	{Code: "no_address_books", Err: core.ErrNoAddressBooks},
 	{Code: "local_archive", Err: core.ErrLocalArchive},
@@ -298,7 +307,7 @@ var hidden = map[string]bool{
 	"UIConnected": true, "UIForeground": true, "UIReady": true, "IsComposeOpen": true,
 	// The owner tray's 退出并停止收信 (a stop func).
 	"StopWhenUIQuits": true,
-	// A channel and a stop func; RPC clients have SubscribeConversation.
+	// A channel and a stop func; RPC clients have FollowConversationStream.
 	"FollowConversation": true,
 	// In-process callback forms; RoleUI has the *Stream counterparts in uiOnly.
 	"InstallPluginFromRegistryWithProgress": true, "PrepareModelWithProgress": true, "DownloadRecognitionModel": true,
@@ -318,6 +327,9 @@ var uiOnly = map[string]bool{
 	// The user's archive (ADR 0075): a search leaves this device for their own server.
 	"GetArchiveServer": true, "SetArchiveServer": true, "SearchArchive": true, "GetArchivedMail": true,
 	"ArchivedAttachment": true, "AnswerArchived": true,
+	// The user's Wit server (ADR 0077): on a phone every model request and tool call goes to
+	// it, and its tools are granted with it.
+	"GetWitServer": true, "SetWitServer": true, "CheckWitServer": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.

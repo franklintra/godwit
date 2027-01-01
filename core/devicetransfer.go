@@ -125,8 +125,16 @@ type DeviceTransferPreview struct {
 	// are the relay and the archive it would forget.
 	ProxyHost, SimpleLoginHost, PushHost, PushReplaces string
 	ArchiveHost, ArchiveReplaces                       string
+	// WitHost is the server that would answer for Wit, its models and its
+	// context tools (ADR 0077), and WitReplaces the one it has now. With it come
+	// the user's instructions, WitSkills skills of theirs, what masking hides and
+	// what Wit may delete. Nothing that runs by itself is turned on.
+	WitHost, WitReplaces string
+	WitInstructions      bool
+	WitSkills            int
 	// Lowered names the Settings that would protect less than this device's
-	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders).
+	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders),
+	// "Masking" (hides less from the models), "AIDelete" (Wit deletes more, or sooner).
 	Lowered []string
 }
 

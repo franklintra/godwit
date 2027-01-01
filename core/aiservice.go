@@ -373,6 +373,17 @@ const quickReplySkip = `EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON
 // cached like RunSkill's, by the thread's content; an answer that is not the
 // requested JSON is an error.
 func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickReply, error) {
+	return s.quickReplies(ctx, messageID, false)
+}
+
+// SuggestReplies is QuickReplies as the user asks for them, whatever
+// Settings.QuickReplies says: that one is about replies that come by
+// themselves as mail opens (ADR 0010).
+func (s *Service) SuggestReplies(ctx context.Context, messageID int64) ([]QuickReply, error) {
+	return s.quickReplies(ctx, messageID, true)
+}
+
+func (s *Service) quickReplies(ctx context.Context, messageID int64, asked bool) ([]QuickReply, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return nil, err
@@ -383,7 +394,7 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 		return nil, err
 	}
 	st, err := s.loadSettings(ctx)
-	if err != nil || !st.QuickReplies {
+	if err != nil || !st.QuickReplies && !asked {
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, "SELECT m.from_addr, m.thread_id, "+quickReplySkip+", m.reply_to, "+listIDIfReplyTo+" FROM messages m WHERE m.id = ?", messageID)

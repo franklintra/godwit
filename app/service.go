@@ -28,6 +28,10 @@ type Service interface {
 	GetArchivedMail(ctx context.Context, id int64) (core.ArchivedMail, error)
 	SearchArchive(ctx context.Context, q core.ArchiveQuery) (core.ArchivePage, error)
 	SetArchiveServer(ctx context.Context, a core.ArchiveServer) error
+	// The user's Wit server (ADR 0077), which a phone uses and this computer hands over.
+	GetWitServer(ctx context.Context) (core.WitServer, error)
+	SetWitServer(ctx context.Context, w core.WitServer) error
+	CheckWitServer(ctx context.Context) (core.WitServer, error)
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
 	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)

@@ -106,17 +106,7 @@ func (s *Service) unregisterMCPTools(id int64) {
 // (write tools: every call approved) only with writes. A granted, enabled
 // server not connected yet, and not failed, is connected first.
 func (s *Service) mcpTools(ctx context.Context, writes bool) []toolDesc {
-	list, err := s.mcpRows(ctx, 0)
-	if err != nil {
-		slog.Default().Warn("could not list MCP servers", "err", err)
-	}
-	for _, srv := range list {
-		if st := s.mcpGet(srv.ID); srv.Enabled && srv.Granted && st.conn == nil && st.err == "" {
-			if _, err := s.mcpLive(ctx, srv.ID); err != nil {
-				slog.Default().Warn("could not connect an MCP server", "server", srv.ID, "err", err)
-			}
-		}
-	}
+	s.connectMCPServers(ctx)
 	s.toolsMu.Lock()
 	var out []toolDesc
 	for _, t := range s.tools {
@@ -127,6 +117,55 @@ func (s *Service) mcpTools(ctx context.Context, writes bool) []toolDesc {
 	s.toolsMu.Unlock()
 	slices.SortFunc(out, func(a, b toolDesc) int { return strings.Compare(a.Spec.Name, b.Spec.Name) })
 	return out
+}
+
+// connectMCPServers connects the granted, enabled servers that are not. One
+// that failed waits for the user, but for the Wit server's (ADR 0077): a phone
+// is often out of its reach, and back a minute later.
+func (s *Service) connectMCPServers(ctx context.Context) {
+	list, err := s.mcpRows(ctx, 0)
+	if err != nil {
+		slog.Default().Warn("could not list MCP servers", "err", err)
+	}
+	for _, srv := range list {
+		if st := s.mcpGet(srv.ID); !srv.Enabled || !srv.Granted || st.conn != nil || st.err != "" && srv.ManagedBy != witManager {
+			continue
+		}
+		if err := s.connectMCPSoon(ctx, srv); err != nil {
+			slog.Default().Warn("could not connect an MCP server", "server", srv.ID, "err", err)
+		}
+	}
+}
+
+// connectMCPSoon is mcpLive, with the little time a question may wait for the
+// Wit server's tools.
+func (s *Service) connectMCPSoon(ctx context.Context, srv MCPServer) error {
+	if srv.ManagedBy == witManager {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, witConnectBudget)
+		defer cancel()
+	}
+	_, err := s.mcpLive(ctx, srv.ID)
+	return err
+}
+
+// reachMCP connects to the server whose call a is about to be allowed: after a
+// restart nothing else has, and without it the call would pass for one whose
+// tool changed. An error leaves the call waiting, and is the Wit server's: one
+// of the user's own that does not start ends the call as before.
+func (s *Service) reachMCP(ctx context.Context, a approvalRow) error {
+	id, err := strconv.ParseInt(a.extension, 10, 64)
+	if err != nil {
+		return nil
+	}
+	srv, err := s.mcpRow(ctx, id)
+	if err != nil || !srv.Enabled || !srv.Granted || s.mcpGet(id).conn != nil {
+		return nil
+	}
+	if err = s.connectMCPSoon(ctx, srv); err != nil && srv.ManagedBy == witManager {
+		return witErr(err)
+	}
+	return nil
 }
 
 // mcpToolDesc is the Wit tool for def of srv. An untrusted tool is a write
@@ -257,11 +296,15 @@ func (s *Service) callMCP(ctx context.Context, call mcpCall, args json.RawMessag
 	}
 	res, err := c.session.CallTool(rctx, params)
 	if err != nil {
-		if errors.Is(rctx.Err(), context.DeadlineExceeded) {
-			s.dropMCP(id, c, "stopped after a call timed out; refresh to start it again")
-		}
+		raw := err
 		err = s.mcpError(c.withStderr(err))
-		if !mcpAnswered(err) {
+		switch {
+		case errors.Is(rctx.Err(), context.DeadlineExceeded):
+			s.dropMCP(id, c, "stopped after a call timed out; refresh to start it again")
+		case c.wit && !mcpAnswered(raw): // the next question connects again
+			s.dropMCP(id, c, "")
+		}
+		if !mcpAnswered(err) && !errors.Is(raw, ErrWitUnreachable) { // that one never left
 			err = fmt.Errorf("%w: %w", errMCPMaybeRan, err)
 		}
 		return "", err

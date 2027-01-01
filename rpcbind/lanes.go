@@ -35,7 +35,7 @@ var interactiveMethods = map[string]bool{
 	"Find": true, "SignatureShown": true,
 	// The compose page's Load also reads the Wit panel's state (webui
 	// witInfo): on B these queued behind badge scans.
-	"ListTranslators": true, "ReadingLanguage": true, "ListConversations": true, "GetConversation": true,
+	"ListTranslators": true, "ReadingLanguage": true, "ListConversations": true, "GetConversation": true, "FollowConversationStream": true,
 	"ListApprovals": true,
 	// Clicks that change a mail.
 	"SetFlags": true, "Move": true, "MoveFrom": true, "MoveToRole": true, "ArchiveThreads": true,

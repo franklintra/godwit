@@ -5277,5 +5277,37 @@
   "error_snooze_unsupported": "This account cannot snooze email.",
   "error_snooze_refused": "The server refused to snooze the email. It did not move.",
   "error_snooze_offline": "To snooze email of this account the first time, Godwit needs a connection to its server.",
-  "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed."
+  "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed.",
+  "settings_device_wit": "Wit on the iPhone and iPad",
+  "settings_device_wit_help": "There, your own server gives Wit its models and its tools. This computer only passes its address and key on.",
+  "settings_device_wit_models": "Models: {arg1}",
+  "@settings_device_wit_models": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_wit_tools": "Context tools: {arg1}",
+  "@settings_device_wit_tools": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_wit_gets": "The next code also passes on your instructions, your profiles, your skills, what masking hides and the tools you trust. On the iPhone, nothing sends mail to a model unless you ask.",
+  "settings_device_wit_check": "Check",
+  "settings_device_wit_ok": "The server answers.",
+  "settings_device_wit_also": "Wit goes along too: its server’s address and key, your instructions and your skills.",
+  "error_wit_server": "Enter the https address of Wit’s server and its key.",
+  "error_wit_off": "No server is set for Wit. Add it in Settings › iPhone and iPad.",
+  "error_wit_key": "Wit’s server refuses the key. Check it in Settings › iPhone and iPad.",
+  "error_wit_model": "Wit’s server does not allow this model. Choose another one.",
+  "error_wit_unreachable": "Wit’s server does not answer. Check your connection and Tailscale.",
+  "error_wit_timeout": "Wit’s server took too long to answer. Try again.",
+  "error_wit_busy": "Wit’s server is busy. Try again in a moment.",
+  "error_wit_unavailable": "Wit’s server is not available right now. Try again later.",
+  "error_wit_answer": "The answer is not the one of a Wit server. Check the address.",
+  "error_ai_cut": "The answer was cut off before the end. Try again."
 }
