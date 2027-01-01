@@ -230,7 +230,7 @@ func TestSettings(t *testing.T) {
 		st := core.Settings{Theme: "dark", Density: "comfortable", FontSize: 15, BodyFontSize: 17, CollapseQuotes: true, ImageRetentionDays: 14,
 			SidebarOrder: "accounts,labels,views", SidebarAccountsOpen: map[int64]bool{2: true}, SidebarFoldersClosed: map[int64][]string{2: {"Projects\x00Q4"}}, ListRowOrder: core.ListRowSubject, ReaderWidth: core.ReaderWidthWide,
 			SecurityAI: true, RuleAI: true,
-			UILanguage: "en", ReadingLanguage: "de", ReplyLanguage: "reading", NoTranslate: []string{"fr", "es"},
+			UILanguage: "en", ReadingLanguage: "de", ReplyLanguage: "reading", NoTranslate: []string{"fr", "es"}, TranslateTo: "it", TranslateMode: core.TranslateAuto,
 			LaunchAtLogin: true, BackgroundReceive: core.BackgroundReceiveStopOnClose, ShowTrayIcon: false, TrayIconAppearance: "light", UnreadInMenuBar: true, QuitToMenuBar: true, StartHidden: true,
 			NotifyNewMail: false, NotifyPreview: false,
 			NotifyNewMailDisabledAccounts: map[int64]bool{2: true},
