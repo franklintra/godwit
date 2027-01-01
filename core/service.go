@@ -320,6 +320,8 @@ type Service struct {
 
 	devices deviceSetup // setting up another device of the user's (devicetransfer.go)
 
+	arch archiveState // the user's mail archive (archiveserver.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -375,7 +377,8 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	s.labelJudge = s.defaultLabelJudge
 	s.securityJudge = s.defaultSecurityJudge
 	s.securityRaw = s.GetRawMessage
-	_ = os.RemoveAll(s.rawOutDir()) // RawMessageFile's left by an interface that died
+	_ = os.RemoveAll(s.rawOutDir())   // RawMessageFile's left by an interface that died
+	_ = os.RemoveAll(s.archivedDir()) // ArchivedAttachment's: nothing of the archive stays
 	s.assets = newModelAssets(s)
 	if exe, err := os.Executable(); err == nil {
 		s.nativeCmd = []string{exe, "plugin-host"}

@@ -38,10 +38,11 @@ type deviceDialog struct {
 	side  float32        // its size
 	tick  func()         // stops the countdown's timer
 
-	routes map[int64]core.DeviceRoute
-	form   deviceRouteForm
-	relay  string // the push relay's address, "" for none
-	push   pushRelayForm
+	routes  map[int64]core.DeviceRoute
+	form    deviceRouteForm
+	relay   string // the push relay's address, "" for none
+	archive bool   // an archive is set, which goes along (ADR 0075)
+	push    pushRelayForm
 }
 
 // pushRelayForm is the push relay being typed.
@@ -87,6 +88,7 @@ func (d *deviceDialog) start() {
 	var state core.DeviceTransferState
 	var routes []core.DeviceRoute
 	var relay core.PushRelay
+	var archive core.ArchiveServer
 	var code qr.Code
 	svc := d.a.svc
 	d.a.writes.Chain(deviceWrites, func(ctx context.Context) (err error) {
@@ -100,6 +102,9 @@ func (d *deviceDialog) start() {
 			return err
 		}
 		if relay, err = svc.PushRelay(ctx); err != nil {
+			return err
+		}
+		if archive, err = svc.GetArchiveServer(ctx); err != nil {
 			return err
 		}
 		state, err = svc.DeviceTransferStatus(ctx)
@@ -120,6 +125,7 @@ func (d *deviceDialog) start() {
 		for _, r := range routes {
 			d.routes[r.AccountID] = r
 		}
+		d.archive = archive.KeySet
 		modules := code.Size + 2*qr.QuietZone
 		px := max(3, deviceCodeMax/modules) // whole DIPs a module: its edges stay sharp
 		d.code, d.side = ui.NewBitmap(code.Image(4*px)), float32(px*modules)
@@ -301,6 +307,9 @@ func (d *deviceDialog) accounts() {
 			}
 		})
 		kit.Text(i18n.T("settings.device.also"), t.Text.Xs).Style(style.TextColor(t.Muted))
+		if d.archive {
+			kit.Text(i18n.T("settings.device.archive"), t.Text.Xs).Style(style.TextColor(t.Muted))
+		}
 	})
 }
 

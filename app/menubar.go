@@ -147,6 +147,9 @@ func (a *App) menuState() MenuState {
 		Forward:       len(a.ahead) > 0,
 		SidebarHidden: a.sidebarHidden,
 	}
+	if ready && !a.palette.open && a.route.Page == PageArchived {
+		s.Reply = a.archived().mail != nil
+	}
 	if !s.Mail || a.palette.open { // the menu's commands act on the window, not under the palette
 		return s
 	}
@@ -232,6 +235,12 @@ func (a *App) RunMenuCommand(cmd MenuCommand) {
 			a.openPalette()
 		}
 	case MenuReply, MenuReplyAll, MenuForward, MenuSave, MenuPrint:
+		if p := a.archived(); p.mail != nil && s.Reply {
+			if cmd != MenuSave && cmd != MenuPrint {
+				p.answer(string(cmd))
+			}
+			return
+		}
 		r, ok := a.mail.menuReader()
 		if !s.Reply || !ok {
 			return

@@ -44,7 +44,10 @@ extension Engine {
     public nonisolated func allAccountLabels() async throws -> [Int: [Core.Label]] { try await call("AllAccountLabels", [], zero: [:]) }
 
     /// AnswerArchived makes a draft that answers an archived mail: mode is
-    /// "reply", "reply_all" or "forward", as NewDraft's.
+    /// "reply", "reply_all" or "forward", as NewDraft's. It is NewDraft's own
+    /// draft, from the address the mail was sent to, else the default account's.
+    /// A forward takes the attachments along. When this device holds the mail,
+    /// it is that one that is answered.
     public nonisolated func answerArchived(id: Int, mode: String) async throws -> Core.Draft { try await call("AnswerArchived", [id, mode], zero: Core.Draft()) }
 
     /// AppleRelay is how Godwit shows the mail Apple's relay forwarded.
@@ -63,7 +66,7 @@ extension Engine {
     /// has already is skipped. A device with no account yet takes over the other
     /// one's labels, views and settings; one that has accounts keeps its own and
     /// only gets the labels, views and SimpleLogin it does not have. The other
-    /// one's push relay replaces this one's. When any of what accounts share
+    /// one's push relay and mail archive replace this one's. When any of what accounts share
     /// cannot be saved, no account is added and the settings are as they were.
     /// An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
     /// everything asked for was added) is ErrDeviceTransferCode.
@@ -88,7 +91,9 @@ extension Engine {
     /// is recorded.
     public nonisolated func archiveThreads(threadIDs: [Int]) async throws -> Core.ArchiveUndo { try await call("ArchiveThreads", [threadIDs], zero: Core.ArchiveUndo()) }
 
-    /// ArchivedAttachment downloads an attachment into the cache and returns its path.
+    /// ArchivedAttachment downloads an attachment into the cache and returns its
+    /// path, where the file has its own name. ErrTooLarge: it is over
+    /// MaxDownloadBytes; the other errors are GetArchivedMail's.
     public nonisolated func archivedAttachment(id: Int, file: String) async throws -> String { try await call("ArchivedAttachment", [id, file], zero: "") }
 
     /// AttachmentCacheUsage is the bytes the account's downloaded attachments take
@@ -390,7 +395,11 @@ extension Engine {
     /// GetArchiveServer is the archive this device knows, zero for none.
     public nonisolated func getArchiveServer() async throws -> Core.ArchiveServer { try await call("GetArchiveServer", [], zero: Core.ArchiveServer()) }
 
-    /// GetArchivedMail reads one mail of the archive. Nothing of it is stored here.
+    /// GetArchivedMail reads one mail of the archive. Nothing of it is stored
+    /// here. Its HTML is sanitized as a synced mail's, with every remote image
+    /// left out. An image inside the mail is left out too: the archive has it
+    /// only as an attachment. ErrArchiveGone: the archive no longer has the mail;
+    /// the other errors are SearchArchive's.
     public nonisolated func getArchivedMail(id: Int) async throws -> Core.ArchivedMail { try await call("GetArchivedMail", [id], zero: Core.ArchivedMail()) }
 
     /// GetAttachment returns the attachment's cached file, downloading it first if needed.
@@ -888,7 +897,11 @@ extension Engine {
     /// Search finds synced messages; accountID 0 searches every account.
     public nonisolated func search(accountID: Int, query: String, limit: Int) async throws -> [Core.MessageSummary] { try await call("Search", [accountID, query, limit], zero: []) }
 
-    /// SearchArchive asks the archive.
+    /// SearchArchive asks the archive. Only the user's own request may call it:
+    /// what they search leaves this device, for their server. An error says why
+    /// it did not answer: ErrArchiveOff, ErrArchiveQuery (neither words nor a
+    /// sender, or too long), ErrArchiveUnreachable, ErrArchiveKey,
+    /// ErrArchiveUnavailable or ErrArchiveAnswer.
     public nonisolated func searchArchive(q: Core.ArchiveQuery) async throws -> Core.ArchivePage { try await call("SearchArchive", [q], zero: Core.ArchivePage()) }
 
     /// SearchContacts searches local mail-derived and cached address-book contacts
@@ -954,7 +967,12 @@ extension Engine {
     /// MailboxOff. It reaches no server.
     public nonisolated func setAppleRelayMailbox(mode: String) async throws -> Core.AppleRelayState { try await call("SetAppleRelayMailbox", [mode], zero: Core.AppleRelayState()) }
 
-    /// SetArchiveServer checks and saves the archive; a zero one forgets it.
+    /// SetArchiveServer checks and saves the archive; one with no URL forgets it.
+    /// Without a Key it keeps the saved one, for the saved address only: a key
+    /// never goes to another. The archive is asked first, and nothing is saved
+    /// when it does not answer or refuses: ErrArchiveServer (the address or the
+    /// key as typed), ErrArchiveUnreachable, ErrArchiveKey, ErrArchiveUnavailable
+    /// or ErrArchiveAnswer (something else answers there).
     public nonisolated func setArchiveServer(a: Core.ArchiveServer) async throws { try await send("SetArchiveServer", [a]) }
 
     /// SetComposeOpen records the draft IDs with open compose windows in the calling

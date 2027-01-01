@@ -220,14 +220,24 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 	if err := s.auditMCPDraft(ctx, "NewDraft", sourceMessageID, s.newDraftFound(ctx), accountID, sourceMessageID, sourceMessageID); err != nil {
 		return Draft{}, err
 	}
+	return s.newDraft(ctx, accountID, mode, sourceMessageID, nil, nil)
+}
+
+// newDraft is NewDraft, unaudited. orig, when not nil, is a mail that is not
+// stored here (AnswerArchived), answered in the place of sourceMessageID,
+// which is 0; files are its attachments that a forward takes along.
+func (s *Service) newDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64, orig *mail.Parsed, files []fetchedAttachment) (Draft, error) {
 	// From reading the signature to storing the draft, no signature change
 	// can clean up the images the draft is about to show.
 	s.sigMu.Lock()
-	d, err := s.buildDraft(ctx, accountID, mode, sourceMessageID)
+	d, err := s.buildAnswer(ctx, accountID, mode, sourceMessageID, orig)
 	if err == nil {
 		auto := d.groupCc
 		if d, err = s.saveDraft(ctx, d); err == nil && auto != "" { // what a From switch may take out again (ADR 0052)
 			_, err = s.db.Execute(ctx, "UPDATE drafts SET group_cc = ? WHERE id = ?", auto, d.ID)
+		}
+		if err == nil && orig != nil && validMessageID(orig.MessageID) { // what threadHeaders reads
+			_, err = s.db.Execute(ctx, "INSERT INTO archived_drafts(draft_id, message_id, refs) VALUES (?, ?, ?)", d.ID, orig.MessageID, strings.Join(orig.References, " "))
 		}
 	}
 	s.sigMu.Unlock()
@@ -235,8 +245,10 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 		return Draft{}, err
 	}
 	if mode == "reply" || mode == "reply_all" || mode == "forward" {
-		if _, err := s.copyQuoteImages(ctx, d, accountID); err != nil {
-			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+		if orig == nil {
+			if _, err := s.copyQuoteImages(ctx, d, accountID); err != nil {
+				return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
+			}
 		}
 		if err := s.adoptSimpleLoginReply(ctx, d.ID, sourceMessageID); err != nil {
 			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
@@ -246,7 +258,11 @@ func (s *Service) NewDraft(ctx context.Context, accountID int64, mode string, so
 		}
 	}
 	if mode == "forward" {
-		if err := s.copyAttachments(ctx, d.ID, sourceMessageID); err != nil {
+		add := func() error { return s.copyAttachments(ctx, d.ID, sourceMessageID) }
+		if orig != nil {
+			add = func() error { return s.addFetchedAttachments(ctx, d.ID, files) }
+		}
+		if err := add(); err != nil {
 			return Draft{}, errors.Join(err, s.deleteDraft(context.WithoutCancel(ctx), d.ID))
 		}
 	}
@@ -263,6 +279,11 @@ func (s *Service) NewProgramDraft(ctx context.Context, accountID int64, mode str
 // buildDraft is NewDraft's draft before it is saved: addresses, subject,
 // quote and signature, without attachments.
 func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, sourceMessageID int64) (Draft, error) {
+	return s.buildAnswer(ctx, accountID, mode, sourceMessageID, nil)
+}
+
+// buildAnswer is buildDraft; orig is newDraft's.
+func (s *Service) buildAnswer(ctx context.Context, accountID int64, mode string, sourceMessageID int64, orig *mail.Parsed) (Draft, error) {
 	if !draftModes[mode] {
 		return Draft{}, fmt.Errorf("unknown draft mode %q", mode)
 	}
@@ -301,9 +322,10 @@ func (s *Service) buildDraft(ctx context.Context, accountID int64, mode string, 
 		}
 	}
 	if mode != "new" {
-		orig, err := s.sourceMessage(ctx, accountID, sourceMessageID)
-		if err != nil {
-			return Draft{}, err
+		if orig == nil {
+			if orig, err = s.sourceMessage(ctx, accountID, sourceMessageID); err != nil {
+				return Draft{}, err
+			}
 		}
 		if st.ReplyInKind && mode != "forward" { // a reply in the format of the mail it answers
 			d.Format = FormatHTML
@@ -1131,10 +1153,14 @@ func (s *Service) deleteDraft(ctx context.Context, id int64) error {
 // draft d, as its message is sent, and returns the source's Message-ID ("" for
 // none: a new draft, or a source gone or without one).
 func (s *Service) threadHeaders(ctx context.Context, d Draft, o *mail.Outgoing) (string, error) {
-	if d.SourceMessageID == 0 || d.Mode != "reply" && d.Mode != "reply_all" && d.Mode != "forward" {
+	if d.Mode != "reply" && d.Mode != "reply_all" && d.Mode != "forward" {
 		return "", nil
 	}
-	rows, err := s.db.Query(ctx, "SELECT message_id, refs FROM messages WHERE id = ?", d.SourceMessageID)
+	q, of := "SELECT message_id, refs FROM messages WHERE id = ?", d.SourceMessageID
+	if of == 0 { // maybe an answer to a mail of the archive (ADR 0075)
+		q, of = "SELECT message_id, refs FROM archived_drafts WHERE draft_id = ?", d.ID
+	}
+	rows, err := s.db.Query(ctx, q, of)
 	if err != nil || len(rows.Values) == 0 || store.Str(rows.Values[0][0]) == "" {
 		return "", err
 	}

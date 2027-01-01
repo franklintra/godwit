@@ -109,9 +109,11 @@ type DeviceTransferPreview struct {
 	// What else comes along, for the user to read before they accept.
 	Signatures, Views, Labels int
 	// The other servers this device would use from then on, as host or
-	// host:port: its proxy, SimpleLogin's and the push relay. "" is none, or
-	// the one it has already. PushReplaces is the relay it would forget.
+	// host:port: its proxy, SimpleLogin's, the push relay and the mail archive.
+	// "" is none, or the one it has already. PushReplaces and ArchiveReplaces
+	// are the relay and the archive it would forget.
 	ProxyHost, SimpleLoginHost, PushHost, PushReplaces string
+	ArchiveHost, ArchiveReplaces                       string
 	// Lowered names the Settings that would protect less than this device's
 	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders).
 	Lowered []string
@@ -158,7 +160,7 @@ type deviceSetup struct {
 	received *receivedTransfer
 	startMu  sync.Mutex // one StartDeviceTransfer or StopDeviceTransfer at a time
 	applyMu  sync.Mutex // one ApplyDeviceTransfer at a time
-	routeMu  sync.Mutex // a route's or the relay's row and keychain entry change together
+	routeMu  sync.Mutex // a route's, the relay's or the archive's row and keychain entry change together
 }
 
 // receivedTransfer is a payload waiting for ApplyDeviceTransfer.

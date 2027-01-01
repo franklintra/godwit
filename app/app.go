@@ -189,6 +189,7 @@ const (
 	PageKit // dev builds only
 	PageContacts
 	PageMasked
+	PageArchived
 )
 
 // Route is where the App is.
@@ -199,6 +200,7 @@ type Route struct {
 	Settings                            string
 	Contact                             string // the contact the contacts page shows, by address
 	Site                                string // the site the masked addresses' page shows, by key
+	Archived                            int64  // the mail of the archive its page shows, by the archive's id
 }
 
 // loadSnap is what a load read that the mail list reads too: a reload in
@@ -342,6 +344,7 @@ type App struct {
 	addAccount *onboarding // the add-account sheet; nil when closed
 	mail       *mailPage   // the Mail section
 	palette    palette     // the ⌘K search panel
+	archiveSet bool        // an archive is set (readArchive), so ⌘K offers to search it
 	menu       menuBar     // the menu bar's commands and state
 	writes     *writeQueue // writes to the Service, ordered per resource
 
@@ -416,7 +419,7 @@ func New(d Deps) *App {
 	a.saveSettings = a.svc.SetSettings
 	a.writes = newWriteQueue(a)
 	a.mail = newMailPage(a)
-	a.pages = map[Page]pageView{PageMail: a.mail, PageWit: newAskPage(a), PageSettings: newSettingsPage(a), PageContacts: newContactsPage(a), PageMasked: newMaskedPage(a)}
+	a.pages = map[Page]pageView{PageMail: a.mail, PageWit: newAskPage(a), PageSettings: newSettingsPage(a), PageContacts: newContactsPage(a), PageMasked: newMaskedPage(a), PageArchived: &archivedPage{a: a}}
 	a.pages[PageOnboarding] = newOnboarding(a, false)
 	a.pages[PageKit] = &kitPage{}
 	a.dev = d.Dev
@@ -807,6 +810,7 @@ func (a *App) MailReady() bool {
 func (a *App) Close() {
 	a.cancel() // the event pump unsubscribes as it stops
 	a.mail.reader.closeViews()
+	a.archived().leave()
 	a.pages[PageSettings].(*settingsPage).closeSignature()
 	a.pages[PageSettings].(*settingsPage).closeBird()
 	a.tempMu.Lock()

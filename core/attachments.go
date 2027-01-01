@@ -802,6 +802,7 @@ func (s *Service) evict(ctx context.Context, max int64, keep ...int64) error {
 			total += sizes[i]
 		}
 	}
+	total += s.trimArchived(max - total) // the archive's go first: nothing else names them
 	for i, r := range rows.Values {
 		if total <= max {
 			break

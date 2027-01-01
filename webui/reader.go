@@ -370,6 +370,9 @@ func translateBody(b ReaderBody, texts map[string]string) ReaderBody {
 // ReloadImages rebuilds the bound message's body and retries its failed images.
 // Only a manual 加载图片 click grants remote images for this message lifetime.
 func (r *Reader) ReloadImages(message int64, manual bool) {
+	if message < 0 { // the archive's: it has no other body (imagesAllowed)
+		return
+	}
 	r.mu.Lock()
 	st := r.msgs[message]
 	svc := r.svc
@@ -435,6 +438,9 @@ func (r *Reader) checkBuild(message int64, state *bodyOf, v int64, id int) error
 }
 
 func imagesAllowed(ctx context.Context, svc Service, message int64, manual bool) (bool, error) {
+	if message < 0 { // a mail of the user's archive (ADR 0075): its remote images never load
+		return false, nil
+	}
 	if manual {
 		return true, nil
 	}
@@ -454,7 +460,9 @@ func (r *Reader) build(ctx context.Context, svc Service, message int64, state *b
 		return ReaderBody{}, err
 	}
 	initial := state.initial
-	state.initial = nil
+	if message > 0 { // a mail of the archive is read from nowhere else
+		state.initial = nil
+	}
 	r.mu.Unlock()
 	var m core.Message
 	// SanitizeLazy counts remote resources even when blocked; with none its

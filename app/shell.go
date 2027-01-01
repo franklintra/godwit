@@ -137,6 +137,9 @@ func (a *App) setRoute(r Route) {
 	}
 	a.route = r
 	a.gen++
+	if r.Page != PageArchived {
+		a.archived().leave()
+	}
 	if r.Page == PageMail {
 		a.mail.switchView()
 	} else {
@@ -870,7 +873,7 @@ func (a *App) titleBar(h float32) {
 			if k.page == PageSettings {
 				return
 			}
-			searchable := k.page == PageMail || k.page == PageContacts || k.page == PageWit || k.page == PageMasked
+			searchable := k.page == PageMail || k.page == PageContacts || k.page == PageWit || k.page == PageMasked || k.page == PageArchived
 			if k.title != "" || searchable { // the search field keeps its place without a title
 				// the list's width and the gap to the reader, as the panels below
 				ui.Row().Style(s.Align(s.Center), s.Gap(th.Space(2)), s.Width(live.F(func() float32 { return a.listWidth() + th.Space(2) })), s.MinWidth(0), s.Shrink(titleShrink), s.Padding(0, 0, 0, th.Space(4))).Children(func() {
@@ -1025,7 +1028,7 @@ func (a *App) contextBar() {
 					Disabled(live.F(func() bool { return a.sidebarHidden })).Children(func() {
 					live.On(func() Page { return a.route.Page }, func(page Page) {
 						switch page {
-						case PageMail, PageContacts, PageWit, PageMasked:
+						case PageMail, PageContacts, PageWit, PageMasked, PageArchived:
 							a.pageSwitch()
 						case PageSettings:
 							if sp, ok := a.pages[PageSettings].(*settingsPage); ok {
@@ -1171,7 +1174,7 @@ func (a *App) body() {
 				// Include gap on the right so sidebarScroll reaches the content panel's border;
 				// sidebarInset keeps every sidebar item clear of both the gap and the scroll bar.
 				top := live.F(func() float32 {
-					if a.route.Page == PageMail || a.route.Page == PageWit || a.route.Page == PageContacts || a.route.Page == PageMasked || splitChrome() {
+					if a.route.Page == PageMail || a.route.Page == PageWit || a.route.Page == PageContacts || a.route.Page == PageMasked || a.route.Page == PageArchived || splitChrome() {
 						return 0 // the page switch (or splitChrome's context bar) sits right above
 					}
 					return th.Space(3)
@@ -1286,7 +1289,7 @@ func panelRadius() float32 {
 func (a *App) pageSwitch() ui.Element {
 	routes := []Route{{Page: PageMail, View: core.View{Unified: "inbox"}}, {Page: PageContacts}, {Page: PageWit}}
 	index := func() int {
-		if a.route.Page == PageMasked { // under Mail's sidebar
+		if a.route.Page == PageMasked || a.route.Page == PageArchived { // under Mail's sidebar
 			return 0
 		}
 		return slices.IndexFunc(routes, func(r Route) bool { return r.Page == a.route.Page })
@@ -1375,6 +1378,8 @@ func (a *App) sidebarFoot() {
 					name = i18n.T("shell.nav.contacts")
 				case PageMasked:
 					name = i18n.T("masked.title")
+				case PageArchived:
+					name = i18n.T("archive.title")
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Padding(th.Space(2), 0, 0, 0), s.BorderColor(t.Border), s.BorderWidth(theme.Hairline, 0, 0, 0)).Children(func() {
 					b := kit.SidebarItem(kit.SidebarItemOpts{Small: true, OnClick: func() { defer live.Bump(); a.navigate(r) }}).
@@ -1538,7 +1543,7 @@ func (a *App) closeSettings() {
 // settings in the history, else the inbox.
 func (a *App) leaveSettings() Route {
 	for i := len(a.history) - 1; i >= 0; i-- {
-		if r := a.history[i]; r.Page == PageMail || r.Page == PageWit || r.Page == PageContacts || r.Page == PageMasked {
+		if r := a.history[i]; r.Page == PageMail || r.Page == PageWit || r.Page == PageContacts || r.Page == PageMasked || r.Page == PageArchived {
 			return r
 		}
 	}

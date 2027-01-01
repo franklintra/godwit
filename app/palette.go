@@ -56,6 +56,8 @@ type palette struct {
 	scroll bool      // the arrows moved sel: bring it into view
 	rows   []palItem // as last built, which the keys act on
 
+	arch archiveFind // what the user's archive answered (palette_archive.go)
+
 	asking bool // Tab made the box a question to Wit
 
 	m     paletteMenu        // ⌥↵'s
@@ -73,6 +75,8 @@ type palItem struct {
 	when             time.Time
 	unread           bool
 	open             func()
+	stay             bool                 // choosing it leaves the palette open
+	hit              *core.ArchiveHit     // an archived mail's, for its preview card
 	msg              *core.MessageSummary // a mail's, for its preview card
 	acts             func() []palAct      // its ⌥↵ menu; nil for none
 }
@@ -88,7 +92,9 @@ type palGroup struct {
 // openPalette shows the palette afresh, as ⌘K, ⌘F and the search buttons do.
 func (a *App) openPalette() {
 	// finding carries on: an answer still on its way from before must not match a new search
-	a.palette = palette{a: a, open: true, hover: -1, finding: a.palette.finding}
+	a.palette = palette{a: a, open: true, hover: -1, finding: a.palette.finding, arch: archiveFind{run: a.palette.arch.run}}
+	a.palette.arch.run.Stop() // an archive search nobody waits for ends
+	a.readArchive()
 }
 
 // view builds the palette (closed, it fades out), searching again when the
@@ -115,8 +121,13 @@ func (p *palette) view() {
 	// options and hints differing.
 	live.On(func() [2]bool { return [2]bool{p.asking, p.filtering} }, func([2]bool) { p.panel(&groups) })
 	live.On(func() int64 {
-		if p.open && !p.asking && !p.filtering && !p.m.open && p.sel < len(p.rows) && p.rows[p.sel].msg != nil { // the menu covers the card
-			return p.rows[p.sel].msg.ID
+		if p.open && !p.asking && !p.filtering && !p.m.open && p.sel < len(p.rows) { // the menu covers the card
+			switch it := p.rows[p.sel]; {
+			case it.msg != nil:
+				return it.msg.ID
+			case it.hit != nil:
+				return archivedMessage(it.hit.ID)
+			}
 		}
 		return 0
 	}, func(id int64) {
@@ -126,8 +137,13 @@ func (p *palette) view() {
 		// Made anew as the hit changes (moved, read) and its avatar and attachments load.
 		kit.PalettePreview(func() {
 			live.Page(func() {
-				if p.sel < len(p.rows) && p.rows[p.sel].msg != nil {
-					p.preview(*p.rows[p.sel].msg)
+				if p.sel >= len(p.rows) {
+					return
+				}
+				if it := p.rows[p.sel]; it.msg != nil {
+					p.preview(*it.msg)
+				} else if it.hit != nil {
+					p.archivePreview(*it.hit)
 				}
 			})
 		})
@@ -203,15 +219,13 @@ func (p *palette) panel(groups *[]palGroup) {
 			case p.err != nil:
 				kit.Text(humanize(p.err), t.Text.Xs).Style(s.TextColor(t.Danger), s.Padding(th.Space(2)))
 				return
-			case len(p.rows) == 0 && p.hl != "":
+			case p.found() == 0 && p.hl != "":
 				ui.Column().Style(s.Gap(th.Space(1)), s.Padding(th.Space(6), th.Space(4)), s.Align(s.Center)).Children(func() {
 					ui.Text(i18n.Tf("palette.empty.title", p.hl)).Style(s.FontWeight(500))
 					kit.Text(i18n.T("palette.empty.desc"), t.Text.Xs).Style(s.TextColor(t.Muted))
 				})
-				return
-			case len(p.rows) == 0 && p.hf:
+			case p.found() == 0 && p.hf:
 				kit.Text(i18n.T("mail.search.empty_filtered"), t.Text.Xs).Style(s.TextColor(t.Muted), s.Padding(th.Space(6), th.Space(4)), s.AlignSelf(s.Center))
-				return
 			}
 			i := 0
 			for _, g := range *groups {
@@ -250,7 +264,7 @@ func (p *palette) rowsKey(groups []palGroup) string {
 				id = it.msg.ID
 				img = p.cards[id] != nil && p.cards[id].avatar != nil
 			}
-			fmt.Fprint(&b, ";", it.icon, it.title, it.sub, it.whoFirst, it.avatar, it.bare, it.meta, it.kbd, it.when.Unix(), it.unread, id, img, it.acts != nil)
+			fmt.Fprint(&b, ";", it.icon, it.title, it.sub, it.whoFirst, it.avatar, it.bare, it.meta, it.kbd, it.when.Unix(), it.unread, id, img, it.acts != nil, it.hit != nil)
 		}
 	}
 	return b.String()
@@ -381,9 +395,11 @@ func (p *palette) choose(i int) {
 	if i < 0 || i >= len(p.rows) {
 		return
 	}
-	open := p.rows[i].open
-	p.open = false
-	open()
+	it := p.rows[i]
+	if !it.stay {
+		p.open = false
+	}
+	it.open()
 }
 
 // find asks core for the query's hits of the kind: a few of each in 全部,
@@ -441,11 +457,17 @@ func (p *palette) groups() []palGroup {
 	add(palGroup{kindLabel("conversation"), total(r.Conversations.Total), convs})
 	add(palGroup{kindLabel("contact"), total(r.Contacts.Total), contacts})
 	add(palGroup{kindLabel("attachment"), total(r.Attachments.Total), atts})
+	add(p.archiveGroup())
 	if kind == "" && !p.hf {
 		acts := p.actions()
 		add(palGroup{i18n.T("palette.actions"), len(acts), acts})
 	}
 	return out
+}
+
+// found is how many rows are not the archive's: what this device answered.
+func (p *palette) found() int {
+	return len(p.rows) - len(p.archiveGroup().items)
 }
 
 func kindLabel(kind string) string { return i18n.T("palette.kind." + cmp.Or(kind, "all")) }
