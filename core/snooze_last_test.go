@@ -457,3 +457,76 @@ func TestSnoozeBackBeforeTheServerKnew(t *testing.T) {
 		}
 	}
 }
+
+// The user wants a mail back, and the connection is lost once the server has the
+// state that says so. He takes that back. Meanwhile another device has read the
+// state, and brought the mail back: it is put away again.
+func TestUndoUnsnoozeAfterOthersHeard(t *testing.T) {
+	for name := range stormServers {
+		t.Run(name, func(t *testing.T) {
+			im, ds := newDevices(t, 2, stormServers[name]...)
+			a, b := ds[0], ds[1]
+			putOld(t, name, im, a)
+			proven(t, a, b)
+			until := a.clock.Now().Add(50 * time.Hour).Truncate(time.Second)
+			a.putAway(t, until, "old@x")
+			a.sync(t)
+			b.sync(t)
+			a.clock.Advance(10 * time.Minute)
+			b.clock.Advance(20 * time.Minute)
+			thread, _ := a.first(t, "old@x")
+			u, err := a.s.Unsnooze(bg, []int64{thread})
+			require.NoError(t, err)
+			recv, release, err := a.s.dialAccount(bg, a.acc.ID)
+			require.NoError(t, err)
+			require.NoError(t, a.s.sendSnoozes(bg, recv, a.acc.ID, false)) // and no move after it
+			release()
+			a.clock.Advance(time.Minute)
+			require.NoError(t, a.s.UndoUnsnooze(bg, u))
+			b.sync(t)
+			require.Equal(t, "INBOX", b.where(t, name, "old@x"))
+			for range 2 {
+				a.sync(t)
+				b.sync(t)
+			}
+			assert.Equal(t, mail.SnoozeFolder, a.where(t, name, "old@x"))
+			for _, d := range ds {
+				ts, err := d.s.Snoozed(bg)
+				require.NoError(t, err)
+				require.Len(t, ts, 1)
+				assert.Equal(t, until.Unix(), ts[0].Until.Unix())
+			}
+			clean(t, ds...)
+		})
+	}
+}
+
+// On Gmail the user deletes a mail that has another UID by now, and the Trash has
+// gotten another message with the same content. That one is not the mail he
+// deleted.
+func TestSnoozeGmailTwinInTheTrash(t *testing.T) {
+	im, ds := newDevices(t, 2, testmail.Gmail())
+	a, b := ds[0], ds[1]
+	putOld(t, "gmail", im, a)
+	proven(t, a, b)
+	a.clock.Advance(10 * time.Minute)
+	b.clock.Advance(10 * time.Minute)
+	u := b.putAway(t, b.clock.Now().Add(time.Hour), "old@x")
+	b.sync(t)
+	require.NoError(t, b.s.UndoSnooze(bg, u))
+	b.sync(t)
+	a.clock.Advance(10 * time.Minute)
+	_, id := a.first(t, "old@x")
+	require.NoError(t, a.s.Delete(bg, []int64{id}))
+	im.AddGmail(eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "x"), nil, testmail.GmailTrash)
+	a.sync(t)
+	a.sync(t)
+	b.sync(t)
+	assert.Empty(t, serverFolder(t, a, "INBOX"))
+	assert.Len(t, serverFolder(t, a, testmail.GmailTrash), 2)
+	for _, d := range ds {
+		assert.Empty(t, d.inbox(t))
+		assert.Equal(t, 2, d.count(t, "SELECT count(*) FROM messages WHERE message_id = 'old@x'"))
+	}
+	clean(t, ds...)
+}

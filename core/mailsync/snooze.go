@@ -314,7 +314,8 @@ func FolderLost(ctx context.Context, db *store.DB, accountID int64, stable bool)
 // dst, held until ReleaseSnooze says that the state token names, whose Seq is
 // seq, is on the server: no mail is put away that nothing would bring back.
 // instead is its return, if one is queued that nothing has sent yet: that is
-// cancelled, and the message stays where it waits.
+// cancelled, and the message stays where it waits (QueueStay). A seq of 0 is a
+// state of before that holds again, for which the user asks nothing.
 func QueueSnooze(accountID, msg, src, dst int64, token string, seq int64, instead Back) []sqlite.Statement {
 	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
 	p, args := asking(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}, msg, time.Time{})
@@ -325,6 +326,9 @@ func QueueSnooze(accountID, msg, src, dst int64, token string, seq int64, instea
 		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
 			SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
 			Args: slices.Concat([]any{accountID, msg, src, dst}, args, []any{msg, instead.op})},
+		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
+			SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE ? != 0 AND ` + cancelled,
+			Args: slices.Concat([]any{accountID, msg, dst, dst}, args, []any{msg, seq, instead.op})},
 	}
 }
 

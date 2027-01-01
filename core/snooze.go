@@ -387,7 +387,7 @@ func (s *Service) snoozeLocally(ctx context.Context, threadIDs []int64, places m
 				c.stay(m, tokens[m.mid])
 				continue
 			}
-			c.away(m, places[m.account].folder, tokens[m.mid], mailsync.Back{})
+			c.away(m, places[m.account].folder, tokens[m.mid], c.seq, mailsync.Back{})
 			if !slices.Contains(undo.MessageIDs, m.id) {
 				undo.MessageIDs = append(undo.MessageIDs, m.id)
 			}
@@ -572,7 +572,7 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 	folders := map[int64]int64{}
 	backs := map[int64]mailsync.Back{} // what has yet to move on the server stays there
 	now := s.clk().Now().Unix()
-	putBack := func(m snoozeMail, token string) error {
+	putBack := func(m snoozeMail, token string, seq int64) error {
 		b := backs[m.id]
 		if b.Sent || b.From != folders[m.account] {
 			b = mailsync.Back{}
@@ -588,7 +588,7 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 				c.stmts = append(c.stmts, read...)
 			}
 		}
-		c.away(m, folders[m.account], token, b)
+		c.away(m, folders[m.account], token, seq, b)
 		return nil
 	}
 	for _, m := range ms {
@@ -608,8 +608,7 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 			if h, b := holds[m.key()], backs[m.id]; h != nil && !b.Sent && b.From == folders[m.account] {
 				if p := untold(all, h, m.mid, t); p != nil {
 					c.stmts = append(c.stmts, dropSnooze(h.id)...)
-					c.seq = max(c.seq, now)
-					if err := putBack(m, p.token); err != nil {
+					if err := putBack(m, p.token, 0); err != nil {
 						return err
 					}
 					continue
@@ -624,7 +623,7 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 			return err
 		}
 		for _, m := range g {
-			if err := putBack(m, tokens[m.mid]); err != nil {
+			if err := putBack(m, tokens[m.mid], c.seq); err != nil {
 				return err
 			}
 		}
@@ -816,11 +815,11 @@ func (c *snoozeChange) touch(ms ...snoozeMail) {
 }
 
 // away puts m, which shows in an inbox, away into the snooze folder place, for
-// the state token, the last that wait made. instead is m's return, when the
-// server has yet to do it.
-func (c *snoozeChange) away(m snoozeMail, place int64, token string, instead mailsync.Back) {
+// the state token, whose Seq is seq. instead is m's return, when the server has
+// yet to do it.
+func (c *snoozeChange) away(m snoozeMail, place int64, token string, seq int64, instead mailsync.Back) {
 	c.stmts = append(append(append(c.stmts, mailsync.ShowIn(m.id, place, []int64{m.folder})...), mailsync.CancelPurges(m.id)),
-		mailsync.QueueSnooze(m.account, m.id, m.folder, place, token, c.seq, instead)...)
+		mailsync.QueueSnooze(m.account, m.id, m.folder, place, token, seq, instead)...)
 	c.touch(m)
 }
 
