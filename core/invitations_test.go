@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -481,6 +482,23 @@ func TestInvitationOfAnotherAddress(t *testing.T) {
 	v = e.invitation(t, e.idOf(t, "team@x"))
 	assert.Equal(t, "Team@example.com", v.Mine)
 	assert.False(t, v.CanAnswer, "it cannot send")
+}
+
+// A meeting of a whole company: he can answer wherever he is in its list.
+func TestInvitationToManyPeople(t *testing.T) {
+	e := newSendEnv(t, false)
+	var crowd strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&crowd, "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:p%d@example.org\n", i)
+	}
+	cal := strings.Replace(calFile(t, "google.ics"), "ATTENDEE", strings.ReplaceAll(crowd.String(), "\n", "\r\n")+"ATTENDEE", 1)
+	e.put(t, "INBOX", invitation("all@x", bob, "alice@example.com", cal))
+	e.sync(t)
+	v := e.invitation(t, e.idOf(t, "all@x"))
+	assert.Equal(t, "alice@example.com", v.Mine)
+	assert.True(t, v.CanAnswer)
+	assert.Equal(t, 2004, len(v.Attendees)+v.More)
+	assert.LessOrEqual(t, len(v.Attendees), 300)
 }
 
 // An invitation to a masked address is answered from it, and nothing in the

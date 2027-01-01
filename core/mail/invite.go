@@ -76,8 +76,8 @@ type InviteEvent struct {
 	Link      string
 	Organizer Invitee
 	Attendees []Invitee
-	// More is how many attendees were left out.
-	More      int
+	// Rest are the attendees past those a card shows: the user can be one.
+	Rest      []Invitee
 	Sequence  int
 	Stamp     time.Time
 	Rule      *InviteRule
@@ -196,13 +196,16 @@ func readEvent(c *icalComp, z *icalZones) (InviteEvent, bool) {
 			continue
 		}
 		a := invitee(p)
-		if k := strings.ToLower(a.Email); k == "" || seen[k] {
-			continue
-		} else if seen[k] = true; len(e.Attendees) == maxInvitePeople {
-			e.More++
+		k := strings.ToLower(a.Email)
+		if k == "" || seen[k] {
 			continue
 		}
-		e.Attendees = append(e.Attendees, a)
+		seen[k] = true
+		if len(e.Attendees) == maxInvitePeople {
+			e.Rest = append(e.Rest, a)
+		} else {
+			e.Attendees = append(e.Attendees, a)
+		}
 	}
 	e.Link = meetingLink(c, e)
 	return e, true
@@ -427,7 +430,7 @@ func (v *Invite) Reply(a InviteAnswer) []byte {
 	ev.props = append(ev.props, icalProp{name: "DTSTAMP", value: a.Stamp.UTC().Format("20060102T150405Z")})
 	take("DTSTART", "DTEND", "DURATION", "SUMMARY", "ORGANIZER")
 	me := icalProp{name: "ATTENDEE", value: "mailto:" + a.Attendee, params: []icalParam{{"PARTSTAT", []string{strings.ToUpper(a.Status)}}}}
-	for _, x := range v.Event.Attendees {
+	for _, x := range slices.Concat(v.Event.Attendees, v.Event.Rest) {
 		if x.Name != "" && strings.EqualFold(x.Email, a.Attendee) { // the name the organizer knows them by, no other
 			me.params = append(me.params, icalParam{"CN", []string{x.Name}})
 			break

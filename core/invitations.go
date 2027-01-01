@@ -235,7 +235,7 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 	_, offset := e.Start.Zone()
 	o.inv = Invitation{MessageID: messageID, UID: e.UID, Method: cal.Method, Summary: e.Summary, Location: e.Location, Description: e.Description,
 		Start: e.Start, End: e.End, AllDay: e.AllDay, Zone: e.Zone, ZoneOffset: offset, ZoneUnknown: e.ZoneUnknown, Link: e.Link, LinkHost: gomail.MeetingHost(e.Link),
-		Organizer: e.Organizer, Attendees: e.Attendees, More: e.More, Cancelled: e.Cancelled, Rule: e.Rule, Comment: e.Comment}
+		Organizer: e.Organizer, Attendees: e.Attendees, More: len(e.Rest), Cancelled: e.Cancelled, Rule: e.Rule, Comment: e.Comment}
 	for _, x := range cal.Others {
 		_, off := x.Start.Zone()
 		o.inv.Others = append(o.inv.Others, InvitationEvent{x.Summary, x.Location, x.Start, x.End, x.AllDay, off})
@@ -260,7 +260,7 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 	if err := s.keepInvite(ctx, m, cal, me); err != nil {
 		return nil, err
 	}
-	mine, ok := me.invited(e.Attendees)
+	mine, ok := me.invited(e)
 	if !ok || o.inv.Organizing {
 		return o, s.laterVersion(ctx, o)
 	}
@@ -343,7 +343,7 @@ func (s *Service) keepInvite(ctx context.Context, m inviteMail, cal *gomail.Invi
 			attendee, status, trusted = strings.ToLower(e.Attendees[0].Email), e.Attendees[0].Status, true
 		}
 	} else if e.UID != "" {
-		if mine, ok := me.invited(e.Attendees); ok { // two of his addresses may be invited, by a mail each
+		if mine, ok := me.invited(e); ok { // two of his addresses may be invited, by a mail each
 			attendee = strings.ToLower(mine.Email)
 		}
 		w, err := s.inviteWarning(ctx, m, e.Organizer)
@@ -438,7 +438,8 @@ func answerState(outbox string) string {
 // userAddresses are the addresses that are the user's, each with the drafts
 // that can leave from it, the message's own account first.
 type userAddresses struct {
-	known map[string]bool // by AddrKey, also those that cannot send
+	known map[string]bool   // by AddrKey, also those that cannot send
+	boxes map[string]string // the first of known in each mailboxOf
 	from  map[string][]Draft
 }
 
@@ -451,14 +452,8 @@ func (u userAddresses) find(addr string) (string, bool) {
 	if u.known[k] {
 		return k, true
 	}
-	if b := mailboxOf(k); b != "" {
-		for have := range u.known {
-			if mailboxOf(have) == b {
-				return have, true
-			}
-		}
-	}
-	return "", false
+	have, ok := u.boxes[mailboxOf(k)]
+	return have, ok
 }
 
 // mailboxOf is the box that mail to an address reaches: without the tag after
@@ -480,9 +475,9 @@ func mailboxOf(k string) string {
 
 // invited is the attendee that is the user: one that can answer before one
 // that cannot, one written as his address is before a variant of it.
-func (u userAddresses) invited(l []gomail.Invitee) (gomail.Invitee, bool) {
+func (u userAddresses) invited(e gomail.InviteEvent) (gomail.Invitee, bool) {
 	best, rank := gomail.Invitee{}, 0
-	for _, a := range l {
+	for _, a := range slices.Concat(e.Attendees, e.Rest) {
 		k, ok := u.find(a.Email)
 		if !ok {
 			continue
@@ -509,7 +504,7 @@ func (u userAddresses) invited(l []gomail.Invitee) (gomail.Invitee, bool) {
 // addresses of SimpleLogin and Apple. A draft of m's own account has the Mode
 // "reply".
 func (s *Service) userAddresses(ctx context.Context, m inviteMail) (userAddresses, error) {
-	u := userAddresses{known: map[string]bool{}, from: map[string][]Draft{}}
+	u := userAddresses{known: map[string]bool{}, boxes: map[string]string{}, from: map[string][]Draft{}}
 	rows, err := s.db.Query(ctx, `SELECT a.id, a.name, a.email, 0, '', '', a.receive_only FROM accounts a WHERE a.kind IS NOT ?1
 		UNION ALL SELECT a.id, a.name, a.email, i.id, i.name, i.email, a.receive_only FROM identities i JOIN accounts a ON a.id = i.account_id WHERE a.kind IS NOT ?1`, KindLocalArchive)
 	if err != nil {
@@ -519,6 +514,9 @@ func (s *Service) userAddresses(ctx context.Context, m inviteMail) (userAddresse
 	add := func(addr string, d Draft) {
 		k := gomail.AddrKey(addr)
 		u.known[k] = true
+		if b := mailboxOf(k); b != "" && u.boxes[b] == "" {
+			u.boxes[b] = k
+		}
 		if !sends[d.AccountID] {
 			return
 		}
@@ -701,7 +699,7 @@ func (s *Service) AnswerInvitation(ctx context.Context, messageID int64, answer,
 	lang := i18n.Match(cmp.Or(st.UILanguage, s.opts.SystemLanguage))
 	// The name is the one the organizer knows him by: a masked address must not give another.
 	name := o.inv.Mine
-	for _, a := range e.Attendees {
+	for _, a := range slices.Concat(e.Attendees, e.Rest) {
 		if a.Email == o.inv.Mine {
 			name = cmp.Or(a.Name, name)
 		}

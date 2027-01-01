@@ -215,7 +215,7 @@ func TestInviteHostile(t *testing.T) {
 	}
 	e = invite(t, event(append(people, "DTSTART:20270114T140000Z")...)).Event
 	assert.Len(t, e.Attendees, maxInvitePeople)
-	assert.Positive(t, e.More)
+	assert.NotEmpty(t, e.Rest)
 }
 
 func TestInviteRules(t *testing.T) {
