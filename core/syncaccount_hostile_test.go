@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/core/store"
 	"github.com/godwit-email/godwit/internal/syncserver"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
@@ -231,6 +232,25 @@ func TestSyncAccountManyFiles(t *testing.T) {
 	mac.write("another", "x")
 	settle(ds...)
 	phone.draft("another")
+}
+
+// Who groups an account with one that this device does not have keeps it so.
+func TestSyncAccountParentElsewhere(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	second, err := mac.s.AddAccount(bg, internalInput(t, e.im.Addr, e.smtp, "second@example.org", false))
+	require.NoError(t, err)
+	_, err = mac.s.db.Execute(bg, "UPDATE accounts SET parent_id = ? WHERE id = ?", second.ID, mac.acc.ID)
+	require.NoError(t, err)
+	settle(ds...)
+	_, err = phone.s.db.Execute(bg, "UPDATE accounts SET name = 'Renamed' WHERE id = ?", phone.acc.ID)
+	require.NoError(t, err)
+	settle(ds...)
+	rows, err := mac.s.db.Query(bg, "SELECT name, IFNULL(parent_id, 0) FROM accounts WHERE id = ?", mac.acc.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed", store.Str(rows.Values[0][0]))
+	require.Equal(t, second.ID, store.Int(rows.Values[0][1]))
 }
 
 // A Wit server that does not answer is not asked again and again.

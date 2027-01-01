@@ -241,6 +241,25 @@ func listSyncAccounts(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 	return out, nil
 }
 
+// withParent is data, a mail account's, still under the one that row's record
+// has it grouped with when that one is not connected here: this device cannot
+// show the group, and nobody ended it.
+func (r *syncRound) withParent(row *syncRow, data json.RawMessage) json.RawMessage {
+	in := syncData[syncMailAccount](data)
+	if row.env == nil || row.gone || in.Parent != "" {
+		return data
+	}
+	in.Parent = syncData[syncMailAccount](row.env.Data).Parent
+	if in.Parent == "" || r.emails[emailKey(in.Parent)] != 0 {
+		return data
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return data
+	}
+	return b
+}
+
 func putSyncAccounts(ctx context.Context, r *syncRound, changes []*syncChange) error {
 	s, moved := r.s, false
 	err := each(changes, func(ch *syncChange) (bool, error) {

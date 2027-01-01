@@ -890,6 +890,9 @@ func (r *syncRound) envelope(row *syncRow) (env *syncEnvelope, blobs []syncFile,
 		}
 		it := r.items[row.kind][i]
 		env.Data = it.data
+		if row.kind == kindAccount {
+			env.Data = r.withParent(row, it.data)
+		}
 		if it.draft != nil {
 			blobs = it.draft.files
 		}
