@@ -65,6 +65,7 @@ struct ReaderMessage: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 notices
+                WitTranslationLine(mail: mail, wit: talk.wit)
             }
             .padding(.horizontal)
             if let attachments = mail.message?.attachments, !attachments.isEmpty {
@@ -202,7 +203,7 @@ struct ReaderMessage: View {
 
     @ViewBuilder private var page: some View {
         if let body = mail.body {
-            ReaderBodyView(mail: mail, content: body) { actions.openLink($0, mail) }
+            ReaderBodyView(mail: mail, content: body, translation: talk.wit.texts(of: mail.id)) { actions.openLink($0, mail) }
         } else if let failure = mail.failure {
             ReaderNotice(icon: "exclamationmark.triangle", color: .orange) {
                 Text(verbatim: failure).font(.subheadline)

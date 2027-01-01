@@ -195,6 +195,8 @@ final class ReaderPageView: WKWebView {
 struct ReaderBodyView: View {
     let mail: any ReaderBody
     let content: ReaderHTML.Prepared
+    /// Its texts in another language, by the original (WitReading).
+    var translation: [String: String]?
     let open: (URL) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.self) private var environment
@@ -209,8 +211,8 @@ struct ReaderBodyView: View {
 
     private var document: ReaderHTML.Page {
         var p = ReaderHTML.Page()
-        p.html = content.html
-        p.text = mail.text
+        p.html = translation.map { ReaderHTML.translated(content.html, $0) } ?? content.html
+        p.text = translation?[mail.text] ?? mail.text
         p.dark = environment.colorScheme == .dark
         if p.dark {
             // As they are here: iPadOS lightens a window beside another.
