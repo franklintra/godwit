@@ -236,13 +236,18 @@ func ReleaseBacks(accountID int64) sqlite.Statement {
 // message msg that the user asks for now. Its Asked compares with the Seq of
 // the states that name the message: it is no less than that of any which this
 // device knows, so a state with a higher one is what the user did later, on
-// another device. A zero now is the clock asking.
+// another device. A zero now is the clock asking, and p says it when it has an
+// Asked already.
 func asking(p movePayload, msg int64, now time.Time) (string, []any) {
-	if now.IsZero() {
+	const after = "'$.after', (SELECT max(id) FROM messages)"
+	switch {
+	case p.Asked != 0:
+		return "json_set(?, " + after + ")", []any{payload(p)}
+	case now.IsZero():
 		return "?", []any{payload(p)}
 	}
 	return `json_set(?, '$.asked', max(?, IFNULL((SELECT max(s.seq) FROM messages m JOIN snooze_mail k ON k.message_id_hdr = m.message_id
-		JOIN snoozes s ON s.id = k.snooze_id AND s.account_id = m.account_id WHERE m.id = ? AND s.kind = '` + mail.SnoozeWait + `'), 0)))`, []any{payload(p), now.Unix(), msg}
+		JOIN snoozes s ON s.id = k.snooze_id AND s.account_id = m.account_id WHERE m.id = ? AND s.kind = '` + mail.SnoozeWait + `'), 0)), ` + after + `)`, []any{payload(p), now.Unix(), msg}
 }
 
 // Back is a queued move that brings a message back from the snooze folder
@@ -306,12 +311,13 @@ func FolderLost(ctx context.Context, db *store.DB, accountID int64, stable bool)
 // the message stays where it waits.
 func QueueSnooze(accountID, msg, src, dst int64, token string, seq int64, instead Back) []sqlite.Statement {
 	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
+	p, args := asking(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}, msg, time.Time{})
 	return []sqlite.Statement{
 		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", instead.op),
 		opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'flags' AND "+opReturn+" AND "+cancelled, msg, instead.op),
 		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-			SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
-			Args: []any{accountID, msg, src, dst, payload(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}), msg, instead.op}},
+			SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
+			Args: slices.Concat([]any{accountID, msg, src, dst}, args, []any{msg, instead.op})},
 	}
 }
 

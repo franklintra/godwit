@@ -385,12 +385,16 @@ func flagsOf(names []string) backend.Flags {
 // the move is a conflict. A message the server has nowhere else waits for
 // the claim of the move before it.
 func (p *pusher) lostSource(ctx context.Context, o op, sent bool) (string, error) {
-	r, err := p.db.Query(ctx, `SELECT count(*), coalesce(sum(folder_id = ?), 0) FROM message_locations
-		WHERE message_id = ? AND folder_id != ? AND server_ref IS NOT NULL`, o.dst, o.msg, o.src)
+	r, err := p.db.Query(ctx, `SELECT count(*), coalesce(sum(folder_id = ?1), 0), (SELECT role = 'all' FROM folders WHERE id = ?1) FROM message_locations
+		WHERE message_id = ?2 AND folder_id != ?3 AND server_ref IS NOT NULL`, o.dst, o.msg, o.src)
 	if err != nil {
 		return "", err
 	}
 	switch {
+	case store.Int(r.Values[0][1]) > 0 && store.Int(r.Values[0][2]) != 0 && o.asked != 0 && sent:
+		// Archived on Gmail, where All Mail has everything: the mail may have left
+		// the inbox only to wait in the snooze folder. The fetch tells (rejoin).
+		return "", moved(ctx, p.db, o, "")
 	case store.Int(r.Values[0][1]) > 0:
 		_, err := p.db.Transaction(ctx, append(unlocate(o.msg, o.src), opDoneStmt(o.id)))
 		return "", err

@@ -90,7 +90,9 @@ type storm struct {
 	im    *testmail.IMAP
 	ds    []*snoozeDevice
 	mails []*stormMail
-	log   []string
+	// labels are Gmail's messages, which tell where each of them is.
+	labels map[string][]*testmail.GmailMessage
+	log    []string
 }
 
 func (s *storm) note(format string, args ...any) { s.log = append(s.log, fmt.Sprintf(format, args...)) }
@@ -106,7 +108,7 @@ func (s *storm) now() time.Time { return s.ds[0].clock.Now() }
 
 func newStorm(t *testing.T, server string, seed uint64) *storm {
 	im, ds := newDevices(t, 0, stormServers[server]...)
-	s := &storm{t: t, rng: rand.New(rand.NewPCG(seed, 1)), gmail: server == "gmail", moves: server != "copy delete", im: im}
+	s := &storm{t: t, rng: rand.New(rand.NewPCG(seed, 1)), gmail: server == "gmail", moves: server != "copy delete", im: im, labels: map[string][]*testmail.GmailMessage{}}
 	smtpAddr, _ := testmail.StartSMTP(t)
 	for i := range 2 + s.rng.IntN(2) {
 		clock, dir := useTestClock(t), t.TempDir()
@@ -171,7 +173,7 @@ func (s *storm) deliver(m *stormMail, raw, where string) {
 	case "trash":
 		in = []string{testmail.GmailTrash}
 	}
-	s.im.AddGmail(raw, nil, in...)
+	s.labels[m.mid] = append(s.labels[m.mid], s.im.AddGmail(raw, nil, in...))
 }
 
 // double delivers a mail once more, to any folder: byte for byte the same, or
@@ -563,15 +565,16 @@ func (s *storm) act(d *snoozeDevice) {
 		return
 	}
 	until := s.now().Add(time.Duration(5+s.rng.IntN(600)) * time.Minute).Truncate(time.Second)
-	switch where {
-	case "inbox":
-		// Any of the same mails in the inbox: the model does not tell them apart.
+	if id != 0 { // any of the same mails there: the model does not tell them apart
 		read := strings.Contains(store.Str(d.rows(t, "SELECT flags FROM messages WHERE id = ?", id)[0][0]), `\Seen`)
-		for _, i := range m.live("inbox") {
+		for _, i := range m.live(where) {
 			if m.copies[i].read == read {
 				c = i
 			}
 		}
+	}
+	switch where {
+	case "inbox":
 		switch s.rng.IntN(6) {
 		case 0:
 			s.note("%d: %s archived", s.name(d), m.subject)
@@ -685,7 +688,7 @@ func (s *storm) folder(where string) string {
 }
 
 // places are the folders that hold each Message-ID on the server, one for each
-// message; on Gmail, All Mail only for one that nothing else holds.
+// message; on Gmail, All Mail only for a mail that nothing else holds.
 func (s *storm) places() map[string][]string {
 	out := map[string][]string{}
 	folders := []string{s.folder("inbox"), s.folder("away"), s.folder("trash"), s.folder("archive")}
@@ -694,18 +697,22 @@ func (s *storm) places() map[string][]string {
 	if _, err := c.Select(mail.SnoozeFolder, nil).Wait(); err != nil {
 		folders = slices.Delete(folders, 1, 2)
 	}
-	labelled := map[string]int{} // what All Mail holds too
+	for mid, ms := range s.labels {
+		for _, m := range ms {
+			in := m.Folders()
+			if len(in) > 1 {
+				in = slices.DeleteFunc(in, func(f string) bool { return f == testmail.GmailAllMail })
+			}
+			out[mid] = append(out[mid], in...)
+		}
+	}
 	for _, f := range folders {
 		for _, m := range serverFolder(s.t, s.ds[0], f) {
 			if slices.Contains(m.flags, imap.FlagDeleted) {
 				continue // without UIDPLUS: gone for every device
 			}
-			if s.gmail && f == testmail.GmailAllMail && labelled[m.mid] > 0 {
-				labelled[m.mid]--
+			if s.labels[m.mid] != nil && (m.delivered || !strings.HasPrefix(m.mid, "godwit-snooze.")) || s.gmail && f == testmail.GmailAllMail {
 				continue
-			}
-			if f == s.folder("inbox") || f == s.folder("away") {
-				labelled[m.mid]++
 			}
 			if strings.HasPrefix(m.mid, "godwit-snooze.claim.") && !m.delivered {
 				m.mid += " of ours" // a stranger's may have the same Message-ID

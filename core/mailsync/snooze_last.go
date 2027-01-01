@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/backend"
@@ -21,8 +22,12 @@ import (
 const sameMail = `(w.account_id = m.account_id AND w.message_id = m.message_id AND w.size = m.size AND w.date = m.date AND w.sent_at = m.sent_at
 	AND w.from_addr = m.from_addr AND w.subject = m.subject)`
 
-// opAsked is when the user asked for the move (movePayload.Asked), 0 for none.
-const opAsked = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN IFNULL(json_extract(payload, '$.asked'), 0) ELSE 0 END)"
+// opAsked is when the user asked for the move (movePayload.Asked), 0 for none,
+// and opAfter its After.
+const (
+	opAsked = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN IFNULL(json_extract(payload, '$.asked'), 0) ELSE 0 END)"
+	opAfter = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN json_extract(payload, '$.after') END)"
+)
 
 // MovesUnsent reports whether changes of mail in the account's inbox or snooze
 // folder wait to be sent, on an account that has one: another device may have
@@ -40,9 +45,10 @@ func MovesUnsent(ctx context.Context, db *store.DB, accountID int64) (bool, erro
 // it there, this move from the folder to itself does nothing. Once another
 // device has brought it back, it puts the message away again (follow).
 func QueueStay(accountID, msg, folder int64, token string, seq int64) []sqlite.Statement {
+	p, args := asking(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}, msg, time.Time{})
 	return []sqlite.Statement{CancelStay(msg, folder), {SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-		VALUES (?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch())`,
-		Args: []any{accountID, msg, folder, folder, payload(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}), msg}}}
+		VALUES (?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch())`,
+		Args: slices.Concat([]any{accountID, msg, folder, folder}, args, []any{msg})}}
 }
 
 // CancelStay takes back what QueueStay queued: the message is to leave the
@@ -60,6 +66,8 @@ func CancelStay(msg, folder int64) sqlite.Statement {
 func follow(msg, f int64, stable bool) []sqlite.Statement {
 	const back = "(SELECT max(id) FROM ops WHERE message_id = ? AND state = 'awaiting_claim' AND src_folder_id = ? AND " + opBack + ")"
 	return []sqlite.Statement{
+		// One that may have been sent waits for the mail where it was to go.
+		opsTo(opAwaiting, fromPending, "", "attempts > 0 AND src_folder_id = ? AND dst_folder_id != ? AND "+opAsked+" != 0 AND id = (SELECT min(id) FROM ops WHERE message_id = ? AND state = 'pending')", f, f, msg),
 		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, state, created_at)
 			SELECT m.account_id, m.id, 'move', ?1, i.id, ?3, 'awaiting_claim', unixepoch()
 			FROM messages m JOIN folders i ON i.account_id = m.account_id AND i.role = 'inbox' AND i.server_ref IS NOT NULL
@@ -141,8 +149,8 @@ func (p *pusher) putAway(ctx context.Context, o *op) error {
 		JOIN folders fs ON fs.account_id = m.account_id AND fs.role = '`+RoleSnoozed+`'
 		JOIN messages w ON w.id = m.id OR `+sameMail+`
 		JOIN message_locations a ON a.message_id = w.id AND a.folder_id = fs.id AND a.server_ref IS NOT NULL
-		WHERE m.id = ? AND m.message_id != '' AND a.entered_at >= (SELECT created_at FROM ops WHERE id = ?)
-			AND (w.id = m.id OR NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`))
+		WHERE m.id = ? AND m.message_id != ''
+			AND (w.id = m.id OR w.id > (SELECT `+opAfter+` FROM ops WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`))
 		ORDER BY w.id = m.id DESC, w.id DESC LIMIT 1`, o.src, o.msg, o.id)
 	if err != nil || len(r.Values) == 0 {
 		return err
@@ -178,26 +186,28 @@ func (p *pusher) putAway(ctx context.Context, o *op) error {
 func there(ctx context.Context, db *store.DB, o op) (bool, error) {
 	r, err := db.Query(ctx, `SELECT 1 FROM messages m JOIN messages w ON w.id = m.id OR `+sameMail+`
 		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = ? AND l.server_ref IS NOT NULL
-		WHERE m.id = ? AND (w.id = m.id OR l.entered_at >= (SELECT created_at FROM ops WHERE id = ?)) LIMIT 1`, o.dst, o.msg, o.id)
+		WHERE m.id = ? AND (w.id = m.id OR w.id > (SELECT `+opAfter+` FROM ops WHERE id = ?)) LIMIT 1`, o.dst, o.msg, o.id)
 	return err == nil && len(r.Values) > 0, err
 }
 
 // rejoin is for the moves of mail of the inbox or the snooze folder that the
 // server did not do, as a complete fetch has shown: another device had moved the
 // mail before. When the fetch stored the same mail after the user asked, that is
-// where it went. It becomes the message it was, and either is where it was to go
+// where it went (on Gmail the message itself tells). It becomes the message it was, and either is where it was to go
 // or takes its changes from there. An older copy is a mail that he did not mean.
 func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	const user = "(SELECT min(created_at) FROM ops WHERE message_id = m.id AND state IN " + unfinished + " AND (" + opAsked + " != 0 OR kind = 'flags' AND NOT " + opReturn + "))"
 	rows, err := db.Query(ctx, `SELECT o.id, m.id, w.id, f.id, f.id = o.dst_folder_id, o.asked, o.payload,
 			(SELECT id FROM ops WHERE message_id = m.id AND kind = 'move' AND state = 'pending' ORDER BY id DESC LIMIT 1)
 		FROM (SELECT *, `+opAsked+` AS asked, `+opSnoozed+` AS snoozed FROM ops) o JOIN messages m ON m.id = o.message_id
-		JOIN messages w ON w.id != m.id AND `+sameMail+`
+		JOIN messages w ON w.id = m.id OR `+sameMail+`
 		JOIN message_locations l ON l.message_id = w.id AND l.server_ref IS NOT NULL JOIN folders f ON f.id = l.folder_id
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND (o.snoozed OR o.asked != 0) AND m.message_id != '' AND l.entered_at >= `+user+`
-			AND (f.id = o.dst_folder_id OR f.role IN ('inbox', '`+RoleSnoozed+`')) AND `+strings.ReplaceAll(unlocated, "messages.id", "m.id")+`
-			AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`)
-		ORDER BY o.id, f.id = o.dst_folder_id DESC, w.id DESC`, accountID)
+		WHERE o.account_id = ?1 AND o.state = 'awaiting_claim' AND (o.snoozed OR o.asked != 0) AND m.message_id != ''
+			AND (f.id = o.dst_folder_id OR f.role IN ('inbox', '`+RoleSnoozed+`')) AND (w.id = m.id OR EXISTS (SELECT 1 FROM folders WHERE account_id = ?1 AND role = '`+RoleSnoozed+`'))
+			AND EXISTS (SELECT 1 FROM ops WHERE message_id = m.id AND state IN `+unfinished+` AND `+opAsked+` != 0)
+			AND (w.id = m.id OR `+strings.ReplaceAll(unlocated, "messages.id", "m.id")+`
+				AND w.id > (SELECT min(`+opAfter+`) FROM ops WHERE message_id = m.id AND state IN `+unfinished+` AND `+opAsked+` != 0)
+				AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`))
+		ORDER BY o.id, f.id = o.dst_folder_id AND f.role != 'all' DESC, f.role = 'all', w.id = m.id DESC, w.id DESC`, accountID)
 	if err != nil {
 		return err
 	}
@@ -208,9 +218,12 @@ func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error
 			continue
 		}
 		done[keep], done[drop] = true, true
-		stmts, tids, err := merge(ctx, db, keep, []int64{drop})
-		if err != nil {
-			return err
+		var stmts []sqlite.Statement
+		var tids []int64
+		if drop != keep {
+			if stmts, tids, err = merge(ctx, db, keep, []int64{drop}); err != nil {
+				return err
+			}
 		}
 		if store.Int(v[4]) != 0 {
 			stmts = append(stmts, opsTo(opDone, fromAwaiting, "", "id = ?", op))
@@ -245,4 +258,4 @@ const strayed = `((SELECT max(asked) FROM (SELECT message_id, state, ` + opAsked
 	AND NOT EXISTS (SELECT 1 FROM ops e LEFT JOIN messages w ON w.id = m.id OR ` + sameMail + `
 		LEFT JOIN message_locations l ON l.message_id = w.id AND l.folder_id = e.dst_folder_id AND l.server_ref IS NOT NULL
 		WHERE e.id = (SELECT id FROM ops WHERE message_id = o.message_id AND kind = 'move' AND state IN ` + unfinished + ` ORDER BY state = 'pending' DESC, id DESC LIMIT 1)
-			AND (e.dst_folder_id IS NULL OR l.folder_id IS NOT NULL AND (w.id = m.id OR l.entered_at >= e.created_at))))`
+			AND (e.dst_folder_id IS NULL OR l.folder_id IS NOT NULL AND (w.id = m.id OR w.id > ` + opAfter + `))))`

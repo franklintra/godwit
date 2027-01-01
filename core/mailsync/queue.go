@@ -261,15 +261,17 @@ type flagsPayload struct {
 // snooze folder, which every device of the user's may do at once: it waits too,
 // until this device has read what the others said (ReleaseBacks). Asked says that
 // the user asked for the move, and when (asking); 0 is a move that the clock
-// asked for. Mark is the proof such a move found, at MarkedAt (unix
-// milliseconds), that the inbox has the copy of a move cut off before it
-// (claimBack).
+// asked for. After is the newest message stored here then: the same mail in a
+// newer one is where another device moved it, in an older one it is a copy. Mark
+// is the proof such a move found, at MarkedAt (unix milliseconds), that the inbox
+// has the copy of a move cut off before it (claimBack).
 type movePayload struct {
 	DueAt    int64                 `json:"due_at,omitempty"`
 	Before   *backend.MoveBaseline `json:"before,omitempty"`
 	Snooze   string                `json:"snooze,omitempty"`
 	Back     bool                  `json:"back,omitempty"`
 	Asked    int64                 `json:"asked,omitempty"`
+	After    int64                 `json:"after,omitempty"`
 	Mark     string                `json:"mark,omitempty"`
 	MarkedAt int64                 `json:"marked_at,omitempty"`
 }
@@ -376,13 +378,10 @@ func QueueMove(accountID, msg, src, dst int64, due, now time.Time) sqlite.Statem
 	if !due.IsZero() {
 		p.DueAt = due.UnixMilli()
 	}
-	asked, args := asking(p, msg, now)
-	// Another device may have put the mail away or brought it back: where there is
-	// a snooze folder, when counts.
-	args = append(append([]any{src, accountID}, args...), payload(p))
+	asked, args := asking(p, msg, now) // another device may have put the mail away or brought it back
+	args = append(append([]any{src}, args...), payload(p))
 	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-		SELECT ?, ?, 'move', ?, ?, CASE WHEN EXISTS (SELECT 1 FROM folders WHERE id = ? AND role IN ('inbox', '` + RoleSnoozed + `'))
-			AND EXISTS (SELECT 1 FROM folders WHERE account_id = ? AND role = '` + RoleSnoozed + `') THEN ` + asked + ` ELSE ? END, ` + latestOp + `, unixepoch() WHERE NOT ` + InboxOnly,
+		SELECT ?, ?, 'move', ?, ?, CASE WHEN EXISTS (SELECT 1 FROM folders WHERE id = ? AND role IN ('inbox', '` + RoleSnoozed + `')) THEN ` + asked + ` ELSE ? END, ` + latestOp + `, unixepoch() WHERE NOT ` + InboxOnly,
 		Args: slices.Concat([]any{accountID, msg, src, nullID(dst)}, args, []any{msg, accountID})}
 }
 
