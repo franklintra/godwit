@@ -148,6 +148,8 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   The engine waits 35 s (`archiveTimeout`). An archive that it reached and that took longer is `archive_timeout`. One
   that it cannot connect to within 10 s is `archive_unreachable`: only that one is about the network or Tailscale.
   Cancel the call when the user leaves the search: the server then stops its work, and only two searches run at once.
+- `GET /v1/search?messageID=<id@host>` → a page with the mail that has exactly this Message-ID, or none. An agent's Godwit answers a mail by it (ADR 0078).
+  Without it, only the archive's own ids work there (`archive_message_id`).
 - Messages whose Message-ID starts with `godwit-snooze.` (ADR 0076) never come out of a search or a read.
 
 ## Third round (the user's choices, 2027-01-01, after a first use on his iPad)
@@ -181,16 +183,32 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - Server: `cmd/godwit-sync`, one Go binary over SQLite, on the VPS at `https://personal-vps.tail2293cd.ts.net:18453`. It stores ciphertext and
   versions and never sees a key. Each device has its own token, which the user can revoke from any other device.
 - Two scopes, each with its own 32-byte key: `shared` (accounts without credentials, identities, signatures, drafts) and `private`
-  (views, labels, settings, trusted and blocked senders, the servers of push, archive and Wit). Hermes's Godwit has only `shared`.
+  (views, labels, settings, trusted and blocked senders, each account's AI profile, the servers of push, archive and Wit). Hermes's Godwit has
+  only `shared`. A server of the user's is one entry of `syncServers` (`core/syncaccount_items.go`): Wit's has to be added there.
 - **Passwords and tokens of mail accounts never go to it**, in any scope. An account added on one device shows on the others as
   « À connecter », with the QR code as the way to do it.
-- core: `GetSyncAccount() → SyncAccount{On, URL, DeviceName, LastSync, Problem, Pending}`, `JoinSyncAccount(url, key, deviceName)`, `LeaveSyncAccount()`,
-  `ListSyncDevices() → [SyncDevice{ID, Name, Kind, LastSeen, This, Program}]`, `RemoveSyncDevice(id)`, `SyncAccountNow()`; ui role only.
-  The event `syncaccount.changed`. The set-up code enrols the new device by itself: it is the normal way in.
+- core: `GetSyncAccount() → SyncAccount{On, URL, DeviceName, LastSync, Problem, Pending, ToConnect}`, `JoinSyncAccount(url, key, deviceName) → SyncAccount`,
+  `LeaveSyncAccount()`, `ListSyncDevices() → [SyncDevice{ID, Name, Kind, LastSeen, This, Program}]`, `RemoveSyncDevice(id)`,
+  `InviteSyncDevice(program) → SyncInvite{URL, Key, ExpiresAt}`, `ForgetSyncMailAccount(email)`, `SyncAccountNow()`; ui role only.
+  - `Problem`: "" or `unreachable`, `revoked` (no longer in the account; `On` is false), `server`, `full`, `damaged`. `Pending` counts what waits to go.
+  - `ToConnect` are the mail accounts of the other devices that this one does not have (« À connecter »): `{Email, Name, Provider}`.
+    `ForgetSyncMailAccount` hides one on this device alone.
+  - `Kind` is `mac`, `windows`, `linux`, `iphone`, `ipad` or `program`.
+  - The event `syncaccount.changed` says to read all of it again.
+- The set-up code enrols the new device by itself: it is the normal way in. `DeviceTransfer.SyncProblem` says on the device that shows the code why
+  it does not, `DeviceTransferPreview.SyncHost` and `SyncReplaces` what the phone would join and leave, `DeviceTransferResult.SyncJoined` and
+  `SyncProblem` what came of it. The mail accounts are added whatever came of it.
+- **Sending** (ADR 0078): one device sends a draft. On the others it has `SendingFrom` (that device's name), `SendingAt` and `SendingStarted`, and is read-only
+  (`draft_elsewhere`). `TakeDraftBack(draftID)` (ui) gives it back; when `SendingStarted`, ask first, since the mail may have left. `stale_draft` from it means
+  that something moved: read the draft again. An outbox item that failed with `Reason` `unconfirmed` did not leave: « Renvoyer »
+  (`ResolveOutbox` "resend") sends it although another device may have.
+- `drafts.conflict` has four more kinds: `device_newer` and `device_older` (`DraftID` is the other version, kept as a draft of its own), `sent_elsewhere`
+  (`DraftID` is what was written here since, 0 for nothing) and `taken_back`.
 - A draft carries `Program` (who wrote it: "Hermes"; "" the user) next to the existing mark of ADR 0043. `ListDrafts` has it, and a device shows
-  these drafts under « Préparés par Hermes ». Only the user sends, from a device (ADR 0003, 0043).
-- Hermes's side: the same engine, headless on the VPS, with the accounts' names and signatures and no credentials, so it fetches and
-  sends no mail. Hermes writes drafts through its MCP tools, and reads the mail it answers through godwit-archive.
+  these drafts under « Préparés par Hermes ». `ProgramDraftCounts() → [{Program, Count}]` is for the sidebar. Only the user sends, from a device (ADR 0003, 0043).
+- Hermes's side: the same engine, headless on the VPS (`godwit --headless --peer`), with the accounts' names and signatures and no credentials, so it
+  fetches and sends no mail. Hermes writes drafts through its MCP tools, and reads the mail it answers through godwit-archive.
+- To run both on a server: docs/godwit-account.md.
 
 ### Invitations (contract; ADR 0079)
 
