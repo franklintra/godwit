@@ -49,7 +49,7 @@ func TestSettingsSync(t *testing.T) {
 	h.post(func() {
 		p.actSync(func(ctx context.Context) error {
 			inv, err := h.app.svc.InviteSyncDevice(ctx, true)
-			p.sync.invite, p.sync.program = &inv, true
+			p.sync.invite = &inv
 			return err
 		}, nil)
 	})

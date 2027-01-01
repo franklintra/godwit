@@ -30,7 +30,6 @@ type syncPage struct {
 	err            error
 
 	invite  *core.SyncInvite // a key just made
-	program bool             // it is a program's
 	leaving bool             // the dialog that asks is open
 	removes core.SyncDevice  // the one it asks about
 	asks    bool
@@ -115,9 +114,7 @@ func (p *settingsPage) syncJoin() {
 				kit.Text(i18n.T("settings.sync.key_help"), t.Text.Xs).Style(style.TextColor(t.Muted))
 			})
 			formRow(i18n.T("settings.sync.name"), func() ui.Element { return kit.Input(live.Sig(&f.name), kit.InputOpts{}).Element }, nil)
-			if f.err != nil {
-				kit.Alert(kit.ToneDanger, humanize(f.err), nil)
-			}
+			p.syncError()
 			ui.Row().Style(style.Gap(th.Space(2)), style.Justify(style.End), style.Align(style.Center)).Children(func() {
 				if f.busy {
 					kit.Spinner()
@@ -152,6 +149,14 @@ func syncProblem(problem string) string {
 	return i18n.T("settings.sync.problem.server")
 }
 
+// syncError says why the last button failed, unless the account's own problem
+// says it already.
+func (p *settingsPage) syncError() {
+	if text := humanize(p.sync.err); text != "" && text != syncProblem(p.sync.acct.Problem) {
+		kit.Alert(kit.ToneDanger, text, nil)
+	}
+}
+
 func (p *settingsPage) syncCard() {
 	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
 	f, a := &p.sync, p.a
@@ -160,9 +165,7 @@ func (p *settingsPage) syncCard() {
 			if text := syncProblem(f.acct.Problem); text != "" {
 				kit.Alert(kit.ToneWarning, text, nil)
 			}
-			if f.err != nil {
-				kit.Alert(kit.ToneDanger, humanize(f.err), nil)
-			}
+			p.syncError()
 			ui.Row().Style(style.Gap(th.Space(3)), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(1))).Children(func() {
 					ui.Text(strings.TrimPrefix(f.acct.URL, "https://")).Style(style.SingleLine(true))
@@ -247,7 +250,7 @@ func (p *settingsPage) syncAdd() {
 			p.actSync(func(ctx context.Context) (err error) {
 				inv, err = a.svc.InviteSyncDevice(ctx, program)
 				return err
-			}, func() { f.invite, f.program = &inv, program })
+			}, func() { f.invite = &inv })
 		}
 	}
 	rows := []func(){
