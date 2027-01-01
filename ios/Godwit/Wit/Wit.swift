@@ -111,7 +111,7 @@ final class Wit {
 
     /// The keyboard's: in the column where there is one, else in the page.
     func startConversation(_ router: Router) {
-        if router.showsWit { newPanel(router) } else {
+        if router.hasWitColumn { newPanel(router) } else {
             page = WitSession()
             openPage(router)
         }
