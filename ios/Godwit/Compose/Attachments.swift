@@ -175,6 +175,29 @@ extension DraftSession {
         }
     }
 
+    /// What another app, or a mail on screen, dropped on the mail: a file is attached, words and links go to the text.
+    func take(_ items: [NSItemProvider]) async {
+        for item in items {
+            if let words = await Self.words(of: item) { write(words); continue }
+            await attach(name: item.suggestedName ?? "Fichier") { row in
+                try await withCheckedThrowingContinuation { k in
+                    setProgress(item.loadTransferable(type: PickedFile.self) { k.resume(with: $0) }, of: row)
+                }
+            }
+        }
+    }
+
+    /// The words of a selection or a link; nil for a file, a text file too: a file has a name, a selection none.
+    private static func words(of item: NSItemProvider) async -> String? {
+        let isFile = item.suggestedName != nil || item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) || item.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+        // Safari names a link after its page.
+        if item.hasItemConformingToTypeIdentifier(UTType.url.identifier), !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            return try? await withCheckedThrowingContinuation { k in _ = item.loadTransferable(type: URL.self) { k.resume(with: $0) } }.absoluteString
+        }
+        guard !isFile, item.hasItemConformingToTypeIdentifier(UTType.text.identifier) else { return nil }
+        return try? await withCheckedThrowingContinuation { k in _ = item.loadTransferable(type: String.self) { k.resume(with: $0) } }
+    }
+
     func attach(image: UIImage) async {
         await attach(name: "Photo.jpg") { _ in
             guard let data = image.jpegData(compressionQuality: 0.85) else { throw CocoaError(.fileWriteUnknown) }

@@ -62,6 +62,14 @@ private struct ReaderPane: View {
     @State private var followed: Int?
     @State private var moved = false
     @State private var onScreen = false
+    /// Where the conversation is scrolled to, for Space.
+    @State private var scroll = ScrollPosition()
+    @State private var sight = Sight()
+    @FocusState private var hasKeys: Bool
+    @Environment(\.supportsMultipleWindows) private var hasWindows
+    @Environment(\.openWindow) private var openWindow
+
+    private struct Sight: Equatable { var top: CGFloat = 0, height: CGFloat = 0, content: CGFloat = 0 }
 
     private var actions: ReaderActions {
         ReaderActions(answer: answer, openLink: openLink, show: { sheet = $0 }, preview: show, export: export, unsubscribe: { leaving = $0 })
@@ -82,9 +90,13 @@ private struct ReaderPane: View {
             .onChange(of: talk.thread?.id) {
                 answerPending()
                 filePending()
+                commandPending()
             }
             .onChange(of: model.settings.remoteImages) { talk.reload() }
-            .sheet(item: $sheet, onDismiss: closed) { sheet($0).showsFailures() }
+            .onChange(of: router.readerCommand, initial: true) { commandPending() }
+            .onChange(of: told, initial: true) { _, now in router.reading = now }
+            .onDisappear { router.reading = .init() }
+            .sheet(item: Binding { sheet.flatMap { popsOver($0) ? nil : $0 } } set: { sheet = $0 }, onDismiss: closed) { sheet($0).showsFailures() }
             .quickLookPreview($preview, in: previews)
             .asksBeforeLink($doubt)
             .alert("Se désabonner ?", isPresented: Binding { leaving != nil } set: { if !$0 { leaving = nil } }, presenting: leaving) { mail in
@@ -118,6 +130,16 @@ private struct ReaderPane: View {
                     }
                     .padding(.bottom, 24)
                 }
+                // Beside a list, the mail needs more air than on an iPhone.
+                .safeAreaPadding(.horizontal, width == .regular ? 8 : 0)
+                .scrollPosition($scroll)
+                .onScrollGeometryChange(for: Sight.self) {
+                    .init(top: $0.contentOffset.y + $0.contentInsets.top, height: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom, content: $0.contentSize.height)
+                } action: { _, now in sight = now }
+                // Alone in its window, the mail has the keyboard; beside a list, the list has it.
+                .focusable(router.isAlone).focused($hasKeys).focusEffectDisabled()
+                .onAppear { if router.isAlone { hasKeys = true } }
+                .onKeyPress(phases: .down) { key($0) }
                 .onScrollPhaseChange { _, now in if now == .interacting { moved = true } }
                 .onScrollGeometryChange(for: Int.self) { Int($0.contentOffset.y / 100) } action: { _, _ in talk.scrolled() }
                 // The open mail grows as it is read: it stays at the top until the user scrolls.
@@ -195,6 +217,7 @@ private struct ReaderPane: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("Plus d'actions", systemImage: "ellipsis") { menu }.disabled(talk.mails.isEmpty)
+                .popover(isPresented: popover(.labels, .snooze)) { inPopover }
         }
         ToolbarItemGroup(placement: place) {
             Group {
@@ -208,6 +231,7 @@ private struct ReaderPane: View {
                     Button("Archiver", systemImage: "archivebox") { act(.archive) }
                 }
                 Button("Déplacer", systemImage: "folder") { sheet = .move }
+                    .popover(isPresented: popover(.move)) { inPopover }
             }
             .disabled(talk.acted.isEmpty)
         }
@@ -251,7 +275,100 @@ private struct ReaderPane: View {
         if let mail = talk.unsubscribable, mail !== talk.target {
             Button("Se désabonner…", systemImage: "envelope.badge.shield.half.filled") { leaving = mail }.disabled(mail.isUnsubscribing)
         }
+        if hasWindows, !router.isAlone { Button("Ouvrir dans une nouvelle fenêtre", systemImage: "macwindow.badge.plus") { openInWindow() } }
         if let mail = talk.target { ReaderMailMenu(mail: mail, talk: talk, actions: actions) }
+    }
+
+    private func openInWindow() { openWindow(id: WindowID.mail, value: MailWindow(thread: talk.id, message: talk.messageID, mailbox: router.mailbox)) }
+
+    // MARK: Popovers
+
+    /// On the iPad, a short choice is beside its button.
+    private func popsOver(_ sheet: ReaderSheet) -> Bool {
+        switch sheet {
+        case .move, .labels, .snooze: width == .regular
+        default: false
+        }
+    }
+
+    private func popover(_ kinds: ReaderSheet...) -> Binding<Bool> {
+        Binding { sheet.map { now in popsOver(now) && kinds.contains { $0.id == now.id } } ?? false } set: { if !$0 { sheet = nil } }
+    }
+
+    @ViewBuilder private var inPopover: some View {
+        if let sheet { self.sheet(sheet).showsFailures().onDisappear(perform: closed) }
+    }
+
+    // MARK: The keyboard
+
+    /// What the menu bar says and offers for the mail on screen.
+    private var told: Router.Chosen {
+        guard !talk.acted.isEmpty else { return .init() }
+        let account = talk.acted.last.map(talk.account) ?? 0
+        return .init(count: 1, hasUnread: !talk.isSeen, hasPlain: !talk.isStarred, account: account == 0 ? nil : account, canSnooze: isAway || talk.isInInbox)
+    }
+
+    /// The list's single keys, where there is no list (app/reader.go).
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        guard router.isAlone, press.modifiers.isSubset(of: [.shift, .numericPad]) else { return .ignored }
+        let command: Router.Command? = switch press.key {
+        case .space: .page(!press.modifiers.contains(.shift))
+        case .delete, .deleteForward: .trash
+        default:
+            switch press.characters.lowercased() {
+            case "e": .archive
+            case "u": .read
+            case "s": .star
+            case "#": .trash
+            default: nil
+            }
+        }
+        guard let command else { return .ignored }
+        router.perform(command)
+        return .handled
+    }
+
+    private func commandPending() {
+        guard let command = router.readerCommand, talk.thread != nil else { return }
+        router.readerCommand = nil
+        guard !talk.acted.isEmpty else { return }
+        switch command {
+        case .archive: if !isAway, !talk.isOwn { act(.archive) }
+        case .trash: trash()
+        case .junk: if !talk.isInJunk { act(.junk) }
+        case .inbox: if isAway { bringBack() } else { act(.inbox) }
+        case .snooze: if isAway || talk.isInInbox { sheet = .snooze }
+        case .move: sheet = .move
+        case .labels: sheet = .labels
+        case .moveTo(let folder): act(.move(folder))
+        case .read: act(.read(!talk.isSeen))
+        case .star: act(.star(!talk.isStarred))
+        case .save: save()
+        case .print: if let mail = talk.target, mail.body != nil { Task { await ReaderPaper.print(mail) } }
+        case .page(let down): page(down)
+        case .window: if hasWindows { openInWindow() }
+        case .next, .previous, .readAll, .empty: break // the list's
+        }
+    }
+
+    /// The mail as it came, to a place that the user picks.
+    private func save() {
+        guard let mail = talk.target else { return }
+        let target = MailTarget(threadID: talk.id, message: mail.summary), engine = model.engine
+        Task {
+            do { sheet = .export([try await MailExport.file([target], engine)], save: true) } catch is CancellationError {} catch { model.actions.failure = ReaderWords.sentence(error) }
+        }
+    }
+
+    /// Scrolls by a page, a little less so that the eye finds its line; past the end, the next mail opens.
+    private func page(_ down: Bool) {
+        let most = max(0, sight.content - sight.height)
+        if down, sight.top >= most - 2 {
+            if !router.isAlone { router.perform(.next) }
+            return
+        }
+        moved = true
+        withAnimation(.snappy) { scroll.scrollTo(y: min(max(sight.top + (down ? 0.9 : -0.9) * sight.height, 0), most)) }
     }
 
     // MARK: Actions
