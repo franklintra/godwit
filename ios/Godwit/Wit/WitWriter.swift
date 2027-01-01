@@ -84,7 +84,7 @@ final class WitWriter: Identifiable {
                     let id = try await engine.assistConversation(draftID: draft.draft.id, create: true)
                     if talk.id != id { talk = WitSession(id: id) }
                 }
-                talk.onSignal = { [weak self] _ in self?.ended() }
+                talk.onSignal = { [weak self] in self?.ended($0) }
                 try await talk.work(question, command: command) { [self] in try await draft.atStored(begin) }
             } catch let e as Unselectable { failure = e.text } catch {
                 failure = draft.saver?.status == .conflict ? "Ce brouillon a été modifié ailleurs. Choisissez d'abord une version." : WitWords.sentence(error)
@@ -110,8 +110,12 @@ final class WitWriter: Identifiable {
     }
 
     /// The run is over, or waits. The first text of an empty draft is in it already.
-    private func ended() {
-        guard let edit = talk.talk.turns.last?.calls.compactMap(\.approval).last(where: \.draftEdit) else { draft.isWithWit = false; return }
+    private func ended(_ signal: WitTalk.Signal) {
+        guard let edit = talk.talk.turns.last?.calls.compactMap(\.approval).last(where: \.draftEdit) else {
+            // After a question to the user, the same run goes on to write: the text stays its own.
+            if case .ended = signal { draft.isWithWit = false }
+            return
+        }
         guard edit.state == "done", edit.summary != "no_change" else { if edit.state != "pending" { draft.isWithWit = false }; return }
         Task { await change {} }
     }
