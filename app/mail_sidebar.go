@@ -33,6 +33,9 @@ func folderName(f core.Folder) string {
 	if f.Role == "flagged" {
 		return i18n.T("mail.unified.starred")
 	}
+	if f.Role == "snoozed" {
+		return i18n.T("mail.unified.snoozed")
+	}
 	if slices.Contains(roleOrder, f.Role) {
 		return i18n.T("mail.folder." + f.Role)
 	}
@@ -151,6 +154,9 @@ func (p *mailPage) sidebar() {
 		}
 		p.maskedNav()
 		p.navItem("star", i18n.T("mail.unified.starred"), core.View{Unified: "starred"}, 0)
+		if n := p.snoozed; n > 0 || p.viewShown(core.SnoozedView) {
+			p.navItem("snooze", i18n.T("mail.unified.snoozed"), core.SnoozedView, n)
+		}
 		if n := p.draftCount; n > 0 {
 			p.navItem(folderIcons["drafts"], i18n.T("mail.folder.drafts"), allDrafts, n)
 		}
@@ -1358,7 +1364,7 @@ func (p *mailPage) patchRead(msgs []core.MessageSummary) {
 	for acc := range touched {
 		n := 0
 		for _, f := range folders[acc] {
-			if f.Role != "junk" && f.Role != "trash" { // as load counts them
+			if f.Role != "junk" && f.Role != "trash" && f.Role != "snoozed" { // as load counts them
 				n += f.Unread
 			}
 		}

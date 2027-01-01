@@ -88,6 +88,7 @@ type op struct {
 	id, msg, src, dst, dep, accountID int64
 	kind, payload                     string
 	attempts, refusals                int
+	back                              bool // movePayload.Back
 }
 
 func markSnapshotNeeded(msg int64) sqlite.Statement {
@@ -235,9 +236,15 @@ type flagsPayload struct {
 // reads it) ends the undo window of an archive from the message's last
 // visible Gmail location: the push leaves it until then. Before is the
 // destination's baseline its backend took before sending (saveBaseline).
+// Snooze is the token of the state the move puts mail away for: it waits, due
+// at heldAt, until that state is on the server (ReleaseSnooze). Back marks a move
+// that brings mail back from a snooze folder, which every device of the user's
+// may do at once (ADR 0076).
 type movePayload struct {
 	DueAt  int64                 `json:"due_at,omitempty"`
 	Before *backend.MoveBaseline `json:"before,omitempty"`
+	Snooze string                `json:"snooze,omitempty"`
+	Back   bool                  `json:"back,omitempty"`
 }
 
 // purgePayload is a purge op's payload: the role whose folder (dst_folder_id) it
@@ -265,7 +272,7 @@ const opReady = "(" + opDue + ` <= ? OR (kind = 'move' AND dst_folder_id IS NULL
 // NextOpDue is the account's first undo deadline after t; zero for none.
 func NextOpDue(ctx context.Context, db *store.DB, accountID int64, t time.Time) (time.Time, error) {
 	rows, err := db.Query(ctx, `SELECT MIN(`+opDue+`) FROM ops
-		WHERE account_id = ? AND state = 'pending' AND `+opDue+` > ?`, accountID, t.UnixMilli())
+		WHERE account_id = ? AND state = 'pending' AND `+opDue+` > ? AND `+opDue+` < ?`, accountID, t.UnixMilli(), heldAt)
 	if err != nil || len(rows.Values) == 0 || rows.Values[0][0] == nil {
 		return time.Time{}, err
 	}
@@ -301,7 +308,11 @@ func readyOp(ctx context.Context, db *store.DB, accountID, id int64, now time.Ti
 		return op{}, false, err
 	}
 	v := r.Values[0]
-	return op{id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
+	var mp movePayload
+	if store.Str(v[0]) == "move" && store.Str(v[4]) != "" {
+		_ = json.Unmarshal([]byte(store.Str(v[4])), &mp)
+	}
+	return op{back: mp.Back, id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
 		payload: store.Str(v[4]), dep: store.Int(v[5]), attempts: int(store.Int(v[6])), refusals: int(store.Int(v[7]))}, true, nil
 }
 

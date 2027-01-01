@@ -284,6 +284,18 @@ public enum ErrorCode {
     public static let unsubscribing = "unsubscribing"
     /// cannot undo: messages already permanently deleted
     public static let purgeTooLate = "purge_too_late"
+    /// the time to bring the mail back has passed
+    public static let snoozePast = "snooze_past"
+    /// no mail in the inbox to put away
+    public static let snoozeNothing = "snooze_nothing"
+    /// the account cannot put mail away
+    public static let snoozeUnsupported = "snooze_unsupported"
+    /// the server refused to put the mail away
+    public static let snoozeRefused = "snooze_refused"
+    /// the first mail put away needs a connection
+    public static let snoozeOffline = "snooze_offline"
+    /// the mail has no Message-ID
+    public static let snoozeNoId = "snooze_no_id"
     /// deleting mail with AI is off; the user can turn it on in Godwit under Settings › 空间占用 › AI 删除邮件
     public static let aiDeleteOff = "ai_delete_off"
     /// cleanup not found

@@ -525,9 +525,12 @@ extension Engine {
     /// it to the front.
     public nonisolated func listDraftsPage(accountID: Int, cursor: String, limit: Int) async throws -> Core.DraftPage { try await call("ListDraftsPage", [accountID, cursor, limit], zero: Core.DraftPage()) }
 
-    /// ListFolders returns the account's folders with their unread counts. Each role
-    /// is on one folder at most, the one mailsync.RoleFolder resolves; inbox and
-    /// Gmail's Starred (flagged) are detected only.
+    /// ListFolders returns the account's folders with their unread counts. The one
+    /// of role snoozed is where mail put away waits (ADR 0076): it tells the
+    /// account of a message there, and an interface shows Snoozed, not a row of
+    /// it, nor offers it as a place to move mail to. Each role
+    /// is on one folder at most, the one mailsync.RoleFolder resolves; inbox,
+    /// snoozed and Gmail's Starred (flagged) are detected only.
     public nonisolated func listFolders(accountID: Int) async throws -> [Core.Folder] { try await call("ListFolders", [accountID], zero: []) }
 
     /// ListIdentities returns the account's identities, or every account's for
@@ -1157,8 +1160,17 @@ extension Engine {
     public nonisolated func simpleLoginMailboxes() async throws -> [Core.SimpleLoginBox] { try await call("SimpleLoginMailboxes", [], zero: []) }
 
     /// Snooze puts the inbox mail of the conversations away until a time. A
-    /// conversation that waits already gets the new time.
+    /// conversation that waits already gets the new time. New mail in one arrives
+    /// in the inbox as usual. An account's first time asks its server, and fails
+    /// before anything moves when that cannot do it; later ones need no
+    /// connection, and a refusal then comes as a SnoozedChanged with Error, the
+    /// mail back in the inbox it never left on the server.
     public nonisolated func snooze(threadIDs: [Int], until: GoTime) async throws -> Core.SnoozeUndo { try await call("Snooze", [threadIDs, until], zero: Core.SnoozeUndo()) }
+
+    /// SnoozeTimes are the times to offer now, soonest first, the same on every
+    /// device: worded in lang and in the time zone zone (an IANA name, "" for this
+    /// computer's).
+    public nonisolated func snoozeTimes(zone: String, lang: String) async throws -> [Core.SnoozeTime] { try await call("SnoozeTimes", [zone, lang], zero: []) }
 
     /// Snoozed are the conversations that wait, the next to return first.
     public nonisolated func snoozed() async throws -> [Core.SnoozedThread] { try await call("Snoozed", [], zero: []) }

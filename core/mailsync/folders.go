@@ -111,6 +111,9 @@ func (s *syncRun) applyFolders(ctx context.Context, updated []backend.Folder, go
 	}
 	// After the deletes: a folder recreated under a gone one's name takes a new row (#860).
 	for _, f := range updated {
+		if isSnoozeFolder(f) {
+			f.Role = RoleSnoozed
+		}
 		stmts = append(stmts, sqlite.Statement{
 			SQL: `INSERT INTO folders(account_id, server_ref, name, role, delim, role_since) VALUES (?, ?, ?, ?, ?, unixepoch())
 				ON CONFLICT(account_id, server_ref) DO UPDATE SET name = excluded.name, role = excluded.role, delim = excluded.delim`,

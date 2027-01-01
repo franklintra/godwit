@@ -76,7 +76,7 @@ func covers(d Delta, e events.Event) bool {
 		return true
 	}
 	switch e.Type {
-	case events.MessageReceived, events.MessagesChanged:
+	case events.MessageReceived, events.MessagesChanged, events.SnoozedChanged:
 		return mail(e.AccountID) && threads(e.ThreadIDs) && (e.FolderID == 0 || has(d.Folders, e.FolderID))
 	case events.LabelsChanged:
 		return d.Labels && threads(e.ThreadIDs) && (len(e.ThreadIDs) > 0 || d.Views)

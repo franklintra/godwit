@@ -624,7 +624,7 @@ func (a *App) loadChanged() {
 			folders[acc.ID] = fs
 			unread[acc.ID] = 0 // every account has a key, folders or not
 			for _, f := range fs {
-				if f.Role == "junk" || f.Role == "trash" { // as the sidebar's folder rows count
+				if f.Role == "junk" || f.Role == "trash" || f.Role == "snoozed" { // as the sidebar's folder rows count
 					continue
 				}
 				unread[acc.ID] += f.Unread + f.MailboxUnread // an only identity's mail counts too (ADR 0052)

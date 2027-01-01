@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/events"
+	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/plugins"
 	"github.com/godwit-email/godwit/core/store"
 )
@@ -309,7 +310,7 @@ func (s *Service) newViewEval(ctx context.Context) (*viewEval, error) {
 	var out, sent []string
 	for id, r := range roles {
 		switch r {
-		case "trash", "junk", "drafts":
+		case "trash", "junk", "drafts", mailsync.RoleSnoozed: // mail put away is back in its views when it returns
 			out = append(out, strconv.FormatInt(id, 10))
 		case "sent":
 			sent = append(sent, strconv.FormatInt(id, 10))
@@ -602,8 +603,12 @@ func (s *Service) placed(ctx context.Context, e *viewEval, viewID int64, d Saved
 		return nil, err
 	}
 	out := make([]placedThread, len(rows.Values))
+	back, err := s.returnedThreads(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range rows.Values {
-		out[i] = placedThread{id: store.Int(r[0]), date: store.Int(r[1]), group: int(store.Int(r[2])), unread: store.Int(r[3]) != 0, manual: store.Int(r[4]) != 0}
+		out[i] = placedThread{id: store.Int(r[0]), date: max(store.Int(r[1]), back[store.Int(r[0])]), group: int(store.Int(r[2])), unread: store.Int(r[3]) != 0, manual: store.Int(r[4]) != 0}
 	}
 	y, m, day := e.today.Date()
 	cut := time.Date(y, m, day-7, 0, 0, 0, 0, e.today.Location()).Format(time.DateOnly) // more than 7 days overdue is no longer lifted

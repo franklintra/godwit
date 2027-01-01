@@ -60,6 +60,8 @@ var RemixIcons = map[string]string{
 	"info":                           "node_modules/remixicon/icons/System/information-line.svg",
 	"info-fill":                      "node_modules/remixicon/icons/System/information-fill.svg",
 	"italic":                         "node_modules/remixicon/icons/Editor/italic.svg",
+	"snooze":                         "node_modules/remixicon/icons/System/alarm-snooze-line.svg",
+	"snooze-fill":                    "node_modules/remixicon/icons/System/alarm-snooze-fill.svg",
 	"smartphone":                     "node_modules/remixicon/icons/Device/smartphone-line.svg",
 	"smartphone-fill":                "node_modules/remixicon/icons/Device/smartphone-fill.svg",
 	"keyboard":                       "node_modules/remixicon/icons/Device/keyboard-line.svg",
@@ -308,6 +310,8 @@ var BrandIcons = map[string]string{
 //go:embed node_modules/remixicon/icons/Device/computer-line.svg
 //go:embed node_modules/remixicon/icons/Device/cpu-fill.svg
 //go:embed node_modules/remixicon/icons/Device/cpu-line.svg
+//go:embed node_modules/remixicon/icons/System/alarm-snooze-fill.svg
+//go:embed node_modules/remixicon/icons/System/alarm-snooze-line.svg
 //go:embed node_modules/remixicon/icons/Device/smartphone-line.svg
 //go:embed node_modules/remixicon/icons/Device/smartphone-fill.svg
 //go:embed node_modules/remixicon/icons/Device/keyboard-line.svg

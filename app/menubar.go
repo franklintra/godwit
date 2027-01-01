@@ -23,6 +23,7 @@ const (
 	MenuDelete      MenuCommand = "delete"
 	MenuJunk        MenuCommand = "junk"
 	MenuInbox       MenuCommand = "inbox"
+	MenuSnooze      MenuCommand = "snooze"
 	MenuToggleRead  MenuCommand = "toggle_read"
 	MenuToggleStar  MenuCommand = "toggle_star"
 	MenuSave        MenuCommand = "save"
@@ -60,7 +61,7 @@ type MenuState struct {
 	Reply    bool // a message is open that can be answered: reply, reply all, forward
 	Document bool // a message is open: save, print
 	Chosen   int  // mail chosen in the list, or the open one
-	// Can holds the list actions (archive, delete, junk, inbox,
+	// Can holds the list actions (archive, delete, junk, inbox, snooze,
 	// toggle_read, toggle_star) that apply to the mail chosen.
 	Can map[MenuCommand]bool
 	// Read is true when Mark as Read applies (some of the mail chosen is
@@ -277,6 +278,7 @@ func (p *mailPage) menuListState(s *MenuState, on []mailItem) {
 			s.Can[cmd] = p.cannot(on, string(cmd)) == ""
 		}
 	}
+	s.Can[MenuSnooze] = p.cannotSnooze(on) == ""
 	read, star := "unread", "unstar"
 	if s.Read {
 		read = "read"

@@ -26,6 +26,7 @@ func (p *mailPage) sidebarKey() uint64 {
 	h.bool(p.viewEdit != nil)
 	h.int(int64(p.inboxUnread()))
 	h.int(int64(p.draftCount))
+	h.int(int64(p.snoozed))
 	h.int(int64(len(p.outbox)))
 	h.int(int64(len(p.scheduled)))
 	h.str(a.settings.SidebarOrder)

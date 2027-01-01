@@ -271,6 +271,12 @@ type SyncRequest struct {
 	Folders map[FolderRef]FolderState // the folders local storage holds
 	Only    []FolderRef               // sync only these folders (a Watch wake); nil for all
 	Window  Window
+	// Whole, when not nil, picks the folders synced whole, whatever Window is,
+	// and before the others: the mail put away (ADR 0076), which every device
+	// must know, with what says when it returns. Of a folder the backend did
+	// not list this round it may know the Ref only. A backend that is no
+	// FolderCreator ignores it.
+	Whole func(Folder) bool
 	// Older, with Only, fetches only up to this many messages of each folder
 	// that the window left out, newest first (the user's 加载更早); more then
 	// reports that the server holds still more. ErrNotSynced: a full sync of
@@ -583,4 +589,42 @@ type FolderWatcher interface {
 	// watching, then at each change there, until ctx ends or the connection
 	// fails. ErrUnsupported: the server cannot push.
 	WatchFolder(ctx context.Context, folder FolderRef, wake func()) error
+}
+
+// FolderCreator is a Receiver that can create a folder.
+type FolderCreator interface {
+	// CreateFolder creates a folder called name where the server lets the user
+	// have one, and returns it. When a folder's last name segment is name
+	// already, that one is returned: two devices creating it at once get the
+	// same one. A *FolderError is the server's refusal.
+	CreateFolder(ctx context.Context, name string) (Folder, error)
+}
+
+// Claim is a device's wish to be the only one to do something to a message
+// that several devices may do at once (ADR 0076).
+type Claim struct {
+	Folder    FolderRef
+	Raw       []byte // the message that states the wish, with a ClaimHeader of Owner
+	MessageID string // its Message-ID, the same for every device's wish of the same thing
+	Owner     string // the device
+	// Lease is how long a wish holds, by the server's clock: one older than
+	// that when a new one is made was left by a device that stopped.
+	Lease time.Duration
+}
+
+// ClaimHeader names the device in a Claim's message.
+const ClaimHeader = "X-Godwit-Claim"
+
+// Claimer is a Receiver whose Move may be several steps on the server, so
+// that two devices moving a message at once could leave two copies of it.
+type Claimer interface {
+	// AtomicMove reports that a Move is one step on the server: of two
+	// devices moving the same message only one does, and no Claim is needed.
+	AtomicMove(ctx context.Context) (bool, error)
+	// Claim stores the wish on the server and reports whether it is the first
+	// of those that hold. A device that lost leaves nothing behind. A
+	// *FolderError is the server refusing to store it.
+	Claim(ctx context.Context, c Claim) (won bool, err error)
+	// Release takes the device's wishes back, once it is done.
+	Release(ctx context.Context, c Claim) error
 }

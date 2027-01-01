@@ -121,10 +121,17 @@ func NewMailNotifier(d MailNotifierDeps) *MailNotifier {
 }
 
 // HandleEvent gathers new messages from MessageReceived events for notifications,
-// shown NotifyWait after the first arrival for that account.
+// shown NotifyWait after the first arrival for that account. Mail put away that
+// comes back on time (ADR 0076) notifies as new mail does: it was a reminder.
 func (n *MailNotifier) HandleEvent(ev events.Event) {
-	if ev.Type != events.MessageReceived || len(ev.MessageIDs) == 0 {
+	back := ev.Type == events.SnoozedChanged && ev.Kind == core.SnoozeReturned
+	if ev.Type != events.MessageReceived && !back || len(ev.MessageIDs) == 0 {
 		return
+	}
+	if back && n.releaseAlert != nil { // it may have been shown as it first came
+		for _, id := range ev.MessageIDs {
+			n.releaseAlert(id)
+		}
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()

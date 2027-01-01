@@ -58,8 +58,9 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 	var problems []string
 	var changed []int64
 	rs, err := db.Transaction(ctx, []sqlite.Statement{
-		// A purge of a message already gone has nothing left to do.
-		opsTo(opCancelled, fromPending, "", "account_id = ? AND message_id IS NULL AND kind = 'purge'", accountID),
+		// A purge of a message already gone has nothing left to do; nor has a
+		// move back of mail another device brought back.
+		opsTo(opCancelled, fromPending, "", "account_id = ? AND message_id IS NULL AND (kind = 'purge' OR "+opBack+")", accountID),
 		opsTo(opConflict, fromUnfinished, "last_error = 'the message no longer exists'", "account_id = ? AND message_id IS NULL", accountID),
 	})
 	if err != nil {
@@ -100,6 +101,11 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 			continue
 		}
 		problem, err := p.pushOp(ctx, o)
+		if o.back && problem != "" { // gone from the snooze folder: another device brought it back
+			if r, qerr := db.Query(ctx, "SELECT 1 FROM ops WHERE id = ? AND state = 'conflict'", o.id); qerr == nil && len(r.Values) > 0 {
+				problem = ""
+			}
+		}
 		if o.kind == "purge" && err == nil && problem == "" {
 			if r, qerr := db.Query(ctx, "SELECT 1 FROM ops WHERE id = ? AND state = 'done'", o.id); qerr == nil && len(r.Values) > 0 {
 				purged[o.dst]++
@@ -176,6 +182,13 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 	}
 	if o.kind == "purge" {
 		return p.pushPurge(ctx, o, loc)
+	}
+	if o.back {
+		release, proceed, err := p.claimBack(ctx, o, loc)
+		if err != nil || !proceed {
+			return "", err
+		}
+		defer release()
 	}
 	// Counted before anything is sent: after a dropped connection the next round
 	// knows the command may have reached the server.

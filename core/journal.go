@@ -227,7 +227,7 @@ func (s idSet) list() []int64 {
 // makes it get a case here.
 func classify(e events.Event) (ent journalEntry, ok bool) {
 	switch e.Type {
-	case events.MessageReceived, events.MessagesChanged:
+	case events.MessageReceived, events.MessagesChanged, events.SnoozedChanged: // a new time moves a conversation in the lists
 		mailEntry(&ent, e)
 	case events.SyncFinished:
 		// A round can add, rename or remove folders, which no other event

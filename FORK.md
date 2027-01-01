@@ -44,6 +44,12 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   answers a mail that is not stored: when upstream changes `NewDraft` or `buildDraft`, change it there. `threadHeaders`
   reads the table `archived_drafts`, which is in `store.ForkMigrations`.
 
+- Fork only: snooze (ADR 0076; `core/snooze*.go`, `core/mail/snooze.go`, `core/mailsync/snooze.go`,
+  `backend/imapbackend/claim.go`, `app/snooze.go`). The mail waits in the folder `Godwit En attente` with a state message.
+  The sync keeps state messages out of `messages`: when upstream changes what a sync stores or counts of a folder
+  (`Held`, `HeldRefs`, `HeldCount`, `KnownIDs`, `applyFlags`, `resetFolder`, `locate`), keep the `snooze_locations` part.
+  The tables are in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

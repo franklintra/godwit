@@ -250,6 +250,10 @@ func (a *App) onEvent(ev events.Event) {
 		a.tick() // a failure that lasts turns red
 	case events.OutboxChanged:
 		a.offerUndo()
+	case events.SnoozedChanged:
+		if ev.Error != "" { // refused, and back in the inbox (ADR 0076)
+			a.toastAs(kit.ToastWarning, i18n.T("mail.snooze.refused"))
+		}
 	case events.DraftConflict: // a server draft changed in another app too (ADR 0050)
 		a.toastAs(kit.ToastWarning, i18n.T("mail.draft.conflict."+ev.Kind))
 	case events.PluginsChanged: // a card's plugin may have been switched
@@ -464,7 +468,7 @@ func (c *changes) addEvent(ev events.Event) {
 		}
 	}
 	switch ev.Type {
-	case events.MessageReceived, events.MessagesChanged:
+	case events.MessageReceived, events.MessagesChanged, events.SnoozedChanged:
 		mail()
 	case events.FoldersChanged:
 		mail()
@@ -753,6 +757,7 @@ func (a *App) view() {
 	live.Show(func() bool { return m.emptyFolderAsk }, m.emptyFolderDialog)
 	live.Show(func() bool { return m.nameDlg.open }, m.nameDialogView)
 	live.Show(func() bool { return m.unsubDlg }, m.unsubscribeDialog)
+	m.snoozeDialogs()
 	a.maskedDialog()
 	live.Show(func() bool { return r.egressDlg }, r.egressDialog)
 	live.Show(r.unsubAsked, r.unsubscribeDialog)
