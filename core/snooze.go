@@ -816,7 +816,8 @@ func (c *snoozeChange) touch(ms ...snoozeMail) {
 }
 
 // away puts m, which shows in an inbox, away into the snooze folder place, for
-// the state token, the last that wait made. instead is m's return, when the server has yet to do it.
+// the state token, the last that wait made. instead is m's return, when the
+// server has yet to do it.
 func (c *snoozeChange) away(m snoozeMail, place int64, token string, instead mailsync.Back) {
 	c.stmts = append(append(append(c.stmts, mailsync.ShowIn(m.id, place, []int64{m.folder})...), mailsync.CancelPurges(m.id)),
 		mailsync.QueueSnooze(m.account, m.id, m.folder, place, token, c.seq, instead)...)
