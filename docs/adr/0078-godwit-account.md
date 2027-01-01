@@ -72,6 +72,8 @@ hashes, so a change made by any code, before any crash, is found. Events only ma
   clock, which each device compares its own with, so a phone that is an hour late loses nothing by it.
 - **A draft becomes two drafts**, on every device. The user is told and throws one away. This is the rule of
   ADR 0050 for another mail app. Text is never merged: two halves of two sentences are worse than two drafts.
+- **Two things that got one name.** Of two labels, one gets a number after its name, the same one on every device. Of two identities
+  with the same name and address, one goes and the other keeps its drafts.
 - **A deletion travels, but not over a change.** A draft that was deleted on one device and edited on another comes back.
 
 ## Who sends
@@ -154,6 +156,8 @@ How to install both: docs/godwit-account.md.
 undo, take back, change settings, leave and come back, with wrong clocks, offline, with requests and answers that get
 lost, and with devices that stop anywhere. In the end every device has the same. Each word that was written is in a draft, in a
 mail that left, or was deleted by someone who saw it. No draft left twice, unless the user was told that it could.
+Two smaller storms do the same with labels that want the same few names, and with signatures, identities and views. They end
+with the same on every device and nothing that waits.
 
 ## Considered
 
