@@ -95,6 +95,9 @@ func (s *syncer) flags(ctx context.Context, f *folder, sel *imap.SelectData) err
 	}
 	s.stats.increments++
 	if f.last == 0 {
+		if err := s.emptied(ctx, f); err != nil {
+			return err
+		}
 		s.setMod(f, modFolder{Validity: f.validity, ModSeq: hi, Full: prev.Full})
 		return nil
 	}
