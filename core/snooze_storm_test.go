@@ -467,7 +467,7 @@ func (s *storm) apart() {
 	}
 
 	// Where it is now, without the copies that nobody touched.
-	places, reads := s.places()[m.mid], s.reads()[m.mid]
+	places := s.places()[m.mid]
 	rest := map[string]int{}
 	for i, c := range m.copies {
 		if i != at {
@@ -519,9 +519,12 @@ func (s *storm) apart() {
 	case !two && !undone && last.where == "away" && !tried && was.until.After(s.now()):
 		m.copies[at].read = false // it was marked as it came back
 	default: // as things crossed
-		for i := range m.copies {
-			if m.copies[i].where == "inbox" && len(reads) > 0 {
-				m.copies[i].read, reads = reads[0], reads[1:]
+		for _, where := range []string{"inbox", "archive", "trash"} {
+			reads := s.reads(where)[m.mid]
+			for _, i := range m.live(where) {
+				if len(reads) > 0 {
+					m.copies[i].read, reads = reads[0], reads[1:]
+				}
 			}
 		}
 	}
@@ -729,10 +732,10 @@ func (s *storm) ours(places map[string][]string) []string {
 	return out
 }
 
-// reads are the read marks of the mail in the inbox on the server.
-func (s *storm) reads() map[string][]bool {
+// reads are the read marks of the mail in a folder of the server.
+func (s *storm) reads(where string) map[string][]bool {
 	out := map[string][]bool{}
-	for _, m := range serverFolder(s.t, s.ds[0], "INBOX") {
+	for _, m := range serverFolder(s.t, s.ds[0], s.folder(where)) {
 		if !slices.Contains(m.flags, imap.FlagDeleted) {
 			out[m.mid] = append(out[m.mid], slices.Contains(m.flags, imap.FlagSeen))
 		}
@@ -750,7 +753,7 @@ func (s *storm) check() {
 		}
 	}
 	s.note("check")
-	places, reads := s.places(), s.reads()
+	places, reads := s.places(), s.reads("inbox")
 	waiting := map[string]int64{}
 	for _, m := range s.mails {
 		if d := m.until.Sub(s.now()).Abs(); len(m.live()) > 0 && d < 5*time.Minute {
@@ -767,8 +770,8 @@ func (s *storm) check() {
 				roles = append(roles, r)
 			}
 		}
-		assert.ElementsMatch(t, want, places[m.mid], "%s on the server", m.subject)
-		assert.ElementsMatch(t, read, reads[m.mid], "%s read", m.subject)
+		ok := s.same(want, places[m.mid], "%s on the server", m.subject)
+		ok = s.same(read, reads[m.mid], "%s read", m.subject) && ok
 		if len(m.live("away")) > 0 {
 			waiting[m.mid] = m.until.Unix()
 		}
@@ -778,7 +781,10 @@ func (s *storm) check() {
 			for _, v := range r {
 				in = append(in, store.Str(v[0]))
 			}
-			assert.ElementsMatch(t, roles, in, "%s on device %d", m.subject, s.name(d))
+			ok = s.same(roles, in, "%s on device %d", m.subject, s.name(d)) && ok
+		}
+		if !ok {
+			s.rows(m.mid)
 		}
 	}
 	for _, d := range s.ds {
@@ -792,12 +798,22 @@ func (s *storm) check() {
 		}
 	}
 	if t.Failed() {
-		for _, m := range s.mails {
-			s.rows(m.mid)
-		}
 		t.FailNow()
 	}
 }
+
+// same compares two lists in any order, on one line.
+func (s *storm) same(want, got any, format string, args ...any) bool {
+	if assert.ElementsMatch(new(quiet), want, got) {
+		return true
+	}
+	s.t.Errorf("%s: %v, and it must be %v", fmt.Sprintf(format, args...), got, want)
+	return false
+}
+
+type quiet struct{}
+
+func (*quiet) Errorf(string, ...any) {}
 
 // end lets every time come, and then the months after which no state is of
 // use, and checks what must hold whatever happened: each mail is on the server
@@ -821,7 +837,7 @@ func (s *storm) end(twice bool) {
 		}
 	}
 	round(0, 2)
-	round(12*time.Hour, 3)
+	round(30*time.Hour, 3)
 	round(snoozeStray+time.Minute, 2)
 	round(snoozeStray+time.Minute, 2)
 	places := s.places()

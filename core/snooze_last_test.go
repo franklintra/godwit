@@ -367,3 +367,45 @@ func TestSnoozeReadOnAnOldList(t *testing.T) {
 		})
 	}
 }
+
+// A mail went away and came back while the phone was off. Its list shows the
+// mail where it is, but the server has it there anew. What the user does to it
+// on the phone holds.
+func TestSnoozeWentAndCameBack(t *testing.T) {
+	for name := range stormServers {
+		for _, deed := range snoozeDeeds {
+			if deed.name == "back" {
+				continue
+			}
+			t.Run(name+"/"+deed.name, func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				mac, phone := ds[0], ds[1]
+				putOld(t, name, im, mac)
+				proven(t, mac, phone)
+				pass := func(by time.Duration) {
+					for _, d := range ds {
+						d.clock.Advance(by)
+					}
+				}
+				pass(10 * time.Minute)
+				mac.putAway(t, mac.clock.Now().Add(time.Hour), "old@x")
+				mac.sync(t)
+				pass(2 * time.Hour)
+				mac.sync(t)
+				require.Equal(t, "INBOX", mac.where(t, name, "old@x"))
+				told := failures(phone)
+				deed.do(t, phone, phone.clock.Now().Add(30*time.Hour))
+				for range 2 {
+					phone.sync(t)
+					mac.sync(t)
+				}
+				assert.Equal(t, placesOf(name)[deed.name], mac.where(t, name, "old@x"))
+				assert.Empty(t, told())
+				for _, d := range ds {
+					assert.Empty(t, d.inbox(t))
+				}
+				clean(t, ds...)
+			})
+		}
+	}
+}

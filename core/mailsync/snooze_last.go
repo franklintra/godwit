@@ -3,6 +3,7 @@ package mailsync
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/backend"
@@ -181,37 +182,53 @@ func there(ctx context.Context, db *store.DB, o op) (bool, error) {
 	return err == nil && len(r.Values) > 0, err
 }
 
-// rejoin gives the messages that still wait, after a complete fetch, to be found
-// where another device moved them, and that have changes waiting, the row of the
-// same mail there, when that came after the changes: the fetch stored it before
-// this device knew of the move. An older copy is a mail the user did not mean.
+// rejoin is for the moves of mail of the inbox or the snooze folder that the
+// server did not do, as a complete fetch has shown: another device had moved the
+// mail before. When the fetch stored the same mail after the user asked, that is
+// where it went. It becomes the message it was, and either is where it was to go
+// or takes its changes from there. An older copy is a mail that he did not mean.
 func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	rows, err := db.Query(ctx, `SELECT o.id, m.id, max(w.id) FROM (SELECT * FROM ops WHERE `+opSnoozed+`) o JOIN messages m ON m.id = o.message_id
+	const user = "(SELECT min(created_at) FROM ops WHERE message_id = m.id AND state IN " + unfinished + " AND (" + opAsked + " != 0 OR kind = 'flags' AND NOT " + opReturn + "))"
+	rows, err := db.Query(ctx, `SELECT o.id, m.id, w.id, f.id, f.id = o.dst_folder_id, o.asked, o.payload,
+			(SELECT id FROM ops WHERE message_id = m.id AND kind = 'move' AND state = 'pending' ORDER BY id DESC LIMIT 1)
+		FROM (SELECT *, `+opAsked+` AS asked, `+opSnoozed+` AS snoozed FROM ops) o JOIN messages m ON m.id = o.message_id
 		JOIN messages w ON w.id != m.id AND `+sameMail+`
-		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = o.dst_folder_id AND l.server_ref IS NOT NULL
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND m.message_id != ''
-			AND l.entered_at >= (SELECT min(created_at) FROM ops WHERE message_id = m.id AND state = 'pending')
-			AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`) GROUP BY o.id`, accountID)
+		JOIN message_locations l ON l.message_id = w.id AND l.server_ref IS NOT NULL JOIN folders f ON f.id = l.folder_id
+		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND (o.snoozed OR o.asked != 0) AND m.message_id != '' AND l.entered_at >= `+user+`
+			AND (f.id = o.dst_folder_id OR f.role IN ('inbox', '`+RoleSnoozed+`')) AND `+strings.ReplaceAll(unlocated, "messages.id", "m.id")+`
+			AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`)
+		ORDER BY o.id, f.id = o.dst_folder_id DESC, w.id DESC`, accountID)
 	if err != nil {
 		return err
 	}
-	taken := map[int64]bool{}
+	done := map[int64]bool{}
 	for _, v := range rows.Values {
-		op, keep, drop := store.Int(v[0]), store.Int(v[1]), store.Int(v[2])
-		if taken[drop] {
+		op, keep, drop, at, last := store.Int(v[0]), store.Int(v[1]), store.Int(v[2]), store.Int(v[3]), store.Int(v[7])
+		if done[keep] || done[drop] {
 			continue
 		}
-		taken[drop] = true
+		done[keep], done[drop] = true, true
 		stmts, tids, err := merge(ctx, db, keep, []int64{drop})
 		if err != nil {
 			return err
 		}
-		stmts = append(append(stmts, opsTo(opDone, fromAwaiting, "", "id = ?", op)), tidyThreads(accountID, tids)...)
+		if store.Int(v[4]) != 0 {
+			stmts = append(stmts, opsTo(opDone, fromAwaiting, "", "id = ?", op))
+		} else {
+			// One move from where it is to where the last of them was to take it.
+			if last == 0 {
+				last = op
+			}
+			stmts = append(stmts, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, created_at)
+				SELECT account_id, message_id, 'move', ?, dst_folder_id, json_remove(payload, '$.before', '$.mark', '$.marked_at'), created_at FROM ops WHERE id = ?`, Args: []any{at, last}},
+				opsTo(opConflict, fromAwaiting, "last_error = 'another device had moved the message'", "id = ?", op),
+				opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'move' AND id != (SELECT max(id) FROM ops WHERE message_id = ?)", keep, keep))
+		}
 		// It shows where its changes take it.
 		stmts = append(stmts, sqlite.Statement{SQL: `UPDATE message_locations SET shown = 0 WHERE message_id = ? AND server_ref IS NOT NULL
 			AND EXISTS (SELECT 1 FROM message_locations o WHERE o.message_id = message_locations.message_id AND o.folder_id != message_locations.folder_id AND o.shown)
 			AND EXISTS (SELECT 1 FROM ops WHERE message_id = message_locations.message_id AND kind = 'move' AND state = 'pending')`, Args: []any{keep}})
-		if _, err := db.Transaction(ctx, stmts); err != nil {
+		if _, err := db.Transaction(ctx, append(stmts, tidyThreads(accountID, tids)...)); err != nil {
 			return err
 		}
 		r.gone([]int64{drop, keep}, tids)
