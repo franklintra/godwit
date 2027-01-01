@@ -37,8 +37,18 @@ type snoozeAsk struct {
 // snoozedShown is whether the list shows the mail put away.
 func (p *mailPage) snoozedShown() bool { return p.view == core.SnoozedView && !p.searched }
 
-// cannotSnooze is why the accounts of rows cannot put mail away, "" when they can.
+// cannotSnooze is why rows, of the list or the mail open from it, cannot be
+// put away, "" when they can: only mail of an inbox is, so not from a folder
+// where the user already put it. In a search a row can be anywhere.
 func (p *mailPage) cannotSnooze(rows []mailItem) string {
+	if !p.searched && slices.Contains([]string{"archive", "sent", "junk", "trash"}, p.currentFolderRole()) {
+		return i18n.T("error.snooze_nothing")
+	}
+	return p.cannotWait(rows)
+}
+
+// cannotWait is why the accounts of rows cannot put mail away, "" when they can.
+func (p *mailPage) cannotWait(rows []mailItem) string {
 	for _, it := range rows {
 		id := it.AccountID
 		if id == 0 {
@@ -83,12 +93,23 @@ func (p *mailPage) snoozeMenu(m *ui.Menu, rows []mailItem) {
 	m.Submenu(title, func(sm *ui.Menu) { p.snoozeItems(sm, rows) }).Icon(menuIcon("snooze"))
 }
 
-// askSnooze opens the choice of a time for rows, as the B key and the menu bar do.
+// askSnooze opens the choice of a time for rows of the list, as the B key and
+// the menu bar do.
 func (p *mailPage) askSnooze(rows []mailItem) {
-	if len(rows) == 0 {
-		return
+	if len(rows) > 0 {
+		p.askTime(rows, p.cannotSnooze(rows))
 	}
-	if why := p.cannotSnooze(rows); why != "" {
+}
+
+// askSnoozeMessage is askSnooze for a message found elsewhere, in the palette.
+func (p *mailPage) askSnoozeMessage(m core.MessageSummary) {
+	rows := []mailItem{messageItem(m)}
+	p.askTime(rows, p.cannotWait(rows))
+}
+
+// askTime opens the choice of a time for rows, or says why not.
+func (p *mailPage) askTime(rows []mailItem, why string) {
+	if why != "" {
 		p.a.toastAs(kit.ToastWarning, why)
 		return
 	}
