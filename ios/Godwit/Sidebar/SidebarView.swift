@@ -31,6 +31,10 @@ struct SidebarView: View {
                 }
                 .listSectionSpacing(.compact)
             }
+            // Those of the user's other devices: their passwords come by the code, never by the Godwit account.
+            ForEach(GodwitAccount.shared.state.toConnect, id: \.email) { account in
+                Section { ToConnectRow(account: account).selectionDisabled() }.listSectionSpacing(.compact)
+            }
         }
         .listStyle(.sidebar)
         .navigationTitle("Boîtes")
@@ -96,6 +100,7 @@ struct SidebarView: View {
             line(.unified("starred"), "Suivis", "star", 0)
             line(.snoozed, "En attente", Mailbox.symbol(role: "snoozed"), Snoozes.shared.waiting.count)
             line(.unified("drafts"), "Tous les brouillons", "doc", counts.drafts)
+            ForEach(GodwitAccount.shared.prepared, id: \.program) { line(.prepared(by: $0.program), "Préparés par \($0.program)", "pencil.and.scribble", $0.count) }
             if counts.outbox > 0 { line(.outbox, "Boîte d'envoi", "tray.and.arrow.up", counts.outbox) }
             if counts.hasMasked { line(.masked, "Adresses masquées", "theatermasks", counts.masked) }
             if several {

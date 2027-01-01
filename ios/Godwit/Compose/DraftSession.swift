@@ -16,6 +16,9 @@ final class DraftSession {
 
     enum Sender: Hashable { case account(Int, identity: Int), alias(Int, account: Int), masked(Bool) }
 
+    /// Why what is written here cannot be stored in the draft any more.
+    enum Clash { case changed, sending, gone }
+
     /// A file on its way into the draft.
     struct Incoming: Identifiable {
         let id = UUID()
@@ -44,6 +47,9 @@ final class DraftSession {
     private(set) var senderProblem: String?
     private(set) var isSending = false
     private(set) var isChangingSender = false
+    private(set) var isTakingBack = false
+    /// What the saver's conflict is about.
+    private(set) var clash = Clash.changed
     private(set) var incoming: [Incoming] = []
     var attachmentProblem: String?
     private(set) var removedQuote: String?
@@ -69,7 +75,9 @@ final class DraftSession {
 
     var recipients: [String] { to + cc + bcc }
     var isPlain: Bool { draft.format == "plain" }
-    var isLocked: Bool { isSending || isChangingSender }
+    /// Another device of the user's sends it: it is read-only here (ADR 0078).
+    var isHeld: Bool { !draft.sendingFrom.isEmpty }
+    var isLocked: Bool { isSending || isChangingSender || isTakingBack || isHeld }
     var isHidden: Bool { draft.masked || !draft.simpleLoginAlias.isEmpty }
     var files: [Core.DraftAttachment] { draft.attachments.filter { $0.contentID.isEmpty } }
 
@@ -91,7 +99,7 @@ final class DraftSession {
                 fieldsTouched = true
             case .draft(let id):
                 isNew = request.isFresh
-                opened = try await engine.getDraft(id: id)
+                opened = try await read(id)
                 if try await engine.listOutbox(accountID: opened.accountID).contains(where: { $0.draftID == id }) {
                     phase = .failed("Ce message est dans la boîte d'envoi. Annulez son envoi pour le modifier.")
                     return
@@ -130,6 +138,16 @@ final class DraftSession {
         untouched = [:]
     }
 
+    /// The draft as the engine has it now.
+    private func read(_ id: Int) async throws -> Core.Draft {
+        let now = try await engine.getDraft(id: id)
+        #if DEBUG
+        return Demo.signed([now])[0]
+        #else
+        return now
+        #endif
+    }
+
     /// Nothing more is stored.
     private func close() {
         isClosed = true
@@ -158,7 +176,7 @@ final class DraftSession {
     private func take(_ d: Core.Draft) {
         filling = true
         defer { filling = false }
-        draft = d
+        (draft, clash) = (d, .changed)
         (to, cc, bcc, subject, replyTo) = (d.to, d.cc, d.bcc, d.subject, d.replyTo)
         body = DraftBody(html: d.html, plain: d.format == "plain")
         text = AttributedString(body.text)
@@ -178,11 +196,19 @@ final class DraftSession {
         guard revision > 0 else { throw EngineError(message: "no revision") } // 0 would skip the conflict check
         let d = written(over: draft.id, revision)
         if d.html == storedHTML, (d.to, d.cc, d.bcc) == (draft.to, draft.cc, draft.bcc), (d.subject, d.replyTo) == (draft.subject, draft.replyTo) { return revision }
-        let saved = try await engine.saveDraft(d: d)
-        draft = saved
-        storedHTML = d.html
-        return saved.revision
+        do {
+            let saved = try await engine.saveDraft(d: d)
+            draft = saved
+            storedHTML = d.html
+            return saved.revision
+        } catch let e as EngineError {
+            // Sent or deleted on another device while the user wrote: a conflict too, or the text would have nowhere to go.
+            clash = e.is(ErrorCode.draftElsewhere) ? .sending : Self.isGone(e) ? .gone : .changed
+            throw clash == .changed ? e : EngineError(code: ErrorCode.staleDraft, message: "stale")
+        }
     }
+
+    private static func isGone(_ e: EngineError) -> Bool { e.message.hasSuffix("not found") }
 
     /// The draft as it is here, to store in draft id over that revision.
     private func written(over id: Int, _ revision: Int) -> Core.Draft {
@@ -218,12 +244,16 @@ final class DraftSession {
         _ = try? await saver.adopt { [self] in
             guard !isClosed, !saver.isDirty, saver.status != .conflict else { return nil }
             do {
-                let now = try await engine.getDraft(id: draft.id)
+                let now = try await read(draft.id)
+                // Taken back or let go: no word of it changed.
+                if now.revision == saver.revision, now.sendingFrom != draft.sendingFrom || now.sendingStarted != draft.sendingStarted { draft = now }
                 guard now.revision > saver.revision, !saver.isDirty else { return nil }
                 checkMask(now)
+                let touched = isTouched
                 take(now)
+                if !touched { openedHTML = body.html } // another's words are nothing the user would save
                 return (now.revision, false)
-            } catch let e as EngineError where e.message.hasSuffix("not found") {
+            } catch let e as EngineError where Self.isGone(e) {
                 phase = .gone
                 close()
                 return nil
@@ -235,7 +265,7 @@ final class DraftSession {
     func resolve(keepMine: Bool) async {
         do {
             try await saver?.adopt { [self] in
-                let now = try await engine.getDraft(id: draft.id)
+                let now = try await read(draft.id)
                 checkMask(now)
                 if keepMine {
                     adoptSender(now)
@@ -245,7 +275,39 @@ final class DraftSession {
                 }
                 return (now.revision, keepMine)
             }
+        } catch let e as EngineError where Self.isGone(e) {
+            guard keepMine else { phase = .gone; close(); return }
+            clash = .gone // which offers to keep the text apart
         } catch { show("Le brouillon n'a pas pu être relu", error) }
+    }
+
+    /// Ends a conflict with a draft that another device sends, or that is gone: what is here goes on as a draft of its own.
+    func keepApart() async {
+        guard await keepBoth() else {
+            if phase == .ready { notice = Notice(title: "Le texte n'a pas été gardé", message: "Réessayez, ou copiez-le dans un nouveau message.") }
+            return
+        }
+        if !missing.isEmpty { attachmentProblem = "Les pièces jointes n'ont pas suivi : \(missing.formatted(.list(type: .and)))." }
+        missing = []
+    }
+
+    /// Stops the device that sends the draft, so that it goes on here. The user is asked first when it may have left.
+    func takeBack(sure: Bool = false) async {
+        guard isHeld, !isTakingBack else { return }
+        let device = draft.sendingFrom
+        if draft.sendingStarted, !sure {
+            notice = Notice(title: "Reprendre ici ?", message: "« \(device) » l'a peut-être déjà envoyé. Si vous l'envoyez aussi d'ici, il peut arriver deux fois.",
+                            proceed: ("Reprendre", { [weak self] in Task { await self?.takeBack(sure: true) } }))
+            return
+        }
+        isTakingBack = true
+        defer { isTakingBack = false }
+        do { try await engine.takeDraftBack(draftID: draft.id) } catch let e as EngineError where e.is(ErrorCode.staleDraft) {
+            await checkElsewhere()
+            if isHeld { notice = Notice(title: "L'envoi a avancé entre-temps", message: "« \(device) » a commencé l'envoi, ou a changé ce brouillon. Vérifiez, puis réessayez.") }
+            return
+        } catch { return show("Le brouillon n'a pas été repris", error) }
+        await checkElsewhere()
     }
 
     /// Leaves the draft: an untouched new one goes, any other is stored, on the
@@ -276,13 +338,18 @@ final class DraftSession {
         var time = UIBackgroundTaskIdentifier.invalid
         time = app.beginBackgroundTask { app.endBackgroundTask(time) }
         defer { app.endBackgroundTask(time) }
-        var isDouble = false
+        var double: Clash?
         for _ in 0..<3 {
-            if await keepBoth() { isDouble = true }
+            let why = clash
+            if await keepBoth() { double = why }
             await filesArrive()
             if await leave() {
                 var news: [String] = []
-                if isDouble { news.append("Il y a deux versions de \(title) dans les brouillons, car ce message a aussi été modifié ailleurs.") }
+                switch double {
+                case .changed: news.append("Il y a deux versions de \(title) dans les brouillons, car ce message a aussi été modifié ailleurs.")
+                case .sending, .gone: news.append("Vos derniers changements dans \(title) sont dans un nouveau brouillon, car un autre appareil l'a envoyé ou supprimé.")
+                case nil: break
+                }
                 if !missing.isEmpty { news.append("Il manque une pièce jointe à \(title) : \(missing.formatted(.list(type: .and))).") }
                 if !news.isEmpty { tell(news.joined(separator: " ")) }
                 return
@@ -313,7 +380,7 @@ final class DraftSession {
         return (try? await saver.adopt { [self] in
             let copy = try await duplicate()
             Self.untouched[String(draft.id)] = nil
-            draft = copy
+            (draft, clash) = (copy, .changed)
             storedHTML = body.html
             return (copy.revision, false)
         }) ?? false
@@ -326,6 +393,8 @@ final class DraftSession {
         var copy = if let answer { answer } else { try await engine.newDraft(accountID: draft.accountID, mode: "new", sourceMessageID: 0) }
         let id = copy.id
         var lost: [String] = []
+        // A draft that is gone took its files along.
+        let isThere = clash != .gone
         do {
             if !isShown(copy) {
                 if draft.masked {
@@ -340,7 +409,7 @@ final class DraftSession {
             guard isShown(copy), copy.openPGP == draft.openPGP else { throw SenderChanged() }
             // A forward starts with the original's files; the draft may have others by now.
             for file in copy.attachments where file.contentID.isEmpty { try await engine.removeAttachment(draftID: id, attachmentID: file.id) }
-            let stored = try await engine.draftAttachmentFiles(draftID: draft.id, attachmentIDs: draft.attachments.map(\.id))
+            let stored = isThere ? try await engine.draftAttachmentFiles(draftID: draft.id, attachmentIDs: draft.attachments.map(\.id)) : []
             for file in draft.attachments {
                 guard let source = stored.first(where: { $0.id == file.id }),
                       let picked = try? await PickedFile.copy(of: URL(filePath: source.path), name: file.filename) else { lost.append(file.filename); continue }
@@ -363,7 +432,7 @@ final class DraftSession {
         let (actions, engine, id) = (model.actions, engine, draft.id)
         Task {
             let router = Router.shared
-            for await isFree in Observations({ !router.isCovered && actions.last == nil && actions.failure == nil }) where isFree { break }
+            await actions.untilFree()
             let isThere = (try? await engine.getDraft(id: id)) != nil
             actions.show(.init(text: "\(text)", undo: isThere ? { router.sheet = .compose(ComposeRequest(start: .draft(id))) } : nil, seconds: 10, button: "Ouvrir"))
         }
@@ -554,6 +623,9 @@ final class DraftSession {
                 try await checkSender(revision)
                 if let time {
                     try await engine.sendLater(draftID: draft.id, revision: revision, at: GoTime(time), digest: digest)
+                } else if digest.isEmpty, draft.fromProgram {
+                    // The user read what a program wrote, and says yes to this very revision (ADR 0043).
+                    try await engine.approveDraft(draftID: draft.id, revision: revision)
                 } else if digest.isEmpty {
                     try await engine.sendRevision(draftID: draft.id, revision: revision)
                 } else {
@@ -618,7 +690,7 @@ final class DraftSession {
 
     /// Why the draft could not be saved.
     func sayUnsaved(_ title: String) {
-        let why = saver?.status == .conflict ? "Ce brouillon a été modifié ailleurs. Choisissez d'abord une version, en haut du message."
+        let why = saver?.status == .conflict ? "Ce brouillon a changé ailleurs. Choisissez d'abord quoi garder, en haut du message."
             : saver?.failure.map(ComposeError.text) ?? "Le brouillon n'est pas enregistré. Réessayez."
         notice = Notice(title: title, message: why)
     }

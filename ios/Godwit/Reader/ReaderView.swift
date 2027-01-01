@@ -72,7 +72,7 @@ private struct ReaderPane: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { bar }
-            .task(id: model.changes) { await talk.load() }
+            .task(id: [model.changes, model.draftChanges]) { await talk.load() }
             .task { await talk.loadPeople() }
             .onAppear { onScreen = true }
             .onDisappear { onScreen = false }
@@ -144,14 +144,23 @@ private struct ReaderPane: View {
             }
             // A reply one of the user's programs left for this conversation.
             if let draft = talk.thread?.drafts.last {
-                ReaderNotice(icon: "square.and.pencil", color: .accentColor) {
-                    Text("Un programme a rédigé une réponse.").font(.subheadline)
-                    Spacer()
+                ReaderNotice(icon: "pencil.and.scribble", color: .accentColor) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: prepared(draft)).font(.subheadline.weight(.medium))
+                        let words = ListText.preview(html: draft.html, limit: 120)
+                        if !words.isEmpty { Text(verbatim: words).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                    }
+                    Spacer(minLength: 8)
                     Button("Voir") { router.sheet = .compose(.init(start: .draft(draft.id))) }.font(.subheadline)
                 }
             }
         }
         .padding(.horizontal).padding(.vertical, 8)
+    }
+
+    private func prepared(_ draft: Core.Draft) -> String {
+        guard draft.sendingFrom.isEmpty else { return HeldDraft.words(draft) }
+        return "\(draft.program.isEmpty ? "Un programme" : draft.program) a préparé \(draft.mode == "forward" ? "un transfert" : "une réponse")"
     }
 
     @ViewBuilder private var mails: some View {

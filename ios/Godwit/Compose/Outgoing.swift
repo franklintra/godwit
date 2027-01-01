@@ -71,6 +71,7 @@ enum Outgoing {
     private static func reason(_ item: Core.OutboxItem) -> String {
         guard let f = item.failure else { return item.lastError }
         if f.reason == "expired" { return "il a attendu plus de trois jours." }
+        if f.reason == "unconfirmed" { return "un autre appareil l'a peut-être déjà envoyé. Voyez la boîte d'envoi." }
         if f.stage == "RCPT", !f.recipient.isEmpty { return "le serveur refuse \(f.recipient)." }
         if f.stage == "MAIL" { return "le serveur refuse l'adresse d'expéditeur." }
         return f.message.isEmpty ? "le serveur l'a refusé." : f.message

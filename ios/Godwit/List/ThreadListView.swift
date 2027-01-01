@@ -42,6 +42,7 @@ struct ThreadListView: View {
         case .unified("snoozed"): SnoozedListView()
         case .masked: MaskedListView()
         case .unified("drafts"): DraftListView(mailbox: mailbox, account: nil)
+        case .unified(let role) where role.hasPrefix(Mailbox.byProgram): DraftListView(mailbox: mailbox, account: nil, program: String(role.dropFirst(Mailbox.byProgram.count)))
         // An account whose server has no drafts folder keeps them here all the same.
         case .unified(let role) where role.hasPrefix("drafts:"): DraftListView(mailbox: mailbox, account: Int(role.dropFirst(7)))
         case .folder(let account, _) where mailbox.role(model) == "drafts": DraftListView(mailbox: mailbox, account: account)

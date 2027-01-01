@@ -94,6 +94,9 @@ extension EnvironmentValues {
 extension Mailbox {
     /// The outbox and the mail to send later: the engine lists them apart from mail (Engine.listOutbox).
     static let outbox = Mailbox.unified("outbox")
+    /// Every account's drafts that one program prepared (Core.Draft.Program).
+    static func prepared(by program: String) -> Mailbox { .unified(byProgram + program) }
+    static let byProgram = "drafts-by:"
 
     /// The name over its list, as Mail words it.
     @MainActor func title(_ model: AppModel) -> String {
@@ -108,6 +111,7 @@ extension Mailbox {
             case "trash": "Toute la corbeille"
             case "outbox": "Boîte d'envoi"
             case "snoozed": "En attente"
+            case _ where role.hasPrefix(Self.byProgram): "Préparés par \(role.dropFirst(Self.byProgram.count))"
             default: "Suivis"
             }
         case .view(let id): model.views.first { $0.id == id }?.name ?? "Vue"

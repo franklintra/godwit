@@ -129,7 +129,7 @@ struct ComposeView: View {
                 BodyEditor(session: session, focus: $focus)
                     .padding(.horizontal, 11) // the text view's own margin makes it 16
                     .padding(.top, 8)
-                    .disabled(session.isSending)
+                    .disabled(session.isSending || session.isHeld)
                     .modifier(ImagePaste { images in Task { for image in images { await session.attach(image.file) } } })
                 AttachmentRows(session: session)
                 QuoteSection(session: session)
@@ -219,9 +219,22 @@ struct ComposeView: View {
 
     @ViewBuilder private func banners(_ session: DraftSession) -> some View {
         if session.saver?.status == .conflict {
-            banner("Ce brouillon a été modifié ailleurs", "Gardez ce que vous voyez ici, ou prenez l'autre version.") {
-                Button("Garder ma version") { Task { await session.resolve(keepMine: true) } }
-                Button("Prendre l'autre") { Task { await session.resolve(keepMine: false) } }
+            switch session.clash {
+            case .changed:
+                banner("Ce brouillon a été modifié ailleurs", "Gardez ce que vous voyez ici, ou prenez l'autre version.") {
+                    Button("Garder ma version") { Task { await session.resolve(keepMine: true) } }
+                    Button("Prendre l'autre") { Task { await session.resolve(keepMine: false) } }
+                }
+            case .sending, .gone:
+                banner(session.clash == .gone ? "Ce brouillon n'existe plus" : "Un autre appareil envoie ce brouillon", "Vos derniers changements n'y sont pas. Vous pouvez les garder dans un autre brouillon.") {
+                    Button("Garder à part") { Task { await session.keepApart() } }
+                    Button("Abandonner") { Task { await session.resolve(keepMine: false) } }
+                }
+            }
+        } else if session.isHeld {
+            banner("Ce message part d'un autre appareil", "\(HeldDraft.words(session.draft)). Vous pouvez le lire ici, et le reprendre pour le modifier.") {
+                Button("Reprendre ici") { Task { await session.takeBack() } }.disabled(session.isTakingBack)
+                if session.isTakingBack { ProgressView() }
             }
         } else if let failure = session.saver?.failure {
             banner("Le brouillon n'est pas enregistré", ComposeError.text(failure)) {
@@ -230,7 +243,13 @@ struct ComposeView: View {
         }
         if !request.warning.isEmpty { banner("Il manque des fichiers", request.warning) {} }
         if session.draft.fromProgram {
-            banner("Brouillon d'un programme", "Vérifiez les destinataires et le texte avant de l'envoyer.") {}
+            let writer = session.draft.program.isEmpty ? "un programme" : session.draft.program
+            Label { Text(verbatim: "Écrit par \(writer). Relisez avant d'envoyer.") } icon: { Image(systemName: "pencil.and.scribble").foregroundStyle(.tint) }
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal).padding(.vertical, 12)
+                .background(.tint.opacity(0.12), in: .rect(cornerRadius: 12))
+                .padding([.horizontal, .top])
         }
     }
 
