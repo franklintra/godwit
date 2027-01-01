@@ -114,6 +114,24 @@ public enum ErrorCode {
     public static let archiveGone = "archive_gone"
     /// a search of the archive needs words or a sender
     public static let archiveQuery = "archive_query"
+    /// the Wit server needs an https address and a key
+    public static let witServer = "wit_server"
+    /// no Wit server is set
+    public static let witOff = "wit_off"
+    /// the Wit server refused the key
+    public static let witKey = "wit_key"
+    /// the Wit server does not allow this model
+    public static let witModel = "wit_model"
+    /// the Wit server cannot be reached
+    public static let witUnreachable = "wit_unreachable"
+    /// the Wit server took too long
+    public static let witTimeout = "wit_timeout"
+    /// the Wit server is busy
+    public static let witBusy = "wit_busy"
+    /// the Wit server is not available for now
+    public static let witUnavailable = "wit_unavailable"
+    /// the Wit server did not answer as one does
+    public static let witAnswer = "wit_answer"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server
