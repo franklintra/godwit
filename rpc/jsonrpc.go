@@ -128,6 +128,9 @@ type message struct {
 	// which the server may use to lower the call's priority, never to
 	// raise it.
 	Lane string `json:"lane,omitempty"`
+	// Program is the name of the program a request is made for (WithProgram),
+	// another member of Godwit's own. It gives no right: a label.
+	Program string `json:"program,omitempty"`
 }
 
 var nullID = json.RawMessage("null")
@@ -156,7 +159,7 @@ type conn struct {
 
 	// callHook, set by hello, wraps each dispatched call's ctx with its
 	// method and lane hint (ServerOptions.CallContext).
-	callHook func(ctx context.Context, method, hint string) context.Context
+	callHook func(ctx context.Context, method, hint, program string) context.Context
 
 	qmu    sync.Mutex
 	queue  [][]byte // nil entry = close after flushing what precedes it
@@ -326,7 +329,7 @@ func (c *conn) handle(line []byte) bool {
 	ctx, cancel := context.WithCancel(perftrace.WithRPC(c.callCtx, m.Method))
 	if c.callHook != nil {
 		// On the call's own ctx, so what it attaches ends with the call.
-		ctx = c.callHook(ctx, m.Method, m.Lane)
+		ctx = c.callHook(ctx, m.Method, m.Lane, m.Program)
 	}
 	c.requests[id] = cancel
 	c.active++

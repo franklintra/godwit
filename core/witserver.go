@@ -151,6 +151,7 @@ func (s *Service) SetWitServer(ctx context.Context, w WitServer) error {
 		return err
 	}
 	defer end()
+	defer s.hearAccount() // the user's other devices get it too (ADR 0078)
 	s.wit.mu.Lock()
 	defer s.wit.mu.Unlock()
 	if strings.TrimSpace(w.URL) == "" && strings.TrimSpace(w.Key) == "" {

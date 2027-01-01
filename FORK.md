@@ -74,6 +74,18 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   (`indexable`) is made of `notPurgedCond`, `notBinnedCond` and `msgInJunk`: when upstream changes what hides a mail from the lists, it
   follows. The table `device_index` is in `store.ForkMigrations`.
 
+- Fork only: the Godwit account (ADR 0078; `core/syncaccount*.go`, `core/peer.go`, `internal/syncserver`, `cmd/godwit-sync`,
+  `cmd/godwit/peercli.go`, `mcpserver/peer.go`, `app/settings_sync.go`). It finds changes by comparing what is stored, so upstream code that
+  writes drafts, labels, views, signatures or settings needs no call. Keep, when upstream changes the code around:
+  - a new column of `drafts`, or a table of a draft's: add it to `syncDraft`, `draftNow` and `putDraft`, else it does not travel, and a draft that comes
+    back from another device loses it. `TestSyncAccountDraftColumns` fails until someone decided.
+  - `mayLeave` before `sendItem` in `processOutbox`, and `failOutbox`'s `granted.Delete`: without them two devices send one draft.
+  - `checkWritable` in every write of a draft, which is what keeps a draft read-only while another device sends it.
+  - `knownCopy` in `notServerDraft`, and `keepsCopies` in the upload of `core/serverdrafts.go`: one device keeps the copies.
+  - a new setting: `deviceSettingNames` is the list of those that travel, `syncSettingNames` leaves out a device's own.
+  The tables are in `store.ForkMigrations`. After such a merge, run its three storms with many seeds, under -race:
+  `GODWIT_SYNC_STORM=1-1500 go test -race ./core -run 'TestSyncAccount\w*Storm'`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

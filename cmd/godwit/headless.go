@@ -189,6 +189,18 @@ func backendReopened(visible bool, accessory, show func()) {
 // interface. A failed start exits with the code the interface
 // tells the user by (exitAnotherOwner, exitLockFailed, exitOpenDenied, else 1).
 func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted bool) int {
+	return headlessAs(ctx, dataDir, stderr, uiStarted, headlessMode{})
+}
+
+// headlessMode is what the command line makes of a --headless.
+type headlessMode struct {
+	peer    bool   // a program's own Godwit (core.Options.Peer)
+	program string // core.Options.Program
+	mcpPort int    // where a peer serves MCP over HTTP, 0 for the settings'
+}
+
+// headlessAs is headless in a mode.
+func headlessAs(ctx context.Context, dataDir string, stderr io.Writer, uiStarted bool, mode headlessMode) int {
 	ignoreSIGPIPE()
 	detect := sync.OnceValue(syslang.Detect) // macOS asks a subprocess: meanwhile the lock is taken
 	go detect()
@@ -217,7 +229,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 		fmt.Fprintln(stderr, "godwit:", err)
 		return 1
 	}
-	if d := chooseHeadlessDesktop(); d != nil && d.run != nil {
+	if d := chooseHeadlessDesktop(); d != nil && d.run != nil && !mode.peer {
 		var shutdown func() int
 		var quitEvent atomic.Pointer[func(ending bool) bool] // the server's, once it serves
 		d.quitEvent = func(ending bool) bool {
@@ -227,7 +239,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 		code := 0
 		started, err := d.run(ctx, func(stop func()) {
 			var answer func(ending bool) bool
-			shutdown, answer, code = startHeadlessServer(ctx, dataDir, stderr, lang, reg, d, stop, uiStarted)
+			shutdown, answer, code = startHeadlessServer(ctx, dataDir, stderr, lang, reg, d, stop, uiStarted, mode)
 			if shutdown == nil {
 				stop()
 				return
@@ -250,7 +262,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 	}
 	waitCtx, stopWait := context.WithCancel(ctx)
 	defer stopWait()
-	shutdown, _, code := startHeadlessServer(ctx, dataDir, stderr, lang, reg, perfTrayDesktop(), stopWait, uiStarted)
+	shutdown, _, code := startHeadlessServer(ctx, dataDir, stderr, lang, reg, perfTrayDesktop(), stopWait, uiStarted, mode)
 	if shutdown == nil {
 		return code
 	}
@@ -263,7 +275,7 @@ func headless(ctx context.Context, dataDir string, stderr io.Writer, uiStarted b
 // It returns the shutdown, which says what code to exit with, and the
 // answer to a quit of the desktop loop the backend did not ask for itself
 // (headlessDesktop.quitEvent); a nil shutdown failed to start, with its code.
-func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, lang string, reg *core.RegistrySource, d *headlessDesktop, onStop func(), uiStarted bool) (func() int, func(ending bool) bool, int) {
+func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, lang string, reg *core.RegistrySource, d *headlessDesktop, onStop func(), uiStarted bool, mode headlessMode) (func() int, func(ending bool) bool, int) {
 	// stopping: the backend asked its own stop (a quit it held, the tray, an
 	// interface's StopUIBackend): the quit of the loop that follows is not
 	// held again.
@@ -284,6 +296,10 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 		AppleIntelligence: appleIntelligence(),
 		GuardCoreML:       guardCoreML(),
 		ExternalDir:       externalDir(dataDir),
+		Program:           mode.program,
+	}
+	if mode.peer { // it has no mail, asks no model, and fetches nothing for a window
+		opts = core.Options{DataDir: dataDir, SystemLanguage: lang, AppVersion: app.Version, Program: mode.program, Peer: true}
 	}
 	if d != nil {
 		if d.translator != nil {
@@ -302,7 +318,7 @@ func startHeadlessServer(ctx context.Context, dataDir string, stderr io.Writer, 
 	if d != nil {                    // a desktop session: a window can be shown, or the interface started
 		opts.ShowUI = func(what string) error { return show(what) }
 	}
-	mcpHTTP := newBackendMCPHTTP(dataDir, !uiStarted)
+	mcpHTTP := newBackendMCPHTTP(dataDir, !uiStarted, mode)
 	opts.MCPHTTPStatus = mcpHTTP.Status
 	var notifyMCP func(id int64) bool // set with the platform, before the Local API serves
 	if d != nil && d.newPlatform != nil {

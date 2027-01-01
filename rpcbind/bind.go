@@ -93,6 +93,19 @@ var table = []Error{
 	{Code: "wit_busy", Err: core.ErrWitBusy},
 	{Code: "wit_unavailable", Err: core.ErrWitUnavailable},
 	{Code: "wit_answer", Err: core.ErrWitAnswer},
+	{Code: "sync_account_off", Err: core.ErrSyncAccountOff},
+	{Code: "sync_account_on", Err: core.ErrSyncAccountOn},
+	{Code: "sync_account_address", Err: core.ErrSyncAccountAddress},
+	{Code: "sync_account_key", Err: core.ErrSyncAccountKey},
+	{Code: "sync_account_keys", Err: core.ErrSyncAccountKeys},
+	{Code: "sync_account_revoked", Err: core.ErrSyncAccountRevoked, Key: "settings.sync.problem.revoked"},
+	{Code: "sync_account_unreachable", Err: core.ErrSyncAccountUnreachable, Key: "settings.sync.problem.unreachable"}, // before "deadline", which it can be as well
+	{Code: "sync_account_server", Err: core.ErrSyncAccountServer, Key: "settings.sync.problem.server"},
+	{Code: "sync_account_full", Err: core.ErrSyncAccountFull, Key: "settings.sync.problem.full"},
+	{Code: "draft_elsewhere", Err: core.ErrDraftElsewhere},
+	{Code: "peer", Err: core.ErrPeer},
+	{Code: "peer_only", Err: core.ErrPeerOnly},
+	{Code: "archive_message_id", Err: core.ErrArchiveMessageID},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
 	{Code: "no_address_books", Err: core.ErrNoAddressBooks},
 	{Code: "local_archive", Err: core.ErrLocalArchive},
@@ -336,6 +349,12 @@ var uiOnly = map[string]bool{
 	// Calendar invitations (ADR 0079): an answer is a mail that leaves on the user's tap, so no
 	// program, plugin or agent may give one; the other two only serve the card.
 	"GetInvitation": true, "AnswerInvitation": true, "InvitationFile": true,
+	// The Godwit account (ADR 0078): joining sends the user's drafts and settings to a server and
+	// a key lets another device read them, so only the user's click gives either.
+	"GetSyncAccount": true, "JoinSyncAccount": true, "LeaveSyncAccount": true, "SyncAccountNow": true,
+	"ListSyncDevices": true, "RemoveSyncDevice": true, "InviteSyncDevice": true, "ForgetSyncMailAccount": true,
+	// A draft that another device may have sent becomes the user's to send again.
+	"TakeDraftBack": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.
@@ -490,6 +509,7 @@ func serverOptions(svc *core.Service, opts ListenOptions) (*rpc.Dispatcher, rpc.
 		Redact:          svc.Redact,
 		UIDispatcher:    ui,
 		CallContext:     callContext,
+		Program:         core.WithProgramName,
 		Context: func(ctx context.Context, role string) context.Context {
 			switch role {
 			case rpc.RoleFull:

@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -56,6 +57,11 @@ type ServerOptions struct {
 	// call does) for the connection's role, the method and the request's
 	// lane hint ("" when it sent none; see WithLaneHint).
 	CallContext func(ctx context.Context, role, method, hint string) context.Context
+	// Program, if set, wraps the context of a call of the full or mcp role with
+	// the name of the program that makes it: what the request says
+	// (WithProgram), else what the client called itself in hello, without its
+	// version. "" when that is Godwit's own.
+	Program func(ctx context.Context, name string) context.Context
 }
 
 // Server serves a Dispatcher on <dataDir>/godwit.sock.
@@ -448,13 +454,20 @@ func (s *Server) hello(ctx context.Context, c *conn, done chan struct{}, params 
 		}
 	}
 	ctx = perftrace.WithClient(ctx, client)
-	if cc := s.opts.CallContext; cc != nil {
-		c.callHook = func(ctx context.Context, method, hint string) context.Context {
+	product, _, _ := strings.Cut(client, "/")
+	if strings.HasPrefix(product, "godwit") {
+		product = ""
+	}
+	c.callHook = func(ctx context.Context, method, hint, program string) context.Context {
+		if s.opts.Program != nil && role != RoleUI {
+			ctx = s.opts.Program(ctx, cmp.Or(program, product))
+		}
+		if cc := s.opts.CallContext; cc != nil {
 			if w := cc(ctx, role, method, hint); w != nil {
 				return w
 			}
-			return ctx
 		}
+		return ctx
 	}
 	allow := func(method string, params []json.RawMessage) error {
 		if !roleOK(method, params) {

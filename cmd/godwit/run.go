@@ -18,6 +18,11 @@ import (
 const usage = `usage:
   godwit [--data-dir DIR]                                the desktop app
   godwit --headless [--data-dir DIR]                     serve the Local API without a window
+  godwit --headless --peer [--program NAME] [--mcp-port N] [--data-dir DIR]
+                                                         a program's own Godwit (ADR 0078): no mail, the user's drafts,
+                                                         MCP over HTTP on 127.0.0.1:N; NAME signs what it writes
+  godwit peer [--data-dir DIR] join --url URL [--name NAME] | archive --url URL | status | leave
+                                                         set up a running one; join and archive read their key on stdin
   godwit call [--data-dir DIR] METHOD [JSON_ARGS_ARRAY]  call the running Godwit once
   godwit open [--data-dir DIR] TARGET                    show TARGET in Godwit's window: draft:ID, message:ID,
                                                          compose, a mailto: or a godwit: link
@@ -41,6 +46,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) > 0 && args[0] == "open" {
 		return openCmd(args[1:], stderr)
 	}
+	if len(args) > 0 && args[0] == "peer" {
+		return peerCmd(ctx, args[1:], stdin, stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "mcp" {
 		return mcpCmd(ctx, args[1:], stdin, stdout, stderr)
 	}
@@ -53,6 +61,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	uiStarted := fs.Bool(uiStartedFlag, false, "") // not in usage: the interface marks the backend it starts
 	open := fs.String("open", app.OpenWindow, "")  // not in usage: what the backend starts the interface for (uiCmd)
 	version := fs.Bool("version", false, "")
+	isPeer := fs.Bool("peer", false, "")
+	program := fs.String("program", "", "")
+	mcpPort := fs.Int("mcp-port", 0, "")
 	dataDir := fs.String("data-dir", "", "")
 	if code, ok := parse(fs, args); !ok {
 		return code
@@ -72,8 +83,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stderr, "godwit:", err)
 		return 1
 	}
+	if (*isPeer || *program != "" || *mcpPort != 0) && !*isHeadless || *mcpPort != 0 && !*isPeer || *mcpPort < 0 || *mcpPort > 65535 {
+		fs.Usage()
+		return 2
+	}
 	if *isHeadless {
-		return headless(ctx, dir, stderr, *uiStarted)
+		return headlessAs(ctx, dir, stderr, *uiStarted, headlessMode{peer: *isPeer, program: *program, mcpPort: *mcpPort})
 	}
 	return gui(ctx, dir, *open)
 }

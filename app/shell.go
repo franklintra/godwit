@@ -154,6 +154,12 @@ func (a *App) onEvent(ev events.Event) {
 		a.loadMCPHTTP()
 		return
 	}
+	if ev.Type == events.SyncAccountChanged { // only its page shows it
+		if p := a.pages[PageSettings].(*settingsPage); a.route.Page == PageSettings && p.sync.loaded {
+			p.loadSync()
+		}
+		return
+	}
 	if ev.Type == events.DeviceTransferChanged { // only its dialog shows it
 		a.pages[PageSettings].(*settingsPage).device.load()
 		return
@@ -263,7 +269,11 @@ func (a *App) onEvent(ev events.Event) {
 			a.toastAs(kit.ToastWarning, i18n.T("mail.snooze.refused"))
 		}
 	case events.DraftConflict: // a server draft changed in another app too (ADR 0050)
-		a.toastAs(kit.ToastWarning, i18n.T("mail.draft.conflict."+ev.Kind))
+		kind := ev.Kind
+		if kind == core.DraftDeviceOlder { // either way both versions are here (ADR 0078)
+			kind = core.DraftDeviceNewer
+		}
+		a.toastAs(kit.ToastWarning, i18n.T("mail.draft.conflict."+kind))
 	case events.PluginsChanged: // a card's plugin may have been switched
 		a.mail.reader.reloadPluginParts()
 	case events.SkillsChanged:
@@ -515,7 +525,7 @@ func (c *changes) addEvent(ev events.Event) {
 	case events.ModelsChanged, events.SkillsChanged, events.PluginsChanged, events.MCPChanged:
 		d.Models = true
 	case events.ApprovalsChanged, events.RunsChanged, events.MCPSendsChanged, events.SyncStarted, events.SyncProgress, events.SyncFailed,
-		events.ImportProgress, events.Dropped, events.DraftConflict, events.MCPHTTPChanged, events.DeviceTransferChanged:
+		events.ImportProgress, events.Dropped, events.DraftConflict, events.MCPHTTPChanged, events.DeviceTransferChanged, events.SyncAccountChanged:
 		// Nothing the load, the list or the reader shows; a loss is in the
 		// journal, which each reader asks.
 	default:

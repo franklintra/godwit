@@ -190,6 +190,8 @@ func failureText(it core.OutboxItem) (why, server string) {
 		return it.LastError, ""
 	case f.Reason == "expired":
 		return i18n.T("outbox.failure.expired"), ""
+	case f.Reason == core.OutboxUnconfirmed: // another of the user's devices may have sent it
+		return i18n.T("outbox.failure.unconfirmed"), ""
 	case f.Message == jmap.ReasonNoSubmission: // JMAP's sign-in may not send: the user can fix that
 		return i18n.T("outbox.failure.jmap_no_submission"), ""
 	case f.Enhanced == "5.3.4" || f.Enhanced == "5.2.3" || f.Code == 552 && f.Stage == "DATA":

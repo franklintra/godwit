@@ -57,6 +57,7 @@ type devicePayload struct {
 	Push           *PushRelay                 `json:"push,omitempty"`
 	Archive        *deviceArchive             `json:"archive,omitempty"`
 	Wit            *deviceWit                 `json:"wit,omitempty"`
+	Sync           *deviceSync                `json:"sync,omitempty"`
 }
 
 // deviceAccount is an account and its credentials. One with a Problem has
@@ -133,6 +134,13 @@ type deviceArchive struct {
 	Key string `json:"key"`
 }
 
+// deviceSync lets the other device into the Godwit account (ADR 0078): a key of
+// its own, good once and for a quarter of an hour.
+type deviceSync struct {
+	URL string `json:"url"`
+	Key string `json:"key"`
+}
+
 func (a deviceArchive) server() ArchiveServer { return ArchiveServer{URL: a.URL, Key: a.Key} }
 
 // deviceSettingNames are the settings a phone takes over: how mail is read,
@@ -181,6 +189,9 @@ func (p *devicePayload) redact() {
 	}
 	if p.Wit != nil {
 		add(p.Wit.Key)
+	}
+	if p.Sync != nil {
+		add(p.Sync.Key)
 	}
 }
 
@@ -528,6 +539,17 @@ func (s *Service) fitDevicePayload(ctx context.Context, p *devicePayload) (lower
 		}
 		lowered = append(lowered, less...)
 	}
+	if p.Sync != nil {
+		if p.Sync.URL, err = cleanArchiveURL(p.Sync.URL); err != nil {
+			return nil, bad(err)
+		}
+		if _, err := parseJoinKey(p.Sync.Key); err != nil {
+			return nil, bad(err)
+		}
+		if cfg, _, _, err := s.syncIdentity(); err == nil && cfg.URL == p.Sync.URL { // in it already
+			p.Sync = nil
+		}
+	}
 	return lowered, nil
 }
 
@@ -591,6 +613,12 @@ func (s *Service) previewDevicePayload(ctx context.Context, r *receivedTransfer,
 		}
 		out.WitHost, out.WitReplaces = urlHost(p.Wit.URL), urlHost(cur.URL)
 		out.WitInstructions, out.WitSkills = p.Wit.Instructions != "", len(p.Wit.Skills)
+	}
+	if p.Sync != nil {
+		out.SyncHost = urlHost(p.Sync.URL)
+		if cfg, _, _, err := s.syncIdentity(); err == nil {
+			out.SyncReplaces = urlHost(cfg.URL)
+		}
 	}
 	for _, a := range p.Accounts {
 		acc := a.shown(0)
@@ -692,6 +720,9 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	if p.Wit != nil {
 		hosts = append(hosts, p.Wit.URL)
 	}
+	if p.Sync != nil {
+		hosts = append(hosts, p.Sync.URL)
+	}
 	slices.Sort(hosts)
 	// From now on this device signs in to them by itself (ADR 0003).
 	if err := s.auditAPI(ctx, "ApplyDeviceTransfer", 0, slices.Compact(hosts)...); err != nil {
@@ -736,6 +767,9 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 			return res, err
 		}
 		res.Added = append(res.Added, acc)
+	}
+	if p.Sync != nil { // last: what the account has is matched with what was just added
+		res.SyncJoined, res.SyncProblem = s.joinFromTransfer(ctx, *p.Sync, r.name)
 	}
 	if len(res.Failed) == 0 {
 		s.forgetReceived(r)
@@ -1222,16 +1256,12 @@ func (m *deviceMap) link(ctx context.Context, p devicePayload, added []int64) er
 		if !ok {
 			continue
 		}
-		where, arg := "server_ref = ?", f.Ref
-		if f.Ref == "" {
-			where, arg = "server_ref IS NULL AND name = ?", f.Name
-		}
-		rows, err := s.db.Query(ctx, "SELECT id FROM folders WHERE account_id = ? AND "+where, aid, arg)
+		id, err := s.deviceFolderHere(ctx, aid, f)
 		if err != nil {
 			return err
 		}
-		if len(rows.Values) > 0 {
-			m.folders[f.ID] = store.Int(rows.Values[0][0])
+		if id != 0 {
+			m.folders[f.ID] = id
 		}
 	}
 	return errors.Join(m.addViews(ctx, p.Views), m.witParts(ctx, p, added))

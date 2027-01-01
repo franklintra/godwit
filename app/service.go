@@ -32,6 +32,17 @@ type Service interface {
 	GetWitServer(ctx context.Context) (core.WitServer, error)
 	SetWitServer(ctx context.Context, w core.WitServer) error
 	CheckWitServer(ctx context.Context) (core.WitServer, error)
+	// The Godwit account (ADR 0078).
+	ForgetSyncMailAccount(ctx context.Context, email string) error
+	GetSyncAccount(ctx context.Context) (core.SyncAccount, error)
+	InviteSyncDevice(ctx context.Context, program bool) (core.SyncInvite, error)
+	JoinSyncAccount(ctx context.Context, url, key, deviceName string) (core.SyncAccount, error)
+	LeaveSyncAccount(ctx context.Context) error
+	ListSyncDevices(ctx context.Context) ([]core.SyncDevice, error)
+	ProgramDraftCounts(ctx context.Context) ([]core.ProgramDrafts, error)
+	RemoveSyncDevice(ctx context.Context, id string) error
+	SyncAccountNow(ctx context.Context) error
+	TakeDraftBack(ctx context.Context, draftID int64) error
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
 	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)

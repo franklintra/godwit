@@ -445,6 +445,60 @@ var ForkMigrations = []ForkMigration{{
 			given INTEGER NOT NULL)`,
 		`CREATE INDEX device_index_thread ON device_index(thread_id)`,
 	},
+}, {
+	Name: "sync-account",
+	Stmts: []string{
+		// The Godwit account (ADR 0078): a row for each thing that travels, by
+		// its name on the server. local_id is its row here (0: none, or a kind
+		// that has none, known by its name). version is the newest this device
+		// knows, base the one the server has; they differ once the server lost
+		// some. data is that version, opened; applied 0 while it still has to be
+		// put in place here; gone: it says that the thing was deleted.
+		// The rest is about what this device has of it: changed is the hash of
+		// that now ('-' deleted, '' nothing), since changed_at (this clock's
+		// milliseconds), and seen what it was when it and data said the same, so
+		// the two differ while there is something to tell. pushes counts the
+		// times this device wrote it and pushed is changed at the last one: with
+		// them an answer that got lost is no conflict.
+		`CREATE TABLE sync_records (
+			scope TEXT NOT NULL,
+			id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			local_id INTEGER NOT NULL DEFAULT 0,
+			version INTEGER NOT NULL DEFAULT 0,
+			base INTEGER NOT NULL DEFAULT 0,
+			data TEXT NOT NULL DEFAULT '',
+			gone INTEGER NOT NULL DEFAULT 0,
+			applied INTEGER NOT NULL DEFAULT 1,
+			seen TEXT NOT NULL DEFAULT '',
+			changed TEXT NOT NULL DEFAULT '',
+			changed_at INTEGER NOT NULL DEFAULT 0,
+			pushes INTEGER NOT NULL DEFAULT 0,
+			pushed TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY(scope, id))`,
+		`CREATE UNIQUE INDEX sync_records_local ON sync_records(kind, local_id) WHERE local_id != 0`,
+		// A draft's row has more. text is the hash of what its reader would read.
+		// While this device's outbox holds it: the item, a nonce of its own and
+		// leave, whether it may be sent: '' not asked, 'free' (no other device
+		// ever had it), 'asked', 'granted', or 'forced' (the user said so).
+		// held: another device is sending it, and who (JSON).
+		`ALTER TABLE sync_records ADD COLUMN text TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sync_records ADD COLUMN outbox_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE sync_records ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sync_records ADD COLUMN leave TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sync_records ADD COLUMN held TEXT NOT NULL DEFAULT ''`,
+		// The name on the server of a draft's file, and the files it has.
+		`CREATE TABLE sync_files (
+			attachment_id INTEGER PRIMARY KEY REFERENCES draft_attachments(id) ON DELETE CASCADE,
+			blob TEXT NOT NULL)`,
+		`CREATE TABLE sync_blobs (blob TEXT PRIMARY KEY)`,
+		// The program that wrote a draft, as it calls itself ('' none, or none given).
+		`ALTER TABLE drafts ADD COLUMN program TEXT NOT NULL DEFAULT ''`,
+		// What the draft is called on every device and on its copies on a mail
+		// server (X-Godwit-Draft-ID), '' until something asks.
+		`ALTER TABLE drafts ADD COLUMN uid TEXT NOT NULL DEFAULT ''`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

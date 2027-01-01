@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -23,6 +24,7 @@ type backendMCPHTTP struct {
 	// externalAlways: the user's --headless, whose Local API serves external
 	// clients whatever Settings.LocalAPI says.
 	externalAlways bool
+	mode           headlessMode // a peer's endpoint is always on
 
 	token func() (string, error) // the token now, its file made at first use
 
@@ -33,8 +35,8 @@ type backendMCPHTTP struct {
 
 // newBackendMCPHTTP is dataDir's endpoint, stopped. Its token file is made
 // once it listens, if no one made it before.
-func newBackendMCPHTTP(dataDir string, externalAlways bool) *backendMCPHTTP {
-	b := &backendMCPHTTP{externalAlways: externalAlways}
+func newBackendMCPHTTP(dataDir string, externalAlways bool, mode headlessMode) *backendMCPHTTP {
+	b := &backendMCPHTTP{externalAlways: externalAlways, mode: mode}
 	var tokenMu sync.Mutex
 	var watcher *mcptoken.Watcher
 	b.token = func() (string, error) {
@@ -51,6 +53,7 @@ func newBackendMCPHTTP(dataDir string, externalAlways bool) *backendMCPHTTP {
 	}
 	opts := mcphttp.Options{
 		Version: app.Version,
+		Peer:    mode.peer,
 		Token:   b.token,
 		Dial: func() (*rpc.Client, error) {
 			return rpc.Dial(dataDir, rpc.RoleMCP, "godwit-mcp-http/"+app.Version, rpcbind.NewCodec())
@@ -87,6 +90,9 @@ func (b *backendMCPHTTP) follow(ctx context.Context, svc *core.Service) {
 		return
 	}
 	cfg := mcphttp.Config{On: st.MCPHTTP, LocalAPI: b.externalAlways || st.LocalAPI, Port: st.MCPHTTPPortOrDefault()}
+	if b.mode.peer {
+		cfg.On, cfg.Port = true, cmp.Or(b.mode.mcpPort, cfg.Port)
+	}
 	if cfg.On && cfg.LocalAPI { // the token clients are told to read is there before the port answers
 		if _, err := b.token(); err != nil {
 			slog.Warn("mcp over http: making the token", "err", err)

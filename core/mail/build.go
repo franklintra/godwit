@@ -36,6 +36,8 @@ type Outgoing struct {
 	// Draft builds a copy for the Drafts folder, not mail to send: Bcc is
 	// written to the header, where other mail apps read it back.
 	Draft bool
+	// IDPrefix starts its Message-ID.
+	IDPrefix string
 	// OpenPGP, when set, signs or encrypts the message with PGP/MIME.
 	OpenPGP *OpenPGP
 	// Plain sends HTML (a draft body) as plain text only: one text/plain
@@ -80,7 +82,7 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return nil, "", err
 	}
-	messageID = hex.EncodeToString(rnd[:]) + "@" + from.Address[at+1:]
+	messageID = o.IDPrefix + hex.EncodeToString(rnd[:]) + "@" + from.Address[at+1:]
 	extra, err := CheckHeaders(o.Headers)
 	if err != nil {
 		return nil, "", err

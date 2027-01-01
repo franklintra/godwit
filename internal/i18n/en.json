@@ -5315,6 +5315,123 @@
   "error_snooze_refused": "The server refused to snooze the email. It did not move.",
   "error_snooze_offline": "To snooze email of this account the first time, Godwit needs a connection to its server.",
   "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed.",
+  "settings_sync": "Godwit account",
+  "settings_sync_help": "Your drafts, signatures, labels, views and settings, the same on all your devices. They go to your own server, encrypted; your passwords never do.",
+  "settings_sync_address": "Address",
+  "settings_sync_key_help": "From one of your devices that is in the account. For the first device, the server’s godwit-sync enrol command gives it.",
+  "settings_sync_name": "This device’s name",
+  "settings_sync_join": "Join",
+  "settings_sync_pending": "Waiting to be sent: {arg1}",
+  "@settings_sync_pending": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_problem_unreachable": "The Godwit account does not answer. Check the connection, and Tailscale if your server is on it. Your changes wait here.",
+  "settings_sync_problem_revoked": "This device is no longer in the account. It keeps all it had. To come back, use a new key.",
+  "settings_sync_problem_server": "No Godwit account answers at this address.",
+  "settings_sync_problem_full": "Your server has no room left for the Godwit account. Your changes wait here.",
+  "settings_sync_problem_damaged": "Something on your server was changed by another hand, or damaged. Your devices put back what they have.",
+  "settings_sync_leave": "Leave the account",
+  "settings_sync_leave_help": "This device keeps all it has, and no longer follows the others.",
+  "settings_sync_devices": "Devices",
+  "settings_sync_this": "This device",
+  "settings_sync_seen": "Last seen {arg1}",
+  "@settings_sync_seen": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_program": "A program, drafts only",
+  "settings_sync_remove": "Remove",
+  "settings_sync_remove_help": "{arg1} stops at once. It keeps what it has; if you lost it, also change the passwords of your mail accounts.",
+  "@settings_sync_remove_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_connect": "To connect",
+  "settings_sync_connect_help": "Your other devices have these mail accounts. Passwords never go through the account: add them here, or scan a set-up code on an iPhone or iPad.",
+  "settings_sync_connect_hide": "Don’t suggest",
+  "settings_sync_add": "Add a device",
+  "settings_sync_add_phone": "The set-up code puts it in the account too.",
+  "settings_sync_add_computer": "Another computer",
+  "settings_sync_add_program": "A program, such as Hermes",
+  "settings_sync_add_program_help": "It sees your drafts, your signatures and your accounts’ names, and writes drafts that you send yourself.",
+  "settings_sync_add_make": "Make a key",
+  "settings_sync_add_once": "Good once, until {arg1}. Whoever has it can read what the account holds: give it to your device only.",
+  "@settings_sync_add_once": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_copy": "Copy",
+  "settings_sync_copied": "Copied",
+  "settings_device_sync": "It also joins your Godwit account.",
+  "settings_device_sync_problem": "Your Godwit account does not answer, so this code does not put the device in it.",
+  "mail_draft_by_program": "Prepared by {arg1}",
+  "@mail_draft_by_program": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_written_by": "Prepared by {arg1}",
+  "@mail_draft_written_by": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_others": "Other drafts",
+  "mail_draft_sending_from": "Being sent from {arg1}",
+  "@mail_draft_sending_from": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_sending_at": "Will be sent from {arg1}: {arg2}",
+  "@mail_draft_sending_at": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_take_back": "Take it back here",
+  "mail_draft_take_back_help": "{arg1} may have sent it already. If you send it from here too, it may arrive twice.",
+  "@mail_draft_take_back_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_conflict_device_newer": "A draft was also changed on another of your devices. Both versions are kept, as two drafts.",
+  "mail_draft_conflict_sent_elsewhere": "Another of your devices sends this draft, so it does not leave from here. What you wrote since is kept in Drafts.",
+  "mail_draft_conflict_taken_back": "You took a draft back on another device, so it does not leave from here.",
+  "outbox_failure_unconfirmed": "Not sent: this device could not ask the Godwit account, and another of your devices may have sent it already. Resend to send it all the same.",
+  "error_sync_account_address": "Enter the https address of your Godwit account’s server.",
+  "error_sync_account_key": "This key is wrong, used or expired. Make a new one.",
+  "error_sync_account_keys": "This account already has devices: make the key on one of them.",
+  "error_sync_account_on": "This device is already in a Godwit account.",
+  "error_sync_account_off": "This device is in no Godwit account.",
+  "error_draft_elsewhere": "Another of your devices is sending this draft. Take it back to change it here.",
   "invite_reply_subject_accepted": "Accepted: {arg1}",
   "@invite_reply_subject_accepted": {
     "placeholders": {

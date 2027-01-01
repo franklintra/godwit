@@ -32,10 +32,11 @@ import (
 const outDir = "ios/GodwitKit/Sources/GodwitKit/Generated"
 
 // skipped are methods this app has no use for: plugins, agents, GnuPG, models
-// that run on the computer and the desktop's window, tray and process.
+// that run on the computer, a program's own Godwit and the desktop's window,
+// tray and process.
 var skipped = regexp.MustCompile(`Plugin|MCPHTTP|MCPSend|AgentMail|OpenPGP|GPG|RecognitionModel|` +
 	`^(SystemTranslator|PrepareModel|ConfirmSummary|StopUIBackend|ReplaceUIBackend|TrayShown|CancelTrayQuit|DevPreview|StoreLatest|` +
-	`DownloadRecog|LabelModelReady|NewProgram|OpenDraft|OpenMessage$|OpenCleanup|ArchiveUsage|CountAppAndWit|RemoveAppAndWit|UndoRemoveAppAndWit|PendingSecurity)`)
+	`DraftArchivedAnswer|DownloadRecog|LabelModelReady|NewProgram|OpenDraft|OpenMessage$|OpenCleanup|ArchiveUsage|CountAppAndWit|RemoveAppAndWit|UndoRemoveAppAndWit|PendingSecurity)`)
 
 type gen struct {
 	names  map[reflect.Type]string

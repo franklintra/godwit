@@ -533,6 +533,10 @@ extension Engine {
     /// CachedImage call retries them at once.
     public nonisolated func forgetImageFailure(urls: [String]) async throws { try await send("ForgetImageFailure", [urls]) }
 
+    /// ForgetSyncMailAccount has this device no longer offer to connect email
+    /// (SyncAccount.ToConnect). The other devices keep it.
+    public nonisolated func forgetSyncMailAccount(email: String) async throws { try await send("ForgetSyncMailAccount", [email]) }
+
     /// FullBodyFile writes message's whole body, sanitized and without remote
     /// images, to a new file (0600) as HTML and returns its path, for the
     /// interface's 在浏览器中查看: it takes a body too long for LoadFullBody, up to
@@ -606,6 +610,10 @@ extension Engine {
     /// data.
     public nonisolated func getSimpleLoginForward(messageID: Int) async throws -> Core.SimpleLoginForward { try await call("GetSimpleLoginForward", [messageID], zero: Core.SimpleLoginForward()) }
 
+    /// GetSyncAccount is the Godwit account of this device. syncaccount.changed
+    /// announces a change of it or of its devices.
+    public nonisolated func getSyncAccount() async throws -> Core.SyncAccount { try await call("GetSyncAccount", [], zero: Core.SyncAccount()) }
+
     /// GetThread returns the thread's messages by date ascending.
     public nonisolated func getThread(id: Int) async throws -> Core.Thread { try await call("GetThread", [id], zero: Core.Thread()) }
 
@@ -669,9 +677,29 @@ extension Engine {
     /// and attachments, which such an app would play or fetch.
     public nonisolated func invitationFile(messageID: Int) async throws -> String { try await call("InvitationFile", [messageID], zero: "") }
 
+    /// InviteSyncDevice makes a key for another device to join with, by hand; the
+    /// set-up code (StartDeviceTransfer) carries one by itself. With program, the
+    /// key is for a program's own Godwit, which gets the accounts' names, the
+    /// signatures and the drafts, and no more.
+    public nonisolated func inviteSyncDevice(program: Bool) async throws -> Core.SyncInvite { try await call("InviteSyncDevice", [program], zero: Core.SyncInvite()) }
+
+    /// JoinSyncAccount puts this device in the account at url. key is the one that
+    /// the server's own command gave, for the first device, or a device's
+    /// (InviteSyncDevice). What both have is matched, so nothing doubles, and a
+    /// computer's own settings are kept over those that a phone began with.
+    /// ErrSyncAccountAddress, ErrSyncAccountKey, ErrSyncAccountKeys,
+    /// ErrSyncAccountUnreachable, ErrSyncAccountServer and ErrSyncAccountOn say why not.
+    /// It returns once the device is in; what both have is exchanged from then on.
+    public nonisolated func joinSyncAccount(url: String, key: String, deviceName: String) async throws -> Core.SyncAccount { try await call("JoinSyncAccount", [url, key, deviceName], zero: Core.SyncAccount()) }
+
     /// KeychainStatus writes, reads back and deletes a fresh probe entry; any failure is
     /// ErrKeychainUnavailable. Onboarding calls it before showing the account form.
     public nonisolated func keychainStatus() async throws { try await send("KeychainStatus", []) }
+
+    /// LeaveSyncAccount takes this device out of the account. It keeps all it has.
+    /// Without an answer from the server the device leaves all the same, and stays
+    /// in the others' list until one of them removes it.
+    public nonisolated func leaveSyncAccount() async throws { try await send("LeaveSyncAccount", []) }
 
     /// ListAccountLabels returns the labels with their counts and unread counts for one account.
     public nonisolated func listAccountLabels(accountID: Int) async throws -> [Core.Label] { try await call("ListAccountLabels", [accountID], zero: []) }
@@ -752,6 +780,9 @@ extension Engine {
 
     /// ListSkills lists built-in and user skills, including user skills that failed to load.
     public nonisolated func listSkills() async throws -> [Core.SkillInfo] { try await call("ListSkills", [], zero: []) }
+
+    /// ListSyncDevices are the account's devices, this one first.
+    public nonisolated func listSyncDevices() async throws -> [Core.SyncDevice] { try await call("ListSyncDevices", [], zero: []) }
 
     /// ListThreads lists threads with at least one message in the view, newest first.
     public nonisolated func listThreads(v: Core.View, cursor: String, limit: Int) async throws -> Core.ThreadPage { try await call("ListThreads", [v, cursor, limit], zero: Core.ThreadPage()) }
@@ -929,6 +960,11 @@ extension Engine {
     /// with viewID (0: a new one), that view's exceptions apply.
     public nonisolated func previewView(d: Core.SavedViewDoc, viewID: Int, limit: Int) async throws -> Core.ViewContents { try await call("PreviewView", [d, viewID, limit], zero: Core.ViewContents()) }
 
+    /// ProgramDraftCounts counts the drafts that programs wrote (Draft.FromProgram),
+    /// by the program's name, those with the most first. Drafts in the outbox do
+    /// not count.
+    public nonisolated func programDraftCounts() async throws -> [Core.ProgramDrafts] { try await call("ProgramDraftCounts", [], zero: []) }
+
     /// ProposeCleanup makes a cleanup list (ADR 0071): the mail picked, by
     /// sender, the suggested checked and Maybe and the protected not. Nothing is
     /// deleted until the user confirms it in Godwit (ConfirmCleanup).
@@ -1060,6 +1096,10 @@ extension Engine {
     public nonisolated func removeModelFiles(ref: String) async throws { try await send("RemoveModelFiles", [ref]) }
 
     public nonisolated func removeModelService(id: Int) async throws { try await send("RemoveModelService", [id]) }
+
+    /// RemoveSyncDevice takes another device out of the account: it stops at once,
+    /// and keeps what it had.
+    public nonisolated func removeSyncDevice(id: String) async throws { try await send("RemoveSyncDevice", [id]) }
 
     /// RenameAddressBook sets the name the address book shows under; blank names are refused.
     public nonisolated func renameAddressBook(id: Int, name: String) async throws { try await send("RenameAddressBook", [id, name]) }
@@ -1638,6 +1678,10 @@ extension Engine {
     /// returned as it is.
     public nonisolated func switchToGraph(id: Int) async throws -> Core.Account { try await call("SwitchToGraph", [id], zero: Core.Account()) }
 
+    /// SyncAccountNow exchanges what changed, now. With nothing new it is one small
+    /// request.
+    public nonisolated func syncAccountNow() async throws { try await send("SyncAccountNow", []) }
+
     /// SyncAddressBook immediately syncs one address book (id > 0) or all address books
     /// that have at least one enabled collection (id == 0).
     public nonisolated func syncAddressBook(id: Int) async throws { try await send("SyncAddressBook", [id]) }
@@ -1658,6 +1702,13 @@ extension Engine {
 
     /// SystemLanguage is the operating system language tag passed in Options.
     public nonisolated func systemLanguage() async throws -> String { try await call("SystemLanguage", [], zero: "") }
+
+    /// TakeDraftBack makes a draft that another device is sending
+    /// (Draft.SendingFrom) the user's to edit and send here, and stops that other
+    /// one. When it had begun (Draft.SendingStarted) the mail may have left: ask
+    /// the user first. ErrStaleDraft: it was sent, began to be, or changed since
+    /// this device heard last, so read it again.
+    public nonisolated func takeDraftBack(draftID: Int) async throws { try await send("TakeDraftBack", [draftID]) }
 
     /// TaskModel is the "slug/model" skill runs on (quick replies when skill is
     /// ""), resolved as RunSkill and QuickReplies resolve it, without running it.

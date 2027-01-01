@@ -204,6 +204,14 @@ func WithLaneHint(ctx context.Context, hint string) context.Context {
 	return context.WithValue(ctx, laneHintKey{}, hint)
 }
 
+type programKey struct{}
+
+// WithProgram makes the calls made with ctx say which program they are for, as
+// it calls itself: an MCP client's name. The server shows it to the user.
+func WithProgram(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, programKey{}, name)
+}
+
 func (c *Client) request(ctx context.Context, method string, args []any, stream bool, drop func(json.RawMessage) bool) (message, *clientStream, error) {
 	if err := ctx.Err(); err != nil {
 		return message{}, nil, err // nothing sent
@@ -226,7 +234,8 @@ func (c *Client) request(ctx context.Context, method string, args []any, stream 
 	c.pending[id] = p
 	c.mu.Unlock()
 	hint, _ := ctx.Value(laneHintKey{}).(string)
-	b, _ := json.Marshal(message{JSONRPC: "2.0", ID: json.RawMessage(strconv.FormatUint(id, 10)), Method: method, Params: params, Lane: hint})
+	program, _ := ctx.Value(programKey{}).(string)
+	b, _ := json.Marshal(message{JSONRPC: "2.0", ID: json.RawMessage(strconv.FormatUint(id, 10)), Method: method, Params: params, Lane: hint, Program: program})
 	if len(b) >= MaxMessage { // the line and its newline must fit
 		c.mu.Lock()
 		delete(c.pending, id)

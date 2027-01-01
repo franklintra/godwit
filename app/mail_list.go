@@ -142,6 +142,8 @@ type mailPage struct {
 	drafts                   []core.Draft            // the drafts folder's account's (every account's in allDrafts), when it shows
 	serverDrafts             []core.MessageSummary   // un-adopted drafts in the account's server Drafts folder (#1042)
 	draftCount               int                     // every account's but archives', for the sidebar
+	takeBack                 bool                    // the user is asked whether to take back a draft that may have left
+	byProgram                []core.ProgramDrafts    // those that a program wrote, by the program, the nameless left out
 	draftSel                 int64                   // the draft the pane shows; 0 for none
 	serverDraftSel           int64                   // the selected foreign server draft message ID; 0 for none
 	draftView                map[int64]draftInfo     // by draft, made when the drafts load
@@ -588,6 +590,7 @@ func (p *mailPage) reloadList(cached bool) {
 		drafts       []core.Draft
 		serverDrafts []core.MessageSummary
 		draftCount   int
+		byProgram    []core.ProgramDrafts
 		items        []mailItem
 		cursor       string
 		threads      bool
@@ -669,6 +672,9 @@ func (p *mailPage) reloadList(cached bool) {
 			if err != nil {
 				return err
 			}
+			if byProgram, err = a.svc.ProgramDraftCounts(ctx); err != nil {
+				return err
+			}
 			sendable = nil // archives send nothing: their drafts are not counted
 			for _, acc := range accs {
 				if !isArchive(acc) {
@@ -709,13 +715,17 @@ func (p *mailPage) reloadList(cached bool) {
 			items, viewGroups, err = fetchView(ctx, a.svc, savedViewID, viewWant)
 		case isDrafts:
 			ids := []int64{draftsAcc}
-			if v == allDrafts {
+			program, by := draftsByOf(v)
+			if by || v == allDrafts {
 				ids = sendable
 			}
 			for _, id := range ids {
 				if drafts, err = listDrafts(ctx, a.svc, id, drafts); err != nil {
 					break
 				}
+			}
+			if by {
+				drafts = slices.DeleteFunc(drafts, func(d core.Draft) bool { return !d.FromProgram || d.Program != program })
 			}
 			slices.SortStableFunc(drafts, func(x, y core.Draft) int { // as ListDrafts orders one account's
 				return cmp.Or(y.UpdatedAt.Compare(x.UpdatedAt), cmp.Compare(y.ID, x.ID))
@@ -726,7 +736,7 @@ func (p *mailPage) reloadList(cached bool) {
 				}
 			}
 			for _, id := range ids {
-				if err != nil {
+				if err != nil || by {
 					break
 				}
 				for _, f := range folders[id] {
@@ -794,7 +804,7 @@ func (p *mailPage) reloadList(cached bool) {
 			if outboxRead {
 				p.outbox, p.scheduled = outbox, scheduled
 			}
-			p.draftCount = draftCount
+			p.draftCount, p.byProgram = draftCount, slices.DeleteFunc(byProgram, func(n core.ProgramDrafts) bool { return n.Program == "" })
 			if starredRead || !p.countsKnown {
 				p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
 			}
@@ -1469,6 +1479,13 @@ func localDrafts(acc int64) core.View {
 // allDrafts lists the drafts of every account but archives, newest first.
 var allDrafts = core.View{Unified: "drafts"}
 
+// draftsBy lists the drafts that program wrote (core.Draft.Program), of every
+// account.
+func draftsBy(program string) core.View { return core.View{Unified: "drafts-by:" + program} }
+
+// draftsByOf returns the program whose drafts v lists.
+func draftsByOf(v core.View) (string, bool) { return strings.CutPrefix(v.Unified, "drafts-by:") }
+
 // accountStarred is the starred view of an account.
 func accountStarred(acc int64) core.View {
 	return core.View{Unified: "starred:" + strconv.FormatInt(acc, 10)}
@@ -1523,9 +1540,9 @@ func starredOf(v core.View) (int64, bool) {
 }
 
 // draftsOf returns the account whose drafts v lists: a drafts-role folder's,
-// or a localDrafts entry's; 0 for allDrafts.
+// or a localDrafts entry's; 0 for every account's (allDrafts, draftsBy).
 func draftsOf(folders map[int64][]core.Folder, v core.View) (int64, bool) {
-	if v == allDrafts {
+	if _, by := draftsByOf(v); by || v == allDrafts {
 		return 0, true
 	}
 	if id, ok := strings.CutPrefix(v.Unified, "drafts:"); ok {
@@ -1826,6 +1843,9 @@ func (p *mailPage) Title() (string, string) {
 		if _, ok := draftsOf(p.folders, v); ok {
 			if f, found := p.folder(v.FolderID); found {
 				return folderName(f), ""
+			}
+			if program, by := draftsByOf(v); by {
+				return i18n.Tf("mail.draft.by_program", program), ""
 			}
 			return i18n.T("mail.folder.drafts"), ""
 		}
