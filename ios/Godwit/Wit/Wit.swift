@@ -39,7 +39,9 @@ final class Wit {
 
     // MARK: Following
 
-    func take(_ event: Core.Event) {
+    private init() { app.observers.append { [weak self] in self?.take($0) } }
+
+    private func take(_ event: Core.Event) {
         switch event.type {
         case "approvals.changed": for s in sessions where s.id == event.conversationID { Task { await s.settle() } }
         case "runs.changed": if conversations != nil { Task { await loadConversations() } }
