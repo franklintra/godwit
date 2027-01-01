@@ -116,6 +116,7 @@ func (s *Service) witServer(ctx context.Context) (WitServer, witRow, error) {
 	if err != nil {
 		return WitServer{}, witRow{}, err
 	}
+	s.secrets.Add(key) // the tools' header holds it behind "Bearer ", and one could answer it alone
 	w := r.server()
 	w.Key, w.KeySet = key, true
 	return w, r, nil
@@ -302,6 +303,7 @@ func (s *Service) saveWit(ctx context.Context, w WitServer, keep witRow) error {
 	if err != nil {
 		return err
 	}
+	s.secrets.Add(w.Key)
 	keep.URL, keep.DefaultModel, keep.SmallModel, keep.Models, keep.Tools = w.URL, w.DefaultModel, w.SmallModel, w.Models, w.Tools
 	if err := s.writeSecret(s.witUser(), w.Key, false, func() error { return s.writeWitRow(ctx, keep) }); err != nil {
 		return err

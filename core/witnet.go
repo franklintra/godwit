@@ -97,6 +97,7 @@ func (d *witDoor) back() {
 	d.mu.Unlock()
 }
 
+// clock is the time of day. mu is held.
 func (d *witDoor) clock() time.Time {
 	if d.now != nil {
 		return d.now()
@@ -237,8 +238,8 @@ func (d *witDoor) land(f *witFlight) {
 func (d *witDoor) watch(last time.Time) {
 	for {
 		time.Sleep(witWatchEvery)
-		now := d.clock()
 		d.mu.Lock()
+		now := d.clock()
 		if len(d.flights) == 0 {
 			d.watching = false
 			d.mu.Unlock()
