@@ -47,6 +47,13 @@ final class DraftSession {
     private(set) var incoming: [Incoming] = []
     var attachmentProblem: String?
     private(set) var removedQuote: String?
+    /// What the menu bar's Format asks of the text; its editor does it and clears it.
+    enum Style { case bold, italic, underline, strikethrough, bullets, numbers }
+    var styleAsked: Style?
+    /// What the sheet says above the mail: files of a share that were lost.
+    var warning = ""
+    /// Sent, deleted or stored for good: every view of it closes.
+    private(set) var hasEnded = false
 
     @ObservationIgnored let engine: Engine
     @ObservationIgnored private let model: AppModel
@@ -60,6 +67,7 @@ final class DraftSession {
     /// Sent, deleted or left: nothing more is stored.
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var leftWhileLoading = false
+    @ObservationIgnored private var opening: Task<Void, Never>?
     /// The sheet went without asking: nobody sees what goes wrong from here on.
     @ObservationIgnored private var hasVanished = false
     /// The files that could not join the draft since.
@@ -75,7 +83,14 @@ final class DraftSession {
 
     // MARK: Opening
 
+    /// A second call waits for the first. Not cancelled with its view.
     func open(_ request: ComposeRequest) async {
+        let task = opening ?? Task { await start(request) }
+        opening = task
+        await task.value
+    }
+
+    private func start(_ request: ComposeRequest) async {
         do {
             let opened: Core.Draft
             switch request.start {
@@ -90,8 +105,9 @@ final class DraftSession {
                 opened = try await engine.newMailtoDraft(accountID: sender(0), link: url.absoluteString)
                 fieldsTouched = true
             case .draft(let id):
-                isNew = request.isFresh
                 opened = try await engine.getDraft(id: id)
+                // Its window came back after a restart, and nobody had written in it.
+                isNew = request.isFresh || Self.untouched[String(id)] == opened.revision
                 if try await engine.listOutbox(accountID: opened.accountID).contains(where: { $0.draftID == id }) {
                     phase = .failed("Ce message est dans la boîte d'envoi. Annulez son envoi pour le modifier.")
                     return
@@ -105,6 +121,7 @@ final class DraftSession {
                 return try await store(revision)
             }
             add(request)
+            warning = request.warning
             phase = .ready
             for url in request.files { await attach(file: url) }
             if leftWhileLoading { await vanish() }
@@ -120,21 +137,29 @@ final class DraftSession {
         set { UserDefaults.standard.set(newValue, forKey: "untouchedDrafts") }
     }
 
-    /// Removes those an earlier run of the app left. Before any sheet opens.
-    static func sweep(_ engine: Engine) async {
-        guard !untouched.isEmpty else { return }
-        for (id, revision) in untouched {
+    /// Removes those an earlier run of the app left, but for those whose window comes back. Before any sheet opens.
+    static func sweep(_ engine: Engine, keeping: Set<Int>) async {
+        let (left, kept) = (untouched.filter { !keeping.contains(Int($0.key) ?? 0) }, untouched.filter { keeping.contains(Int($0.key) ?? 0) })
+        guard !left.isEmpty else { return }
+        for (id, revision) in left {
             guard let id = Int(id), let now = try? await engine.getDraft(id: id) else { continue }
             if now.revision == revision { try? await engine.deleteDraft(id: id) } else { _ = try? await engine.deleteDraftIfEmpty(id: id, revision: now.revision) }
         }
-        untouched = [:]
+        untouched = kept
     }
 
     /// Nothing more is stored.
     private func close() {
+        rest()
+        hasEnded = true
+        Self.untouched[String(draft.id)] = nil
+        OpenDrafts.shared.forget(self)
+    }
+
+    /// Its window is put aside by iOS: the next one reads the draft again.
+    func rest() {
         isClosed = true
         saver?.stop()
-        Self.untouched[String(draft.id)] = nil
     }
 
     /// The default account that can send, as the engine chooses it for 0.
@@ -164,6 +189,15 @@ final class DraftSession {
         text = AttributedString(body.text)
         storedHTML = body.html
         removedQuote = nil
+    }
+
+    /// Adds words under the text. A link is one in the mail too.
+    func write(_ words: String) {
+        guard phase == .ready, !isLocked, !words.isEmpty else { return }
+        var part = AttributedString(words)
+        if !isPlain, let url = URL(string: words), ["http", "https"].contains(url.scheme?.lowercased()) { part.link = url }
+        text += (text.characters.isEmpty || text.characters.last?.isNewline == true ? AttributedString() : AttributedString("\n")) + part
+        fieldsTouched = true
     }
 
     // MARK: Saving
@@ -362,10 +396,9 @@ final class DraftSession {
     private func tell(_ text: String) {
         let (actions, engine, id) = (model.actions, engine, draft.id)
         Task {
-            let router = Router.shared
-            for await isFree in Observations({ !router.isCovered && actions.last == nil && actions.failure == nil }) where isFree { break }
+            for await isFree in Observations({ !Router.shared.isCovered && actions.last == nil && actions.failure == nil }) where isFree { break }
             let isThere = (try? await engine.getDraft(id: id)) != nil
-            actions.show(.init(text: "\(text)", undo: isThere ? { router.sheet = .compose(ComposeRequest(start: .draft(id))) } : nil, seconds: 10, button: "Ouvrir"))
+            actions.show(.init(text: "\(text)", undo: isThere ? { Router.shared.sheet = .compose(ComposeRequest(start: .draft(id))) } : nil, seconds: 10, button: "Ouvrir"))
         }
     }
 

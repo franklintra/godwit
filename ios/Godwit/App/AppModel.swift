@@ -70,7 +70,7 @@ final class AppModel {
             }.value
             try await engine.hello(token: token)
             try await engine.setTimeZone(name: TimeZone.current.identifier)
-            await DraftSession.sweep(engine)
+            await DraftSession.sweep(engine, keeping: Windows.restoredDrafts())
             listen()
             await reload([.accounts, .folders, .views, .labels, .codes, .settings, .mail])
             state = .ready

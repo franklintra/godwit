@@ -5,16 +5,22 @@ import SwiftUI
 /// that the mail behind it can be read, and a draft is stored as it changes.
 struct ComposeView: View {
     let request: ComposeRequest
+    /// In a window of its own, not in a sheet over the mail.
+    var isWindow = false
 
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
+    @Environment(\.supportsMultipleWindows) private var hasWindows
+    @Environment(\.openWindow) private var openWindow
     @State private var session: DraftSession?
     @State private var isLeaving = false
     @State private var showsCopies = false
     @State private var source: AttachmentSource?
     @State private var isPickingTime = false
+    /// Something is held over the mail.
+    @State private var isTargeted = false
     @FocusState private var focus: ComposeFocus?
 
     var body: some View {
@@ -40,19 +46,38 @@ struct ComposeView: View {
         // The engine answers nothing before it is ready.
         .task(id: model.state == .ready) {
             guard model.state == .ready, session == nil else { return }
-            let opened = DraftSession(model: model)
-            session = opened
-            // Not cancelled with the view: a draft made meanwhile must be found again and go.
-            await Task { await opened.open(request) }.value
+            let opened = await OpenDrafts.shared.session(for: request, model)
+            // The sheet went meanwhile.
+            if Task.isCancelled { await OpenDrafts.shared.leave(opened) } else { session = opened }
+        }
+        // Ended in another window.
+        .onChange(of: session?.hasEnded) { _, now in
+            guard now == true, session?.phase == .ready else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                close()
+            }
         }
         .onChange(of: detent.wrappedValue) { _, now in if now == Router.titleOnly { focus = nil } }
         .onChange(of: focus) { _, now in if now != nil { detent.wrappedValue = .large } }
         .onChange(of: phase) { _, now in if now != .active { session?.saveInBackground() } }
         .onChange(of: model.draftChanges) { Task { await session?.checkElsewhere() } }
         .onDisappear {
-            // Only when the sheet is over, not when a camera covers it.
-            if let session, !isCurrent { Task { await session.vanish() } }
+            // Only when the sheet is over, not when a camera covers it. A window's end is Windows' to tell.
+            if let session, !isWindow, !isCurrent { Task { await OpenDrafts.shared.leave(session) } }
         }
+    }
+
+    private func close(isDone: Bool = false) {
+        if isWindow { Windows.shared.close(router, isDone: isDone) } else { dismiss() }
+    }
+
+    /// Takes the draft as it is to a window of its own.
+    private func moveToWindow(_ session: DraftSession) {
+        session.commitTyped()
+        OpenDrafts.shared.move(session)
+        openWindow(id: WindowID.draft, value: DraftWindow(draft: session.draft.id))
+        close()
     }
 
     /// The router's: a notification shrinks the sheet to show its mail. Once
@@ -62,7 +87,7 @@ struct ComposeView: View {
             if case .compose(let next) = router.sheet, next.id != request.id { Router.titleOnly } else { router.composeDetent }
         } set: { if isCurrent { router.composeDetent = $0 } }
     }
-    private var isCurrent: Bool { router.sheet?.id == request.id.uuidString }
+    private var isCurrent: Bool { isWindow || router.sheet?.id == request.id.uuidString }
 
     private var title: String {
         let subject = session?.subject.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -84,11 +109,16 @@ struct ComposeView: View {
                 .keyboardShortcut(.cancelAction)
                 .disabled(session?.isSending == true)
                 .confirmationDialog("Enregistrer ce brouillon ?", isPresented: $isLeaving) {
-                    Button("Supprimer le brouillon", role: .destructive) { Task { if await session?.discard() == true { dismiss() } } }
+                    Button("Supprimer le brouillon", role: .destructive) { Task { if await session?.discard() == true { close() } } }
                     Button("Enregistrer le brouillon") { Task { await leave() } }
                 }
         }
         if let session, session.phase == .ready {
+            if hasWindows, !isWindow {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Ouvrir dans une nouvelle fenêtre", systemImage: "macwindow.badge.plus") { moveToWindow(session) }.disabled(session.isLocked || !session.incoming.isEmpty)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) { AttachMenu(session: session, source: $source) }
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) { SendButton(session: session, send: { send(session, at: $0) }, isPicking: $isPickingTime) }
@@ -96,7 +126,7 @@ struct ComposeView: View {
     }
 
     private func cancel() {
-        guard let session, session.phase == .ready else { dismiss(); return }
+        guard let session, session.phase == .ready else { close(); return }
         if session.isTouched { isLeaving = true } else { Task { await leave() } }
     }
 
@@ -106,14 +136,14 @@ struct ComposeView: View {
             session.notice = .init(title: "Pièces jointes en cours", message: "Attendez la fin de l'ajout pour garder le brouillon avec elles.")
             return
         }
-        if await session.leave() { dismiss() } else { session.sayUnsaved("Le brouillon n'est pas enregistré") }
+        if await session.leave() { close() } else { session.sayUnsaved("Le brouillon n'est pas enregistré") }
     }
 
     private func send(_ session: DraftSession, at time: Date?) {
         Task {
             await session.send(at: time) {
-                let draft = session.draft
-                dismiss()
+                let draft = session.draft, router = isWindow ? Router.shared : router
+                close(isDone: true)
                 Task { await Outgoing.sent(draft, at: time, model: model, router: router) }
             }
         }
@@ -136,8 +166,13 @@ struct ComposeView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .dropDestination(for: PickedFile.self) { files, _ in
-            Task { for file in files { await session.attach(file) } }
+        .onDrop(of: [.item, .text, .url], isTargeted: $isTargeted) { items in
+            guard !session.isLocked else { return false }
+            Task { await session.take(items) }
+            return true
+        }
+        .overlay {
+            if isTargeted { RoundedRectangle(cornerRadius: 20).strokeBorder(.tint, lineWidth: 3).padding(6).allowsHitTesting(false).accessibilityHidden(true) }
         }
         .task { focus = firstField(session) }
         .modifier(AttachmentPickers(session: session, source: $source))
@@ -228,7 +263,7 @@ struct ComposeView: View {
                 Button("Réessayer") { Task { await session.saver?.flush() } }
             }
         }
-        if !request.warning.isEmpty { banner("Il manque des fichiers", request.warning) {} }
+        if !session.warning.isEmpty { banner("Il manque des fichiers", session.warning) {} }
         if session.draft.fromProgram {
             banner("Brouillon d'un programme", "Vérifiez les destinataires et le texte avant de l'envoyer.") {}
         }

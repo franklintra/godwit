@@ -90,6 +90,13 @@ struct BodyEditor: View {
             }
         }
         .focused(focus, equals: .body)
+        // The menu bar's Format acts on the text that has the keyboard.
+        .focusedValue(session)
+        .onChange(of: session.styleAsked) { _, asked in
+            guard let asked else { return }
+            session.styleAsked = nil
+            apply(asked)
+        }
         .scrollDisabled(true)
         .scrollContentBackground(.hidden)
         .fixedSize(horizontal: false, vertical: true)
@@ -124,6 +131,26 @@ struct BodyEditor: View {
         .keyboardShortcut("k")
         Spacer()
         button("Masquer le clavier", "keyboard.chevron.compact.down", on: false) { focus.wrappedValue = nil }
+    }
+
+    private func apply(_ style: DraftSession.Style) {
+        guard !session.isPlain else { return }
+        let typing = selection.typingAttributes(in: session.text), traits = MailFont.traits(typing.font, fonts)
+        let (underlined, struck) = (typing[MailFont.Underline.self] != nil, typing[MailFont.Strikethrough.self] != nil)
+        switch style {
+        case .bullets: toggle(.bullet)
+        case .numbers: toggle(.number)
+        case .bold, .italic, .underline, .strikethrough:
+            session.text.transformAttributes(in: &selection) { a in
+                let now = MailFont.traits(a.font, fonts)
+                switch style {
+                case .bold: a.font = MailFont.font(bold: !traits.bold, italic: now.italic)
+                case .italic: a.font = MailFont.font(bold: now.bold, italic: !traits.italic)
+                case .underline: a[MailFont.Underline.self] = underlined ? nil : .single
+                default: a[MailFont.Strikethrough.self] = struck ? nil : .single
+                }
+            }
+        }
     }
 
     private func style(_ label: LocalizedStringKey, _ image: String, on: Bool, _ change: @escaping (inout AttributeContainer) -> Void) -> some View {

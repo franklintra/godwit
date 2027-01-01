@@ -39,6 +39,8 @@ struct ReadingSettings: View {
 struct ComposeSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(SettingsDraft.self) private var draft
+    @Environment(\.supportsMultipleWindows) private var hasWindows
+    @AppStorage(DraftWindow.always) private var inWindow = false
     @State private var signatures: [Core.Signature] = []
     @State private var opened: Opened?
     @State private var failure = ""
@@ -69,6 +71,11 @@ struct ComposeSettings: View {
                 }
                 Toggle("Répondre dans le format reçu", isOn: draft.binding(\.replyInKind))
             } header: { Text("Nouveaux messages") }
+            if hasWindows {
+                Section {
+                    Toggle("Toujours écrire dans une nouvelle fenêtre", isOn: $inWindow)
+                } footer: { Text("Sinon, seulement quand Godwit ne remplit pas l'écran.") }
+            }
         }
         .task { await load() }
         .failureAlert($failure)

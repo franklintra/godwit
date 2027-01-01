@@ -65,9 +65,15 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        # One Router holds where the user is, so there is one window.
+        # Each window has its own Router (App/Windows.swift).
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          UIApplicationSupportsMultipleScenes: true
+        # Mail dragged inside the app (List/MailDrag.swift).
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: org.tranie.godwit.mail
+            UTTypeDescription: "Messages de Godwit"
+            UTTypeConformsTo:
+              - public.data
         UIBackgroundModes:
           - fetch
           - remote-notification
