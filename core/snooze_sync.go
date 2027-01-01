@@ -199,7 +199,7 @@ func (s *Service) returnSnoozes(ctx context.Context, accountID int64) error {
 	}
 	c := s.newSnoozeChange()
 	c.kind = SnoozeReturned
-	if err := c.bring(ctx, due, true, false); err != nil {
+	if err := c.bring(ctx, due, true, mailsync.BackDue); err != nil {
 		return err
 	}
 	return c.commit(ctx)
@@ -391,8 +391,11 @@ func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accoun
 		}
 		return err
 	}
-	release := mailsync.ReleaseBacks(accountID)
-	_, err = s.db.Execute(ctx, release.SQL, release.Args...)
+	release := []sqlite.Statement{mailsync.ReleaseBacks(accountID)}
+	if learned { // the whole account, not only the snooze folder
+		release = append(release, mailsync.ReleaseHome(accountID))
+	}
+	_, err = s.db.Transaction(ctx, release)
 	return err
 }
 
@@ -746,7 +749,7 @@ func (s *Service) giveBack(ctx context.Context, accountID int64, o ownSnooze, pr
 		return err
 	}
 	c := s.newSnoozeChange()
-	if err := c.bring(ctx, ms, false, false); err != nil {
+	if err := c.bring(ctx, ms, false, mailsync.BackRefused); err != nil {
 		return err
 	}
 	// Also the moves of mail that shows elsewhere by now.

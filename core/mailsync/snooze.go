@@ -313,6 +313,7 @@ func QueueSnooze(accountID, msg, src, dst int64, token string, seq int64, instea
 	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
 	p, args := asking(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}, msg, time.Time{})
 	return []sqlite.Statement{
+		CancelStay(msg, src),
 		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", instead.op),
 		opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'flags' AND "+opReturn+" AND "+cancelled, msg, instead.op),
 		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
@@ -374,13 +375,28 @@ func UnsentSnoozes(ctx context.Context, db *store.DB, accountID int64) (map[stri
 	return out, nil
 }
 
+// BackWhy is why a message comes back.
+type BackWhy int
+
+const (
+	BackDue     BackWhy = iota // its time has come
+	BackAsked                  // the user wants it now
+	BackUndone                 // he took back what he did
+	BackRefused                // the server did not take its state
+)
+
+// PutsAway is the SQL expression on ops of the token of the state that a move
+// puts mail away for, NULL for none.
+const PutsAway = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN json_extract(payload, '$.snooze') END)"
+
 // QueueBack queues moving message msg back out of the snooze folder src into
 // dst, for one transaction, and with unread marking it unread there first. Both
 // are held until ReleaseBacks. A move into src that nothing has sent yet is
 // cancelled instead: the message never left dst on the server, where the user
 // may have read it since, so what the server says of its flags holds from the
-// next sync on. asked is when the user asked for it, zero for the clock.
-func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool, asked time.Time) ([]sqlite.Statement, error) {
+// next sync on. But he may have moved it from there on another device, before he
+// put it away here: QueueHome.
+func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool, why BackWhy, now time.Time) ([]sqlite.Statement, error) {
 	r, err := db.Query(ctx, `SELECT id FROM ops WHERE message_id = ? AND kind = 'move' AND dst_folder_id = ? AND src_folder_id = ?
 		AND state = 'pending' AND attempts = 0 ORDER BY id DESC LIMIT 1`, msg, src, dst)
 	if err != nil {
@@ -399,7 +415,16 @@ func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64
 				SELECT ?, ?, 'flags', ?, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
 				Args: []any{accountID, msg, payload(flagsPayload{Remove: []string{`\Seen`}, In: src, DueAt: heldAt}), msg, cancel}})
 	}
-	p, args := asking(movePayload{Back: true, DueAt: heldAt}, msg, asked)
+	switch why {
+	case BackDue:
+		out = append(out, queueHome(msg, dst, cancel, 0))
+	case BackAsked:
+		out = append(out, queueHome(msg, dst, cancel, now.Unix()))
+	}
+	if why == BackDue || why == BackRefused {
+		now = time.Time{} // it gives way to any later time
+	}
+	p, args := asking(movePayload{Back: true, DueAt: heldAt}, msg, now)
 	return append(out, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
 		SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
 		Args: append(append([]any{accountID, msg, src, dst}, args...), msg, cancel)}), nil

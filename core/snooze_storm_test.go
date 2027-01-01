@@ -403,9 +403,9 @@ func (s *storm) apart() {
 
 	// Another on y, perhaps told at once over a bad connection.
 	told := failures(y)
-	last := pick()
+	last, logins := pick(), s.im.Logins()
 	undo := s.deed(y, m, last.where, last.until)
-	tried, left := false, false
+	tried, left := s.im.Logins() != logins, false // a device's first Snooze asks the server at once
 	try := func() {
 		if s.one(2) {
 			s.fault(false)
@@ -510,18 +510,31 @@ func (s *storm) apart() {
 	if end.where == "archive" || end.where == "trash" {
 		m.binned++
 	}
-	if !s.moves && len(places) == 2 && is(end) && slices.Contains(places, "INBOX") {
-		s.note("  twice now") // cut off between the two steps, hours ago
-		m.copies, two = append(m.copies, stormCopy{where: "inbox"}), true
-		m.arrived++
+	if !s.moves && tried && len(places) == 2 && is(end) { // cut off between the two steps, hours ago
+		other := places[0]
+		if other == s.folder(now(end).where) {
+			other = places[1]
+		}
+		for _, where := range []string{"inbox", "away", "archive", "trash"} {
+			if s.folder(where) == other {
+				s.note("  twice now, %s", where)
+				m.copies, two = append(m.copies, stormCopy{where: where}), true
+				if where == "away" && end.where != "away" {
+					m.until = first.until
+				}
+				if where == "inbox" || where == "away" {
+					m.arrived++
+				}
+			}
+		}
 	}
 	switch {
 	case !two && !undone && last.where == "away" && was.where == "inbox" && !left:
 		m.copies[at].read = read // it never left, and is as he left it elsewhere
-	case !two && !undone && last.where == "away" && !tried && was.until.After(s.now()):
+	case !two && !undone && last.where == "away" && !tried && was.until.After(s.now()) && was.where == "away":
 		m.copies[at].read = false // it was marked as it came back
 	default: // as things crossed
-		for _, where := range []string{"inbox", "archive", "trash"} {
+		for _, where := range []string{"inbox", "away", "archive", "trash"} {
 			reads := s.reads(where)[m.mid]
 			for _, i := range m.live(where) {
 				if len(reads) > 0 {
@@ -742,6 +755,16 @@ func (s *storm) ours(places map[string][]string) []string {
 // reads are the read marks of the mail in a folder of the server.
 func (s *storm) reads(where string) map[string][]bool {
 	out := map[string][]bool{}
+	if s.gmail { // All Mail has those of the other folders too
+		for mid, ms := range s.labels {
+			for _, m := range ms {
+				if in := m.Folders(); slices.Contains(in, s.folder(where)) && (where != "archive" || len(in) == 1) {
+					out[mid] = append(out[mid], m.Seen())
+				}
+			}
+		}
+		return out
+	}
 	for _, m := range serverFolder(s.t, s.ds[0], s.folder(where)) {
 		if !slices.Contains(m.flags, imap.FlagDeleted) {
 			out[m.mid] = append(out[m.mid], slices.Contains(m.flags, imap.FlagSeen))

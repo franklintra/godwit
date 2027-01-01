@@ -115,9 +115,11 @@ func (r *snoozeRow) newer(o *snoozeRow) int {
 }
 
 // snoozeCounts is the condition on snoozes alias s that its state counts: this
-// device's on its way to the server, or one that is in a snooze folder there.
+// device's on its way to the server, one that is in a snooze folder there, or one
+// that another device took away before this one moved the mail (pushSnoozes).
 const snoozeCounts = `s.kind = '` + mail.SnoozeWait + `' AND s.status != 'dropped' AND (s.status != '' OR EXISTS (SELECT 1 FROM snooze_locations l
-	JOIN folders f ON f.id = l.folder_id WHERE l.snooze_id = s.id AND l.deleted = 0 AND f.role = '` + mailsync.RoleSnoozed + `'))`
+	JOIN folders f ON f.id = l.folder_id WHERE l.snooze_id = s.id AND l.deleted = 0 AND f.role = '` + mailsync.RoleSnoozed + `')
+	OR EXISTS (SELECT 1 FROM ops o WHERE o.account_id = s.account_id AND o.state = 'pending' AND ` + mailsync.PutsAway + ` = s.token))`
 
 // snoozeRows reads the states that count, of accountID (0: every account), and
 // for each message they name the one that holds.
@@ -463,7 +465,7 @@ func (s *Service) UndoSnooze(ctx context.Context, u SnoozeUndo) error {
 	if err := c.forget(ctx, back, retimed); err != nil {
 		return err
 	}
-	if err := c.bring(ctx, back, false, true); err != nil {
+	if err := c.bring(ctx, back, false, mailsync.BackUndone); err != nil {
 		return err
 	}
 	return c.commit(ctx)
@@ -522,7 +524,7 @@ func (s *Service) Unsnooze(ctx context.Context, threadIDs []int64) (UnsnoozeUndo
 			return UnsnoozeUndo{}, err
 		}
 	}
-	if err := c.bring(ctx, ms, true, true); err != nil {
+	if err := c.bring(ctx, ms, true, mailsync.BackAsked); err != nil {
 		return UnsnoozeUndo{}, err
 	}
 	return undo, c.commit(ctx)
@@ -913,13 +915,9 @@ func dropSnooze(id int64) []sqlite.Statement {
 
 // bring moves ms from the snooze folder back to their account's inbox, unread
 // when unread is set. The server is told once this device has read what the
-// others said there (sendSnoozes). asked is false when only the clock says so,
-// which then gives way to any later time.
-func (c *snoozeChange) bring(ctx context.Context, ms []snoozeMail, unread, asked bool) error {
-	var at time.Time
-	if asked {
-		at = c.s.clk().Now()
-	}
+// others said there (sendSnoozes).
+func (c *snoozeChange) bring(ctx context.Context, ms []snoozeMail, unread bool, why mailsync.BackWhy) error {
+	at := c.s.clk().Now()
 	inbox := map[int64]int64{}
 	for _, m := range ms {
 		if _, ok := inbox[m.account]; !ok {
@@ -936,7 +934,7 @@ func (c *snoozeChange) bring(ctx context.Context, ms []snoozeMail, unread, asked
 		if unread {
 			c.stmts = append(c.stmts, localFlags(m.id, slices.DeleteFunc(strings.Fields(m.flags), isSeen)))
 		}
-		move, err := mailsync.QueueBack(ctx, c.s.db, m.account, m.id, m.folder, inbox[m.account], unread, at)
+		move, err := mailsync.QueueBack(ctx, c.s.db, m.account, m.id, m.folder, inbox[m.account], unread, why, at)
 		if err != nil {
 			return err
 		}

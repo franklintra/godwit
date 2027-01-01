@@ -155,6 +155,13 @@ func (m *GmailMessage) Folders() []string {
 	return slices.Sorted(maps.Keys(m.uids))
 }
 
+// Seen reports whether the message is read.
+func (m *GmailMessage) Seen() bool {
+	m.s.gmu.Lock()
+	defer m.s.gmu.Unlock()
+	return slices.Contains(m.flags, imap.FlagSeen)
+}
+
 // The memory backend writes FETCH responses holding its mailbox lock, and the
 // connection takes gmu to add X-GM items to them, so gmu is never held across
 // a call into the backend.

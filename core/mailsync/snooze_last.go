@@ -51,10 +51,30 @@ func QueueStay(accountID, msg, folder int64, token string, seq int64) []sqlite.S
 		Args: slices.Concat([]any{accountID, msg, folder, folder}, args, []any{msg})}}
 }
 
-// CancelStay takes back what QueueStay queued: the message is to leave the
-// folder, or waits for another state.
+// CancelStay takes back what QueueStay or queueHome queued: the message is to
+// leave the folder, or waits for another state.
 func CancelStay(msg, folder int64) sqlite.Statement {
 	return opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'move' AND src_folder_id = ? AND dst_folder_id = ? AND attempts = 0", msg, folder, folder)
+}
+
+// queueHome is the statement, after op cancel was cancelled, a move out of inbox
+// that puts message msg away, that it is in the inbox now. A move from the folder
+// to itself, like QueueStay's: held until the inbox was fetched (ReleaseHome), it
+// does nothing when the message is there. When the user had moved the mail on
+// another device before he put it away here, it follows or is told (rejoin).
+// asked is when he wanted it back, 0 when its time has come.
+func queueHome(msg, inbox, cancel, asked int64) sqlite.Statement {
+	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
+		SELECT account_id, message_id, 'move', ?1, ?1, json_set(json_remove(payload, '$.snooze', '$.before'), '$.due_at', ?4, '$.asked', max(` + opAsked + `, ?5)), (SELECT max(id) FROM ops WHERE message_id = ?2 AND state IN ` + unfinished + `), unixepoch()
+		FROM ops WHERE id = ?3 AND state = 'cancelled'`, Args: []any{inbox, msg, cancel, heldAt, asked}}
+}
+
+// opHome is the condition on ops that queueHome queued it.
+const opHome = "(kind = 'move' AND src_folder_id = dst_folder_id AND json_extract(payload, '$.snooze') IS NULL)"
+
+// ReleaseHome lets the account's go.
+func ReleaseHome(accountID int64) sqlite.Statement {
+	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE account_id = ? AND state = 'pending' AND " + opHome, Args: []any{accountID}}
 }
 
 // follow are the statements for message msg, which the server has no longer in
@@ -242,7 +262,8 @@ func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error
 				last = op
 			}
 			stmts = append(stmts, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, created_at)
-				SELECT account_id, message_id, 'move', ?, dst_folder_id, json_remove(payload, '$.before', '$.mark', '$.marked_at'), created_at FROM ops WHERE id = ?`, Args: []any{at, last}},
+				SELECT account_id, message_id, 'move', ?, dst_folder_id, CASE WHEN ` + PutsAway + ` IS NULL THEN json_remove(payload, '$.before', '$.mark', '$.marked_at', '$.due_at')
+					ELSE json_remove(payload, '$.before') END, created_at FROM ops WHERE id = ?`, Args: []any{at, last}},
 				opsTo(opConflict, fromAwaiting, "last_error = 'another device had moved the message'", "id = ?", op),
 				opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'move' AND id != (SELECT max(id) FROM ops WHERE message_id = ?)", keep, keep))
 		}

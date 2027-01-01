@@ -409,3 +409,51 @@ func TestSnoozeWentAndCameBack(t *testing.T) {
 		}
 	}
 }
+
+// The user archived a mail on his Mac, and then put it away on his phone, whose
+// list still had it. Its time comes before the phone has a connection, or he
+// wants it back: it is not in the inbox, and he is told. When he only takes back
+// what he did, there is nothing to tell.
+func TestSnoozeBackBeforeTheServerKnew(t *testing.T) {
+	for name := range stormServers {
+		for _, why := range []string{"its time came", "he wants it back", "undone"} {
+			t.Run(name+"/"+why, func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				mac, phone := ds[0], ds[1]
+				putOld(t, name, im, mac)
+				proven(t, mac, phone)
+				mac.clock.Advance(10 * time.Minute)
+				phone.clock.Advance(20 * time.Minute)
+				snoozeDeeds[2].do(t, mac, time.Time{})
+				mac.sync(t)
+				told := failures(phone)
+				u := phone.putAway(t, phone.clock.Now().Add(time.Hour), "old@x")
+				switch why {
+				case "its time came":
+					phone.clock.Advance(3 * time.Hour)
+					require.NoError(t, phone.s.returnSnoozes(bg, 0))
+				case "he wants it back":
+					phone.clock.Advance(time.Minute)
+					snoozeDeeds[1].do(t, phone, time.Time{})
+				case "undone":
+					require.NoError(t, phone.s.UndoSnooze(bg, u))
+				}
+				assert.Equal(t, []string{"old"}, phone.inbox(t))
+				for range 2 {
+					phone.sync(t)
+					mac.sync(t)
+				}
+				if problems := told(); why == "undone" {
+					assert.Empty(t, problems)
+				} else {
+					assert.Len(t, problems, 1)
+				}
+				assert.Equal(t, placesOf(name)["archive"], mac.where(t, name, "old@x"))
+				for _, d := range ds {
+					assert.Empty(t, d.inbox(t))
+				}
+				clean(t, ds...)
+			})
+		}
+	}
+}

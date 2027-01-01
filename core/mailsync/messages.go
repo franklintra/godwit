@@ -324,7 +324,7 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	if err := rejoin(ctx, db, accountID, r); err != nil {
 		return err
 	}
-	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opSnoozed+`, `+strayed+` FROM ops o JOIN messages m ON m.id = o.message_id LEFT JOIN folders f ON f.id = o.dst_folder_id
+	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opSnoozed+` OR src_folder_id = dst_folder_id, `+strayed+` FROM ops o JOIN messages m ON m.id = o.message_id LEFT JOIN folders f ON f.id = o.dst_folder_id
 		WHERE o.account_id = ? AND o.state = 'awaiting_claim'`, accountID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
