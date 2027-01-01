@@ -85,6 +85,8 @@ final class WitReading {
     func identify(_ mail: Int) async {
         guard let found = try? await engine.mailLanguage(messageID: mail), !Task.isCancelled else { return }
         languages[mail] = found
+        // Taken out of « Langues que je lis » since: what the line says is over.
+        if found.offer { muted[mail] = nil }
         if found.auto, translations[mail] == nil, Wit.shared.isReady { translate(mail, to: found.to) }
     }
 
