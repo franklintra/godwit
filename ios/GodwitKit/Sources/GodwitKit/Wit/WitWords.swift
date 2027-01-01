@@ -78,6 +78,7 @@ public enum WitWords {
         case "mark_as_read": "\(mails) marqué\(s) comme lu\(s)"
         case "mark_as_unread": "\(mails) marqué\(s) comme non lu\(s)"
         case "star_mail": "\(mails) suivi\(s)"
+        case "delete_mail": "\(mails) supprimé\(s)"
         default: "Suivi retiré de \(mails)"
         }
     }
@@ -129,27 +130,56 @@ public enum WitWords {
 
     // MARK: Failures
 
-    /// Why there is no answer: "ai:" and a code of ai.Code, or a code of ErrorCode.
+    /// Why there is no answer (WitTurn.failed): the server's own reason says more than the run's.
     public static func failure(_ reason: String) -> String {
-        switch reason {
-        case "ai:unauthorized", ErrorCode.modelAuth, ErrorCode.modelForbidden: "Le serveur de Wit a refusé la clé. Scannez à nouveau le code du Mac."
-        case "ai:rate_limited": "Trop de demandes en ce moment. Réessayez dans quelques minutes."
-        case "ai:unavailable", ErrorCode.modelUnavailable: "Le serveur de Wit ne répond pas. Vérifiez la connexion et Tailscale, puis réessayez."
-        case "ai:bad_response": "La réponse du modèle est incompréhensible. Réessayez, ou choisissez un autre modèle."
-        case "ai:incomplete": "La réponse s'est arrêtée avant la fin. Réessayez."
-        case "ai:stale", ErrorCode.staleApproval: "Le contenu a changé entre-temps. Recommencez."
-        case "ai:blocked": "Le masquage a bloqué cette demande : elle contient une donnée à protéger."
-        case ErrorCode.aiNotConfigured, ErrorCode.modelServiceNotFound: "Wit n'est pas réglé sur cet appareil. Scannez à nouveau le code du Mac."
-        case ErrorCode.modelNotFound: "Ce modèle n'existe plus. Choisissez-en un autre."
+        let parts = reason.split(separator: ":"), isRun = parts.first == "ai"
+        if parts.count > 2, let text = sentence(String(parts[2])) { return text }
+        if isRun, parts.count > 1 {
+            switch parts[1] {
+            case "unauthorized": return sentence("wit_key")!
+            case "rate_limited": return sentence("wit_busy")!
+            case "unavailable": return sentence("wit_unreachable")!
+            case "bad_response": return "La réponse du modèle est incompréhensible. Réessayez, ou choisissez un autre modèle."
+            case "incomplete", "cut": return "La réponse s'est arrêtée avant la fin. Réessayez."
+            case "stale": return "Le contenu a changé entre-temps. Recommencez."
+            case "blocked": return "Le masquage a bloqué cette demande : elle contient une donnée à protéger."
+            default: break
+            }
+        }
+        return sentence(reason) ?? "Wit n'a pas pu répondre. Réessayez."
+    }
+
+    /// The engine's codes that concern Wit; nil for another.
+    public static func sentence(_ code: String) -> String? {
+        switch code {
+        case "wit_key", ErrorCode.modelAuth, ErrorCode.modelForbidden: "Le serveur de Wit a refusé la clé. Scannez à nouveau le code du Mac."
+        case "wit_model", ErrorCode.modelNotFound: "Le serveur de Wit ne propose plus ce modèle. Choisissez-en un autre."
+        case "wit_busy": "Trop de demandes en ce moment. Réessayez dans un instant."
+        case "wit_unavailable", ErrorCode.modelUnavailable: "Le serveur de Wit répond, mais pas ses modèles. Réessayez plus tard."
+        case "wit_unreachable": "Le serveur de Wit est injoignable. Vérifiez la connexion et Tailscale, puis réessayez."
+        case "wit_timeout": "Le serveur de Wit met trop de temps à répondre. Réessayez."
+        case "wit_answer", "wit_server": "L'adresse enregistrée n'est pas celle d'un serveur Wit. Scannez à nouveau le code du Mac."
+        case "wit_off", ErrorCode.aiNotConfigured, ErrorCode.modelServiceNotFound: "Wit n'est pas réglé sur cet appareil. Scannez à nouveau le code du Mac."
         case ErrorCode.runActive: "Wit répond encore. Attendez la fin, ou arrêtez-le."
         case ErrorCode.skillDisabled, ErrorCode.skillNotFound: "Cette compétence est désactivée. Vous la trouvez dans Réglages › Wit."
         case ErrorCode.staleDraft: "Ce brouillon a changé entre-temps. Recommencez."
+        case ErrorCode.staleApproval: "Le contenu a changé entre-temps. Recommencez."
         case ErrorCode.draftGone: "Ce brouillon n'est plus là. Il a peut-être été envoyé ou supprimé."
         case ErrorCode.cleanupExpired: "Cette liste a plus de 24 heures. Demandez-en une nouvelle à Wit."
+        case ErrorCode.cleanupNotFound: "Cette liste n'existe plus."
         case ErrorCode.aiDeleteOff: "La suppression par Wit est désactivée."
+        case ErrorCode.invalidState: "Trop tard : cela a changé entre-temps."
         case ErrorCode.closed: "Le moteur de Godwit s'est arrêté. Fermez l'app, puis rouvrez-la."
-        default: "Wit n'a pas pu répondre. Réessayez."
+        default: nil
         }
+    }
+
+    /// What went wrong with a call; "" for a cancellation.
+    public static func sentence(_ error: any Error) -> String {
+        if error is CancellationError { return "" }
+        guard let e = error as? EngineError else { return "Wit n'a pas pu répondre. Réessayez." }
+        if e.is(ErrorCode.canceled) { return "" }
+        return sentence(e.code) ?? sentence(e.cause) ?? "Wit n'a pas pu le faire. Réessayez."
     }
 
     /// What FailQuestion keeps of a refusal, for `failure` to read.

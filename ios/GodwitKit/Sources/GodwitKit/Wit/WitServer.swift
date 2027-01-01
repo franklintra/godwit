@@ -10,9 +10,11 @@ public struct WitServer: Codable, Hashable, Sendable {
     public var defaultModel = ""
     public var smallModel = ""
     public var models: [String] = []
+    /// How many context tools it has.
+    public var tools = 0
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case url = "URL", key = "Key", keySet = "KeySet", defaultModel = "DefaultModel", smallModel = "SmallModel", models = "Models" }
+    enum CodingKeys: String, CodingKey { case url = "URL", key = "Key", keySet = "KeySet", defaultModel = "DefaultModel", smallModel = "SmallModel", models = "Models", tools = "Tools" }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
@@ -21,6 +23,7 @@ public struct WitServer: Codable, Hashable, Sendable {
         defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel) ?? ""
         smallModel = try c.decodeIfPresent(String.self, forKey: .smallModel) ?? ""
         models = try c.decodeIfPresent([String].self, forKey: .models) ?? []
+        tools = try c.decodeIfPresent(Int.self, forKey: .tools) ?? 0
     }
 }
 
@@ -30,8 +33,8 @@ extension Engine {
         do { return try await call("GetWitServer", [], zero: WitServer()) } catch let e as EngineError where e.isUnknownCall { return nil }
     }
     public nonisolated func setWitServer(_ server: WitServer) async throws { try await send("SetWitServer", [server]) }
-    /// Asks the server whether it answers, with the key it has; throws why not.
-    public nonisolated func checkWitServer() async throws { try await send("CheckWitServer", []) }
+    /// Asks the server now, with the key it has: what it lists, or why not.
+    public nonisolated func checkWitServer() async throws -> WitServer { try await call("CheckWitServer", [], zero: WitServer()) }
 }
 
 extension EngineError {

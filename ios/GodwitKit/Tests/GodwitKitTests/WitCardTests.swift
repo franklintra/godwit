@@ -74,6 +74,10 @@ private func approval(_ tool: String, _ args: String, form: String? = nil) -> Co
     var sorted = call("archive_mail")
     (sorted.isOver, sorted.output) = (true, json(#"{"applied":3,"batch_ids":[8]}"#))
     #expect(sorted.sorted?.count == 3 && sorted.sorted?.batches == [8])
+    var deleted = call("delete_mail")
+    (deleted.isOver, deleted.output) = (true, json(#"{"batch_id":9,"messages":12,"deleted_for_good_on":"2027-01-08"}"#))
+    #expect(deleted.sorted == .init(count: 12, batches: [9], until: "2027-01-08"))
+    #expect(WitWords.sorted("delete_mail", 12) == "12 e-mails supprimés")
     var list = call("propose_cleanup")
     (list.isOver, list.output) = (true, json(#"{"cleanup_list":{"list_id":5}}"#))
     #expect(list.cleanupList == 5)
@@ -86,6 +90,16 @@ private func approval(_ tool: String, _ args: String, form: String? = nil) -> Co
     #expect(WitWords.title(ofThought: "Je lis. Puis je réponds.", isLive: false) == "Je lis.")
     #expect(WitWords.duration(.milliseconds(400)) == "1 s")
     #expect(WitWords.duration(.seconds(95)) == "1 min 35 s")
+}
+
+@Test func failuresSayWhatToDo() {
+    #expect(WitWords.failure("ai:unavailable").contains("Tailscale"))
+    #expect(WitWords.failure("ai:unavailable:wit_unavailable").contains("pas ses modèles"))
+    #expect(WitWords.failure("ai:cut") == WitWords.failure("ai:incomplete"))
+    #expect(WitWords.failure("ai_not_configured").contains("code du Mac"))
+    #expect(WitWords.failure("ai:internal") == WitWords.failure("?"))
+    #expect(WitWords.sentence(CancellationError()).isEmpty)
+    #expect(WitWords.reason(EngineError(code: "x", cause: "run_active", message: "")) == "x")
 }
 
 // MARK: Rewriting

@@ -91,6 +91,7 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     let decided = resumed.after.turns.last!.calls.compactMap(\.approval)
     talk.settle(decided)
     #expect(shape(talk.turns.last) == "text(Je prépare.) create_draft unstar_mail-")
+    #expect(talk.isLive && talk.run == 2)
     for e in resumed.events { signal = talk.take(e) ?? signal }
     #expect(signal == .ended(run: 2))
     #expect(shape(talk.turns.last) == "text(Je prépare.) create_draft unstar_mail- text(C'est prêt.)")
@@ -98,6 +99,19 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     talk.load(resumed.after)
     #expect(shape(talk.turns.last) == "text(Je prépare.) create_draft unstar_mail- text(C'est prêt.)")
     #expect(talk.turns.last?.calls.first?.approval?.draftID != 0)
+}
+
+/// The run can be over before the app has read what was decided.
+@Test func aRunThatIsOverDoesNotGoOn() {
+    let asked = Step.named("interrupted"), resumed = Step.named("resumed")
+    var talk = WitTalk(asked.after)
+    let decided = resumed.after.turns.last!.calls.compactMap(\.approval)
+    talk.settle([decided[0]])
+    #expect(!talk.isLive, "one still waits")
+    for e in resumed.events { talk.take(e) }
+    talk.settle(decided)
+    #expect(!talk.isLive && talk.run == nil)
+    #expect(shape(talk.turns.last).hasPrefix("text(Je prépare.) create_draft unstar_mail-"))
 }
 
 /// Opened again while the approvals wait, the events before them are in what is read.

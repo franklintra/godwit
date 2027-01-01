@@ -60,8 +60,8 @@ public struct WitTurn: Hashable, Sendable, Identifiable {
     public internal(set) var masked = 0
     public internal(set) var warned = 0
     public internal(set) var canAskAgain = false
-    /// Why there is no answer, or not all of it: "ai:" and a code of ai.Code, or
-    /// a code of ErrorCode; "" for no failure.
+    /// Why there is no answer, or not all of it, for WitWords.failure: "ai:" and a
+    /// code of ai.Code, maybe with the server's own, or a code of ErrorCode; "" for no failure.
     public internal(set) var failed = ""
     public internal(set) var isStopped = false
     /// A run works on it now.
@@ -103,6 +103,8 @@ public struct WitTalk: Hashable, Sendable {
 
     private var nextID = 0
     private var filter = WitFilter()
+    /// The runs that ended: nothing more comes of them.
+    private var over: Set<Int> = []
     /// What asking in place took off, back if it comes to nothing.
     private var shelved: [WitTurn]?
 
@@ -279,14 +281,16 @@ public struct WitTalk: Hashable, Sendable {
         case "done", "error":
             turns[at].isLive = false
             if event.kind == "error" {
-                let code = event.err?.code.rawValue ?? ""
+                let code = event.err?.code.rawValue ?? "", detail = event.err?.detail ?? ""
                 turns[at].isStopped = code == "canceled"
-                if code != "canceled" { turns[at].failed = "ai:" + code }
+                // As the engine keeps it (core's failReason).
+                if code != "canceled" { turns[at].failed = "ai:" + code + (detail.hasPrefix("wit_") ? ":" + detail : "") }
             }
             for i in turns[at].parts.indices {
                 if case .call(var c) = turns[at].parts[i], c.phase == .running { c.isOver = true; turns[at].parts[i] = .call(c) }
             }
             run = nil
+            over.insert(event.runID)
             // Asked in place, stopped or failed: it replaced nothing.
             if event.kind == "error", shelved != nil { unshelve() } else { shelved = nil }
             return .ended(run: event.runID)
@@ -329,9 +333,12 @@ public struct WitTalk: Hashable, Sendable {
 
     /// Takes the approvals as they are now: decided here, elsewhere, or new.
     public mutating func settle(_ approvals: [Core.Approval]) {
+        let waited = turns.last.flatMap { $0.waiting.last?.runID }
         for a in approvals {
             if let at = turns.lastIndex(where: { $0.runs.contains(a.runID) || $0.calls.contains { $0.approval?.id == a.id } }) { settle([a], at) }
         }
+        // The last word given, the run goes on: its next event can take a while.
+        if let waited, !over.contains(waited), let last = turns.indices.last, turns[last].waiting.isEmpty { (turns[last].isLive, run) = (true, waited) }
     }
 
     private mutating func settle(_ approvals: [Core.Approval], _ at: Int) {

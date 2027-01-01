@@ -92,7 +92,11 @@ public struct WitBatchItem: Hashable, Sendable, Decodable, Identifiable {
 
 /// Questions of Wit, or the form of a tool server.
 public struct WitQuestions: Hashable, Sendable, Decodable {
-    public struct Option: Hashable, Sendable { public var label: String; public var about: String }
+    public struct Option: Hashable, Sendable {
+        public var label: String
+        public var about: String
+        public init(label: String, about: String = "") { (self.label, self.about) = (label, about) }
+    }
     public struct Question: Hashable, Sendable {
         public var question: String, header: String, about: String
         public var takesSeveral: Bool
@@ -172,6 +176,11 @@ public struct WitField: Hashable, Sendable {
     }
 }
 
+extension Core.Approval {
+    /// The number in the conversation of the one mail it is about; 0 for none.
+    public var mailNumber: Int { ["reply_to_mail", "forward_mail", "unsubscribe", "set_reply_deadline"].contains(tool) ? args["id"].number : 0 }
+}
+
 /// A cleanup list that a tool's result shows the user (core's witList).
 extension WitCall {
     public var cleanupList: Int? {
@@ -179,11 +188,22 @@ extension WitCall {
         let id = output["cleanup_list"]["list_id"].number
         return id > 0 ? id : nil
     }
-    /// What a sorting of mail did at once, and the numbers that UndoCleanup takes back.
-    public var sorted: (count: Int, batches: [Int])? {
-        guard WitWords.batches.contains(name), approval == nil, phase == .done else { return nil }
+    /// What a sorting of mail, or a delete that waits, did at once.
+    public struct Done: Hashable, Sendable {
+        public var count: Int
+        /// What UndoCleanup takes back.
+        public var batches: [Int]
+        /// The day a delete is for good, as YYYY-MM-DD.
+        public var until = ""
+    }
+    public var sorted: Done? {
+        guard approval == nil, phase == .done else { return nil }
+        if name == "delete_mail" {
+            let batch = output["batch_id"].number, count = output["messages"].number
+            return batch > 0 && count > 0 ? Done(count: count, batches: [batch], until: output["deleted_for_good_on"].text) : nil
+        }
         let batches = output["batch_ids"].items.map(\.number).filter { $0 > 0 }
-        return batches.isEmpty ? nil : (output["applied"].number, batches)
+        return WitWords.batches.contains(name) && !batches.isEmpty ? Done(count: output["applied"].number, batches: batches) : nil
     }
     /// What it searched for, when it says so.
     public var query: String {
