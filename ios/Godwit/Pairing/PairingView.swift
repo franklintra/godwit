@@ -183,8 +183,18 @@ private struct TransferPreview: View {
         if !preview.proxyHost.isEmpty { out.append(("Proxy", preview.proxyHost, "Toutes les connexions passeront par ce serveur.")) }
         if !preview.simpleLoginHost.isEmpty { out.append(("Adresses masquées", preview.simpleLoginHost, "")) }
         if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replacing(preview.pushReplaces, by: preview.pushHost))) }
+        if !preview.syncHost.isEmpty { out.append(("Compte Godwit", preview.syncHost, joining)) }
         if !preview.archiveHost.isEmpty { out.append(("Archive", preview.archiveHost, replacing(preview.archiveReplaces, by: preview.archiveHost))) }
         return out
+    }
+
+    private var joining: String {
+        let device = PairingUI.device
+        return switch preview.syncReplaces {
+        case "": "Brouillons, étiquettes et réglages seront les mêmes que sur vos autres appareils."
+        case preview.syncHost: "Cet \(device) y est déjà. Il le rejoindra à nouveau."
+        default: "Cet \(device) quittera le compte de \(preview.syncReplaces)."
+        }
     }
 
     /// What becomes of the server of that kind that this device has.
@@ -283,6 +293,8 @@ private struct TransferResult: View {
                 ForEach(result.added, id: \.id) { row($0.email, "Ajouté", "checkmark.circle.fill", .green) }
                 ForEach(result.skipped, id: \.self) { row($0, "Déjà sur cet \(PairingUI.device)", "checkmark.circle", .secondary) }
                 ForEach(result.failed, id: \.email) { row($0.email, $0.reason, "xmark.circle.fill", .red) }
+                if result.syncJoined { row("Compte Godwit", "Rejoint", "checkmark.circle.fill", .green) }
+                if !result.syncProblem.isEmpty { row("Compte Godwit", syncProblem, "exclamationmark.circle.fill", .orange) }
             } footer: {
                 if !result.failed.isEmpty { Text("Vous pouvez ajouter ces comptes à la main dans Réglages › Comptes.") }
             }
@@ -291,6 +303,12 @@ private struct TransferResult: View {
         .safeAreaInset(edge: .bottom) {
             PairingButton(title: "Continuer", action: done).frame(maxWidth: 440).padding(.horizontal, 24).padding(.bottom, 16)
         }
+    }
+
+    /// The engine tries a server that it cannot reach again while the code is good.
+    private var syncProblem: String {
+        result.syncProblem == "unreachable" ? "Le serveur ne répond pas. Activez Tailscale : Godwit réessaie pendant 15 minutes."
+            : "Cet \(PairingUI.device) n'a pas pu le rejoindre. Affichez un nouveau code, puis recommencez."
     }
 
     private func row(_ email: String, _ text: String, _ icon: String, _ colour: Color) -> some View {
