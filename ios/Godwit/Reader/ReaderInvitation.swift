@@ -15,6 +15,8 @@ struct ReaderInvitation: View {
     /// An answer that waits for the user's look at where it goes.
     @State private var asks: Ask?
     @State private var writes = false
+    /// The answer with a note, until the note's sheet is gone: iOS shows no question while one closes.
+    @State private var noted: Ask?
     @State private var adds = false
     @State private var showsGuests = false
     @ScaledMetric(relativeTo: .title2) private var leaf = 50
@@ -41,8 +43,12 @@ struct ReaderInvitation: View {
             Button("Envoyer la réponse") { send(ask.answer, note: ask.note, sure: true) }
             Button("Annuler", role: .cancel) {}
         } message: { _ in Text("Votre réponse part à \(invite?.organizer.email ?? ""), qui saura que vous lisez ce message.") }
-        .sheet(isPresented: $writes) {
-            InvitationNote(answer: ["accepted", "tentative", "declined"].first { $0 == invite?.status } ?? "accepted") { answer($0, note: $1) }
+        .sheet(isPresented: $writes, onDismiss: {
+            guard let given = noted else { return }
+            noted = nil
+            answer(given.answer, note: given.note)
+        }) {
+            InvitationNote(answer: ["accepted", "tentative", "declined"].first { $0 == invite?.status } ?? "accepted") { noted = Ask(answer: $0, note: $1) }
         }
         .sheet(isPresented: $adds) {
             if let invite { CalendarEditor(invite: invite) { added($0) }.ignoresSafeArea() }

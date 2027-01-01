@@ -17,6 +17,7 @@ final class MailIndex {
     /// Réglages › Confidentialité. On until the user turns it off.
     static let key = "spotlight"
     private static let tokenKey = "spotlightToken"
+    private static let faultsKey = "spotlight.faults"
     private static let step = 200
 
     private let index = CSSearchableIndex(name: "mail", protectionClass: .complete)
@@ -179,7 +180,14 @@ final class MailIndex {
     /// The engine's notes can be about another index: a restored iPhone has the mail and no index. Both start over then.
     private func claim() async throws -> Data {
         if isClaimed, let token = defaults.string(forKey: Self.tokenKey) { return Data(token.utf8) }
-        let state = try? await index.fetchLastClientState()
+        var state: Data?
+        do { state = try await index.fetchLastClientState() } catch {
+            // A passing fault must not cost the whole index; one that lasts does.
+            let faults = defaults.integer(forKey: Self.faultsKey) + 1
+            defaults.set(faults, forKey: Self.faultsKey)
+            if defaults.string(forKey: Self.tokenKey) != nil, faults < 4 { throw error }
+        }
+        defaults.removeObject(forKey: Self.faultsKey)
         if let token = defaults.string(forKey: Self.tokenKey), state == Data(token.utf8) {
             isClaimed = true
             return Data(token.utf8)
