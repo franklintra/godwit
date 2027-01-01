@@ -264,7 +264,8 @@ type flagsPayload struct {
 // asked for. After is the newest message stored here then: the same mail in a
 // newer one is where another device moved it, in an older one it is a copy. Mark
 // is the proof such a move found, at MarkedAt (unix milliseconds), that the inbox
-// has the copy of a move cut off before it (claimBack).
+// has the copy of a move cut off before it (claimBack). Again marks a move that
+// takes its message from where another device had put it (rejoin).
 type movePayload struct {
 	DueAt    int64                 `json:"due_at,omitempty"`
 	Before   *backend.MoveBaseline `json:"before,omitempty"`
@@ -272,6 +273,7 @@ type movePayload struct {
 	Back     bool                  `json:"back,omitempty"`
 	Asked    int64                 `json:"asked,omitempty"`
 	After    int64                 `json:"after,omitempty"`
+	Again    int                   `json:"again,omitempty"`
 	Mark     string                `json:"mark,omitempty"`
 	MarkedAt int64                 `json:"marked_at,omitempty"`
 }

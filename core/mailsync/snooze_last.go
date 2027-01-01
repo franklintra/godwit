@@ -70,7 +70,7 @@ func queueHome(msg, inbox, cancel, asked int64) sqlite.Statement {
 }
 
 // opHome is the condition on ops that queueHome queued it.
-const opHome = "(kind = 'move' AND src_folder_id = dst_folder_id AND json_extract(payload, '$.snooze') IS NULL)"
+const opHome = "(kind = 'move' AND src_folder_id = dst_folder_id AND " + PutsAway + " IS NULL)"
 
 // ReleaseHome lets the account's go.
 func ReleaseHome(accountID int64) sqlite.Statement {
@@ -222,13 +222,14 @@ func there(ctx context.Context, db *store.DB, o op) (bool, error) {
 // rejoin is for the moves of mail of the inbox or the snooze folder that the
 // server did not do, as a complete fetch has shown: another device had moved the
 // mail before. When the fetch stored the same mail after the user asked, that is
-// where it went (on Gmail the message itself tells). It becomes the message it was, and either is where it was to go
-// or takes its changes from there. An older copy is a mail that he did not mean.
+// where it went; on Gmail the message itself tells. It becomes the message it
+// was here, and either is where it was to go or takes its changes from there,
+// once. An older copy is a mail that he did not mean.
 func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	rows, err := db.Query(ctx, `SELECT o.id, m.id, w.id, f.id, f.id = o.dst_folder_id, o.asked, o.payload,
+	rows, err := db.Query(ctx, `SELECT o.id, m.id, w.id, f.id, f.id = o.dst_folder_id, o.again,
 			(SELECT id FROM ops WHERE message_id = m.id AND kind = 'move' AND state = 'pending' ORDER BY id DESC LIMIT 1)
-		FROM (SELECT *, `+opAsked+` AS asked, `+opSnoozed+` AS snoozed FROM ops) o JOIN messages m ON m.id = o.message_id
-		JOIN messages w ON w.id = m.id OR `+sameMail+`
+		FROM (SELECT *, `+opAsked+` AS asked, `+opSnoozed+` AS snoozed, (CASE WHEN json_valid(payload) THEN json_extract(payload, '$.again') END) IS NOT NULL AS again FROM ops) o
+		CROSS JOIN messages m ON m.id = o.message_id CROSS JOIN messages w ON w.id = m.id OR `+sameMail+`
 		JOIN message_locations l ON l.message_id = w.id AND l.server_ref IS NOT NULL JOIN folders f ON f.id = l.folder_id
 		WHERE o.account_id = ?1 AND o.state = 'awaiting_claim' AND (o.snoozed OR o.asked != 0) AND m.message_id != ''
 			AND (f.id = o.dst_folder_id OR f.role IN ('inbox', '`+RoleSnoozed+`')) AND (w.id = m.id OR EXISTS (SELECT 1 FROM folders WHERE account_id = ?1 AND role = '`+RoleSnoozed+`'))
@@ -242,8 +243,9 @@ func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error
 	}
 	done := map[int64]bool{}
 	for _, v := range rows.Values {
-		op, keep, drop, at, last := store.Int(v[0]), store.Int(v[1]), store.Int(v[2]), store.Int(v[3]), store.Int(v[7])
-		if done[keep] || done[drop] {
+		op, keep, drop, at, last := store.Int(v[0]), store.Int(v[1]), store.Int(v[2]), store.Int(v[3]), store.Int(v[6])
+		arrived, again := store.Int(v[4]) != 0, store.Int(v[5]) != 0
+		if done[keep] || done[drop] || again && !arrived {
 			continue
 		}
 		done[keep], done[drop] = true, true
@@ -254,7 +256,7 @@ func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error
 				return err
 			}
 		}
-		if store.Int(v[4]) != 0 {
+		if arrived {
 			stmts = append(stmts, opsTo(opDone, fromAwaiting, "", "id = ?", op))
 		} else {
 			// One move from where it is to where the last of them was to take it.
@@ -262,8 +264,8 @@ func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error
 				last = op
 			}
 			stmts = append(stmts, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, created_at)
-				SELECT account_id, message_id, 'move', ?, dst_folder_id, CASE WHEN ` + PutsAway + ` IS NULL THEN json_remove(payload, '$.before', '$.mark', '$.marked_at', '$.due_at')
-					ELSE json_remove(payload, '$.before') END, created_at FROM ops WHERE id = ?`, Args: []any{at, last}},
+				SELECT account_id, message_id, 'move', ?, dst_folder_id, json_set(CASE WHEN ` + PutsAway + ` IS NULL THEN json_remove(payload, '$.before', '$.mark', '$.marked_at', '$.due_at')
+					ELSE json_remove(payload, '$.before') END, '$.again', 1), created_at FROM ops WHERE id = ?`, Args: []any{at, last}},
 				opsTo(opConflict, fromAwaiting, "last_error = 'another device had moved the message'", "id = ?", op),
 				opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'move' AND id != (SELECT max(id) FROM ops WHERE message_id = ?)", keep, keep))
 		}

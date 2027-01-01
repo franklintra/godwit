@@ -321,6 +321,9 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 // deleted; the copy in the destination was imported as a message of its own.
 // A Gmail message still in another folder stays, shown where the server has it.
 func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) error {
+	if rows, err := db.Query(ctx, "SELECT 1 FROM ops WHERE account_id = ? AND state = 'awaiting_claim' LIMIT 1", accountID); err != nil || len(rows.Values) == 0 {
+		return err
+	}
 	if err := rejoin(ctx, db, accountID, r); err != nil {
 		return err
 	}
