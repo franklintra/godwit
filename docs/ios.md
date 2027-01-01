@@ -198,6 +198,14 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   Organizer, Attendees, Mine, Status, Recurrence, Cancelled, Changed}`, `AnswerInvitation(messageID, answer)` with "accepted", "tentative" or "declined",
   and `InvitationFile(messageID)` for a calendar app. The answer is a mail (iTIP REPLY) that leaves through the outbox, after the user's tap.
 
+### Translating foreign mail (contract)
+
+- The user reads French and English. A mail in any other language shows a button, « Traduire en anglais », over its text, on the Mac and
+  the phone. The language is found **on the device**: nothing leaves it before the tap.
+- Settings: `NoTranslate` (the languages he reads, `fr` and `en` for him), `TranslateTo` ("" the reading language; `en` for him), and
+  `TranslateMode`: "offer" (the button, the default), "auto" (translates when the mail opens) or "off". They travel to his other devices.
+- core: `MailLanguage(messageID) → MailLanguage{Lang, Offer, To}`, from the mail's text, stored with the message, "" when it is not sure.
+
 ### Who works where
 
 One branch each, merged into `feat/ios` by the main session. Shared files (`Router`, `GodwitApp`, `Demo`, `SettingsView`, `ReaderView`, `MailActions`,
