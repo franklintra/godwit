@@ -15,6 +15,7 @@ import (
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/store"
+	"github.com/godwit-email/godwit/core/wittest"
 	"github.com/godwit-email/godwit/internal/syncserver"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
@@ -706,4 +707,25 @@ func TestSyncAccountServerDrafts(t *testing.T) {
 	other.post()
 	round()
 	require.Empty(t, copies())
+}
+
+// Wit's server follows the account as the others do, and leaves with it: a
+// new key given on one device is enough for all.
+func TestSyncAccountWitServer(t *testing.T) {
+	setFor(t, &deviceLoopback, func(string) bool { return false })
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	door := wittest.Start(t, witKey, lookup)
+	require.NoError(t, mac.s.SetWitServer(bg, WitServer{URL: door.URL, Key: witKey}))
+	settle(ds...)
+	w, _, err := phone.s.witServer(bg)
+	require.NoError(t, err)
+	require.Equal(t, []any{door.URL, witKey, wittest.Models}, []any{w.URL, w.Key, w.Models})
+
+	require.NoError(t, mac.s.SetWitServer(bg, WitServer{}))
+	settle(ds...)
+	w, _, err = phone.s.witServer(bg)
+	require.NoError(t, err)
+	require.Empty(t, w.URL+w.Key)
 }
