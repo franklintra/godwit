@@ -142,9 +142,20 @@ func (a deviceArchive) server() ArchiveServer { return ArchiveServer{URL: a.URL,
 var (
 	deviceSettingNames = []string{"UILanguage", "ReadingLanguage", "ThreadView", "ThreadCollapse", "ThreadCollapseThreshold", "CollapseQuotes",
 		"LabelDisplay", "ListRowOrder", "NotifyNewMail", "NotifyPreview", "RemoteImages", "ImageRetentionDays", "Gravatar", "Favicons", "BIMI",
-		"SecurityWarnings", "VerifiedBadge", "SignatureDelimiter", "ComposeFormat", "ReplyInKind"}
+		"SecurityWarnings", "VerifiedBadge", "SignatureDelimiter", "ComposeFormat", "ReplyInKind",
+		"NoTranslate", "TranslateTo", "TranslateMode"}
 	deviceProxyNames = []string{"ProxyMode", "ProxyURL", "ProxyBypass", "ProxyUser"}
 )
+
+// portableSetting is the value of a setting as another device takes it: an AI
+// feature that runs unasked is only ever turned on by hand (ADR 0010), so mail
+// translated as it opens is offered there.
+func portableSetting(name string, v json.RawMessage) json.RawMessage {
+	if name == "TranslateMode" && string(v) == `"`+TranslateAuto+`"` {
+		return json.RawMessage(`"` + TranslateOffer + `"`)
+	}
+	return v
+}
 
 // redact has Redact hide every secret of p.
 func (p *devicePayload) redact() {
@@ -315,7 +326,7 @@ func (s *Service) gatherDevicePayload(ctx context.Context) (devicePayload, []Dev
 	p.Settings = map[string]json.RawMessage{}
 	take := func(names []string) {
 		for _, n := range names {
-			p.Settings[n] = all[n]
+			p.Settings[n] = portableSetting(n, all[n])
 		}
 	}
 	take(deviceSettingNames)
@@ -885,7 +896,7 @@ func mergeSettings(cur Settings, from map[string]json.RawMessage, names []string
 	}
 	for _, n := range names {
 		if v, ok := from[n]; ok {
-			all[n] = v
+			all[n] = portableSetting(n, v)
 		}
 	}
 	b, err := json.Marshal(all)
@@ -893,6 +904,8 @@ func mergeSettings(cur Settings, from map[string]json.RawMessage, names []string
 		return cur, err
 	}
 	next := cur
+	// Else Unmarshal writes into cur's own lists.
+	next.NoTranslate, next.MaskAllow, next.MaskRules, next.MaskWords = nil, nil, nil, nil
 	if err := json.Unmarshal(b, &next); err != nil {
 		return cur, fmt.Errorf("settings of the other device: %w", err)
 	}

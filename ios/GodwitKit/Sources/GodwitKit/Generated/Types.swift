@@ -3490,6 +3490,8 @@ extension Core {
         public var smallModel: String = ""
         public var defaultModelBy: String = ""
         public var translator: String = ""
+        public var translateTo: String = ""
+        public var translateMode: String = ""
         public var judgeService: String = ""
         public var judgeThreshold: Double = 0
         public var localAPI: Bool = false
@@ -3578,6 +3580,8 @@ extension Core {
             case smallModel = "SmallModel"
             case defaultModelBy = "DefaultModelBy"
             case translator = "Translator"
+            case translateTo = "TranslateTo"
+            case translateMode = "TranslateMode"
             case judgeService = "JudgeService"
             case judgeThreshold = "JudgeThreshold"
             case localAPI = "LocalAPI"
@@ -3667,6 +3671,8 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .smallModel) { smallModel = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .defaultModelBy) { defaultModelBy = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .translator) { translator = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .translateTo) { translateTo = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .translateMode) { translateMode = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .judgeService) { judgeService = v }
             if let v = try c.decodeIfPresent(Double.self, forKey: .judgeThreshold) { judgeThreshold = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .localAPI) { localAPI = v }
@@ -3756,6 +3762,8 @@ extension Core {
             try c.encode(smallModel, forKey: .smallModel)
             try c.encode(defaultModelBy, forKey: .defaultModelBy)
             try c.encode(translator, forKey: .translator)
+            try c.encode(translateTo, forKey: .translateTo)
+            try c.encode(translateMode, forKey: .translateMode)
             try c.encode(judgeService, forKey: .judgeService)
             try c.encode(judgeThreshold, forKey: .judgeThreshold)
             try c.encode(localAPI, forKey: .localAPI)
@@ -4409,6 +4417,38 @@ extension Core {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(scoped, forKey: .scoped)
             if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
+        }
+    }
+}
+
+extension Core {
+    /// MailLanguage is the language a mail is written in and what the reader
+    /// offers for it.
+    public struct MailLanguage: Codable, Hashable, Sendable {
+        public var lang: String = ""
+        public var offer: Bool = false
+        public var auto: Bool = false
+        public var to: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case lang = "Lang"
+            case offer = "Offer"
+            case auto = "Auto"
+            case to = "To"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .lang) { lang = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .offer) { offer = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .auto) { auto = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .to) { to = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(lang, forKey: .lang)
+            try c.encode(offer, forKey: .offer)
+            try c.encode(auto, forKey: .auto)
+            try c.encode(to, forKey: .to)
         }
     }
 }
@@ -5244,6 +5284,7 @@ extension Core {
         public var text: String = ""
         public var preserveHTML: Bool = false
         public var lang: String = ""
+        public var again: Bool = false
         public init() {}
         enum CodingKeys: String, CodingKey {
             case kind = "Kind"
@@ -5251,6 +5292,7 @@ extension Core {
             case text = "Text"
             case preserveHTML = "PreserveHTML"
             case lang = "Lang"
+            case again = "Again"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -5259,6 +5301,7 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .preserveHTML) { preserveHTML = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .lang) { lang = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .again) { again = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -5267,6 +5310,7 @@ extension Core {
             try c.encode(text, forKey: .text)
             try c.encode(preserveHTML, forKey: .preserveHTML)
             try c.encode(lang, forKey: .lang)
+            try c.encode(again, forKey: .again)
         }
     }
 }

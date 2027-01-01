@@ -163,6 +163,7 @@ type Service interface {
 	MCPHTTPToken(ctx context.Context) (string, error)
 	MCPScope(ctx context.Context) (core.MCPScope, error)
 	MessageGist(ctx context.Context, messageID int64) (string, error)
+	MailLanguage(ctx context.Context, messageID int64) (core.MailLanguage, error)
 	MessageLabels(ctx context.Context, ids []int64) (map[int64][]core.AppliedLabel, error)
 	ModelServiceAvatar(ctx context.Context, id int64) (core.Avatar, error)
 	MoveFrom(ctx context.Context, ids []int64, from, folderID int64) error

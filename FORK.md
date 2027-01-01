@@ -64,6 +64,12 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   upstream changes `takeBack`, `ResolveOutbox`'s discard, `processOutbox` or `inUndoWindow`, keep the `isAnswer` and
   `answerReplaced` parts. `mail.Outgoing.Reply` adds the calendar part to `Build`. The tables are in `store.ForkMigrations`.
 
+- Fork only: the offer to translate mail in a language the user does not read (`core/lang`, `core/mail/languages.go`,
+  `core/maillanguage.go`, `app/reader_language.go`). The language is found on the device. `translationLine` replaces the
+  reader's line for a translation: when upstream changes that part of `aiArea`, change it there. `RunSkill("translate")`
+  goes to `Settings.TranslateTo`, and `Target.Again` passes over the cache. After a change of what `mail.Languages`
+  answers, raise `languageVersion`. The table `message_languages` is in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

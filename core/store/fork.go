@@ -419,6 +419,18 @@ var ForkMigrations = []ForkMigration{{
 		`CREATE INDEX invitation_answers_uid ON invitation_answers(uid)`,
 		`CREATE INDEX invitation_answers_outbox ON invitation_answers(outbox_id)`,
 	},
+}, {
+	Name: "message-languages",
+	Stmts: []string{
+		// The languages a message is written in, found on this device as it
+		// first opens (core.MailLanguage): tags by size with a space between,
+		// '' when that is not clear. version is the detector's: a row of an
+		// older one is found again.
+		`CREATE TABLE message_languages (
+			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			languages TEXT NOT NULL,
+			version INTEGER NOT NULL)`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

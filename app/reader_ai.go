@@ -45,8 +45,8 @@ type aiRun struct {
 	target            core.Target // what it ran on
 }
 
-// fetch is a read for the reader: done once it succeeded; a failure keeps
-// err for a retry. at is the session of the last attempt, by its visit:
+// fetch is a read for the reader: done once it succeeded, when then runs; a
+// failure keeps err for a retry. at is the session of the last attempt, by its visit:
 // the fetch outlives sessions, so it must not hold one.
 type fetch[T any] struct {
 	latest // only the newest read lands
@@ -54,6 +54,7 @@ type fetch[T any] struct {
 	done   bool
 	err    error
 	at     uint64
+	then   func()
 }
 
 // fetchInto reads into f unless it is read, being read, or (without force)
@@ -88,6 +89,9 @@ func fetchInto[T any](r *reader, f *fetch[T], force bool, get func(context.Conte
 			return
 		}
 		f.v, f.done = v, true
+		if f.then != nil {
+			f.then()
+		}
 	})
 }
 
@@ -97,6 +101,8 @@ type msgAI struct {
 	sumShown    *bool // the Summary action's choice; nil follows Settings.SummaryMode
 	translation *aiRun
 	showTr      bool // the translation was asked to show
+	language    fetch[core.MailLanguage]
+	noModel     bool // the offered translation was asked for, with nothing to translate with
 	result      *aiResult
 	cards       fetch[[]core.Card]
 	tags        fetch[[]core.Tag]
@@ -152,6 +158,11 @@ func (r *reader) readingLang() string {
 	return cmp.Or(st.ReadingLanguage, st.UILanguage, r.p.a.sysLang, "en")
 }
 
+// translateLang is the language mail is translated into.
+func (r *reader) translateLang() string {
+	return cmp.Or(r.p.a.settings.TranslateTo, r.readingLang())
+}
+
 // shortLang names a reading language in the UI's language, briefly: 中文, not 简体中文.
 func shortLang(tag string) string {
 	base, _, _ := strings.Cut(strings.ToLower(tag), "-")
@@ -159,7 +170,7 @@ func shortLang(tag string) string {
 	case "de", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "ru", "tr", "vi", "zh":
 		return i18n.T("reader.lang." + base)
 	}
-	return i18n.T("reader.lang.en")
+	return languageName(tag)
 }
 
 // summaryShown reports whether a message's summary shows: with a model,
@@ -180,9 +191,9 @@ func summaryOnOpen(st core.Settings) bool {
 }
 
 // trShown reports whether a message shows its translation: asked for, and
-// into the current reading language.
+// into the language mail is translated into now.
 func (r *reader) trShown(st *msgAI) bool {
-	return st.showTr && st.translation != nil && st.translation.lang == r.readingLang()
+	return st.showTr && st.translation != nil && st.translation.lang == r.translateLang()
 }
 
 // translatedSubject is the subject translation of the newest message shown
@@ -239,6 +250,7 @@ func (r *reader) startFor(id int64) {
 	}
 	r.loadCards(id, false)
 	r.loadTags(id, false)
+	r.autoTranslate(id)
 }
 
 func (r *reader) loadCards(id int64, force bool) {
@@ -343,7 +355,8 @@ func (r *reader) streamOn(t core.Target, skill string) *aiRun {
 	a, ctx, start := r.p.a, r.aiContext(), r.runSkill
 	run := &aiRun{running: true, lang: r.readingLang(), markdown: &markdown.Options{OnLink: a.openLink}, target: t}
 	if skill == "translate" {
-		run.markdown = nil
+		run.markdown, run.lang = nil, r.translateLang()
+		t.Lang = a.settings.TranslateTo // as set here, saved or not
 	}
 	a.do(func(context.Context) error {
 		ch, err := start(ctx, skill, t)
@@ -408,8 +421,8 @@ func (r *reader) toggleSummary() {
 	}
 }
 
-// toggleTranslate shows a message translated into the reading language
-// (translating it again when that changed), or its original again.
+// toggleTranslate shows a message translated into translateLang (translating
+// it again when that changed), or its original again.
 func (r *reader) toggleTranslate(id int64) {
 	st := r.state(id)
 	if r.trShown(st) {
@@ -417,7 +430,7 @@ func (r *reader) toggleTranslate(id int64) {
 		return
 	}
 	st.showTr = true
-	if tr := st.translation; tr == nil || tr.err != nil || tr.lang != r.readingLang() {
+	if tr := st.translation; tr == nil || tr.err != nil || tr.lang != r.translateLang() {
 		st.translation = r.stream(id, "translate")
 	}
 }
@@ -561,12 +574,10 @@ func (r *reader) aiTools() {
 // aiArea shows above a message's body: its summary, the menu's result and
 // the translation's notice.
 func (r *reader) aiArea(m core.MessageSummary) {
-	c := ui.Current()
 	st := r.ai[m.ID]
 	if st == nil {
 		return
 	}
-	t, th := theme.Of(), ui.Untrack(c.Theme)
 	if len(r.msgs) == 1 { // a thread's shows under its subject (summaryPanel)
 		r.summaryPanel(m)
 	}
@@ -577,13 +588,7 @@ func (r *reader) aiArea(m core.MessageSummary) {
 			r.aiBodyState(res.run, hasContent, nil)
 		})
 	}
-	if tr := st.translation; r.trShown(st) && !(tr.done && strings.TrimSpace(tr.text) == "") {
-		ui.Row().Style(style.Wrap(true), style.Gap(th.Space(2)), style.Align(style.Center)).Children(func() {
-			ui.Icon(icons.Get("languages")).Style(style.Width(theme.IconSm), style.Height(theme.IconSm)).Style(style.TextColor(t.Muted))
-			kit.Text(modelLabel(i18n.Tf("reader.ai.translated", shortLang(tr.lang), tr.model)), t.Text.Xs).Style(style.TextColor(t.Muted))
-			kit.Button(i18n.T("reader.ai.show_original"), kit.ButtonOpts{Variant: kit.Link, Size: kit.SizeXs}).OnClick(func() { defer live.Bump(); r.toggleTranslate(m.ID) })
-		})
-	}
+	r.translationLine(m.ID, st)
 }
 
 // summaryOn reports whether a message's summary panel shows.

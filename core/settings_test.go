@@ -27,7 +27,7 @@ func TestSettingsDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Settings{Theme: "system", Density: "standard", DarkTheme: DefaultDarkTheme, FontSize: 14, SettingsVersion: 8, ReplyLanguage: "match",
 		BackgroundReceive: "until_quit", ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, ThreadCollapse: true, ThreadCollapseThreshold: 5, RemoteImages: "auto", AutoLabel: true, LabelDisplay: "both", JudgeThreshold: 0.8, BackgroundSync: "inbox",
-		MCPSend: "confirm", MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: "off", Masking: true, MaskCategories: defaultMaskCategories(),
+		MCPSend: "confirm", MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: "off", TranslateMode: "offer", Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, ProxyMode: "system",
 		MsgvaultHost: "personal", AgentMailFollowups: true,
 		ModelCatalog: true, PluginRegistry: true, Gravatar: true, Favicons: true, BIMI: true, UpdateChecks: true}, got)
@@ -195,6 +195,8 @@ func TestSettingsValidation(t *testing.T) {
 		"bodyfont":       func(x *Settings) { x.BodyFontSize = 33 },
 		"lang":           func(x *Settings) { x.UILanguage = "zh_CN!" },
 		"notrans":        func(x *Settings) { x.NoTranslate = []string{"en", "x y"} },
+		"translate to":   func(x *Settings) { x.TranslateTo = "x y" },
+		"translate mode": func(x *Settings) { x.TranslateMode = "always" },
 		"narrow":         func(x *Settings) { x.SidebarWidth = 239 },
 		"wide":           func(x *Settings) { x.SidebarWidth = 481 },
 		"list":           func(x *Settings) { x.ListWidth = 279 },

@@ -771,6 +771,11 @@ extension Engine {
     /// labels in the order set. Accounts, folders and labels deleted since are gone.
     public nonisolated func mcpScope() async throws -> Core.MCPScope { try await call("MCPScope", [], zero: Core.MCPScope()) }
 
+    /// MailLanguage finds the language of a message from its text, on this device,
+    /// and keeps it with the message. It reads no other message and asks no model.
+    /// It is none of an encrypted message.
+    public nonisolated func mailLanguage(messageID: Int) async throws -> Core.MailLanguage { try await call("MailLanguage", [messageID], zero: Core.MailLanguage()) }
+
     /// MailboxUnread is the unread mail of each identity shown as a mailbox
     /// (Identity.Mailbox also or only), by identity ID: what its sidebar row
     /// counts. An identity with Mailbox off has no entry.

@@ -142,6 +142,7 @@ ListTranslators
 LoadOlder
 MCPHTTPStatus
 MCPScope
+MailLanguage
 MailboxUnread
 MarkAllAsRead
 MarkViewRead

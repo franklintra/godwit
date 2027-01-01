@@ -327,8 +327,8 @@ type Service struct {
 
 	arch archiveState // the user's mail archive (archiveserver.go)
 
-	wit   witState // the user's server for Wit (witserver.go)
-	phone bool     // tests: this Service is a phone's (isPhone)
+	wit      witState   // the user's server for Wit (witserver.go)
+	phone    bool       // tests: this Service is a phone's (isPhone)
 	inviteMu sync.Mutex // one answer to an invitation at a time (AnswerInvitation)
 
 	closeOnce sync.Once

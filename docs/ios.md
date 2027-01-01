@@ -230,6 +230,21 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - The phone: `ReaderInvitation` is the card, and `InvitationWords` and `CalendarRule` (GodwitKit) its words and the rule that EventKit takes.
   `EKEventEditViewController` runs outside the app: no usage text and no permission.
 
+### Translating foreign mail (contract)
+
+- The user reads French and English. A mail in any other language shows a button, « Traduire en anglais », over its text, on the Mac and
+  the phone. The language is found **on the device**: nothing leaves it before the tap.
+- Settings: `NoTranslate` (the languages he reads, `fr` and `en` for him), `TranslateTo` ("" the reading language; `en` for him), and
+  `TranslateMode`: "offer" (the button, the default), "auto" (translates when the mail opens) or "off". They travel to his other devices,
+  where "auto" arrives as "offer": only the user turns on AI that runs unasked. The target language, the reading language and the
+  interface's count as read without being in `NoTranslate`.
+- core: `MailLanguage(messageID) → MailLanguage{Lang, Offer, Auto, To}`, from the mail's text, stored with the message. `Lang` is "" when it
+  is not sure. `Offer`: show the button. `Auto`: translate now, without a tap ("auto", never for junk). `To` is the language to ask for.
+- The button is `RunSkill("translate", Target{Kind: "message", ID, PreserveHTML: true, Lang: To})`. « Traduire à nouveau » adds `Again: true`,
+  which passes over the cache. « Ne plus proposer pour l'allemand » adds `Lang` to `NoTranslate`, with undo. Ask `MailLanguage` again after
+  `settings.changed`, and after `LoadFullBody`. A mail that a program opened is not translated by "auto".
+- A mail with a good part in a language he reads (a Swiss company's German and French) has no button.
+
 ### Who works where
 
 One branch each, merged into `feat/ios` by the main session. Shared files (`Router`, `GodwitApp`, `Demo`, `SettingsView`, `ReaderView`, `MailActions`,
