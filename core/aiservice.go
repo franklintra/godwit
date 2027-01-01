@@ -40,6 +40,8 @@ type Target struct {
 	Text string
 	// PreserveHTML translates message text nodes for the reader, without rewriting markup.
 	PreserveHTML bool
+	// Lang is the language the skill writes in; "" the reading language.
+	Lang string `json:",omitempty"`
 }
 
 const (
@@ -139,7 +141,7 @@ func (s *Service) runSkill(ctx context.Context, end func(), name string, t Targe
 	if err != nil {
 		return nil, err
 	}
-	lang := s.readingLanguage(ctx)
+	lang := cmp.Or(t.Lang, s.readingLanguage(ctx))
 	system := sk.Body + "\n\n" + ai.UntrustedSystemNote + "\n\nAnswer in " + lang + "."
 	translate := name == "translate"
 	var keep []string // translate's own setting, part of its cache key

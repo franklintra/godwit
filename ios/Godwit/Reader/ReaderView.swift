@@ -74,6 +74,7 @@ private struct ReaderPane: View {
             .toolbar { bar }
             .task(id: model.changes) { await talk.load() }
             .task { await talk.loadPeople() }
+            .witReads(talk)
             .onAppear { onScreen = true }
             .onDisappear { onScreen = false }
             .onChange(of: onScreen && phase == .active, initial: true) { _, now in talk.visible = now }
@@ -114,12 +115,24 @@ private struct ReaderPane: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         heading
+                        WitSummary(talk: talk) { id in
+                            if !talk.open.contains(id), let mail = talk.mails.first(where: { $0.id == id }) { talk.toggle(mail) }
+                            withAnimation { proxy.scrollTo(id, anchor: .top) }
+                        }
+                        .padding(.horizontal).padding(.bottom, 12)
+                        .id(WitReading.Place.summary)
                         mails
+                        WitReplies(talk: talk).id(WitReading.Place.replies)
                     }
                     .padding(.bottom, 24)
                 }
                 .onScrollPhaseChange { _, now in if now == .interacting { moved = true } }
                 .onScrollGeometryChange(for: Int.self) { Int($0.contentOffset.y / 100) } action: { _, _ in talk.scrolled() }
+                .onChange(of: talk.wit.goal) { _, goal in
+                    guard let goal else { return }
+                    (talk.wit.goal, moved) = (nil, true)
+                    withAnimation { proxy.scrollTo(goal, anchor: goal == .summary ? .top : .bottom) }
+                }
                 // The open mail grows as it is read: it stays at the top until the user scrolls.
                 .onChange(of: talk.focus?.size, initial: true) {
                     guard !moved, let first = talk.focus?.id else { return }
@@ -130,9 +143,15 @@ private struct ReaderPane: View {
         }
     }
 
+    /// The mail's, or Wit's translation of it with the mail's.
+    private var subject: String {
+        if let mail = talk.focus, talk.wit.texts(of: mail.id) != nil, let translated = talk.wit.translations[mail.id]?.subject, !translated.isEmpty { return translated }
+        return talk.thread?.subject.isEmpty == false ? talk.thread!.subject : "(Sans objet)"
+    }
+
     private var heading: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: talk.thread?.subject.isEmpty == false ? talk.thread!.subject : "(Sans objet)")
+            Text(verbatim: subject)
                 .font(.title2.bold()).textSelection(.enabled).accessibilityAddTraits(.isHeader)
             let labels = talk.labels.compactMap { l in model.labels.first { $0.id == l.labelID } }
             if !labels.isEmpty {
@@ -212,6 +231,8 @@ private struct ReaderPane: View {
             .disabled(talk.acted.isEmpty)
         }
         if width == .compact { ToolbarSpacer(.flexible, placement: .bottomBar) }
+        ToolbarItem(placement: place) { WitReaderButton(talk: talk) }
+        if width == .compact { ToolbarSpacer(.flexible, placement: .bottomBar) }
         ToolbarItemGroup(placement: place) {
             Menu("Répondre", systemImage: "arrowshape.turn.up.left") {
                 Button("Répondre", systemImage: "arrowshape.turn.up.left") { answer(.reply) }
@@ -237,6 +258,7 @@ private struct ReaderPane: View {
             }
             Button("Étiquettes", systemImage: "tag") { sheet = .labels }
         }
+        WitReaderActions(talk: talk)
         if isAway {
             Button("Changer l'heure…", systemImage: "clock") { sheet = .snooze }
         } else if talk.isInInbox {

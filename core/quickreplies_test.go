@@ -128,6 +128,29 @@ func TestQuickRepliesOff(t *testing.T) {
 	assert.Empty(t, e.srv.Requests())
 }
 
+// Asked by the user, the setting and a newsletter's label do not stand in the way.
+func TestSuggestReplies(t *testing.T) {
+	e := newSkillEnv(t)
+	st, _ := e.s.GetSettings(t.Context())
+	st.QuickReplies = false
+	_, err := e.s.SetSettings(t.Context(), st)
+	require.NoError(t, err)
+	_, err = e.s.db.Execute(t.Context(), "INSERT INTO message_labels(message_id, label_id, source, active) SELECT ?, id, 'auto', 1 FROM labels WHERE slug = 'newsletter'", e.msg)
+	require.NoError(t, err)
+	e.srv.Script(testllm.Turn{Text: []string{`{"replies":[{"label":"Accept","html":"<p>Yes, with pleasure.</p>"}]}`}})
+	rs, err := e.s.SuggestReplies(t.Context(), e.msg)
+	require.NoError(t, err)
+	require.Len(t, rs, 1)
+	assert.Equal(t, "Accept", rs[0].Label)
+	assert.Len(t, e.srv.Requests(), 1)
+
+	own := addMessage(t, e.s, "Re: Plans", "Me <ME@x>", "Sounds good", "", 1_700_000_300)
+	rs, err = e.s.SuggestReplies(t.Context(), own)
+	require.NoError(t, err)
+	assert.Empty(t, rs)
+	assert.Len(t, e.srv.Requests(), 1)
+}
+
 func TestQuickRepliesSkipOwnMessage(t *testing.T) {
 	e := newSkillEnv(t)
 	own := addMessage(t, e.s, "Re: Plans", "Me <ME@x>", "Sounds good", "", 1_700_000_300)

@@ -9,6 +9,6 @@ let package = Package(
     products: [.library(name: "GodwitKit", targets: ["GodwitKit"])],
     targets: [
         .target(name: "GodwitKit"),
-        .testTarget(name: "GodwitKitTests", dependencies: ["GodwitKit"]),
+        .testTarget(name: "GodwitKitTests", dependencies: ["GodwitKit"], exclude: ["Fixtures"]),
     ]
 )

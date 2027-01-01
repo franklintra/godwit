@@ -44,6 +44,12 @@ final class DraftSession {
     private(set) var senderProblem: String?
     private(set) var isSending = false
     private(set) var isChangingSender = false
+    /// Wit has the text, or waits for a word on what it made of it: nothing is typed meanwhile.
+    var isWithWit = false
+    /// The stored revision that Wit's last change made, for its undo.
+    private var witRevision: Int?
+    /// The program that wrote in this draft is Wit, and the user took each change themselves.
+    private(set) var isWitsOnly = false
     private(set) var incoming: [Incoming] = []
     var attachmentProblem: String?
     private(set) var removedQuote: String?
@@ -69,7 +75,7 @@ final class DraftSession {
 
     var recipients: [String] { to + cc + bcc }
     var isPlain: Bool { draft.format == "plain" }
-    var isLocked: Bool { isSending || isChangingSender }
+    var isLocked: Bool { isSending || isChangingSender || isWithWit }
     var isHidden: Bool { draft.masked || !draft.simpleLoginAlias.isEmpty }
     var files: [Core.DraftAttachment] { draft.attachments.filter { $0.contentID.isEmpty } }
 
@@ -461,6 +467,48 @@ final class DraftSession {
         if before == storedHTML { storedHTML = body.html }
         draft = d
     }
+
+    // MARK: Wit
+
+    /// Runs op on the draft as stored, with all that was typed in it; nil when it could not be stored.
+    func atStored<T: Sendable>(_ op: @escaping @MainActor (Int) async throws -> T) async throws -> T? {
+        guard let saver, !isClosed else { return nil }
+        return try await saver.run { revision in (revision, try await op(revision)) }
+    }
+
+    /// Runs op, by which the engine writes Wit's text, then shows the draft as
+    /// it is stored; false when it changed elsewhere, and nothing was written.
+    func changeWithWit(_ op: @escaping @MainActor () async throws -> Void) async throws -> Bool {
+        guard let saver, !isClosed else { return false }
+        let wasOwn = !draft.fromProgram
+        let now: Int? = try await saver.run { [self] _ in
+            try await op()
+            let now = try await engine.getDraft(id: draft.id)
+            take(now)
+            fieldsTouched = true
+            return (now.revision, now.revision)
+        }
+        if now != nil { (witRevision, isWitsOnly) = (now, isWitsOnly || wasOwn) }
+        return now != nil
+    }
+
+    /// Nothing was typed since Wit's change: the engine takes it back whole, or not at all.
+    var canUndoWit: Bool { witRevision != nil && saver?.revision == witRevision && saver?.status == .saved && !isLocked }
+
+    @discardableResult
+    func undoWit() async -> Bool {
+        guard canUndoWit else { return false }
+        do {
+            let isDone = try await changeWithWit { [self] in try await engine.undoLastAssist(draftID: draft.id) }
+            witRevision = nil
+            return isDone
+        } catch {
+            show("Le texte d'avant n'est pas revenu", error)
+            return false
+        }
+    }
+
+    func forgetWitUndo() { witRevision = nil }
 
     // MARK: Attachments
 

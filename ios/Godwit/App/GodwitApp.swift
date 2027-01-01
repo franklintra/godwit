@@ -53,6 +53,7 @@ struct RootView: View {
                 case .addAccount: AddAccountView()
                 case .sharing: SharingView()
                 case .pairing(let link): PairingView(link: link)
+                case .wit: WitSheet()
                 }
             }
             .showsFailures()
@@ -76,11 +77,14 @@ struct MailView: View {
                 ArchivedMailView(hit: hit).id(hit.id)
             } else if let thread = router.thread {
                 ReaderView(threadID: thread, messageID: router.message).id(router.place)
+            } else if router.mailbox == .wit {
+                WitPage()
             } else {
                 ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .modifier(WitColumn(isWide: width == .regular))
         .environment(\.windowWidth, width)
         .overlay(alignment: .bottom) { UndoToast() }
     }
