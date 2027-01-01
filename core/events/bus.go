@@ -48,11 +48,10 @@ const (
 	DeviceTransferChanged = "device_transfer.changed"
 	// SnoozedChanged: mail of AccountID was put away until a time, came back,
 	// got another time, or another device did one of these (ADR 0076). Kind is
-	// SnoozeReturned for the messages this device brought back as their time
-	// came. Error says why mail put away is back in the inbox at once: the
+	// core.SnoozeReturned for the messages this device brought back as their
+	// time came. Error says why mail put away is back in the inbox at once: the
 	// server refused.
 	SnoozedChanged = "snoozed.changed"
-	SnoozeReturned = "returned"
 	// DraftConflict: a server draft of AccountID changed both here and in
 	// another app, or another app removed it (ADR 0050); Kind says which:
 	// server_newer, local_newer or server_gone.
@@ -118,7 +117,7 @@ type Event struct {
 	// Kind is a sync.failed's conn.FailureKind (dns, connect, timeout, tls,
 	// auth, protocol), or empty when the connection was fine; a
 	// drafts.conflict's kind of conflict; "deleted" on a drafts.changed
-	// for a draft a program deleted; SnoozeReturned on a snoozed.changed.
+	// for a draft a program deleted; core.SnoozeReturned on a snoozed.changed.
 	Kind string
 	// ConversationID is set on approvals.changed and runs.changed.
 	ConversationID int64

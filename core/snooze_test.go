@@ -987,7 +987,7 @@ func TestSnoozeAgain(t *testing.T) {
 		stop()
 		returned := 0
 		for e := range ch {
-			if e.Type == events.SnoozedChanged && e.Kind == events.SnoozeReturned {
+			if e.Type == events.SnoozedChanged && e.Kind == SnoozeReturned {
 				returned++
 				assert.Len(t, e.MessageIDs, 1)
 			}

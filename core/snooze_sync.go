@@ -13,7 +13,6 @@ import (
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/backend"
-	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/core/mailsync"
 	"github.com/godwit-email/godwit/core/store"
@@ -188,7 +187,7 @@ func (s *Service) returnSnoozes(ctx context.Context, accountID int64) error {
 		return nil
 	}
 	c := s.newSnoozeChange()
-	c.kind = events.SnoozeReturned
+	c.kind = SnoozeReturned
 	if err := c.bring(ctx, due, true); err != nil {
 		return err
 	}

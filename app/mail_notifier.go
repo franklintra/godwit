@@ -124,7 +124,7 @@ func NewMailNotifier(d MailNotifierDeps) *MailNotifier {
 // shown NotifyWait after the first arrival for that account. Mail put away that
 // comes back on time (ADR 0076) notifies as new mail does: it was a reminder.
 func (n *MailNotifier) HandleEvent(ev events.Event) {
-	back := ev.Type == events.SnoozedChanged && ev.Kind == events.SnoozeReturned
+	back := ev.Type == events.SnoozedChanged && ev.Kind == core.SnoozeReturned
 	if ev.Type != events.MessageReceived && !back || len(ev.MessageIDs) == 0 {
 		return
 	}

@@ -31,6 +31,10 @@ import (
 // ListThreads gives it whole, in one page.
 var SnoozedView = View{Unified: mailsync.RoleSnoozed}
 
+// SnoozeReturned is the Kind of a snoozed.changed event whose messages this
+// device just brought back, their time come: an interface notifies of them.
+const SnoozeReturned = "returned"
+
 // SnoozedThread is a conversation that waits.
 type SnoozedThread struct {
 	Thread ThreadSummary
