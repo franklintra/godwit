@@ -142,8 +142,11 @@ type Event struct {
 	// DraftID is set on a drafts.changed that changed one draft's content
 	// outside its compose window (Wit's edit_draft, or a program's write):
 	// one open on it reloads, or closes when Kind is "deleted".
-	DraftID  int64
-	Progress *Progress `json:",omitempty"`
+	DraftID int64
+	// OwnDraftID is set on a drafts.conflict of two devices: the version that
+	// was written here, beside the other one in DraftID.
+	OwnDraftID int64
+	Progress   *Progress `json:",omitempty"`
 }
 
 // Bus fans events out to subscribers. Publish never blocks.

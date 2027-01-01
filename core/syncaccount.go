@@ -148,7 +148,7 @@ type syncAccountState struct {
 	asked   time.Time // when a mail account's sync had it asked last, by the same
 
 	granted, waiting sync.Map // outbox item → when it got its leave, or was first refused an answer
-	parted           sync.Map // record → when its draft here was last changed (part)
+	parted           sync.Map // record → the draft that was made of what was here (part)
 
 	joinMu  sync.Mutex // one join at a time
 	joining *joinUnderWay
