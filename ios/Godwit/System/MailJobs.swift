@@ -82,7 +82,10 @@ final class MailJobs {
             // No draft could be made: the sheet starts from the words themselves.
             (request.to, request.subject, request.text) = (job.mail.from.isEmpty ? [] : [job.mail.from], job.mail.subject, job.text)
         }
-        Router.shared.sheet = .compose(request)
+        let router = Router.shared
+        router.sheet = .compose(request)
+        // Nothing there: the draft has a window of its own.
+        if router.sheet != nil { Windows.shared.raise(router) }
     }
 
     // MARK: Doing it
