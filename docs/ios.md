@@ -134,7 +134,7 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - `/v1/health` → `{"ok":true}`
 - `/v1/search?q=&from=&account=&after=&before=&attachments=1&offset=` → `{"hits":[{"id":1,"messageID":"<id@host>","account":"a@b.c",
   "subject":"","from":"a@b.c","fromName":"","snippet":"","date":"RFC 3339","attachments":true}],"next":25,"meaning":true}`.
-  25 hits a page; `next` 0 for no more; `after` (included) and `before` (not) are `YYYY-MM-DD`, in UTC.
+  25 hits a page; `next` 0 for no more, else any larger number, to send back as it is; `after` (included) and `before` (not) are `YYYY-MM-DD`, in UTC.
   `meaning` is false when the search was by words alone. That is no fault when `q` is empty: a sender has no meaning
   to search, so show no warning then.
 - `/v1/mail/<id>` → the hit's fields, and `"to":[],"cc":[],"html":"","text":"","files":[{"id":"","name":"","type":"","size":0}]`.

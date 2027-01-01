@@ -34,10 +34,10 @@ final class Snoozes {
     /// the app now: until then, the mail is where it was for the other devices. 0 is an account not known.
     func push(_ accounts: Set<Int>) {
         guard !accounts.isEmpty else { return }
-        let all = accounts.contains(0) ? model.accounts.filter { $0.kind != "local_archive" }.map(\.id) : Array(accounts)
         let awake = Awake()
         Task {
-            await model.syncNow(all, for: .seconds(25))
+            // The engine knows which accounts have something to tell, and asks nothing of the others.
+            try? await model.engine.syncSnoozed()
             awake.end()
         }
     }

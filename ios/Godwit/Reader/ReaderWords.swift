@@ -37,7 +37,7 @@ enum ReaderWords {
         return c
     }()
 
-    private static func time(_ d: Date) -> String { d.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: french)) }
+    private static func time(_ d: Date) -> String { d.formatted(Date.FormatStyle(locale: french).hour(.twoDigits(amPM: .omitted)).minute()) }
 
     private static func day(_ d: Date) -> String? {
         if calendar.isDateInToday(d) { return nil }

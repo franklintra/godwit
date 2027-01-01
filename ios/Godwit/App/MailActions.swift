@@ -260,14 +260,17 @@ final class MailActions {
         if !out.changed.isEmpty { Task { await Snoozes.shared.allow() } }
     }
 
-    /// Brings conversations back to the inbox now. It has no undo: the engine's Snooze would also
-    /// put away the mail that came in the meantime.
+    /// Brings conversations back to the inbox now. The undo puts only that mail away again, until its time.
     func unsnooze(_ threads: [Int]) async {
         let accounts = Set(Snoozes.shared.waiting.filter { threads.contains($0.thread.id) }.map(\.thread.accountID))
         do {
-            try await engine.unsnooze(threadIDs: threads)
+            let undo = try await engine.unsnooze(threadIDs: threads)
             Snoozes.shared.push(accounts)
-            show(Done(text: threads.count > 1 ? "\(threads.count) de retour dans la boîte de réception" : "De retour dans la boîte de réception"))
+            show(Done(text: threads.count > 1 ? "\(threads.count) de retour dans la boîte de réception" : "De retour dans la boîte de réception") {
+                do { try await self.engine.undoUnsnooze(u: undo) } catch { self.fail(error) }
+                Snoozes.shared.push(accounts)
+                await Snoozes.shared.refresh()
+            })
         } catch { fail(error) }
         await Snoozes.shared.refresh()
     }
