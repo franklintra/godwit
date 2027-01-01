@@ -353,6 +353,7 @@ type Changes struct {
 	More    bool     `json:"more,omitempty"`
 	Devices int64    `json:"devices"` // moves as devices come and go
 	Now     int64    `json:"now"`     // Unix milliseconds
+	Fresh   bool     `json:"fresh,omitempty"`
 	Records []Record `json:"records"`
 }
 
@@ -400,6 +401,16 @@ func (s *Store) changes(ctx context.Context, d Device, since int64) (Changes, er
 		return nil
 	})
 	return out, err
+}
+
+// peek is where the database stands, without a record.
+func (s *Store) peek(ctx context.Context) (Changes, error) {
+	rows, err := s.db.Query(ctx, "SELECT (SELECT value FROM meta WHERE key = 'epoch'), CAST((SELECT value FROM meta WHERE key = 'devices') AS INTEGER), (SELECT IFNULL(max(seq), 0) FROM records)")
+	if err != nil {
+		return Changes{}, err
+	}
+	m := rows.Values[0]
+	return Changes{Epoch: str(m[0]), Devices: num(m[1]), Seq: num(m[2]), Now: s.now().UnixMilli(), Records: []Record{}}, nil
 }
 
 // fresh is whether something changed after since that d did not write itself,

@@ -271,7 +271,7 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request, d Device) error 
 }
 
 // changes answers what changed after since. With wait (seconds), it first
-// waits until another device changed something.
+// waits until another device changed something; with peek, it only says so.
 func (s *Server) changes(w http.ResponseWriter, r *http.Request, d Device) error {
 	q := r.URL.Query()
 	since, err := strconv.ParseInt(q.Get("since"), 10, 64)
@@ -280,7 +280,15 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, d Device) error
 	}
 	if secs, _ := strconv.Atoi(q.Get("wait")); secs > 0 {
 		dev, _ := strconv.ParseInt(q.Get("devices"), 10, 64)
-		if err := s.wait(r, d, since, dev, min(time.Duration(secs)*time.Second, maxWait)); err != nil {
+		fresh, err := s.wait(r, d, since, dev, min(time.Duration(secs)*time.Second, maxWait))
+		if err != nil {
+			return err
+		}
+		if q.Get("peek") != "" { // it asks for the rest as it can take it
+			c, err := s.store.peek(r.Context())
+			if c.Fresh = fresh; err == nil {
+				answer(w, http.StatusOK, c)
+			}
 			return err
 		}
 	}
@@ -291,11 +299,11 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, d Device) error
 	return err
 }
 
-func (s *Server) wait(r *http.Request, d Device, since, dev int64, limit time.Duration) error {
+func (s *Server) wait(r *http.Request, d Device, since, dev int64, limit time.Duration) (bool, error) {
 	s.mu.Lock()
 	if s.polls[d.ID] >= maxPolls {
 		s.mu.Unlock()
-		return errBusy
+		return false, errBusy
 	}
 	s.polls[d.ID]++
 	s.mu.Unlock()
@@ -314,17 +322,17 @@ func (s *Server) wait(r *http.Request, d Device, since, dev int64, limit time.Du
 		s.mu.Unlock()
 		// The command line may have taken the device out meanwhile.
 		if _, err := s.store.device(r.Context(), bearer(r)); err != nil {
-			return err
+			return false, err
 		}
 		if ok, err := s.store.fresh(r.Context(), d, since, dev); ok || err != nil {
-			return err
+			return ok, err
 		}
 		select {
 		case <-moved:
 		case <-end.C:
-			return nil
+			return false, nil
 		case <-r.Context().Done():
-			return r.Context().Err()
+			return false, r.Context().Err()
 		}
 	}
 }
