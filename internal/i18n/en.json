@@ -5277,5 +5277,299 @@
   "error_snooze_unsupported": "This account cannot snooze email.",
   "error_snooze_refused": "The server refused to snooze the email. It did not move.",
   "error_snooze_offline": "To snooze email of this account the first time, Godwit needs a connection to its server.",
-  "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed."
+  "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed.",
+  "invite_reply_subject_accepted": "Accepted: {arg1}",
+  "@invite_reply_subject_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_subject_tentative": "Tentative: {arg1}",
+  "@invite_reply_subject_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_subject_declined": "Declined: {arg1}",
+  "@invite_reply_subject_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_text_accepted": "{arg1} accepted this invitation.",
+  "@invite_reply_text_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_text_tentative": "{arg1} may attend.",
+  "@invite_reply_text_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_text_declined": "{arg1} declined this invitation.",
+  "@invite_reply_text_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_untitled": "Untitled event",
+  "invite_accept": "Accept",
+  "invite_maybe": "Maybe",
+  "invite_decline": "Decline",
+  "invite_add": "Add to Calendar",
+  "invite_join": "Join",
+  "invite_organizer": "Organizer: {arg1}",
+  "@invite_organizer": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_organizer_you": "You are the organizer",
+  "invite_guests": "{arg1, plural, one {{arg1, number} guest} other {{arg1, number} guests}}",
+  "@invite_guests": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_accepted": "{arg1, number} yes",
+  "@invite_count_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_tentative": "{arg1, number} maybe",
+  "@invite_count_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_declined": "{arg1, number} no",
+  "@invite_count_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_waiting": "{arg1, number} no reply",
+  "@invite_count_waiting": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_answered_accepted": "You accepted",
+  "invite_answered_tentative": "You answered maybe",
+  "invite_answered_declined": "You declined",
+  "invite_note_add": "Add a note…",
+  "invite_note_hint": "A note for the organizer, sent with your answer",
+  "invite_cancelled": "Cancelled by the organizer",
+  "invite_outdated": "A newer version of this invitation has arrived.",
+  "invite_changed": "The event has changed: answer again.",
+  "invite_answer_failed": "Your answer was not sent: see the outbox.",
+  "invite_warn_organizer": "{arg1}, the organizer, is not who sent this email.",
+  "@invite_warn_organizer": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_warn_auth": "This email may not come from who it says.",
+  "invite_warn_junk": "This email is in junk: you cannot answer from here.",
+  "invite_confirm_title": "Answer this invitation?",
+  "invite_confirm_body": "Your answer goes to {arg1}, who will know that you read this email.",
+  "@invite_confirm_body": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_confirm_send": "Send Answer",
+  "invite_by_accepted": "{arg1} accepted",
+  "@invite_by_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_by_tentative": "{arg1} answered maybe",
+  "@invite_by_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_by_declined": "{arg1} declined",
+  "@invite_by_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_by_counter": "{arg1} suggests another time",
+  "@invite_by_counter": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_more_events": "{arg1, plural, one {And {arg1, number} other event} other {And {arg1, number} other events}}",
+  "@invite_more_events": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_zone_unknown": "Unknown time zone: check the time.",
+  "invite_all_day": "all day",
+  "invite_failed": "The invitation could not be loaded.",
+  "invite_repeats": "Repeats",
+  "invite_repeats_daily": "{arg1, plural, one {Every day} other {Every {arg1, number} days}}",
+  "@invite_repeats_daily": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_repeats_weekdays": "Every weekday",
+  "invite_repeats_weekly": "{arg1, plural, one {Every week on {arg2}} other {Every {arg1, number} weeks on {arg2}}}",
+  "@invite_repeats_weekly": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_monthly": "{arg1, plural, one {Every month on day {arg2}} other {Every {arg1, number} months on day {arg2}}}",
+  "@invite_repeats_monthly": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_monthly_weekday": "{arg1, plural, one {Every month on {arg2}} other {Every {arg1, number} months on {arg2}}}",
+  "@invite_repeats_monthly_weekday": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_1": "the first {arg1}",
+  "@invite_repeats_nth_1": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_2": "the second {arg1}",
+  "@invite_repeats_nth_2": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_3": "the third {arg1}",
+  "@invite_repeats_nth_3": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_4": "the fourth {arg1}",
+  "@invite_repeats_nth_4": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_last": "the last {arg1}",
+  "@invite_repeats_nth_last": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_yearly": "{arg1, plural, one {Every year on {arg2}} other {Every {arg1, number} years on {arg2}}}",
+  "@invite_repeats_yearly": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_until": "{arg1}, until {arg2}",
+  "@invite_repeats_until": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_count": "{arg2, plural, one {{arg1}, once} other {{arg1}, {arg2, number} times}}",
+  "@invite_repeats_count": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "int"
+      }
+    }
+  },
+  "error_invitation_closed": "This invitation can no longer be answered.",
+  "error_invitation_none": "This email holds no invitation that Godwit can read.",
+  "error_invitation_unconfirmed": "Check the address your answer goes to, then confirm."
 }

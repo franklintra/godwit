@@ -89,9 +89,13 @@ func Locale() string { return locale.Load().(string) }
 func T(key string) string { return Tf(key) }
 
 // Tf formats positional callers through the catalog's named ICU arguments.
-func Tf(key string, args ...any) string {
+func Tf(key string, args ...any) string { return TfIn(Language(), key, args...) }
+
+// TfIn is Tf in lang, whatever the UI's language, for text that leaves for
+// someone else or for a device with a language of its own.
+func TfIn(lang, key string, args ...any) string {
 	k := messageKey.Replace(key)
-	if _, _, ok := Catalog.Message(Language(), k); !ok {
+	if _, _, ok := Catalog.Message(lang, k); !ok {
 		return key
 	}
 	var values map[string]any
@@ -111,7 +115,7 @@ func Tf(key string, args ...any) string {
 			back = append(back, mark, s)
 		}
 	}
-	s := localizePlatform(Language(), Catalog.Format(Language(), k, values))
+	s := localizePlatform(lang, Catalog.Format(lang, k, values))
 	if len(back) > 0 {
 		s = strings.NewReplacer(back...).Replace(s)
 	}
