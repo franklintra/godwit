@@ -769,3 +769,25 @@ func (s *Service) lookForTest(ctx context.Context) error {
 	}
 	return r.look(ctx)
 }
+
+// What a draft is made of is known here: a column or a table that upstream
+// adds has to travel (syncDraft, draftNow, putDraft), or be a device's own.
+func TestSyncAccountDraftColumns(t *testing.T) {
+	d := newAccountTest(t).device(t, "mac")
+	names := func(sql string) (out []string) {
+		rows, err := d.s.db.Query(bg, sql)
+		require.NoError(t, err)
+		for _, r := range rows.Values {
+			out = append(out, r[0].(string))
+		}
+		return out
+	}
+	travel := []string{"account_id", "bcc_addrs", "body_html", "cc_addrs", "format", "from_program", "group_cc", "headers", "identity_id", "mode", "openpgp_encrypt",
+		"openpgp_sign", "program", "read_receipt", "reply_to", "source_message_id", "subject", "to_addrs", "uid", "updated_at"}
+	own := []string{"id", "revision", "scheduled_for", "ai_approval_id", // of Wit here
+		"body_text"} // no longer written
+	require.ElementsMatch(t, append(travel, own...), names("SELECT name FROM pragma_table_info('drafts')"))
+	require.ElementsMatch(t, []string{"apple_relay_drafts", "archived_drafts", "draft_attachments", "masked_drafts", "simplelogin_drafts", // these travel
+		"outbox", "server_drafts", "conversations"}, // and these do not
+		names("SELECT DISTINCT m.name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'drafts'"))
+}

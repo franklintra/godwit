@@ -92,7 +92,7 @@ var (
 	ErrSyncAccountOn          = errors.New("this device has a Godwit account already")
 	ErrSyncAccountAddress     = errors.New("the Godwit account needs an https address")
 	ErrSyncAccountKey         = errors.New("the key of the Godwit account is wrong, used or expired")
-	ErrSyncAccountKeys        = errors.New("this account has devices: the key must come from one of them")
+	ErrSyncAccountKeys        = errors.New("the key must be made on a device that is in the account")
 	ErrSyncAccountRevoked     = errors.New("this device was removed from the Godwit account")
 	ErrSyncAccountUnreachable = errors.New("the Godwit account's server cannot be reached")
 	ErrSyncAccountServer      = errors.New("no Godwit account server answers there")
