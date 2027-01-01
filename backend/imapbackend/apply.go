@@ -285,7 +285,7 @@ func setFlags(c *imapclient.Client, op backend.SetFlags) (backend.Result, error)
 // move moves the message with MOVE, else COPY, STORE \Deleted and UID
 // EXPUNGE. Every attempt first checks what an earlier one whose reply was
 // lost may have done: a message already gone from the source was moved
-// (Unlocated), but for Gmail's, looked for by its identity; without MOVE, a per-op keyword set on the source before COPY
+// (Unlocated); without MOVE, a per-op keyword set on the source before COPY
 // proves whether a destination message came from this move's COPY (so a retry
 // finishes deleting the source and strips the keyword, while concurrent
 // same-ID/size arrivals from other clients never trigger deletion). When
@@ -303,17 +303,6 @@ func move(c *imapclient.Client, op backend.Move) (backend.Result, error) {
 	got, err := c.Fetch(set, &imap.FetchOptions{UID: true, Flags: true, Envelope: true, RFC822Size: true}).Collect()
 	if err != nil {
 		return backend.Result{}, err
-	}
-	if id, perr := strconv.ParseUint(op.At.ServerID, 10, 64); len(got) == 0 && perr == nil && id != 0 && c.Caps().Has(GmailFeature) {
-		// A label taken off and put on again gives the message another UID.
-		if _, now, err := gmailLocation(c, op.At.Folder, id); err != nil {
-			return backend.Result{}, uncertain(op.At.Folder, err)
-		} else if now != 0 {
-			uid, set = imap.UID(now), imap.UIDSetNum(imap.UID(now))
-			if got, err = c.Fetch(set, &imap.FetchOptions{UID: true, Flags: true, Envelope: true, RFC822Size: true}).Collect(); err != nil {
-				return backend.Result{}, err
-			}
-		}
 	}
 	if len(got) == 0 {
 		if op.Before != nil && op.Before.Token != "" {
@@ -402,16 +391,6 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 			}
 			return backend.Result{Outcome: backend.Unlocated}, nil
 		}
-		if slices.Contains(srcFlags, imap.FlagDeleted) {
-			// The last attempt flagged it once it had its copy, which another
-			// device has taken on since. The new copy must not carry the flag.
-			if _, err := selectAt(c, op.At); err != nil {
-				return backend.Result{}, err
-			}
-			if err := storeFlags(c, uid, imap.StoreFlagsDel, []imap.Flag{imap.FlagDeleted}); err != nil {
-				return backend.Result{}, err
-			}
-		}
 	} else {
 		var err error
 		if tok, err = newCopyToken(); err != nil {
@@ -423,6 +402,14 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 	}
 	if _, err := selectAt(c, op.At); err != nil {
 		return backend.Result{}, err
+	}
+	if slices.Contains(srcFlags, imap.FlagDeleted) {
+		// The last attempt flagged it once it had its copy, which another device
+		// has taken on since. Or another device's move was cut off there. The new
+		// copy must not carry the flag, or any client may remove it.
+		if err := storeFlags(c, uid, imap.StoreFlagsDel, []imap.Flag{imap.FlagDeleted}); err != nil {
+			return backend.Result{}, err
+		}
 	}
 	for _, f := range srcFlags {
 		if strings.HasPrefix(strings.ToLower(string(f)), copyTokenPrefix) && !strings.EqualFold(string(f), tok) {
