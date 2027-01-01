@@ -544,7 +544,7 @@ func TestFollowConversationStream(t *testing.T) {
 }
 
 // Replies come when asked for, though none come by themselves.
-func TestSuggestReplies(t *testing.T) {
+func TestSuggestRepliesAsked(t *testing.T) {
 	p := newWitPhone(t)
 	p.door.LLM.Script(testllm.Turn{Text: []string{`{"replies":[{"label":"Yes","html":"<p>Yes, Friday.</p>"}]}`}})
 	rs, err := p.s.QuickReplies(bg, p.msg)
