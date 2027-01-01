@@ -137,6 +137,8 @@ type session struct {
 	egressDlg      bool               // its dialog shows
 	unsubAsk       int64              // the message whose one-click unsubscribe waits to be confirmed
 	unsubDlg       bool               // its dialog shows
+	inviteAsk      inviteAsk          // the answer that waits for a look at where it goes
+	inviteDlg      bool               // its dialog shows
 	attConflict    attConflictAsk     // batch attachment save waiting on same-name conflict choice
 	attConflictDlg bool               // its dialog shows
 	maskedOpen     bool               // the masked address's card shows, on message maskedID
@@ -217,6 +219,7 @@ type msgBody struct {
 	// no avatar read has used it yet: the avatar then asks no second time.
 	allowed, allowedFresh bool
 	openpgp               openpgpState // what the user's gpg said of it (reader_openpgp.go)
+	invite                inviteState  // its calendar invitation (reader_invitation.go)
 
 	unsub     core.Unsubscribe // how it unsubscribes, by its headers; none until asked
 	unsubbing bool             // its unsubscribe is under way
@@ -645,6 +648,7 @@ func (r *reader) bodyRead(b *msgBody, id int64, m core.Message, trusted bool) {
 		r.loadAvatar(id, b.avatarAllow)
 		r.loadUnsubscribe(id)
 		r.loadOpenPGP(id)
+		r.loadInvitation(id)
 		a.stageCached(b.msg.Attachments)
 	})
 }
@@ -2900,6 +2904,7 @@ func (r *reader) messageNotices(m core.MessageSummary) {
 		})
 	}
 	r.translationState(m)
+	r.invitation(m.ID, b)
 	// Every attachment sits in one place above the body, as in MailMate
 	// or Outlook, so a long mail does not hide them.
 	r.attachments(b)

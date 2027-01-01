@@ -251,6 +251,9 @@ func (a *App) onEvent(ev events.Event) {
 		a.tick() // a failure that lasts turns red
 	case events.OutboxChanged:
 		a.offerUndo()
+		if a.mail != nil {
+			a.mail.reader.reloadInvitations()
+		}
 	case events.SnoozedChanged:
 		switch {
 		case ev.Error == "":
@@ -767,6 +770,7 @@ func (a *App) view() {
 	live.Show(func() bool { return r.egressDlg }, r.egressDialog)
 	live.Show(r.unsubAsked, r.unsubscribeDialog)
 	r.attachmentConflictDialog()
+	live.Show(r.inviteAsked, r.inviteDialog)
 	a.mcpSendDialog()
 	a.cleanupDialog()
 	live.Show(func() bool { return a.dateAsk.open }, a.replyDateDialog)

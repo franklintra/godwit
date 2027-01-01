@@ -374,6 +374,51 @@ var ForkMigrations = []ForkMigration{{
 			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 			since INTEGER NOT NULL)`,
 	},
+}, {
+	Name: "invitations",
+	Stmts: []string{
+		// What the calendar parts read so far say (ADR 0079), so that an older
+		// mail of an event knows that a newer one, or a cancellation, came.
+		// organizer and attendee are addresses in lower case, recurrence the
+		// date of a series ('' none), stamp Unix seconds. attendee is the user as
+		// it was invited, or who answers, status his answer. trusted: the mail came
+		// from its organizer, as far as anyone can tell, or for a REPLY from the
+		// user. Without an event, uid is ''.
+		`CREATE TABLE invitation_mail (
+			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			uid TEXT NOT NULL,
+			recurrence TEXT NOT NULL DEFAULT '',
+			organizer TEXT NOT NULL DEFAULT '',
+			method TEXT NOT NULL DEFAULT '',
+			sequence INTEGER NOT NULL DEFAULT 0,
+			stamp INTEGER NOT NULL DEFAULT 0,
+			starts INTEGER NOT NULL DEFAULT 0,
+			ends INTEGER NOT NULL DEFAULT 0,
+			attendee TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT '',
+			trusted INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE INDEX invitation_mail_uid ON invitation_mail(uid)`,
+		// The answers the user gave here, each with the outbox item that carries
+		// it: outbox_id is no reference, as a done item may go. sequence, starts
+		// and ends are those of the invitation answered, stamp the answer's own
+		// DTSTAMP. An answer taken back, or replaced before it left, is deleted.
+		`CREATE TABLE invitation_answers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			uid TEXT NOT NULL,
+			recurrence TEXT NOT NULL DEFAULT '',
+			organizer TEXT NOT NULL,
+			attendee TEXT NOT NULL,
+			status TEXT NOT NULL,
+			note TEXT NOT NULL DEFAULT '',
+			sequence INTEGER NOT NULL DEFAULT 0,
+			starts INTEGER NOT NULL DEFAULT 0,
+			ends INTEGER NOT NULL DEFAULT 0,
+			stamp INTEGER NOT NULL,
+			outbox_id INTEGER NOT NULL)`,
+		`CREATE INDEX invitation_answers_uid ON invitation_answers(uid)`,
+		`CREATE INDEX invitation_answers_outbox ON invitation_answers(outbox_id)`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

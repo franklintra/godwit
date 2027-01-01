@@ -162,6 +162,7 @@ struct ReaderMessage: View {
                 Button("Modifier") { editDraft() }.font(.subheadline)
             }
         }
+        if mail.summary.invitation { ReaderInvitation(mail: mail) { actions.openLink($0, mail) } }
         ForEach(model.codes.filter { $0.messageID == mail.id }, id: \.self) { ReaderCode(code: $0, openLink: { actions.openLink($0, nil) }) }
         if mail.hasBlockedImages {
             ReaderNotice(icon: "photo", color: .secondary) {

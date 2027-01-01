@@ -66,6 +66,9 @@ type OutboxItem struct {
 	// user's language; nil otherwise, and for a failure without one (its raw
 	// copy could not be read; LastError says why).
 	Failure *OutboxFailure
+	// Invitation: it is the answer to an invitation (AnswerInvitation). It has
+	// no draft, and CancelOutbox takes it back all the same.
+	Invitation bool `json:",omitempty"`
 }
 
 // OutboxFailure is why an outbox item failed. It is stored as JSON in these
@@ -102,7 +105,7 @@ const (
 
 // ListOutbox returns the account's unfinished outbox items, oldest first.
 func (s *Service) ListOutbox(ctx context.Context, accountID int64) ([]OutboxItem, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, subject, state, last_error, created_at, draft_id, send_after, next_attempt_at, attempts, failure, send_at, raw_path, rcpts
+	rows, err := s.db.Query(ctx, `SELECT id, subject, state, last_error, created_at, draft_id, send_after, next_attempt_at, attempts, failure, send_at, raw_path, rcpts, `+isAnswer+`
 		FROM outbox WHERE account_id = ? AND state != 'done' ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
@@ -112,7 +115,7 @@ func (s *Service) ListOutbox(ctx context.Context, accountID int64) ([]OutboxItem
 		it := OutboxItem{ID: store.Int(r[0]), Subject: store.Str(r[1]), State: store.Str(r[2]),
 			LastError: store.Str(r[3]), CreatedAt: time.Unix(store.Int(r[4]), 0), DraftID: store.Int(r[5]),
 			SendAfter: unixMilli(r[6]), NextAttempt: unixMilli(r[7]), Attempts: int(store.Int(r[8])), SendAt: unixMilli(r[10]),
-			To: outboxTo(store.Str(r[11]), store.Str(r[12]))}
+			To: outboxTo(store.Str(r[11]), store.Str(r[12])), Invitation: store.Int(r[13]) != 0}
 		if f := store.Str(r[9]); f != "" {
 			it.Failure = new(OutboxFailure)
 			if err := json.Unmarshal([]byte(f), it.Failure); err != nil {
@@ -123,6 +126,9 @@ func (s *Service) ListOutbox(ctx context.Context, accountID int64) ([]OutboxItem
 	}
 	return out, nil
 }
+
+// isAnswer is the SQL test for an outbox item that answers an invitation.
+const isAnswer = "EXISTS (SELECT 1 FROM invitation_answers WHERE outbox_id = outbox.id)"
 
 // outboxTo is the To header of the raw message at path, or the envelope's
 // recipients (rcpts, JSON) when it cannot be read.
@@ -151,7 +157,8 @@ func unixMilli(v any) time.Time {
 }
 
 // CancelOutbox takes a queued message back before it is sent: the item and its
-// raw copy go, and its draft is listed and writable again. An item no longer
+// raw copy go, and its draft is listed and writable again; an answer to an
+// invitation is forgotten, and the invitation asks again. An item no longer
 // queued (sending started, or later) is ErrInvalidState, one without a draft
 // ErrNoOutboxDraft. It does not wait for a running sync: the sync claims the
 // item for sending, or CancelOutbox deletes it, never both.
@@ -165,9 +172,9 @@ func (s *Service) CancelOutbox(ctx context.Context, id int64) error {
 }
 
 // takeBack deletes the item if it is in state with a draft, which it leaves
-// to the user again.
+// to the user again, or answers an invitation.
 func (s *Service) takeBack(ctx context.Context, id int64, state string) error {
-	rows, err := s.db.Query(ctx, "SELECT account_id, raw_path, state, draft_id FROM outbox WHERE id = ?", id)
+	rows, err := s.db.Query(ctx, "SELECT account_id, raw_path, state, draft_id IS NOT NULL OR "+isAnswer+" FROM outbox WHERE id = ?", id)
 	if err != nil {
 		return err
 	}
@@ -181,13 +188,14 @@ func (s *Service) takeBack(ctx context.Context, id int64, state string) error {
 	rs, err := s.db.DurableTransaction(ctx, []sqlite.Statement{
 		{SQL: `UPDATE drafts SET scheduled_for = outbox.send_at FROM outbox
 			WHERE outbox.id = ? AND outbox.state = ? AND drafts.id = outbox.draft_id`, Args: []any{id, state}},
-		{SQL: "DELETE FROM reply_records WHERE outbox_id = (SELECT id FROM outbox WHERE id = ? AND state = ? AND draft_id IS NOT NULL)", Args: []any{id, state}},
-		{SQL: "DELETE FROM outbox WHERE id = ? AND state = ? AND draft_id IS NOT NULL", Args: []any{id, state}}})
+		{SQL: "DELETE FROM reply_records WHERE outbox_id = (SELECT id FROM outbox WHERE id = ? AND state = ? AND (draft_id IS NOT NULL OR " + isAnswer + "))", Args: []any{id, state}},
+		{SQL: "DELETE FROM outbox WHERE id = ? AND state = ? AND (draft_id IS NOT NULL OR " + isAnswer + ")", Args: []any{id, state}},
+		{SQL: "DELETE FROM invitation_answers WHERE outbox_id = ? AND changes() > 0", Args: []any{id}}})
 	if err != nil {
 		return err
 	}
 	if rs[2].Changes == 0 {
-		if r[3] == nil && store.Str(r[2]) == state {
+		if store.Int(r[3]) == 0 && store.Str(r[2]) == state {
 			return ErrNoOutboxDraft
 		}
 		return ErrInvalidState
@@ -280,8 +288,9 @@ func (s *Service) ResolveOutbox(ctx context.Context, id int64, action string) er
 		rs, terr := s.db.DurableTransaction(ctx, []sqlite.Statement{
 			{SQL: "DELETE FROM drafts WHERE id = (SELECT draft_id FROM outbox WHERE " + decidable + ")", Args: []any{id}},
 			{SQL: "DELETE FROM reply_records WHERE outbox_id = (SELECT id FROM outbox WHERE " + decidable + ")", Args: []any{id}},
+			{SQL: "DELETE FROM invitation_answers WHERE outbox_id = (SELECT id FROM outbox WHERE id = ? AND state IN ('send_uncertain', 'failed'))", Args: []any{id}},
 			{SQL: "DELETE FROM outbox WHERE " + decidable, Args: []any{id}}})
-		ok, err = terr == nil && rs[2].Changes == 1, terr
+		ok, err = terr == nil && rs[3].Changes == 1, terr
 	default:
 		return fmt.Errorf("unknown outbox action %q", action)
 	}
@@ -438,6 +447,14 @@ func (s *Service) processOutbox(ctx context.Context, recv backend.Receiver, acco
 				// Not sent days late without the user knowing: the user decides.
 				if err := s.failOutbox(wctx, o, "send: queued for over 3 days",
 					OutboxFailure{Reason: "expired"}); err != nil {
+					return err
+				}
+				continue
+			}
+			if gone, err := s.answerReplaced(ctx, o.id); err != nil {
+				return err
+			} else if gone {
+				if err := s.takeBack(wctx, o.id, "queued"); err != nil && !errors.Is(err, ErrInvalidState) {
 					return err
 				}
 				continue

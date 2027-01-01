@@ -329,6 +329,7 @@ type Service struct {
 
 	wit   witState // the user's server for Wit (witserver.go)
 	phone bool     // tests: this Service is a phone's (isPhone)
+	inviteMu sync.Mutex // one answer to an invitation at a time (AnswerInvitation)
 
 	closeOnce sync.Once
 	closeErr  error

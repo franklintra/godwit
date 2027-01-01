@@ -12,6 +12,9 @@ enum Demo {
     /// What the list on screen hands over: its search, and the times of « Mettre en attente » for its first row.
     static var list: (search: MailSearch, snooze: () -> Void)?
 
+    /// Opens « Ajouter au calendrier » of the invitation on screen.
+    static var invitation: (() -> Void)?
+
     /// The code that SharingView shows, and what PairingView's camera would read.
     static var code: String?
     static var scan: ((SetupLink) -> Void)?
@@ -59,6 +62,14 @@ enum Demo {
                 }
             case "thread": router.thread = trip
             case "bill": router.thread = threads.first { $0.subject.contains("facture") }?.id
+            case "invitation", "invited", "calendar":
+                guard let id = threads.first(where: { $0.subject.contains("Point maquette") })?.id else { throw EngineError(message: "no invitation") }
+                router.thread = id
+                try await wait("the card") { invitation != nil }
+                if env["GODWIT_SCREEN"] == "calendar" { invitation?() }
+                if env["GODWIT_SCREEN"] == "invited", let mail = try await engine.getThread(id: id).messages.first {
+                    _ = try await engine.answerInvitation(messageID: mail.id, answer: "accepted", note: "", organizer: "")
+                }
             case "reply":
                 router.thread = trip
                 try await Task.sleep(for: .seconds(2))

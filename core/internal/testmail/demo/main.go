@@ -39,6 +39,7 @@ func (tb) Logf(f string, a ...any)   { log.Printf(f, a...) }
 
 type mail struct {
 	folder, id, reply, from, to, subject, html, text, file string
+	calendar                                               string // an invitation, sent as Google does
 	ago                                                    time.Duration
 	flags                                                  []imap.Flag
 }
@@ -74,6 +75,20 @@ func (m mail) bytes(now time.Time) []byte {
 		}
 		b.WriteString(s + "\r\n")
 	}
+	if m.calendar != "" {
+		h("Content-Type", `multipart/mixed; boundary="demo"`)
+		b.WriteString("\r\n--demo\r\n")
+		h("Content-Type", `multipart/alternative; boundary="forms"`)
+		b.WriteString("\r\n--forms\r\n")
+		part(typ+"; charset=utf-8", body)
+		b.WriteString("--forms\r\n")
+		part("text/calendar; charset=utf-8; method=REQUEST", m.calendar)
+		b.WriteString("--forms--\r\n--demo\r\n")
+		h("Content-Disposition", `attachment; filename="invite.ics"`)
+		part(`application/ics; name="invite.ics"`, m.calendar)
+		b.WriteString("--demo--\r\n")
+		return b.Bytes()
+	}
 	if m.file == "" {
 		part(typ+"; charset=utf-8", body)
 		return b.Bytes()
@@ -88,7 +103,36 @@ func (m mail) bytes(now time.Time) []byte {
 	return b.Bytes()
 }
 
-func mails(me string) []mail {
+// meeting is an invitation to me for Thursday of next week, by a sender in
+// Montréal, so that the card shows both times.
+func meeting(me string, now time.Time) string {
+	day := now.AddDate(0, 0, int(time.Thursday-now.Weekday())+7).Format("20060102")
+	return strings.ReplaceAll(`BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+DTSTART;TZID=America/Toronto:`+day+`T090000
+DTEND;TZID=America/Toronto:`+day+`T094500
+RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=6
+DTSTAMP:20270101T080000Z
+ORGANIZER;CN=Camille Moreau:mailto:camille@atelier.example
+UID:point-maquette@demo.example
+ATTENDEE;PARTSTAT=ACCEPTED;CN=Camille Moreau:mailto:camille@atelier.example
+ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Alice Martin:mailto:`+me+`
+ATTENDEE;PARTSTAT=TENTATIVE;CN=Hugo Bernard:mailto:hugo@projet.example
+ATTENDEE;PARTSTAT=NEEDS-ACTION;CN=Nadia Lefort:mailto:nadia@conseil.example
+X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij
+LOCATION:Atelier des Lilas\, 12 rue des Lilas\, 75020 Paris
+DESCRIPTION:Ordre du jour : la maquette\, puis le budget.
+SEQUENCE:0
+SUMMARY:Point maquette
+END:VEVENT
+END:VCALENDAR
+`, "\n", "\r\n")
+}
+
+func mails(me string, now time.Time) []mail {
 	seen := []imap.Flag{imap.FlagSeen}
 	out := []mail{
 		{folder: "INBOX", id: "week-1", from: "Camille Moreau <camille@atelier.example>", to: me, subject: "Week-end en Normandie", ago: 26 * time.Hour, flags: seen,
@@ -99,6 +143,8 @@ func mails(me string) []mail {
 			html: "<p>Super, je passe te prendre à <b>18 h 15</b>.</p><p>Pense aux bottes, ils annoncent de la pluie. L'adresse : <a href=\"https://maison.example/plan\">le plan</a>.</p><p>Camille</p>"},
 		{folder: "INBOX", id: "code-1", from: "Banque Exemple <securite@banque.example>", to: me, subject: "Votre code de connexion", ago: 2 * time.Minute,
 			text: "Votre code de vérification est 482913. Il expire dans 10 minutes. Ne le communiquez à personne."},
+		{folder: "INBOX", id: "meet-1", from: "Camille Moreau <camille@atelier.example>", to: me, subject: "Invitation : Point maquette", ago: 90 * time.Minute, calendar: meeting(me, now),
+			html: "<p>Camille Moreau vous invite à <b>Point maquette</b>.</p><p>Ordre du jour : la maquette, puis le budget.</p>"},
 		{folder: "INBOX", id: "bill-1", from: "Électricité Exemple <factures@energie.example>", to: me, subject: "Votre facture de décembre est disponible", ago: 3 * time.Hour, file: "facture-decembre.pdf",
 			html: "<table width=\"600\" cellpadding=\"24\" style=\"background:#f4f6fb\"><tr><td><h1 style=\"color:#1a3c8b\">Votre facture</h1><p>Bonjour Alice,</p><p>Votre facture de décembre, d'un montant de <b>64,20 €</b>, est jointe à ce message.</p><p><a href=\"https://energie.example\" style=\"background:#1a3c8b;color:#fff;padding:12px 20px;text-decoration:none\">Voir mon compte</a></p></td></tr></table>"},
 		{folder: "INBOX", id: "news-1", from: "La Lettre du matin <bonjour@lettre.example>", to: me, subject: "Cinq idées pour ralentir en janvier", ago: 7 * time.Hour, flags: seen,
@@ -166,9 +212,9 @@ func serve(t testing.TB) where {
 				log.Fatal(err)
 			}
 		}
-		all := mails(a[0])
+		all := mails(a[0], now)
 		if a[1] == "Travail" {
-			all = all[6:12]
+			all = all[7:13]
 		}
 		for _, m := range all {
 			body := m.bytes(now)

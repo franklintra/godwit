@@ -186,6 +186,9 @@ var table = []Error{
 	{Code: "snooze_refused", Err: core.ErrSnoozeRefused},
 	{Code: "snooze_offline", Err: core.ErrSnoozeOffline},
 	{Code: "snooze_no_id", Err: core.ErrSnoozeNoID},
+	{Code: "invitation_none", Err: core.ErrNoInvitation},
+	{Code: "invitation_closed", Err: core.ErrInvitationClosed},
+	{Code: "invitation_unconfirmed", Err: core.ErrInvitationUnconfirmed},
 	{Code: "ai_delete_off", Err: core.ErrAIDeleteOff},
 	{Code: "cleanup_not_found", Err: core.ErrCleanupNotFound},
 	{Code: "cleanup_expired", Err: core.ErrCleanupExpired},
@@ -330,6 +333,9 @@ var uiOnly = map[string]bool{
 	// The user's Wit server (ADR 0077): on a phone every model request and tool call goes to
 	// it, and its tools are granted with it.
 	"GetWitServer": true, "SetWitServer": true, "CheckWitServer": true,
+	// Calendar invitations (ADR 0079): an answer is a mail that leaves on the user's tap, so no
+	// program, plugin or agent may give one; the other two only serve the card.
+	"GetInvitation": true, "AnswerInvitation": true, "InvitationFile": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.

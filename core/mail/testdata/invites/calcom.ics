@@ -1,0 +1,22 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+CALSCALE:GREGORIAN
+PRODID:adamgibbons/ics
+METHOD:REQUEST
+X-PUBLISHED-TTL:PT1H
+BEGIN:VEVENT
+UID:hN3exampleK2@Cal.com
+SUMMARY:Appel de 30 min entre Nadia Lefort et Alice Martin
+DTSTAMP:20270107T083000Z
+DTSTART:20270115T083000Z
+DESCRIPTION:Quoi:\nAppel de 30 min\n\nOù:\nZoom\n\nhttps://us02web.zoom.us/j
+ /81234567890?pwd=Example\n\nBesoin de changer ? https://cal.example/booking/
+ hN3exampleK2
+LOCATION:https://us02web.zoom.us/j/81234567890?pwd=Example
+STATUS:CONFIRMED
+ORGANIZER;CN="Nadia Lefort":mailto:nadia@conseil.example
+ATTENDEE;RSVP=TRUE;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN="Alice Martin":
+ mailto:alice@demo.example
+DURATION:PT30M
+END:VEVENT
+END:VCALENDAR

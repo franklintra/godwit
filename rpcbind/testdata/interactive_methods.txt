@@ -7,6 +7,7 @@ AccountIcon
 AddAttachment
 AddAttachmentAt
 AllAccountLabels
+AnswerInvitation
 ArchiveMessages
 ArchiveThreads
 CachedAttachments
@@ -18,6 +19,7 @@ Find
 FollowConversationStream
 GetConversation
 GetDraft
+GetInvitation
 GetMessage
 GetMessageLazyImages
 GetSettings

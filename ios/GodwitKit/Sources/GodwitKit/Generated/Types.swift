@@ -920,6 +920,49 @@ extension Core {
 }
 
 extension Core {
+    /// InvitationAnswer is an answer of the user's.
+    public struct InvitationAnswer: Codable, Hashable, Sendable {
+        public var status: String = ""
+        public var note: String = ""
+        public var at: GoTime = GoTime()
+        public var outboxID: Int = 0
+        public var accountID: Int = 0
+        public var state: String = ""
+        public var sendAfter: GoTime = GoTime()
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case status = "Status"
+            case note = "Note"
+            case at = "At"
+            case outboxID = "OutboxID"
+            case accountID = "AccountID"
+            case state = "State"
+            case sendAfter = "SendAfter"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .status) { status = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .note) { note = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .at) { at = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .outboxID) { outboxID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .state) { state = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .sendAfter) { sendAfter = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(status, forKey: .status)
+            try c.encode(note, forKey: .note)
+            try c.encode(at, forKey: .at)
+            try c.encode(outboxID, forKey: .outboxID)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(state, forKey: .state)
+            try c.encode(sendAfter, forKey: .sendAfter)
+        }
+    }
+}
+
+extension Core {
     /// AppleRelayState is how Godwit shows the mail Apple's relay forwarded.
     public struct AppleRelayState: Codable, Hashable, Sendable {
         public var mailbox: String = ""
@@ -2597,6 +2640,7 @@ extension Core {
         public var listMail: Bool = false
         public var via: Core.SimpleLoginVia? = nil
         public var hasUnsubscribe: Bool = false
+        public var invitation: Bool = false
         public var accountID: Int = 0
         public var messageID: String = ""
         public init() {}
@@ -2621,6 +2665,7 @@ extension Core {
             case listMail = "ListMail"
             case via = "Via"
             case hasUnsubscribe = "HasUnsubscribe"
+            case invitation = "Invitation"
             case accountID = "AccountID"
             case messageID = "MessageID"
         }
@@ -2646,6 +2691,7 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .listMail) { listMail = v }
             via = try c.decodeIfPresent(Core.SimpleLoginVia.self, forKey: .via)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasUnsubscribe) { hasUnsubscribe = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .messageID) { messageID = v }
         }
@@ -2671,6 +2717,7 @@ extension Core {
             try c.encode(listMail, forKey: .listMail)
             try c.encodeIfPresent(via, forKey: .via)
             try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(invitation, forKey: .invitation)
             try c.encode(accountID, forKey: .accountID)
             try c.encode(messageID, forKey: .messageID)
         }
@@ -3020,6 +3067,143 @@ extension Core {
 }
 
 extension Core {
+    /// Invitation is what a mail's calendar part says. Times are the sender's:
+    /// Start and End are instants, End exclusive, and both are midnight UTC of
+    /// their days for an AllDay event.
+    public struct Invitation: Codable, Hashable, Sendable {
+        public var messageID: Int = 0
+        public var uid: String = ""
+        public var method: String = ""
+        public var summary: String = ""
+        public var location: String = ""
+        public var description: String = ""
+        public var start: GoTime = GoTime()
+        public var end: GoTime = GoTime()
+        public var allDay: Bool = false
+        public var zone: String = ""
+        public var zoneOffset: Int = 0
+        public var zoneUnknown: Bool = false
+        public var link: String = ""
+        public var linkHost: String = ""
+        public var organizer: Core.Invitee = Core.Invitee()
+        public var attendees: [Core.Invitee] = []
+        public var more: Int = 0
+        public var mine: String = ""
+        public var organizing: Bool = false
+        public var status: String = ""
+        public var answer: Core.InvitationAnswer? = nil
+        public var changed: Bool = false
+        public var cancelled: Bool = false
+        public var outdated: Bool = false
+        public var recurrence: String = ""
+        public var rule: Core.InviteRule? = nil
+        public var comment: String = ""
+        public var others: [Core.InvitationEvent] = []
+        public var warning: String = ""
+        public var canAnswer: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case messageID = "MessageID"
+            case uid = "UID"
+            case method = "Method"
+            case summary = "Summary"
+            case location = "Location"
+            case description = "Description"
+            case start = "Start"
+            case end = "End"
+            case allDay = "AllDay"
+            case zone = "Zone"
+            case zoneOffset = "ZoneOffset"
+            case zoneUnknown = "ZoneUnknown"
+            case link = "Link"
+            case linkHost = "LinkHost"
+            case organizer = "Organizer"
+            case attendees = "Attendees"
+            case more = "More"
+            case mine = "Mine"
+            case organizing = "Organizing"
+            case status = "Status"
+            case answer = "Answer"
+            case changed = "Changed"
+            case cancelled = "Cancelled"
+            case outdated = "Outdated"
+            case recurrence = "Recurrence"
+            case rule = "Rule"
+            case comment = "Comment"
+            case others = "Others"
+            case warning = "Warning"
+            case canAnswer = "CanAnswer"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .messageID) { messageID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .uid) { uid = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .method) { method = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .summary) { summary = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .location) { location = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .description) { description = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .start) { start = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .end) { end = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .allDay) { allDay = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .zone) { zone = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .zoneOffset) { zoneOffset = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .zoneUnknown) { zoneUnknown = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .link) { link = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .linkHost) { linkHost = v }
+            if let v = try c.decodeIfPresent(Core.Invitee.self, forKey: .organizer) { organizer = v }
+            if let v = try c.decodeIfPresent([Core.Invitee].self, forKey: .attendees) { attendees = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .more) { more = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .mine) { mine = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .organizing) { organizing = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .status) { status = v }
+            answer = try c.decodeIfPresent(Core.InvitationAnswer.self, forKey: .answer)
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .changed) { changed = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .cancelled) { cancelled = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .outdated) { outdated = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .recurrence) { recurrence = v }
+            rule = try c.decodeIfPresent(Core.InviteRule.self, forKey: .rule)
+            if let v = try c.decodeIfPresent(String.self, forKey: .comment) { comment = v }
+            if let v = try c.decodeIfPresent([Core.InvitationEvent].self, forKey: .others) { others = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .warning) { warning = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .canAnswer) { canAnswer = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(uid, forKey: .uid)
+            try c.encode(method, forKey: .method)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(location, forKey: .location)
+            try c.encode(description, forKey: .description)
+            try c.encode(start, forKey: .start)
+            try c.encode(end, forKey: .end)
+            try c.encode(allDay, forKey: .allDay)
+            try c.encode(zone, forKey: .zone)
+            try c.encode(zoneOffset, forKey: .zoneOffset)
+            try c.encode(zoneUnknown, forKey: .zoneUnknown)
+            try c.encode(link, forKey: .link)
+            try c.encode(linkHost, forKey: .linkHost)
+            try c.encode(organizer, forKey: .organizer)
+            if !attendees.isEmpty { try c.encode(attendees, forKey: .attendees) }
+            try c.encode(more, forKey: .more)
+            try c.encode(mine, forKey: .mine)
+            try c.encode(organizing, forKey: .organizing)
+            try c.encode(status, forKey: .status)
+            try c.encodeIfPresent(answer, forKey: .answer)
+            try c.encode(changed, forKey: .changed)
+            try c.encode(cancelled, forKey: .cancelled)
+            try c.encode(outdated, forKey: .outdated)
+            try c.encode(recurrence, forKey: .recurrence)
+            try c.encodeIfPresent(rule, forKey: .rule)
+            try c.encode(comment, forKey: .comment)
+            if !others.isEmpty { try c.encode(others, forKey: .others) }
+            try c.encode(warning, forKey: .warning)
+            try c.encode(canAnswer, forKey: .canAnswer)
+        }
+    }
+}
+
+extension Core {
     /// Message is a fully loaded message. HTML is always sanitized. Truncated means
     /// HTML and Text hold only the start of the body, or none of it when the server
     /// left it out of the sync; LoadFullBody gets the rest.
@@ -3044,6 +3228,7 @@ extension Core {
         public var listMail: Bool = false
         public var via: Core.SimpleLoginVia? = nil
         public var hasUnsubscribe: Bool = false
+        public var invitation: Bool = false
         public var replyTo: String = ""
         public var html: String = ""
         public var text: String = ""
@@ -3074,6 +3259,7 @@ extension Core {
             case listMail = "ListMail"
             case via = "Via"
             case hasUnsubscribe = "HasUnsubscribe"
+            case invitation = "Invitation"
             case replyTo = "ReplyTo"
             case html = "HTML"
             case text = "Text"
@@ -3105,6 +3291,7 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .listMail) { listMail = v }
             via = try c.decodeIfPresent(Core.SimpleLoginVia.self, forKey: .via)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasUnsubscribe) { hasUnsubscribe = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .replyTo) { replyTo = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .html) { html = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
@@ -3136,6 +3323,7 @@ extension Core {
             try c.encode(listMail, forKey: .listMail)
             try c.encodeIfPresent(via, forKey: .via)
             try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(invitation, forKey: .invitation)
             try c.encode(replyTo, forKey: .replyTo)
             try c.encode(html, forKey: .html)
             try c.encode(text, forKey: .text)
@@ -3172,6 +3360,7 @@ extension Core {
         public var listMail: Bool = false
         public var via: Core.SimpleLoginVia? = nil
         public var hasUnsubscribe: Bool = false
+        public var invitation: Bool = false
         public var accountID: Int = 0
         public var replyTo: String = ""
         public var text: String = ""
@@ -3199,6 +3388,7 @@ extension Core {
             case listMail = "ListMail"
             case via = "Via"
             case hasUnsubscribe = "HasUnsubscribe"
+            case invitation = "Invitation"
             case accountID = "AccountID"
             case replyTo = "ReplyTo"
             case text = "Text"
@@ -3227,6 +3417,7 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .listMail) { listMail = v }
             via = try c.decodeIfPresent(Core.SimpleLoginVia.self, forKey: .via)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasUnsubscribe) { hasUnsubscribe = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .replyTo) { replyTo = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
@@ -3255,6 +3446,7 @@ extension Core {
             try c.encode(listMail, forKey: .listMail)
             try c.encodeIfPresent(via, forKey: .via)
             try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(invitation, forKey: .invitation)
             try c.encode(accountID, forKey: .accountID)
             try c.encode(replyTo, forKey: .replyTo)
             try c.encode(text, forKey: .text)
@@ -3987,6 +4179,7 @@ extension Core {
         public var sendAt: GoTime = GoTime()
         public var attempts: Int = 0
         public var failure: Core.OutboxFailure? = nil
+        public var invitation: Bool = false
         public init() {}
         enum CodingKeys: String, CodingKey {
             case id = "ID"
@@ -4001,6 +4194,7 @@ extension Core {
             case sendAt = "SendAt"
             case attempts = "Attempts"
             case failure = "Failure"
+            case invitation = "Invitation"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -4016,6 +4210,7 @@ extension Core {
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .sendAt) { sendAt = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .attempts) { attempts = v }
             failure = try c.decodeIfPresent(Core.OutboxFailure.self, forKey: .failure)
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -4031,6 +4226,7 @@ extension Core {
             try c.encode(sendAt, forKey: .sendAt)
             try c.encode(attempts, forKey: .attempts)
             try c.encodeIfPresent(failure, forKey: .failure)
+            try c.encode(invitation, forKey: .invitation)
         }
     }
 }
@@ -5209,6 +5405,7 @@ extension Core {
         public var listMail: Bool = false
         public var via: Core.SimpleLoginVia? = nil
         public var hasUnsubscribe: Bool = false
+        public var invitation: Bool = false
         public init() {}
         enum CodingKeys: String, CodingKey {
             case id = "ID"
@@ -5231,6 +5428,7 @@ extension Core {
             case listMail = "ListMail"
             case via = "Via"
             case hasUnsubscribe = "HasUnsubscribe"
+            case invitation = "Invitation"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -5254,6 +5452,7 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .listMail) { listMail = v }
             via = try c.decodeIfPresent(Core.SimpleLoginVia.self, forKey: .via)
             if let v = try c.decodeIfPresent(Bool.self, forKey: .hasUnsubscribe) { hasUnsubscribe = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -5277,6 +5476,7 @@ extension Core {
             try c.encode(listMail, forKey: .listMail)
             try c.encodeIfPresent(via, forKey: .via)
             try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
+            try c.encode(invitation, forKey: .invitation)
         }
     }
 }
@@ -5974,6 +6174,7 @@ extension Core {
         public var returned: GoTime = GoTime()
         public var snoozedUntil: GoTime = GoTime()
         public var unsubscribeMessageID: Int = 0
+        public var invitation: Bool = false
         public init() {}
         enum CodingKeys: String, CodingKey {
             case id = "ID"
@@ -5991,6 +6192,7 @@ extension Core {
             case returned = "Returned"
             case snoozedUntil = "SnoozedUntil"
             case unsubscribeMessageID = "UnsubscribeMessageID"
+            case invitation = "Invitation"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -6009,6 +6211,7 @@ extension Core {
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .snoozedUntil) { snoozedUntil = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unsubscribeMessageID) { unsubscribeMessageID = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -6027,6 +6230,7 @@ extension Core {
             try c.encode(returned, forKey: .returned)
             try c.encode(snoozedUntil, forKey: .snoozedUntil)
             try c.encode(unsubscribeMessageID, forKey: .unsubscribeMessageID)
+            try c.encode(invitation, forKey: .invitation)
         }
     }
 }
@@ -7658,6 +7862,135 @@ extension Core {
 }
 
 extension Core {
+    /// Invitee is the organizer or an attendee.
+    public struct Invitee: Codable, Hashable, Sendable {
+        public var name: String = ""
+        public var email: String = ""
+        public var contact: String = ""
+        public var status: String = ""
+        public var optional: Bool = false
+        public var resource: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case name = "Name"
+            case email = "Email"
+            case contact = "Contact"
+            case status = "Status"
+            case optional = "Optional"
+            case resource = "Resource"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .contact) { contact = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .status) { status = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .optional) { optional = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .resource) { resource = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(email, forKey: .email)
+            try c.encode(contact, forKey: .contact)
+            try c.encode(status, forKey: .status)
+            try c.encode(optional, forKey: .optional)
+            try c.encode(resource, forKey: .resource)
+        }
+    }
+}
+
+extension Core {
+    /// InviteRule is a recurrence (RRULE). Partial: it says more than these fields.
+    public struct InviteRule: Codable, Hashable, Sendable {
+        public var freq: String = ""
+        public var interval: Int = 0
+        public var days: [Core.InviteDay] = []
+        public var monthDays: [Int] = []
+        public var months: [Int] = []
+        public var setPos: [Int] = []
+        public var until: GoTime = GoTime()
+        public var count: Int = 0
+        public var partial: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case freq = "Freq"
+            case interval = "Interval"
+            case days = "Days"
+            case monthDays = "MonthDays"
+            case months = "Months"
+            case setPos = "SetPos"
+            case until = "Until"
+            case count = "Count"
+            case partial = "Partial"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .freq) { freq = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .interval) { interval = v }
+            if let v = try c.decodeIfPresent([Core.InviteDay].self, forKey: .days) { days = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .monthDays) { monthDays = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .months) { months = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .setPos) { setPos = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .until) { until = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .count) { count = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .partial) { partial = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(freq, forKey: .freq)
+            try c.encode(interval, forKey: .interval)
+            if !days.isEmpty { try c.encode(days, forKey: .days) }
+            if !monthDays.isEmpty { try c.encode(monthDays, forKey: .monthDays) }
+            if !months.isEmpty { try c.encode(months, forKey: .months) }
+            if !setPos.isEmpty { try c.encode(setPos, forKey: .setPos) }
+            try c.encode(until, forKey: .until)
+            try c.encode(count, forKey: .count)
+            try c.encode(partial, forKey: .partial)
+        }
+    }
+}
+
+extension Core {
+    /// InvitationEvent is another event of an invitation's file.
+    public struct InvitationEvent: Codable, Hashable, Sendable {
+        public var summary: String = ""
+        public var location: String = ""
+        public var start: GoTime = GoTime()
+        public var end: GoTime = GoTime()
+        public var allDay: Bool = false
+        public var zoneOffset: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case summary = "Summary"
+            case location = "Location"
+            case start = "Start"
+            case end = "End"
+            case allDay = "AllDay"
+            case zoneOffset = "ZoneOffset"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .summary) { summary = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .location) { location = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .start) { start = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .end) { end = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .allDay) { allDay = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .zoneOffset) { zoneOffset = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(location, forKey: .location)
+            try c.encode(start, forKey: .start)
+            try c.encode(end, forKey: .end)
+            try c.encode(allDay, forKey: .allDay)
+            try c.encode(zoneOffset, forKey: .zoneOffset)
+        }
+    }
+}
+
+extension Core {
     /// MaskCategories are 脱敏's categories, as mask names them.
     public struct MaskCategories: Codable, Hashable, Sendable {
         public var secrets: Core.MaskCategory = Core.MaskCategory()
@@ -8594,6 +8927,7 @@ extension Core {
         public var returned: GoTime = GoTime()
         public var snoozedUntil: GoTime = GoTime()
         public var unsubscribeMessageID: Int = 0
+        public var invitation: Bool = false
         public var status: String = ""
         public var newReply: Bool = false
         public var waitingDays: Int = 0
@@ -8616,6 +8950,7 @@ extension Core {
             case returned = "Returned"
             case snoozedUntil = "SnoozedUntil"
             case unsubscribeMessageID = "UnsubscribeMessageID"
+            case invitation = "Invitation"
             case status = "Status"
             case newReply = "NewReply"
             case waitingDays = "WaitingDays"
@@ -8639,6 +8974,7 @@ extension Core {
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .returned) { returned = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .snoozedUntil) { snoozedUntil = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .unsubscribeMessageID) { unsubscribeMessageID = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .invitation) { invitation = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .status) { status = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .newReply) { newReply = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .waitingDays) { waitingDays = v }
@@ -8662,6 +8998,7 @@ extension Core {
             try c.encode(returned, forKey: .returned)
             try c.encode(snoozedUntil, forKey: .snoozedUntil)
             try c.encode(unsubscribeMessageID, forKey: .unsubscribeMessageID)
+            try c.encode(invitation, forKey: .invitation)
             try c.encode(status, forKey: .status)
             try c.encode(newReply, forKey: .newReply)
             try c.encode(waitingDays, forKey: .waitingDays)
@@ -9060,6 +9397,30 @@ extension Core {
             try c.encode(source, forKey: .source)
             if !callIDs.isEmpty { try c.encode(callIDs, forKey: .callIDs) }
             try c.encode(inContext, forKey: .inContext)
+        }
+    }
+}
+
+extension Core {
+    /// InviteDay is a weekday (0 Sunday), the Week-th of the month when it is not
+    /// 0, counted from its end when negative.
+    public struct InviteDay: Codable, Hashable, Sendable {
+        public var day: Int = 0
+        public var week: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case day = "Day"
+            case week = "Week"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .day) { day = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .week) { week = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(day, forKey: .day)
+            try c.encode(week, forKey: .week)
         }
     }
 }

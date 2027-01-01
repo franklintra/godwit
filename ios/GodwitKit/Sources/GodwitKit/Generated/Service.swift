@@ -58,6 +58,15 @@ extension Engine {
     /// it is that one that is answered.
     public nonisolated func answerArchived(id: Int, mode: String) async throws -> Core.Draft { try await call("AnswerArchived", [id, mode], zero: Core.Draft()) }
 
+    /// AnswerInvitation sends the user's answer to the organizer of message's
+    /// invitation, and to nobody else: answer is "accepted", "tentative" or
+    /// "declined", note a word with it ("" none). It leaves by the outbox after
+    /// UndoSendWindow; CancelOutbox takes it back until then, and the invitation
+    /// asks again. The same answer twice is one mail, and another one replaces
+    /// what has not left yet. With a Warning, organizer must be the address that
+    /// the user confirmed (ErrInvitationUnconfirmed); it is ignored otherwise.
+    public nonisolated func answerInvitation(messageID: Int, answer: String, note: String, organizer: String) async throws -> Core.InvitationAnswer { try await call("AnswerInvitation", [messageID, answer, note, organizer], zero: Core.InvitationAnswer()) }
+
     /// AnswerQuestion accepts pending question id with answers, one list per
     /// question: one answer each, several where it is multiSelect, none where the
     /// user skipped it. An answer is an option's label or the user's own words.
@@ -224,7 +233,8 @@ extension Engine {
     public nonisolated func cancelOAuth(flowID: String) async throws { try await send("CancelOAuth", [flowID]) }
 
     /// CancelOutbox takes a queued message back before it is sent: the item and its
-    /// raw copy go, and its draft is listed and writable again. An item no longer
+    /// raw copy go, and its draft is listed and writable again; an answer to an
+    /// invitation is forgotten, and the invitation asks again. An item no longer
     /// queued (sending started, or later) is ErrInvalidState, one without a draft
     /// ErrNoOutboxDraft. It does not wait for a running sync: the sync claims the
     /// item for sending, or CancelOutbox deletes it, never both.
@@ -559,6 +569,11 @@ extension Engine {
     /// read, covering rows stored before SaveDraft sanitized.
     public nonisolated func getDraft(id: Int) async throws -> Core.Draft { try await call("GetDraft", [id], zero: Core.Draft()) }
 
+    /// GetInvitation reads the calendar part of a message, in the words of lang;
+    /// nil for a message without one. The first call downloads the part, and those
+    /// of the same conversation that could say more of the event.
+    public nonisolated func getInvitation(messageID: Int, lang: String) async throws -> Core.Invitation? { try await call("GetInvitation", [messageID, lang], zero: nil) }
+
     /// GetMessage returns the message with sanitized HTML. Inline images are
     /// downloaded first if needed and embedded.
     public nonisolated func getMessage(id: Int, loadRemoteImages: Bool) async throws -> Core.Message { try await call("GetMessage", [id, loadRemoteImages], zero: Core.Message()) }
@@ -644,6 +659,11 @@ extension Engine {
     /// signature) with its signature images as data: URLs, for showing only:
     /// never save it as a draft, as saving drops data: sources.
     public nonisolated func inlineSignatureImages(html: String) async throws -> String { try await call("InlineSignatureImages", [html], zero: "") }
+
+    /// InvitationFile is the invitation of a message as a file for a calendar app:
+    /// what the sender wrote, with the user's answer in it, and without the alarms
+    /// and attachments, which such an app would play or fetch.
+    public nonisolated func invitationFile(messageID: Int) async throws -> String { try await call("InvitationFile", [messageID], zero: "") }
 
     /// KeychainStatus writes, reads back and deletes a fresh probe entry; any failure is
     /// ErrKeychainUnavailable. Onboarding calls it before showing the account form.

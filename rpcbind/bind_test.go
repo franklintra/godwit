@@ -351,6 +351,7 @@ func TestWireCodesPinned(t *testing.T) {
 		"message_too_large": rpc.ErrTooLarge,
 		"no_outbox_draft":   core.ErrNoOutboxDraft,
 		"no_unsubscribe":    core.ErrNoUnsubscribe, "unsubscribe_web": core.ErrUnsubscribeWeb, "unsubscribing": core.ErrUnsubscribing, "purge_too_late": core.ErrPurgeTooLate,
+		"invitation_none": core.ErrNoInvitation, "invitation_closed": core.ErrInvitationClosed, "invitation_unconfirmed": core.ErrInvitationUnconfirmed,
 		"snooze_past": core.ErrSnoozePast, "snooze_nothing": core.ErrSnoozeNothing, "snooze_unsupported": core.ErrSnoozeUnsupported,
 		"snooze_refused": core.ErrSnoozeRefused, "snooze_offline": core.ErrSnoozeOffline, "snooze_no_id": core.ErrSnoozeNoID,
 		"ai_delete_off": core.ErrAIDeleteOff, "cleanup_not_found": core.ErrCleanupNotFound, "cleanup_expired": core.ErrCleanupExpired, "cleanup_needs_user": core.ErrCleanupNeedsUser,

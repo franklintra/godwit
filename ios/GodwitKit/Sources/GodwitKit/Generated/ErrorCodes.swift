@@ -318,6 +318,12 @@ public enum ErrorCode {
     public static let snoozeOffline = "snooze_offline"
     /// the mail has no Message-ID
     public static let snoozeNoId = "snooze_no_id"
+    /// the message holds no invitation
+    public static let invitationNone = "invitation_none"
+    /// the invitation takes no answer
+    public static let invitationClosed = "invitation_closed"
+    /// the address the answer goes to needs the user's confirmation
+    public static let invitationUnconfirmed = "invitation_unconfirmed"
     /// deleting mail with AI is off; the user can turn it on in Godwit under Settings › 空间占用 › AI 删除邮件
     public static let aiDeleteOff = "ai_delete_off"
     /// cleanup not found

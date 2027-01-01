@@ -21,7 +21,8 @@ struct MailRowView: View, Equatable {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(verbatim: subjectFirst ? row.subject : row.who).font(.headline).fontWeight(row.unread > 0 ? .bold : .semibold).lineLimit(1)
                     Spacer(minLength: 4)
-                    if row.hasAttachments { Image(systemName: "paperclip").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Pièce jointe") }
+                    if row.isInvitation { Image(systemName: "calendar").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Invitation") }
+                    else if row.hasAttachments { Image(systemName: "paperclip").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Pièce jointe") }
                     Text(verbatim: row.time).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
