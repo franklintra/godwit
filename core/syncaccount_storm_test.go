@@ -390,6 +390,12 @@ func TestSyncAccountStorm(t *testing.T) {
 			defer func() {
 				if t.Failed() {
 					t.Logf("seed %d\n%s", seed, strings.Join(s.log, "\n"))
+					for _, d := range s.ds {
+						rows, _ := d.s.db.Query(bg, "SELECT substr(r.id, 1, 6), r.local_id, r.version, r.base, r.gone, r.applied, r.seen, r.changed, r.pushes, r.pushed, r.outbox_id, r.leave, r.held, d.subject FROM sync_records r LEFT JOIN drafts d ON d.id = r.local_id WHERE r.kind = 'draft' OR r.changed != r.seen")
+						for _, v := range rows.Values {
+							t.Log(d.name, fmt.Sprint(v...))
+						}
+					}
 				}
 			}()
 			for i, d := range s.ds {

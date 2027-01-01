@@ -702,11 +702,13 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 		var ws []wireWrite
 		var sent []*syncRow
 		var envs []*syncEnvelope
+		var told []bool // whether the row had news, or the server had lost it
 		var mark []sqlite.Statement
 		size := 0
 		for len(due) > 0 && len(ws) < batchRecords && (size < batchBytes || len(ws) == 0) {
 			row := due[0]
 			due = due[1:]
+			news := row.dirty()
 			env, blobs, ok := r.envelope(row)
 			if !ok {
 				continue
@@ -717,21 +719,20 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 				r.files = append(r.files, missing...)
 				continue
 			}
-			row.version = max(row.version, row.base) + 1
 			raw, err := json.Marshal(env)
 			if err != nil {
 				return false, err
 			}
-			w := wireWrite{wireRecord: wireRecord{Scope: row.scope, ID: row.id, Version: row.version, Deleted: env.Gone}, Base: row.base}
-			w.Data = r.keys[row.scope].seal(raw, recordPlace(row.scope, row.id, row.version)...)
+			w := wireWrite{wireRecord: wireRecord{Scope: row.scope, ID: row.id, Version: max(row.version, row.base) + 1, Deleted: env.Gone}, Base: row.base}
+			w.Data = r.keys[row.scope].seal(raw, recordPlace(row.scope, row.id, w.Version)...)
 			for _, b := range blobs {
 				w.Blobs = append(w.Blobs, b.blob)
 			}
-			ws, sent, envs, size = append(ws, w), append(sent, row), append(envs, env), size+len(w.Data)
+			ws, sent, envs, told, size = append(ws, w), append(sent, row), append(envs, env), append(told, news), size+len(w.Data)
 			// Before it leaves: should the answer get lost, this device knows
 			// what it may have written. A draft that is leaving unasked stays here.
-			mark = append(mark, sqlite.Statement{SQL: "UPDATE sync_records SET pushes = ?, pushed = ?, version = ? WHERE scope = ? AND id = ? AND leave != 'free'",
-				Args: []any{row.pushes, row.pushed, row.version, row.scope, row.id}})
+			mark = append(mark, sqlite.Statement{SQL: "UPDATE sync_records SET pushes = ?, pushed = ? WHERE scope = ? AND id = ? AND leave != 'free'",
+				Args: []any{row.pushes, row.pushed, row.scope, row.id}})
 		}
 		if len(ws) == 0 {
 			break
@@ -742,7 +743,7 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 		}
 		for i := len(ws) - 1; i >= 0; i-- {
 			if res[i].Changes == 0 {
-				ws, sent, envs = slices.Delete(ws, i, i+1), slices.Delete(sent, i, i+1), slices.Delete(envs, i, i+1)
+				ws, sent, envs, told = slices.Delete(ws, i, i+1), slices.Delete(sent, i, i+1), slices.Delete(envs, i, i+1), slices.Delete(told, i, i+1)
 			}
 		}
 		if len(ws) == 0 {
@@ -770,9 +771,11 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 				}
 				again = true
 			default:
-				row.base = row.version
+				row.version, row.base = ws[i].Version, ws[i].Version
 				row.setEnv(envs[i])
-				row.seen = row.pushed
+				if told[i] {
+					row.seen = row.pushed
+				}
 				if row.gone {
 					row.local = 0
 				}

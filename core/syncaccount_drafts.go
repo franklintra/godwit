@@ -425,7 +425,12 @@ func settleSyncDraft(ctx context.Context, r *syncRound, ch *syncChange) (syncVer
 		if env.Gone || mine.text == theirs.textHash() {
 			return verdictKeep, nil // deleted elsewhere, and sent here
 		}
-		return r.part(ctx, ch) // what he sends is what he saw
+		// What he sends is what he saw. It takes the record, so that any other
+		// device that sends the same stops, and theirs goes on beside it.
+		if kept, err := r.keepTheirs(ctx, row); err != nil || !kept {
+			return verdictWait, err
+		}
+		return verdictKeep, nil
 	}
 	switch {
 	case same:
@@ -497,6 +502,38 @@ func (r *syncRound) part(ctx context.Context, ch *syncChange) (syncVerdict, erro
 	}
 	r.s.acct.parted.Store(row.id, own.changedAt) // putDraft tells the user, once the other is here
 	return verdictAgain, nil
+}
+
+// keepTheirs makes what the account has for row a draft of its own, here and
+// then everywhere. Its name follows from what it is, so that two devices that
+// do this at once make one draft. kept is false while its files are on their way.
+func (r *syncRound) keepTheirs(ctx context.Context, row *syncRow) (kept bool, err error) {
+	s, key := r.s, r.keys[scopeShared]
+	env := *row.env
+	uid := key.id("kept", row.id, strconv.FormatInt(row.version, 10), env.By)
+	id := key.id(kindDraft, uid)
+	if old, err := r.row(ctx, scopeShared, id); err != nil || old != nil {
+		return err == nil, err
+	}
+	env.Name = uid
+	d := syncData[syncDraft](env.Data)
+	d.Hold = nil
+	env.Data, _ = json.Marshal(d)
+	// Never free to leave (mayLeave): another device may have made it too.
+	own := &syncRow{scope: scopeShared, id: id, kind: kindDraft, name: uid, pushes: 1}
+	own.setEnv(&env)
+	before := len(r.files)
+	if err := r.putDraft(ctx, &syncChange{row: own}); err != nil {
+		return false, err
+	}
+	if own.local == 0 || len(r.files) > before {
+		return false, nil
+	}
+	own.seen = syncOther
+	s.acct.parted.Delete(row.id)
+	s.bus.Publish(events.Event{Type: events.DraftConflict, AccountID: r.emails[emailKey(d.Account)], Kind: DraftDeviceNewer, DraftID: own.local})
+	r.rows[kindDraft] = append(r.rows[kindDraft], own)
+	return true, s.exec(ctx, own.save())
 }
 
 // stopSend takes an outbox item back, and reports whether it could: one that
