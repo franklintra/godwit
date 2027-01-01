@@ -123,9 +123,12 @@ and whichever the server hears first.
   an error). No server says when a mail was archived, so the device that comes late cannot know which came last. The same
   holds when the time of a mail came on a phone without a connection, and he had archived it elsewhere before.
 - An undo before any server knew says nothing at all: the state of before holds, and so does what he did elsewhere.
+- A time that comes before any server knew of it is told all the same. It was the last thing he did, and a device with an
+  older wish gives way to it.
 
-States name a Message-ID, not a copy. When he archives one of two mails with the same Message-ID on one device, and brings
-the other back on another after that, the first may stay in the inbox.
+Two limits remain. States name a Message-ID, not a copy: when he archives one of two mails with the same Message-ID on one
+device, and brings the other back on another after that, the first may stay in the inbox. And a device that has never seen
+the snooze folder of an account sends its own changes first, because it does not know that mail can be put away.
 
 ## The servers
 
@@ -136,7 +139,7 @@ the other back on another after that, the first may stay in the inbox.
 | Proton Mail Bridge | It takes a new folder only under `Folders/`. The code sees `Folders` and `Labels`, which hold no mail themselves, and goes there. |
 | Without APPENDUID or COPYUID | The message is looked for by Message-ID, as elsewhere in Godwit. |
 | Without UIDPLUS, with MOVE | A state cannot be expunged alone. It is flagged `\Deleted`, which every device takes for removed. A fetch does not report one that was flagged before. So a state found by its Message-ID counts as stored only if this device has read it. |
-| Gmail, a label put on again | The message has another UID there. A move looks for it by its identity. |
+| Gmail, a label put on again | The message has another UID there. The next fetch tells, and the move is done from there. |
 | Without MOVE | See "Two devices at once". |
 
 **The first snooze of an account asks its server**, before anything moves: the folder is created, the state is stored,
@@ -169,6 +172,7 @@ archive. An earlier version took any of them for a move that was cut off, and re
 - Without the mark, the mail is copied to the inbox. It may be there twice. It is never missing.
 - A server that keeps no keywords gives no proof. A return cut off after its copy leaves two in the inbox.
 - A device that was cut off as it put a mail away, and goes on after another has brought it back, may leave two as well.
+  The one that it left flagged as deleted loses that flag when another device moves it: a copy must not carry it.
 - When the user moves a waiting mail elsewhere and that move is cut off after its copy, the mail is there and, at its time,
   in the inbox.
 
@@ -178,6 +182,7 @@ archive. An earlier version took any of them for a move that was cut off, and re
 |---|---|
 | Stopped after the APPEND | The next round finds the state by its Message-ID. It stores no second one. |
 | Stopped between the state and the mail | The mail stays in the inbox until the device runs again. After an hour another device removes the state as lost, and the first one stores it again before it moves the mail. It does so under a new token: the others remember the old one as removed. |
+| The server does not open the folder for a moment | No mail is put away until it does: the state may be gone. |
 | Another app deletes the state | The mail is back in the inbox after 10 minutes. |
 | Another app moves or deletes the mail | It stays where it was put. The state is removed after the server was asked. |
 | Another app puts a mail in the folder | It is back in the inbox after 10 minutes. |
