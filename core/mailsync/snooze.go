@@ -229,9 +229,13 @@ func HoldBacks(accountID int64) sqlite.Statement {
 		OR ` + PutsAway + ` IN (SELECT token FROM snoozes WHERE account_id = ?2 AND status != 'dropped'))`, Args: []any{heldAt, accountID}}
 }
 
-// ReleaseBacks lets them go.
+// ReleaseBacks lets them go, and with them a move into the folder that was tried
+// and whose state is no more: the server refused that, or the user took it back.
+// The return that waits for the move sees to the mail (neverLeft). One whose
+// state holds goes when that is on the server (ReleaseSnooze).
 func ReleaseBacks(accountID int64) sqlite.Statement {
-	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE account_id = ? AND state = 'pending' AND " + opReturn, Args: []any{accountID}}
+	return sqlite.Statement{SQL: `UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE account_id = ?1 AND state = 'pending' AND (` + opReturn + `
+		OR attempts > 0 AND ` + PutsAway + ` NOT IN (SELECT token FROM snoozes WHERE account_id = ?1 AND status != 'dropped'))`, Args: []any{accountID}}
 }
 
 // asking is the SQL expression, with its args, of the payload p of a move of

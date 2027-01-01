@@ -986,3 +986,47 @@ func TestSnoozeNeverSentKeepsRead(t *testing.T) {
 		}
 	}
 }
+
+// The move that puts a mail away is cut off, and then the server refuses the
+// state, which another device had taken for lost: the mail is in the inbox, and
+// nothing waits for ever.
+func TestSnoozeCutThenRefused(t *testing.T) {
+	for name := range stormServers {
+		for _, why := range []string{"refused", "undone"} {
+			t.Run(name+"/"+why, func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				a, b := ds[0], ds[1]
+				putOld(t, name, im, a)
+				proven(t, a, b)
+				im.DropBeforeNextCopy()
+				im.DropBeforeNextMove()
+				u := a.putAway(t, a.clock.Now().Add(100*time.Hour), "old@x")
+				require.Error(t, a.s.SyncSnoozed(bg))
+				im.ClearFaults()
+				b.sync(t)
+				b.later(t, 2*time.Hour)
+				a.clock.Advance(2 * time.Hour)
+				if why == "refused" {
+					im.RefuseAppend(true)
+				} else {
+					im.RefuseSelect(mail.SnoozeFolder)
+					_ = a.s.SyncSnoozed(bg)
+					im.ClearFaults()
+					require.NoError(t, a.s.UndoSnooze(bg, u))
+				}
+				_ = a.s.SyncNow(bg, a.acc.ID)
+				im.RefuseAppend(false)
+				for range 2 {
+					a.sync(t)
+					b.sync(t)
+				}
+				assert.Equal(t, "INBOX", a.where(t, name, "old@x"))
+				for _, d := range ds {
+					assert.Equal(t, []string{"old"}, d.inbox(t))
+					assert.Empty(t, d.waiting(t))
+				}
+				clean(t, ds...)
+			})
+		}
+	}
+}
