@@ -128,7 +128,10 @@ final class Wit {
     /// Wit beside the mail on a wide screen, else over it, in the conversation about that mail.
     func openPanel(_ router: Router, wide: Bool) {
         if let now = router.reads, panel.thread != now.thread, !(wide && router.showsWit) {
+            // What was typed and not sent comes along: it would be nowhere else.
+            let typed = panel.editing == nil ? panel.draft : ""
             panel = WitThreads.conversation(about: now.thread).map { WitSession(id: $0, thread: now.thread) } ?? WitSession()
+            panel.draft = typed
         }
         attachMail(of: router)
         if wide { router.showsWit = true } else { router.sheet = .wit }
