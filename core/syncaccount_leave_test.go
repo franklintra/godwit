@@ -236,3 +236,45 @@ func TestSyncAccountSlowLine(t *testing.T) {
 	_, err = v.do(bg, 100*time.Millisecond, http.MethodGet, "/", nil, syncAnswerMax)
 	require.ErrorIs(t, err, ErrSyncAccountUnreachable)
 }
+
+// A draft that another device deletes while this one lists them is not there,
+// and no error.
+func TestListDraftsWhileDeleted(t *testing.T) {
+	d := newAccountTest(t).device(t, "mac")
+	for range 60 {
+		d.write("draft", "text")
+	}
+	l := d.drafts()
+	done := make(chan error, 1)
+	go func() {
+		for _, dr := range l {
+			if err := d.s.DeleteDraft(bg, dr.ID); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for {
+		_, err := d.s.ListDrafts(bg, d.acc.ID)
+		require.NoError(t, err)
+		n, cursor := 0, ""
+		for range 100 {
+			page, err := d.s.ListDraftsPage(bg, d.acc.ID, cursor, 7)
+			require.NoError(t, err)
+			n += len(page.Drafts)
+			if cursor = page.NextCursor; cursor == "" {
+				break
+			}
+		}
+		require.Empty(t, cursor)
+		require.LessOrEqual(t, n, 60)
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+			require.Empty(t, d.drafts())
+			return
+		default:
+		}
+	}
+}

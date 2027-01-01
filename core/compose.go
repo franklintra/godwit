@@ -792,6 +792,9 @@ func (s *Service) ListDrafts(ctx context.Context, accountID int64) ([]Draft, err
 	out := make([]Draft, 0, len(rows.Values))
 	for _, r := range rows.Values {
 		d, err := s.GetDraft(ctx, store.Int(r[0]))
+		if errors.Is(err, errDraftNotFound) {
+			continue // another device deleted or sent it meanwhile (ADR 0078)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -834,12 +837,16 @@ func (s *Service) ListDraftsPage(ctx context.Context, accountID int64, cursor st
 		return DraftPage{}, err
 	}
 	var page DraftPage
-	size := 0
+	size, read := 0, 0
 	for i, r := range rows.Values {
 		if i == limit {
 			break
 		}
 		d, err := s.GetDraft(ctx, store.Int(r[0]))
+		if errors.Is(err, errDraftNotFound) {
+			read = i + 1 // as in ListDrafts
+			continue
+		}
 		if err != nil {
 			return DraftPage{}, err
 		}
@@ -851,10 +858,10 @@ func (s *Service) ListDraftsPage(ctx context.Context, accountID int64, cursor st
 		if size += len(b) + 1; size > draftPageBytes && len(page.Drafts) > 0 {
 			break
 		}
-		page.Drafts = append(page.Drafts, d)
+		page.Drafts, read = append(page.Drafts, d), i+1
 	}
-	if n := len(page.Drafts); n < len(rows.Values) {
-		r := rows.Values[n-1]
+	if read < len(rows.Values) {
+		r := rows.Values[read-1]
 		page.NextCursor = encodeCursor(store.Int(r[1]), store.Int(r[0]))
 	}
 	return page, nil
