@@ -131,13 +131,19 @@ final class Router {
     }
     /// What the list shows, in its order: the reader's next and previous.
     var listed: [Place] = []
+    /// A mail that opens in a window of its own never comes here. This is decided before the change: in an
+    /// @Observable class a didSet that sets its own property calls itself, without end over a mail already in the sheet.
     var sheet: AppSheet? {
-        didSet {
-            guard case .compose(let request) = sheet, sheet?.id != oldValue?.id else { return }
-            composeDetent = .large
-            if opensWindow?(request) == true { sheet = oldValue }
+        get { shownSheet }
+        set {
+            if case .compose(let request) = newValue, newValue?.id != shownSheet?.id {
+                if opensWindow?(request) == true { return }
+                composeDetent = .large
+            }
+            shownSheet = newValue
         }
     }
+    private var shownSheet: AppSheet?
     /// Opens a mail to write in a window of its own; false where it stays a sheet. Set by the window.
     @ObservationIgnored var opensWindow: ((ComposeRequest) -> Bool)?
     /// How much of the compose sheet shows: all, or its title over the mail behind it.
