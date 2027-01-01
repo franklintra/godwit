@@ -175,6 +175,15 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   `ArchiveServer` is (`core/archiveserver.go`). The computer stores it only to hand it over. On a phone it makes one managed model
   service and one managed MCP server, granted, whose tools have the trust that they have on the computer.
 - The set-up code carries it, with the user's instructions (`AGENTS.md`), masking settings and account profiles. The preview names the host.
+- `WitServer` also has `Tools`, their number. `SetWitServer` asks the server, except for another choice among its `Models`. `CheckWitServer` returns what
+  is saved after it asked, and connects to the tools again.
+- `FollowConversationStream(id)` gives the conversation, then each event of its runs, none missed and none twice. Use it, not
+  `GetConversation` and `SubscribeConversation` side by side. `SuggestReplies(messageID)` is the button's `QuickReplies`, and `RunSkill` the reader's summary and translation.
+- A failed run's `Err` has a `Code` (`ai.Code`) and a `Detail`: `wit_key`, `wit_model`, `wit_busy`, `wit_unavailable` or `wit_unreachable`. A failed question's
+  `Failed` is `ai:<code>` or `ai:<code>:<detail>`. `cut` is an answer that iOS, a quit or the network stopped: offer to ask again.
+- `ResolveApproval` of a context tool can fail with one of these codes: the call still waits, and the user tries again.
+- Files: `core/witserver.go` (the server), `core/witnet.go` (its connection), `core/devicetransfer_wit.go` (what goes along). The demo's questions and
+  what it answers are in `core/internal/testmail/demo/wit.go`.
 
 ### The Godwit account (contract; ADR 0078)
 

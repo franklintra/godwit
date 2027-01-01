@@ -53,6 +53,12 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   `claim`, `unclaimable`) or `QueueMove`, keep `movePayload.Asked`, `After`, `follow`, `leftInbox`, `putAway` and `rejoin`.
   The tables are in `store.ForkMigrations`. After such a merge, run the storm (`core/snooze_storm_test.go`) with many seeds.
 
+- Fork only: Wit on the phone (ADR 0077; `core/witserver.go`, `core/witnet.go`, `core/devicetransfer_wit.go`, `app/settings_wit_server.go`,
+  `core/wittest`). The phone's model service and MCP server are ADR 0041's managed rows with `witManager`, which `syncExternal` leaves alone:
+  when upstream changes what it drops or takes over, keep that. `modelTransport` is a method, so that the Wit server has its own connection.
+  `externalInstructionsBlock` is `instructionsBlock` here. `snapshot` keeps an ask run's question, and `runLedger.recover` turns it into a
+  failed one. `decideAs` connects an MCP server before its call is decided (`reachMCP`).
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.
