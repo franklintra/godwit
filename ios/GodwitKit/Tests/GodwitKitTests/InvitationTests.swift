@@ -53,6 +53,21 @@ private func words(_ i: Core.Invitation, zone: String = "Europe/Paris", now: Str
     #expect(words(one, now: "2027-02-14T01:00:00Z").isOver)
 }
 
+@Test func allDaySeriesKeepItsLastDay() {
+    let days = invite("2027-02-13T00:00:00Z", "2027-02-14T00:00:00Z") {
+        $0.allDay = true
+        var weekly = Core.InviteRule()
+        (weekly.freq, weekly.interval, weekly.until) = ("weekly", 1, at("2027-06-26T00:00:00Z"))
+        $0.rule = weekly
+    }
+    for zone in ["Europe/Paris", "Pacific/Auckland", "America/Los_Angeles"] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        let until = words(days, zone: zone).rule?.until
+        #expect(until.map { calendar.component(.day, from: $0) } == 26, "\(zone)")
+    }
+}
+
 @Test func whatAnInvitationSaysFirst() {
     func i(_ change: @escaping (inout Core.Invitation) -> Void) -> InvitationWords { words(invite("2027-01-14T13:00:00Z", "2027-01-14T14:00:00Z", change)) }
     #expect(i { _ in }.news == nil)

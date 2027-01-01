@@ -215,7 +215,7 @@ func TestInviteHostile(t *testing.T) {
 	}
 	e = invite(t, event(append(people, "DTSTART:20270114T140000Z")...)).Event
 	assert.Len(t, e.Attendees, maxInvitePeople)
-	assert.Positive(t, e.More)
+	assert.NotEmpty(t, e.Rest)
 }
 
 func TestInviteRules(t *testing.T) {
@@ -225,6 +225,23 @@ func TestInviteRules(t *testing.T) {
 	assert.Equal(t, &InviteRule{Freq: "yearly", Interval: 1, MonthDays: []int{14}, Months: []int{7}}, parseRule("FREQ=YEARLY;BYMONTHDAY=14;BYMONTH=7"))
 	assert.True(t, parseRule("FREQ=DAILY;BYHOUR=9,15").Partial)
 	assert.True(t, parseRule("FREQ=DAILY;INTERVAL=0").Partial)
+}
+
+// The last day of a series is the one the sender means, however UNTIL is written.
+func TestInviteUntil(t *testing.T) {
+	const ny, paris, date = "DTSTART;TZID=America/New_York:20270105T090000", "DTSTART;TZID=Europe/Paris:20270105T230000", "DTSTART;VALUE=DATE:20270105"
+	for _, c := range []struct{ name, start, until, last string }{
+		{"utc", ny, "20270629T130000Z", "2027-06-29 09:00"},
+		{"a day", ny, "20270629", "2027-06-29 23:59"},
+		{"a day, east", paris, "20270629", "2027-06-29 23:59"},
+		{"the sender's clock", paris, "20270629T230000", "2027-06-29 23:00"},
+		{"days", date, "20270629", "2027-06-29 00:00"},
+		{"days from midnight to midnight", "X-MICROSOFT-CDO-ALLDAYEVENT:TRUE\r\nDTSTART;TZID=Romance Standard Time:20270105T000000\r\nDTEND;TZID=Romance Standard Time:20270106T000000",
+			"20270628T220000Z", "2027-06-29 00:00"},
+	} {
+		e := invite(t, event(c.start, "RRULE:FREQ=WEEKLY;UNTIL="+c.until)).Event
+		assert.Equal(t, c.last, e.Rule.Until.In(e.Start.Location()).Format("2006-01-02 15:04"), c.name)
+	}
 }
 
 func lines(b []byte) []string { return unfold(b) }

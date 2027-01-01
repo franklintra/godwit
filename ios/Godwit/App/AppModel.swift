@@ -92,6 +92,8 @@ final class AppModel {
         switch phase {
         case .active:
             Task {
+                // The user can have travelled: a time without a zone is read in his.
+                try? await engine.setTimeZone(name: TimeZone.current.identifier)
                 try? await engine.setUIForeground(on: true)
                 await syncAll()
             }

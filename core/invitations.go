@@ -75,7 +75,8 @@ type Invitation struct {
 	Attendees      []gomail.Invitee
 	More           int // attendees left out
 	// Mine is the attendee that is the user, as the organizer wrote it, ""
-	// when none is. Organizing: the user is the organizer.
+	// when none is. Organizing: the user is the organizer; he has a Mine too when
+	// he invites another of his addresses.
 	Mine       string
 	Organizing bool
 	// Status is the user's answer as known here (needs-action, accepted,
@@ -129,6 +130,10 @@ type InvitationAnswer struct {
 // the file no better type than octet-stream.
 const calendarPart = `(lower(a.content_type) IN ('text/calendar', 'application/ics', 'text/x-vcalendar') OR a.filename LIKE '%.ics')`
 
+// msgInSent is the SQL test that message m is in the Sent folder.
+const msgInSent = `EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+	WHERE l.message_id = m.id AND l.shown AND COALESCE(NULLIF(f.role_override, ''), f.role) = 'sent')`
+
 // inviteMail is what the engine knows of a message with a calendar part.
 type inviteMail struct {
 	id, account, thread         int64
@@ -139,9 +144,7 @@ type inviteMail struct {
 
 func (s *Service) inviteMail(ctx context.Context, id int64) (inviteMail, error) {
 	rows, err := s.db.Query(ctx, `SELECT m.account_id, COALESCE(m.thread_id, 0), m.from_addr, COALESCE(m.auth_results, ''), COALESCE(m.security_status, ''),
-		COALESCE(m.security_reason, ''), `+msgInJunk+`, EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
-			WHERE l.message_id = m.id AND l.shown AND COALESCE(NULLIF(f.role_override, ''), f.role) = 'sent')
-		FROM messages m WHERE m.id = ?`, id)
+		COALESCE(m.security_reason, ''), `+msgInJunk+`, `+msgInSent+` FROM messages m WHERE m.id = ?`, id)
 	if err != nil {
 		return inviteMail{}, err
 	}
@@ -235,7 +238,7 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 	_, offset := e.Start.Zone()
 	o.inv = Invitation{MessageID: messageID, UID: e.UID, Method: cal.Method, Summary: e.Summary, Location: e.Location, Description: e.Description,
 		Start: e.Start, End: e.End, AllDay: e.AllDay, Zone: e.Zone, ZoneOffset: offset, ZoneUnknown: e.ZoneUnknown, Link: e.Link, LinkHost: gomail.MeetingHost(e.Link),
-		Organizer: e.Organizer, Attendees: e.Attendees, More: e.More, Cancelled: e.Cancelled, Rule: e.Rule, Comment: e.Comment}
+		Organizer: e.Organizer, Attendees: e.Attendees, More: len(e.Rest), Cancelled: e.Cancelled, Rule: e.Rule, Comment: e.Comment}
 	for _, x := range cal.Others {
 		_, off := x.Start.Zone()
 		o.inv.Others = append(o.inv.Others, InvitationEvent{x.Summary, x.Location, x.Start, x.End, x.AllDay, off})
@@ -260,8 +263,8 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 	if err := s.keepInvite(ctx, m, cal, me); err != nil {
 		return nil, err
 	}
-	mine, ok := me.invited(e.Attendees)
-	if !ok || o.inv.Organizing {
+	mine, ok := me.invited(e)
+	if !ok || o.inv.Organizing && m.sent {
 		return o, s.laterVersion(ctx, o)
 	}
 	o.inv.Mine, o.inv.Status = mine.Email, mine.Status
@@ -293,14 +296,16 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 
 // readSiblings reads the calendar parts of the conversation not read yet: a
 // later version, a cancellation, or the answer that another Godwit of the
-// user's sent. What it cannot read is left for the next time.
+// user's sent, also when its copy was read before it was in Sent. What it
+// cannot read is left for the next time.
 func (s *Service) readSiblings(ctx context.Context, f *attachmentFetcher, m inviteMail, me userAddresses) {
 	if m.thread == 0 {
 		return
 	}
 	rows, err := s.db.Query(ctx, `SELECT m.id FROM messages m WHERE m.thread_id = ? AND m.id != ? AND m.has_attachments = 1
 		AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND `+calendarPart+`)
-		AND NOT EXISTS (SELECT 1 FROM invitation_mail i WHERE i.message_id = m.id) ORDER BY m.date DESC LIMIT 6`, m.thread, m.id)
+		AND NOT EXISTS (SELECT 1 FROM invitation_mail i WHERE i.message_id = m.id
+			AND NOT (i.method = 'REPLY' AND i.trusted = 0 AND `+msgInSent+`)) ORDER BY m.date DESC LIMIT 6`, m.thread, m.id)
 	if err != nil {
 		return
 	}
@@ -343,7 +348,7 @@ func (s *Service) keepInvite(ctx context.Context, m inviteMail, cal *gomail.Invi
 			attendee, status, trusted = strings.ToLower(e.Attendees[0].Email), e.Attendees[0].Status, true
 		}
 	} else if e.UID != "" {
-		if mine, ok := me.invited(e.Attendees); ok { // two of his addresses may be invited, by a mail each
+		if mine, ok := me.invited(e); ok { // two of his addresses may be invited, by a mail each
 			attendee = strings.ToLower(mine.Email)
 		}
 		w, err := s.inviteWarning(ctx, m, e.Organizer)
@@ -438,7 +443,8 @@ func answerState(outbox string) string {
 // userAddresses are the addresses that are the user's, each with the drafts
 // that can leave from it, the message's own account first.
 type userAddresses struct {
-	known map[string]bool // by AddrKey, also those that cannot send
+	known map[string]bool   // by AddrKey, also those that cannot send
+	boxes map[string]string // the first of known in each mailboxOf
 	from  map[string][]Draft
 }
 
@@ -451,14 +457,8 @@ func (u userAddresses) find(addr string) (string, bool) {
 	if u.known[k] {
 		return k, true
 	}
-	if b := mailboxOf(k); b != "" {
-		for have := range u.known {
-			if mailboxOf(have) == b {
-				return have, true
-			}
-		}
-	}
-	return "", false
+	have, ok := u.boxes[mailboxOf(k)]
+	return have, ok
 }
 
 // mailboxOf is the box that mail to an address reaches: without the tag after
@@ -479,12 +479,14 @@ func mailboxOf(k string) string {
 }
 
 // invited is the attendee that is the user: one that can answer before one
-// that cannot, one written as his address is before a variant of it.
-func (u userAddresses) invited(l []gomail.Invitee) (gomail.Invitee, bool) {
+// that cannot, one written as his address is before a variant of it. Never the
+// organizer's own line, who may invite himself at another of his addresses.
+func (u userAddresses) invited(e gomail.InviteEvent) (gomail.Invitee, bool) {
 	best, rank := gomail.Invitee{}, 0
-	for _, a := range l {
+	organizer := mailboxOf(gomail.AddrKey(e.Organizer.Email))
+	for _, a := range slices.Concat(e.Attendees, e.Rest) {
 		k, ok := u.find(a.Email)
-		if !ok {
+		if !ok || organizer != "" && mailboxOf(k) == organizer {
 			continue
 		}
 		n := 1
@@ -509,7 +511,7 @@ func (u userAddresses) invited(l []gomail.Invitee) (gomail.Invitee, bool) {
 // addresses of SimpleLogin and Apple. A draft of m's own account has the Mode
 // "reply".
 func (s *Service) userAddresses(ctx context.Context, m inviteMail) (userAddresses, error) {
-	u := userAddresses{known: map[string]bool{}, from: map[string][]Draft{}}
+	u := userAddresses{known: map[string]bool{}, boxes: map[string]string{}, from: map[string][]Draft{}}
 	rows, err := s.db.Query(ctx, `SELECT a.id, a.name, a.email, 0, '', '', a.receive_only FROM accounts a WHERE a.kind IS NOT ?1
 		UNION ALL SELECT a.id, a.name, a.email, i.id, i.name, i.email, a.receive_only FROM identities i JOIN accounts a ON a.id = i.account_id WHERE a.kind IS NOT ?1`, KindLocalArchive)
 	if err != nil {
@@ -519,6 +521,9 @@ func (s *Service) userAddresses(ctx context.Context, m inviteMail) (userAddresse
 	add := func(addr string, d Draft) {
 		k := gomail.AddrKey(addr)
 		u.known[k] = true
+		if b := mailboxOf(k); b != "" && u.boxes[b] == "" {
+			u.boxes[b] = k
+		}
 		if !sends[d.AccountID] {
 			return
 		}
@@ -701,7 +706,7 @@ func (s *Service) AnswerInvitation(ctx context.Context, messageID int64, answer,
 	lang := i18n.Match(cmp.Or(st.UILanguage, s.opts.SystemLanguage))
 	// The name is the one the organizer knows him by: a masked address must not give another.
 	name := o.inv.Mine
-	for _, a := range e.Attendees {
+	for _, a := range slices.Concat(e.Attendees, e.Rest) {
 		if a.Email == o.inv.Mine {
 			name = cmp.Or(a.Name, name)
 		}

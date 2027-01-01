@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -418,6 +419,21 @@ func TestInvitationAnsweredElsewhere(t *testing.T) {
 	assert.Equal(t, "tentative", mac.invitation(t, mac.idOf(t, "inv@x")).Status)
 }
 
+// The copy of his answer can be read before its folder is known as Sent: the
+// user chooses it later, or Gmail's All Mail came first.
+func TestInvitationAnswerSeenBeforeSent(t *testing.T) {
+	e, id := invited(t)
+	reply := strings.NewReplacer("louis@projet.example", "alice@example.com", "alice@demo.example", "bob@example.org", "reunion-alice-1@demo.example", "4kq0f2u8example@google.com").
+		Replace(calFile(t, "reply.ics", "alice@demo.example", "bob@example.org"))
+	mail := invitation("answer@x", "Alice <alice@example.com>", "bob@example.org", reply, "In-Reply-To: <inv@x>", "References: <inv@x>")
+	require.NoError(t, e.im.User.Create("Envois", nil))
+	e.put(t, "Envois", mail)
+	e.sync(t)
+	assert.Equal(t, gomail.InviteNeedsAction, e.invitation(t, id).Status)
+	require.NoError(t, e.s.SetRoleFolder(bg, e.acc.ID, "sent", e.rows(t, "SELECT id FROM folders WHERE name = 'Envois'")[0][0].(int64)))
+	assert.Equal(t, gomail.InviteDeclined, e.invitation(t, id).Status)
+}
+
 // Two of his addresses are invited, by a mail each: neither mail is an older
 // version of the other, and each has its own answer.
 func TestInvitationOfTwoAddresses(t *testing.T) {
@@ -481,6 +497,46 @@ func TestInvitationOfAnotherAddress(t *testing.T) {
 	v = e.invitation(t, e.idOf(t, "team@x"))
 	assert.Equal(t, "Team@example.com", v.Mine)
 	assert.False(t, v.CanAnswer, "it cannot send")
+}
+
+// He invites himself, from one of his accounts to another: the one invited
+// answers, and the copy in Sent asks for nothing.
+func TestInvitationFromHisOtherAddress(t *testing.T) {
+	e := newSendEnv(t, true)
+	_, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Email: "team@example.com"})
+	require.NoError(t, err)
+	cal := calFile(t, "google.ics", "camille@atelier.example", "team@example.com")
+	e.put(t, "INBOX", invitation("self@x", "Team <team@example.com>", "alice@example.com", cal))
+	e.put(t, "Sent", invitation("selfsent@x", "Team <team@example.com>", "alice@example.com", strings.ReplaceAll(cal, "4kq0f2u8", "sent")))
+	e.sync(t)
+	v := e.invitation(t, e.idOf(t, "self@x"))
+	assert.True(t, v.Organizing)
+	assert.Equal(t, "alice@example.com", v.Mine, "not the organizer's own line")
+	require.True(t, v.CanAnswer)
+	assert.False(t, e.invitation(t, e.idOf(t, "selfsent@x")).CanAnswer)
+	_, err = e.s.AnswerInvitation(bg, v.MessageID, "accepted", "", "")
+	require.NoError(t, err)
+	p, got := e.sent(t, 1)
+	assert.Equal(t, "Alice <alice@example.com>", p.From)
+	assert.Equal(t, []string{"team@example.com"}, p.To)
+	assert.Equal(t, "alice@example.com", got.Event.Attendees[0].Email)
+}
+
+// A meeting of a whole company: he can answer wherever he is in its list.
+func TestInvitationToManyPeople(t *testing.T) {
+	e := newSendEnv(t, false)
+	var crowd strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&crowd, "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:p%d@example.org\n", i)
+	}
+	cal := strings.Replace(calFile(t, "google.ics"), "ATTENDEE", strings.ReplaceAll(crowd.String(), "\n", "\r\n")+"ATTENDEE", 1)
+	e.put(t, "INBOX", invitation("all@x", bob, "alice@example.com", cal))
+	e.sync(t)
+	v := e.invitation(t, e.idOf(t, "all@x"))
+	assert.Equal(t, "alice@example.com", v.Mine)
+	assert.True(t, v.CanAnswer)
+	assert.Equal(t, 2004, len(v.Attendees)+v.More)
+	assert.LessOrEqual(t, len(v.Attendees), 300)
 }
 
 // An invitation to a masked address is answered from it, and nothing in the

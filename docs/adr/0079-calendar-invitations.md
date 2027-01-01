@@ -24,7 +24,8 @@ DavMail), Apple, Cal.com and airlines, and answers on his Mac or his phone. Mail
 
 The attendee that is an address of an account, of an identity (a shared mailbox and a group are identities, ADR 0052),
 a SimpleLogin alias that is on, or the Apple relay address the mail came through. A tag after a plus and Gmail's dots are
-the same box. When several are invited, the one of the account that got the mail comes first. The answer gives the
+the same box. When several are invited, the one of the account that got the mail comes first. All the guests are
+looked at, also those past the 300 a card shows. Someone who invites himself at another of his addresses answers from that one. The answer gives the
 address as the organizer wrote it, or his calendar would not find it.
 
 An answer from a masked address goes the way a reply does (ADR 0053, 0058). The name in it is the one the invitation gives

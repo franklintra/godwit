@@ -329,7 +329,7 @@ private struct CalendarEditor: UIViewControllerRepresentable {
         if !invite.allDay, !invite.zone.isEmpty { event.timeZone = TimeZone(identifier: invite.zone) }
         event.notes = invite.description.isEmpty ? nil : invite.description
         event.url = URL(string: invite.link)
-        if let rule = CalendarRule(invite.rule) { event.addRecurrenceRule(EKRecurrenceRule(rule)) }
+        if let rule = words.rule { event.addRecurrenceRule(EKRecurrenceRule(rule)) }
         (editor.eventStore, editor.event) = (store, event)
         editor.editViewDelegate = context.coordinator
         return editor

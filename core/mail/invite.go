@@ -76,8 +76,8 @@ type InviteEvent struct {
 	Link      string
 	Organizer Invitee
 	Attendees []Invitee
-	// More is how many attendees were left out.
-	More      int
+	// Rest are the attendees past those a card shows: the user can be one.
+	Rest      []Invitee
 	Sequence  int
 	Stamp     time.Time
 	Rule      *InviteRule
@@ -183,7 +183,9 @@ func readEvent(c *icalComp, z *icalZones) (InviteEvent, bool) {
 			e.Stamp = t.t.UTC()
 		}
 	}
-	e.Rule = parseRule(c.value("RRULE"))
+	if e.Rule = parseRule(c.value("RRULE")); e.Rule != nil && !e.Rule.Until.IsZero() {
+		e.Rule.Until = lastOfSeries(e.Rule.Until, c.value("RRULE"), start, e.AllDay)
+	}
 	_, dates := c.prop("RDATE")
 	e.Repeats = c.value("RRULE") != "" || dates
 	if p, ok := c.prop("ORGANIZER"); ok {
@@ -196,16 +198,45 @@ func readEvent(c *icalComp, z *icalZones) (InviteEvent, bool) {
 			continue
 		}
 		a := invitee(p)
-		if k := strings.ToLower(a.Email); k == "" || seen[k] {
-			continue
-		} else if seen[k] = true; len(e.Attendees) == maxInvitePeople {
-			e.More++
+		k := strings.ToLower(a.Email)
+		if k == "" || seen[k] {
 			continue
 		}
-		e.Attendees = append(e.Attendees, a)
+		seen[k] = true
+		if len(e.Attendees) == maxInvitePeople {
+			e.Rest = append(e.Rest, a)
+		} else {
+			e.Attendees = append(e.Attendees, a)
+		}
 	}
 	e.Link = meetingLink(c, e)
 	return e, true
+}
+
+var untilForm = regexp.MustCompile(`(?i)UNTIL\s*=\s*\d{8}(T\d{6})?(Z)?`)
+
+// lastOfSeries is until, read as UTC by parseRule from rrule, as the sender
+// means it for an event that starts at start: a time without a Z is his
+// clock's, and a day alone counts to its end. Of days it is the last one, at
+// midnight UTC as they all are.
+func lastOfSeries(until time.Time, rrule string, start icalTime, allDay bool) time.Time {
+	m := untilForm.FindStringSubmatch(rrule)
+	if m == nil || start.isDate {
+		return until
+	}
+	loc := start.t.Location()
+	switch {
+	case m[2] != "" && !allDay:
+		return until
+	case m[2] != "":
+		until = until.In(loc)
+	case m[1] == "":
+		until = until.Add(24*time.Hour - time.Second)
+	}
+	if allDay {
+		return time.Date(until.Year(), until.Month(), until.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	return time.Date(until.Year(), until.Month(), until.Day(), until.Hour(), until.Minute(), until.Second(), 0, loc)
 }
 
 func midnight(t time.Time) bool { return t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 }
@@ -427,7 +458,7 @@ func (v *Invite) Reply(a InviteAnswer) []byte {
 	ev.props = append(ev.props, icalProp{name: "DTSTAMP", value: a.Stamp.UTC().Format("20060102T150405Z")})
 	take("DTSTART", "DTEND", "DURATION", "SUMMARY", "ORGANIZER")
 	me := icalProp{name: "ATTENDEE", value: "mailto:" + a.Attendee, params: []icalParam{{"PARTSTAT", []string{strings.ToUpper(a.Status)}}}}
-	for _, x := range v.Event.Attendees {
+	for _, x := range slices.Concat(v.Event.Attendees, v.Event.Rest) {
 		if x.Name != "" && strings.EqualFold(x.Email, a.Attendee) { // the name the organizer knows them by, no other
 			me.params = append(me.params, icalParam{"CN", []string{x.Name}})
 			break
