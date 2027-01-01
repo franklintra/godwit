@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/internal/testclock"
 	"github.com/godwit-email/godwit/core/internal/testmail"
@@ -558,13 +559,17 @@ func TestSyncAccountTakeDraftBack(t *testing.T) {
 	e := newAccountTest(t)
 	ds := e.devices(t, "mac", "phone")
 	mac, phone := ds[0], ds[1]
-	mac.write("hello", "text")
+	file := filepath.Join(t.TempDir(), "plan.txt")
+	require.NoError(t, os.WriteFile(file, []byte("the plan"), 0o600))
+	_, err := mac.s.AddAttachment(bg, mac.write("hello", "text").ID, file, false)
+	require.NoError(t, err)
 	settle(ds...)
 	mac.send(mac.draft("hello"))
 	settle(ds...)
 	mac.net.cut(true)
 	held := phone.draft("hello")
 	require.Equal(t, "mac", held.SendingFrom)
+	require.NoError(t, phone.s.exec(bg, sqlite.Statement{SQL: "DELETE FROM sync_blobs"})) // not sure that the server has the file
 	require.NoError(t, phone.s.TakeDraftBack(bg, held.ID))
 	require.Empty(t, phone.draft("hello").SendingFrom)
 	phone.edit(phone.draft("hello"), "<p>better text</p>")

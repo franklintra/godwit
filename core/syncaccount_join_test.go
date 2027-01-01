@@ -106,6 +106,36 @@ func TestSyncAccountDeletedBefore(t *testing.T) {
 	require.Equal(t, mac.state(), other.state())
 }
 
+// A view that names a label that is gone cannot be told, and meets the
+// account's of the same name all the same.
+func TestSyncAccountViewOfNothing(t *testing.T) {
+	e := newAccountTest(t)
+	mac, phone := e.device(t, "mac"), e.device(t, "phone")
+	for _, d := range []*device{mac, phone} {
+		label, err := d.s.CreateLabel(bg, LabelInput{Name: "Clients", Color: "red", Icon: "team"})
+		require.NoError(t, err)
+		_, err = d.s.SaveView(bg, SavedView{Name: "Work", Icon: "team", Doc: SavedViewDoc{Match: MatchAll, Conditions: []RuleCondition{{Field: FieldLabel, Op: OpIs, Value: label.Slug}}}})
+		require.NoError(t, err)
+	}
+	require.NoError(t, phone.s.exec(bg, sqlite.Statement{SQL: "UPDATE saved_views SET doc = replace(doc, '\"value\":\"', '\"value\":\"gone-') WHERE name = 'Work'"}))
+	views := func(d *device) (out []SavedView) {
+		l, err := d.s.savedViews(bg, "WHERE name = 'Work'")
+		require.NoError(t, err)
+		return l
+	}
+	mac.join(e.server.url, e.server.key(t))
+	mac.sync()
+	inv, err := mac.s.InviteSyncDevice(bg, false)
+	require.NoError(t, err)
+	phone.join(inv.URL, inv.Key)
+	settle(mac, phone)
+	require.Len(t, views(mac), 1)
+	require.Len(t, views(phone), 1)
+	rows, err := phone.s.db.Query(bg, "SELECT 1 FROM labels WHERE slug = ?", views(phone)[0].Doc.Conditions[0].Value)
+	require.NoError(t, err)
+	require.Len(t, rows.Values, 1, "and names what there is")
+}
+
 func TestSyncAccountKeys(t *testing.T) {
 	e := newAccountTest(t)
 	mac, other := e.device(t, "mac"), e.device(t, "other")

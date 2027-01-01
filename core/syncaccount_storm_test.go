@@ -20,7 +20,7 @@ import (
 // The storm: the user's devices write, delete and send drafts and change
 // settings in a random order, with clocks that are wrong, offline for hours,
 // with answers and requests that get lost, and devices that stop at any step
-// and start again. In each third storm devices leave the account too, or are
+// and start again. In each second storm devices leave the account too, or are
 // removed, and come back. In the end every device has the same; each word that was
 // written is in a draft, in a mail that left, or was deleted by someone who
 // could see it; and no draft left twice.
@@ -465,7 +465,7 @@ func TestSyncAccountStorm(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			e := newAccountTest(t)
 			s := &syncStorm{t: t, e: e, rng: rand.New(rand.NewPCG(seed, 7)), gone: map[string]bool{}, asked: map[string]bool{}}
-			if seed%3 == 0 {
+			if seed%2 == 0 {
 				s.out = map[*device]bool{}
 			}
 			s.ds = e.devices(t, []string{"mac", "phone", "pad"}[:2+s.rng.IntN(2)]...)

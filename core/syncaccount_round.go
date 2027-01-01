@@ -550,14 +550,19 @@ func (r *syncRound) applyKind(ctx context.Context, k *syncKind) (again bool, err
 			ch.item = byLocal[row.local]
 		} else if row.changed != syncGone && row.changed != syncSent {
 			// What both have from before, under another name here.
-			for _, key := range []string{row.name, k.keyOf(row)} {
-				it := byKey[key]
+			known := []*syncItem{byKey[row.name], byKey[k.keyOf(row)]}
+			if k.name == kindDraft && r.cfg.Fresh {
+				known = append(known, r.sameDrafts(ctx, row)...)
+			}
+			for _, it := range known {
 				if it == nil || ch.item != nil {
 					continue
 				}
 				if it.local == 0 {
 					ch.item = it
-				} else if own := r.ownRow(k.name, it.local); own != nil && own != row && own.version == 0 && own.pushes == 0 {
+				} else if k.name == kindView && it.unsaid && r.ownRow(k.name, it.local) == nil {
+					row.local, ch.item = it.local, it
+				} else if own := r.ownRow(k.name, it.local); own != nil && own != row && own.version == 0 && own.pushes == 0 && !slices.Contains(drop, own) {
 					drop = append(drop, own)
 					save = append(save, sqlite.Statement{SQL: "DELETE FROM sync_records WHERE scope = ? AND id = ?", Args: []any{own.scope, own.id}})
 					row.local, row.changed, row.changedAt, ch.item = it.local, own.changed, own.changedAt, it
@@ -565,6 +570,9 @@ func (r *syncRound) applyKind(ctx context.Context, k *syncKind) (again bool, err
 			}
 		}
 		if ch.item != nil && ch.item.unsaid {
+			if k.name == kindView { // it names a label or a folder that is gone here: the account's names what there is
+				puts = append(puts, ch)
+			}
 			continue
 		}
 		v, err := r.decide(ctx, k, ch)
@@ -884,7 +892,10 @@ func (s *Service) moveSyncFile(ctx context.Context, srv *syncServer, keys map[st
 		if raw, err = key.open(raw, "file", f.scope, f.blob); err != nil {
 			return err
 		}
-		return store.WriteFileAtomic(filepath.Join(s.syncFilesDir(), f.blob), raw)
+		if err := store.WriteFileAtomic(filepath.Join(s.syncFilesDir(), f.blob), raw); err != nil {
+			return err
+		}
+		return s.exec(ctx, sentBlob(f.blob)) // it is there
 	}
 	data := f.data
 	if f.path != "" {
@@ -896,7 +907,12 @@ func (s *Service) moveSyncFile(ctx context.Context, srv *syncServer, keys map[st
 	if _, err := srv.do(ctx, syncFileTimeout, http.MethodPut, path, key.seal(data, "file", f.scope, f.blob), syncAnswerMax); err != nil {
 		return err
 	}
-	return s.exec(ctx, sqlite.Statement{SQL: "INSERT OR IGNORE INTO sync_blobs(blob) VALUES (?)", Args: []any{f.blob}})
+	return s.exec(ctx, sentBlob(f.blob))
+}
+
+// sentBlob notes that the server has a file.
+func sentBlob(blob string) sqlite.Statement {
+	return sqlite.Statement{SQL: "INSERT OR IGNORE INTO sync_blobs(blob) VALUES (?)", Args: []any{blob}}
 }
 
 // exchange brings this device and the account together. kinds are what to

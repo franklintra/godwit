@@ -470,6 +470,28 @@ func settleSyncDraft(ctx context.Context, r *syncRound, ch *syncChange) (syncVer
 	return r.part(ctx, ch)
 }
 
+// sameDrafts are the drafts here that say what row's says, for a device that
+// comes back to the account: its drafts got names of their own as it left.
+func (r *syncRound) sameDrafts(ctx context.Context, row *syncRow) (out []*syncItem) {
+	theirs := syncData[syncDraft](row.env.Data)
+	if row.gone || theirs.Hold != nil {
+		return nil
+	}
+	answers := func(d syncDraft) string {
+		if d.Source == nil {
+			return ""
+		}
+		return d.Source.ID
+	}
+	text, stored := theirs.textHash(), r.asStored(ctx, theirs).textHash()
+	for _, it := range r.items[kindDraft] {
+		if m := it.draft; m != nil && m.outbox == 0 && m.d.Account == theirs.Account && m.d.Mode == theirs.Mode && answers(m.d) == answers(theirs) && (m.text == text || m.text == stored) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // written is the part of a draft's hash that says what is in it, without
 // whether it is being sent.
 func written(hash string) string { w, _, _ := strings.Cut(hash, "/"); return w }
@@ -731,7 +753,7 @@ func (r *syncRound) putDraft(ctx context.Context, ch *syncChange) error {
 		stmts = append(stmts, sqlite.Statement{SQL: "INSERT INTO drafts(" + strings.Join(names, ", ") + ", uid, id) VALUES (" + placeholders(len(names)+2) + ")", Args: append(args, row.name, id)})
 	} else {
 		stmts = append(stmts, unlessAt(row, id, ch.item.draft.rev),
-			sqlite.Statement{SQL: "UPDATE drafts SET " + strings.Join(names, " = ?, ") + " = ?, revision = revision + 1 WHERE id = ?", Args: append(args, id)})
+			sqlite.Statement{SQL: "UPDATE drafts SET " + strings.Join(names, " = ?, ") + " = ?, uid = ?, revision = revision + 1 WHERE id = ?", Args: append(args, row.name, id)})
 	}
 	for _, t := range []string{"archived_drafts", "simplelogin_drafts", "apple_relay_drafts", "masked_drafts"} {
 		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM " + t + " WHERE draft_id = ?", Args: []any{id}})
@@ -1138,7 +1160,17 @@ func (s *Service) takeDraft(ctx context.Context, draftID int64) (lost bool, err 
 	}
 	// What is here differs from the record by the other device's hold alone.
 	row.held, row.seen = "", syncOther
-	lost, err = r.push(ctx, syncCallTimeout, func(o *syncRow) bool { return o == row })
+	for range 2 {
+		lost, err = r.push(ctx, syncCallTimeout, func(o *syncRow) bool { return o == row })
+		if err != nil || len(r.files) == 0 {
+			break
+		}
+		if err = s.fetchNow(ctx, r); err != nil { // its files, which the server may not have any more
+			break
+		}
+		r.files = nil
+	}
+	lost = lost || row.dirty()
 	if err == nil && !lost {
 		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: draftID})
 	}

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,6 +80,44 @@ func TestSyncAccountRemovedWithOutbox(t *testing.T) {
 	mac.send(mac.draft("hello"))
 	mac.post()
 	require.Len(t, e.inbox.Messages(), 1)
+}
+
+// A device that comes back brings what it had: the drafts that are still the
+// same meet, and one that changed meanwhile stays beside the other.
+func TestSyncAccountComesBack(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	dr := mac.write("same", "text")
+	file := filepath.Join(t.TempDir(), "plan.txt")
+	require.NoError(t, os.WriteFile(file, []byte("the plan"), 0o600))
+	_, err := mac.s.AddAttachment(bg, dr.ID, file, false)
+	require.NoError(t, err)
+	for range 2 {
+		mac.write("twice", "text") // two that are alike are two
+	}
+	mac.write("changed", "text")
+	settle(ds...)
+	require.NoError(t, phone.s.LeaveSyncAccount(bg))
+	same := phone.draft("same").ID
+	phone.edit(phone.draft("changed"), "<p>text of the phone</p>")
+	inv, err := mac.s.InviteSyncDevice(bg, false)
+	require.NoError(t, err)
+	phone.join(inv.URL, inv.Key)
+	settle(ds...)
+	for _, d := range ds {
+		subjects := map[string]int{}
+		for _, dr := range d.drafts() {
+			subjects[dr.Subject]++
+		}
+		require.Equal(t, map[string]int{"same": 1, "twice": 2, "changed": 2}, subjects, d.name)
+	}
+	require.Equal(t, same, phone.draft("same").ID, "the one it had, which a window may show")
+	require.Len(t, phone.draft("same").Attachments, 1)
+	phone.edit(phone.draft("same"), "<p>and on it goes</p>")
+	settle(ds...)
+	require.Contains(t, mac.draft("same").HTML, "goes")
+	require.Equal(t, dr.ID, mac.draft("same").ID)
 }
 
 // An answer from the account that this device was in before says nothing
