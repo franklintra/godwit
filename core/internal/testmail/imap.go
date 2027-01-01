@@ -89,14 +89,19 @@ type IMAP struct {
 	sent              atomic.Int64 // bytes written to clients
 	drop              atomic.Int32 // FETCHes to let through + 1; 0 = no drop pending
 	cmds              atomic.Int64 // MOVE and COPY commands handled
+	moving            sync.Mutex   // one MOVE or COPY at a time: the memory backend locks the source, then the destination
 	dropBeforeAppend  atomic.Bool
 	dropAppend        atomic.Bool
 	refuseAppend      atomic.Bool
+	stopAfterAppend   atomic.Bool
+	refuseSelect      atomic.Pointer[string] // the folder SELECT refuses
 	alterAppend       atomic.Pointer[func(string) string]
 	appendAllMail     atomic.Bool
 	dropBeforeCopy    atomic.Bool
 	dropCopy          atomic.Bool
 	dropExpunge       atomic.Bool
+	dropBeforeMove    atomic.Bool
+	dropMove          atomic.Bool
 	dropLabels        atomic.Int32
 	labelStores       atomic.Int64
 	rejectGmailSearch atomic.Bool
@@ -172,6 +177,14 @@ func (l rawLiteral) Size() int64 { return l.Reader.Size() }
 // RefuseAppend makes the server answer APPEND with NO, as a full mailbox does.
 func (s *IMAP) RefuseAppend(on bool) { s.refuseAppend.Store(on) }
 
+// StopAfterNextAppend makes the next APPEND store the message and then Stop
+// the server, as a device that loses its network sees it.
+func (s *IMAP) StopAfterNextAppend() { s.stopAfterAppend.Store(true) }
+
+// RefuseSelect makes the server answer SELECT of folder with NO, as one that
+// cannot open it at the moment does; "" none.
+func (s *IMAP) RefuseSelect(folder string) { s.refuseSelect.Store(&folder) }
+
 // DropBeforeNextCopy makes the next COPY close the client's connection before
 // copying anything.
 func (s *IMAP) DropBeforeNextCopy() { s.dropBeforeCopy.Store(true) }
@@ -183,6 +196,24 @@ func (s *IMAP) DropAfterNextCopy() { s.dropCopy.Store(true) }
 // DropOnNextUIDExpunge makes the next UID EXPUNGE close the client's
 // connection without expunging anything.
 func (s *IMAP) DropOnNextUIDExpunge() { s.dropExpunge.Store(true) }
+
+// DropBeforeNextMove makes the next MOVE close the client's connection before
+// moving anything.
+func (s *IMAP) DropBeforeNextMove() { s.dropBeforeMove.Store(true) }
+
+// DropAfterNextMove makes the next MOVE move the messages and then close the
+// client's connection before the tagged OK.
+func (s *IMAP) DropAfterNextMove() { s.dropMove.Store(true) }
+
+// ClearFaults takes back every drop, refusal and stop that has not happened.
+func (s *IMAP) ClearFaults() {
+	for _, b := range []*atomic.Bool{&s.dropBeforeAppend, &s.dropAppend, &s.refuseAppend, &s.stopAfterAppend, &s.dropBeforeCopy, &s.dropCopy,
+		&s.dropExpunge, &s.dropBeforeMove, &s.dropMove} {
+		b.Store(false)
+	}
+	s.drop.Store(0)
+	s.RefuseSelect("")
+}
 
 // ResetUIDValidity makes SELECT report a new UIDVALIDITY for folder from now
 // on, as a server that recreated it would; the messages and UIDs stay.
@@ -394,6 +425,8 @@ func (s session) Copy(set imap.NumSet, dest string) (*imap.CopyData, error) {
 		return nil, errors.New("dropped before copy")
 	}
 	s.s.cmds.Add(1)
+	s.s.moving.Lock()
+	defer s.s.moving.Unlock()
 	cp := s.Session.Copy
 	if s.s.cfg.gmail {
 		cp = s.gmailCopy
@@ -429,6 +462,10 @@ func (s session) Append(mb string, r imap.LiteralReader, o *imap.AppendOptions) 
 		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeOverQuota, Text: "Quota exceeded"}
 	}
 	d, err := s.Session.Append(mb, r, o)
+	if err == nil && s.s.stopAfterAppend.CompareAndSwap(true, false) {
+		s.s.Stop()
+		return nil, errors.New("stopped")
+	}
 	if err == nil && s.s.dropAppend.CompareAndSwap(true, false) {
 		s.conn.Conn.Close()
 		return nil, errors.New("dropped")
@@ -444,6 +481,13 @@ func (s session) Append(mb string, r imap.LiteralReader, o *imap.AppendOptions) 
 	}
 	if !s.s.cfg.uidplus {
 		d = nil
+	}
+	if d != nil { // as Select reports it
+		c := *d
+		s.s.mu.Lock()
+		c.UIDValidity += s.s.validity[mb]
+		s.s.mu.Unlock()
+		d = &c
 	}
 	return d, err
 }
@@ -463,6 +507,8 @@ func (s session) Expunge(w *imapserver.ExpungeWriter, uids *imap.UIDSet) error {
 // Move cannot return nil data (MoveWriter is concrete), so the connection strips COPYUID.
 func (s session) Move(w *imapserver.MoveWriter, set imap.NumSet, dest string) error {
 	s.s.cmds.Add(1)
+	s.s.moving.Lock()
+	defer s.s.moving.Unlock()
 	if !s.s.cfg.copyuid {
 		s.conn.stripCopyUID.Store(true)
 		defer s.conn.stripCopyUID.Store(false)
@@ -470,10 +516,20 @@ func (s session) Move(w *imapserver.MoveWriter, set imap.NumSet, dest string) er
 	if uids, err := s.selectedUIDs(set); err != nil || len(uids) == 0 {
 		return err // another client moved it: a plain OK, where the library would write an empty COPYUID
 	}
-	if s.s.cfg.gmail {
-		return s.gmailMove(w, set, dest)
+	if s.s.dropBeforeMove.CompareAndSwap(true, false) {
+		s.conn.Conn.Close()
+		return errors.New("dropped before move")
 	}
-	return s.Session.(imapserver.SessionMove).Move(w, set, dest)
+	move := s.Session.(imapserver.SessionMove).Move
+	if s.s.cfg.gmail {
+		move = s.gmailMove
+	}
+	err := move(w, set, dest)
+	if err == nil && s.s.dropMove.CompareAndSwap(true, false) {
+		s.conn.Conn.Close()
+		return errors.New("dropped")
+	}
+	return err
 }
 
 // Store sets flags on every folder of a Gmail message.
@@ -554,6 +610,9 @@ func (s session) Authenticate(mech string) (sasl.Server, error) {
 // Select refuses until ID was sent when RequireID is set.
 func (s session) Select(mb string, o *imap.SelectOptions) (*imap.SelectData, error) {
 	if s.s.rejectGmailSelect.CompareAndSwap(true, false) {
+		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Text: "mailbox temporarily unavailable"}
+	}
+	if f := s.s.refuseSelect.Load(); f != nil && *f != "" && *f == mb {
 		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Text: "mailbox temporarily unavailable"}
 	}
 	if s.s.cfg.requireID && !s.conn.gotID.Load() {
@@ -689,6 +748,13 @@ func (s *IMAP) Stop() {
 		c.Conn.Close()
 		delete(s.conn, c)
 	}
+}
+
+// Running reports whether the server listens.
+func (s *IMAP) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ln != nil
 }
 
 // Restart listens again on the same address with the same data.
