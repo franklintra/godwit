@@ -116,5 +116,6 @@ final class WitAway {
         let router = Router.shared
         router.sheet = nil
         Wit.shared.open(id, router)
+        Windows.shared.raise(router)
     }
 }

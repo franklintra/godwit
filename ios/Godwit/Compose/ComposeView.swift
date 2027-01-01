@@ -48,7 +48,9 @@ struct ComposeView: View {
             guard model.state == .ready, session == nil else { return }
             let opened = await OpenDrafts.shared.session(for: request, model)
             // The sheet went meanwhile.
-            if Task.isCancelled { await OpenDrafts.shared.leave(opened) } else { session = opened }
+            if Task.isCancelled { await OpenDrafts.shared.leave(opened); return }
+            session = opened
+            if !isWindow { router.writes = opened }
         }
         // Ended in another window.
         .onChange(of: session?.hasEnded) { _, now in
@@ -65,7 +67,9 @@ struct ComposeView: View {
         .onChange(of: model.draftChanges) { Task { await session?.checkElsewhere() } }
         .onDisappear {
             // Only when the sheet is over, not when a camera covers it. A window's end is Windows' to tell.
-            if let session, !isWindow, !isCurrent { Task { await OpenDrafts.shared.leave(session) } }
+            guard let session, !isWindow, !isCurrent else { return }
+            if router.writes === session { router.writes = nil }
+            Task { await OpenDrafts.shared.leave(session) }
         }
     }
 

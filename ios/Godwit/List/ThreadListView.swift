@@ -16,6 +16,14 @@ struct ThreadListView: View {
                 router.mailbox = .inbox
                 router.searching = true
             }
+            // No row is chosen in these lists: next and previous go by what they show, and the rest is for mail.
+            .onChange(of: router.listCommand) { _, command in
+                guard let command, !hasMail else { return }
+                router.listCommand = nil
+                let by = command == .next ? 1 : command == .previous ? -1 : 0
+                guard by != 0, let place = router.place, let at = router.listed.firstIndex(of: place), router.listed.indices.contains(at + by) else { return }
+                router.open(router.listed[at + by])
+            }
     }
 
     private var hasMail: Bool {

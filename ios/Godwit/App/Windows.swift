@@ -45,6 +45,8 @@ final class Windows {
 
     /// The main window in front, or the one to come.
     var front: Router { all.last { $0.isMain }?.router ?? waiting }
+    /// The window used last, whatever it is for.
+    func isFront(_ router: Router) -> Bool { all.last?.router === router }
     /// What the windows show, whichever they are.
     var threads: Set<Int> { Set(all.compactMap(\.router.thread)) }
 
@@ -86,6 +88,7 @@ final class Windows {
     private func used(_ scene: UIWindowScene?) {
         guard let scene, let i = all.firstIndex(where: { $0.scene === scene }), i != all.count - 1 else { return }
         all.append(all.remove(at: i))
+        Wit.shared.came(all[all.count - 1].router)
     }
 
     private func closed(_ scene: UIWindowScene?) {
@@ -93,6 +96,8 @@ final class Windows {
         let gone = all.filter { $0.scene === scene }
         all.removeAll { $0.scene === scene }
         for window in gone {
+            // Its sheet goes with it, also when iOS only puts the window aside: nothing of a Router is kept.
+            if let session = window.router.writes { Task { await OpenDrafts.shared.leave(session) } }
             guard case .draft(let id) = window.kind else { continue }
             let session = scene.session, awake = Awake()
             Task {
@@ -237,11 +242,13 @@ struct MailWindowView: View {
 
     private struct Reading: View {
         @Environment(Router.self) private var router
+        @Environment(\.windowWidth) private var width
 
         var body: some View {
             NavigationStack {
                 if let place = router.place { ReaderView(threadID: place.thread, messageID: place.message).id(place) } else { Color.clear }
             }
+            .modifier(WitColumn(isWide: width == .regular))
             .overlay(alignment: .bottom) { UndoToast() }
             // Archived or deleted: there is nothing left to read here.
             .onChange(of: router.place == nil) { _, isGone in if isGone { Windows.shared.close(router, isDone: true) } }

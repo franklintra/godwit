@@ -24,7 +24,7 @@ final class WitSession {
     /// Chosen before the conversation exists.
     @ObservationIgnored private var choice: (model: String, effort: String)?
     /// The mail that came by itself, as the reader showed it: the next one takes its place.
-    @ObservationIgnored private var attached: Int?
+    @ObservationIgnored private(set) var attached: Int?
     /// The reading under way: whoever asks for one meanwhile waits for it.
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?

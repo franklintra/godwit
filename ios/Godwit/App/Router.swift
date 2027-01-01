@@ -111,7 +111,7 @@ final class Router {
         var canSnooze = false
     }
 
-    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn, chosen) = (nil, [], false, .content, .init()) } } }
+    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn, chosen, listCommand) = (nil, [], false, .content, .init(), nil) } } }
     /// The open conversation; set alone, it is open as a whole.
     var thread: Int? {
         didSet {
@@ -131,13 +131,21 @@ final class Router {
     }
     /// What the list shows, in its order: the reader's next and previous.
     var listed: [Place] = []
+    /// A mail that opens in a window of its own never comes here. This is decided before the change: in an
+    /// @Observable class a didSet that sets its own property calls itself, without end over a mail already in the sheet.
     var sheet: AppSheet? {
-        didSet {
-            guard case .compose(let request) = sheet, sheet?.id != oldValue?.id else { return }
-            composeDetent = .large
-            if opensWindow?(request) == true { sheet = oldValue }
+        get { shownSheet }
+        set {
+            if case .compose(let request) = newValue, newValue?.id != shownSheet?.id {
+                if opensWindow?(request) == true { return }
+                composeDetent = .large
+            }
+            shownSheet = newValue
         }
     }
+    private var shownSheet: AppSheet?
+    /// The draft in this window's sheet, for Windows: the sheet says nothing when its window goes with it.
+    @ObservationIgnored weak var writes: DraftSession?
     /// Opens a mail to write in a window of its own; false where it stays a sheet. Set by the window.
     @ObservationIgnored var opensWindow: ((ComposeRequest) -> Bool)?
     /// How much of the compose sheet shows: all, or its title over the mail behind it.
@@ -149,6 +157,10 @@ final class Router {
     var isSheetSmall: Bool { if case .compose = sheet { composeDetent == Self.titleOnly } else { false } }
     /// Wit's column beside the mail, on a wide screen; on a narrow one it is a sheet.
     var showsWit = false
+    /// The column is on screen: the page « Wit » and a narrow window have none (WitColumn).
+    @ObservationIgnored var hasWitColumn = false
+    /// The mail that this window's reader shows: a question asked here is about it.
+    @ObservationIgnored var reads: WitMail?
     var searching = false
     /// What a shortcut searches for; the list takes it with `searching` and clears it.
     var pendingSearch: String?

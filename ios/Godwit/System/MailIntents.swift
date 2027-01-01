@@ -130,7 +130,9 @@ struct AskWitIntent: AppIntent {
         }
         await WitLink.open(answer.conversation)
         // From a watch or a speaker, the conversation is there the next time Godwit opens.
-        if systemContext.currentMode.canContinueInForeground { try? await continueInForeground(IntentDialog(stringLiteral: why), alwaysConfirm: answer.state == .goesOn) }
+        if systemContext.currentMode.canContinueInForeground, (try? await continueInForeground(IntentDialog(stringLiteral: why), alwaysConfirm: answer.state == .goesOn)) != nil {
+            await Windows.shared.raise(.shared)
+        }
         return .result(value: answer.text, dialog: IntentDialog(stringLiteral: why))
     }
 }

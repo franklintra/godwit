@@ -34,6 +34,8 @@ final class WitReading {
 
     private(set) var replies: [Core.QuickReply] = []
     private(set) var repliesPhase = Phase.none
+    /// The mail they answer. One that came since can be from someone else.
+    private(set) var answered: Int?
 
     /// Where the reader goes to show what was asked; it takes it and clears it.
     var goal: Place?
@@ -83,6 +85,8 @@ final class WitReading {
     func identify(_ mail: Int) async {
         guard let found = try? await engine.mailLanguage(messageID: mail), !Task.isCancelled else { return }
         languages[mail] = found
+        // Taken out of « Langues que je lis » since: what the line says is over.
+        if found.offer { muted[mail] = nil }
         if found.auto, translations[mail] == nil, Wit.shared.isReady { translate(mail, to: found.to) }
     }
 
@@ -141,8 +145,8 @@ final class WitReading {
 
     func suggest(to mail: Int, isAsked: Bool = true) {
         if isAsked { goal = .replies }
-        if repliesPhase == .running || repliesPhase == .done && !replies.isEmpty { return }
-        (replies, repliesPhase) = ([], .running)
+        if answered == mail, repliesPhase == .running || repliesPhase == .done && !replies.isEmpty { return }
+        (replies, repliesPhase, answered) = ([], .running, mail)
         run("replies") { [self] in
             do {
                 let made = try await engine.suggestReplies(messageID: mail)

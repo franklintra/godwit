@@ -123,7 +123,8 @@ struct BodyEditor: View {
     private var witButton: some View {
         Button("Écrire avec Wit", systemImage: "sparkles") { wit = WitWriter(session, selection: session.isPlain ? nil : selected) }
             .labelStyle(.iconOnly)
-            .disabled(session.isLocked)
+            // A file that joins the draft meanwhile makes a new revision, and Wit's text is for the one before.
+            .disabled(session.isLocked || !session.incoming.isEmpty)
     }
 
     private var hide: some View { button("Masquer le clavier", "keyboard.chevron.compact.down", on: false) { focus.wrappedValue = nil } }
@@ -138,8 +139,12 @@ struct BodyEditor: View {
         style("Souligné", "underline", on: underlined) { $0[MailFont.Underline.self] = underlined ? nil : .single }
         let struck = typing[MailFont.Strikethrough.self] != nil
         style("Barré", "strikethrough", on: struck) { $0[MailFont.Strikethrough.self] = struck ? nil : .single }
-        button("Liste à puces", "list.bullet", on: false) { toggle(.bullet) }
-        button("Liste numérotée", "list.number", on: false) { toggle(.number) }
+        // One button for both: nine of 44 points are wider than most iPhones.
+        Menu("Listes", systemImage: "list.bullet") {
+            Button("Liste à puces", systemImage: "list.bullet") { toggle(.bullet) }
+            Button("Liste numérotée", systemImage: "list.number") { toggle(.number) }
+        }
+        .labelStyle(.iconOnly).foregroundStyle(.primary)
         button("Lien", "link", on: typing.link != nil) {
             linked = selection // the alert takes the focus, and the selection with it
             link = typing.link?.absoluteString ?? ""

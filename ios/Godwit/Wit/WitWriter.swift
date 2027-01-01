@@ -84,7 +84,7 @@ final class WitWriter: Identifiable {
                     let id = try await engine.assistConversation(draftID: draft.draft.id, create: true)
                     if talk.id != id { talk = WitSession(id: id) }
                 }
-                talk.onSignal = { [weak self] _ in self?.ended() }
+                talk.onSignal = { [weak self] in self?.ended($0) }
                 try await talk.work(question, command: command) { [self] in try await draft.atStored(begin) }
             } catch let e as Unselectable { failure = e.text } catch {
                 failure = draft.saver?.status == .conflict ? "Ce brouillon a été modifié ailleurs. Choisissez d'abord une version." : WitWords.sentence(error)
@@ -110,8 +110,12 @@ final class WitWriter: Identifiable {
     }
 
     /// The run is over, or waits. The first text of an empty draft is in it already.
-    private func ended() {
-        guard let edit = talk.talk.turns.last?.calls.compactMap(\.approval).last(where: \.draftEdit) else { draft.isWithWit = false; return }
+    private func ended(_ signal: WitTalk.Signal) {
+        guard let edit = talk.talk.turns.last?.calls.compactMap(\.approval).last(where: \.draftEdit) else {
+            // After a question to the user, the same run goes on to write: the text stays its own.
+            if case .ended = signal { draft.isWithWit = false }
+            return
+        }
         guard edit.state == "done", edit.summary != "no_change" else { if edit.state != "pending" { draft.isWithWit = false }; return }
         Task { await change {} }
     }
@@ -204,28 +208,34 @@ struct WitWriteSheet: View {
         }
     }
 
-    @ViewBuilder private var buttons: some View {
-        HStack(spacing: 10) {
-            switch writer.phase {
-            case .idle: EmptyView()
-            case .writing: Button { writer.stop() } label: { Text("Arrêter").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-            case .proposal(let p):
-                Button { writer.refuse(p) } label: { Text("Refuser").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                if !adjusts { Button { (wish, adjusts) = ("", true); isFocused = true } label: { Text("Ajuster").frame(maxWidth: .infinity) }.buttonStyle(.bordered) }
-                Button { writer.accept(p) } label: { Text(writer.hasText ? "Remplacer" : "Insérer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            case .asks: EmptyView()
-            case .said: Button { writer.reset() } label: { Text("Autre demande").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            case .failed:
-                Button { writer.reset() } label: { Text("Retour").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                Button { writer.retry() } label: { Text("Réessayer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            case .applied:
-                Button { Task { if await writer.draft.undoWit() { writer.reset() } } } label: { Text("Annuler").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!writer.draft.canUndoWit)
-                Button { dismiss() } label: { Text("Terminé").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            }
+    private var buttons: some View {
+        // At the largest text sizes they go under each other, as on a card.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { choice }
+            VStack(spacing: 10) { choice }
         }
-        .buttonBorderShape(.capsule).controlSize(.large).lineLimit(1).minimumScaleFactor(0.8)
+        .buttonBorderShape(.capsule).controlSize(.large).lineLimit(1)
         .disabled(writer.isBusy)
         .padding(.horizontal).padding(.bottom, 8).frame(maxWidth: 640)
+    }
+
+    @ViewBuilder private var choice: some View {
+        switch writer.phase {
+        case .idle: EmptyView()
+        case .writing: Button { writer.stop() } label: { Text("Arrêter").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+        case .proposal(let p):
+            Button { writer.refuse(p) } label: { Text("Refuser").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+            if !adjusts { Button { (wish, adjusts) = ("", true); isFocused = true } label: { Text("Ajuster").frame(maxWidth: .infinity) }.buttonStyle(.bordered) }
+            Button { writer.accept(p) } label: { Text(writer.hasText ? "Remplacer" : "Insérer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        case .asks: EmptyView()
+        case .said: Button { writer.reset() } label: { Text("Autre demande").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        case .failed:
+            Button { writer.reset() } label: { Text("Retour").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+            Button { writer.retry() } label: { Text("Réessayer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        case .applied:
+            Button { Task { if await writer.draft.undoWit() { writer.reset() } } } label: { Text("Annuler").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!writer.draft.canUndoWit)
+            Button { dismiss() } label: { Text("Terminé").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        }
     }
 
     // MARK: What to ask

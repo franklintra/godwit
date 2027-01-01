@@ -21,8 +21,6 @@ final class Wit {
     private(set) var panel = WitSession()
     /// The one of the page « Wit ».
     private(set) var page = WitSession()
-    /// The mail that the reader shows.
-    private(set) var reading: (thread: Int, mail: Core.Citation)?
     @ObservationIgnored private var readings: [WitReading] = []
     @ObservationIgnored private var left = Date.distantPast
     @ObservationIgnored private let refresher = Refresher()
@@ -113,31 +111,45 @@ final class Wit {
 
     /// The keyboard's: in the column where there is one, else in the page.
     func startConversation(_ router: Router) {
-        newConversation(inPanel: router.showsWit)
-        if !router.showsWit { openPage(router) }
+        if router.hasWitColumn { newPanel(router) } else {
+            page = WitSession()
+            openPage(router)
+        }
     }
 
-    func newConversation(inPanel: Bool) {
-        if inPanel {
-            panel = WitSession()
-            if let reading { panel.attach(reading.mail, thread: reading.thread) }
-        } else { page = WitSession() }
+    func newPage() { page = WitSession() }
+
+    /// A new conversation beside the mail, about the one that this window shows.
+    func newPanel(_ router: Router) {
+        panel = WitSession()
+        attachMail(of: router)
     }
 
     /// Wit beside the mail on a wide screen, else over it, in the conversation about that mail.
     func openPanel(_ router: Router, wide: Bool) {
-        if let reading {
-            if panel.thread != reading.thread, !(wide && router.showsWit) { panel = WitThreads.conversation(about: reading.thread).map { WitSession(id: $0, thread: reading.thread) } ?? WitSession() }
-            panel.attach(reading.mail, thread: reading.thread)
+        if let now = router.reads, panel.thread != now.thread, !(wide && router.showsWit) {
+            // What was typed and not sent comes along: it would be nowhere else.
+            let typed = panel.editing == nil ? panel.draft : ""
+            panel = WitThreads.conversation(about: now.thread).map { WitSession(id: $0, thread: now.thread) } ?? WitSession()
+            panel.draft = typed
         }
+        attachMail(of: router)
         if wide { router.showsWit = true } else { router.sheet = .wit }
     }
 
-    /// The reader shows another mail: the next question is about that one.
-    func reads(_ mail: Core.Citation?, thread: Int, _ router: Router) {
-        if let mail { reading = (thread, mail) } else if reading?.thread == thread { reading = nil }
-        if router.showsWit, let mail { panel.attach(mail, thread: thread) }
+    /// A window's reader shows another mail: the next question asked there is about that one.
+    func reads(_ mail: WitMail?, _ router: Router) {
+        router.reads = mail
+        if Windows.shared.isFront(router) { came(router) }
     }
+
+    /// The window is in front now. All share one conversation: its next question is about the mail of this one.
+    func came(_ router: Router) {
+        // One that the user took out stays out.
+        if router.hasWitColumn || router.sheet == .wit, panel.attached != router.reads?.mail.messageID { attachMail(of: router) }
+    }
+
+    private func attachMail(of router: Router) { if let now = router.reads { panel.attach(now.mail, thread: now.thread) } }
 
     func forget(_ id: Int) {
         conversations?.removeAll { $0.id == id }
@@ -175,6 +187,9 @@ final class Wit {
     }
     #endif
 }
+
+/// The mail in a reader, and its conversation.
+struct WitMail { var thread: Int; var mail: Core.Citation }
 
 /// The conversation about each mail thread, so that the reader's button leads back to it.
 @MainActor
