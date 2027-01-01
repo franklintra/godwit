@@ -1,8 +1,9 @@
 import BackgroundTasks
 import GodwitKit
 
-/// New mail while the app is closed, when iOS allows it: the badge, the widgets
-/// and the start of the app are then up to date without a push.
+/// New mail while the app is closed, when iOS allows it, and what the user's
+/// other devices changed: the badge, the widgets and the start of the app are
+/// then up to date without a push.
 enum BackgroundRefresh {
     /// Also in BGTaskSchedulerPermittedIdentifiers (project.yml).
     static let id = "org.tranie.godwit.refresh"
@@ -20,7 +21,12 @@ enum BackgroundRefresh {
         let model = AppModel.shared, system = SystemServices.shared
         await model.start()
         guard model.state == .ready else { return }
-        await within(.seconds(20)) { await system.sync(model.accounts) }
+        await within(.seconds(20)) {
+            // Side by side: a mail server that is slow does not keep a prepared draft from being announced.
+            let account = Task { await GodwitAccount.shared.round() }
+            await system.sync(model.accounts)
+            await account.value
+        }
         await system.publish()
         await PushRegistration.shared.refresh(model: model)
         await MailJobs.shared.resume()

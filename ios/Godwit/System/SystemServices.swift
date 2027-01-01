@@ -25,6 +25,7 @@ final class SystemServices {
         SharedInbox.sweep()
         MailExport.sweep()
         model.observers.append { Snoozes.shared.take($0) }
+        model.observers.append { GodwitAccount.shared.take($0) }
         model.observers.append { MailIndex.shared.take($0) }
         NewMailIntent.open = {
             Router.shared.sheet = .compose(.new())
@@ -37,6 +38,7 @@ final class SystemServices {
         // What still waits, and its notifications.
         watch { [model.state == .ready, model.settings.notifyPreview] } then: { state in if state[0] { await Snoozes.shared.refresh() } }
         watch { model.state == .ready } then: { ready in if ready { await KeptRange.shared.moveOnce() } }
+        watch { model.state == .ready } then: { ready in if ready { await GodwitAccount.shared.refresh() } }
         watch { Windows.shared.threads } then: { $0.forEach(Snoozes.shared.seen) }
         watch { model.views.map(\.name) } then: { _ in GodwitShortcuts.updateAppShortcutParameters() }
         watch { PushRegistration.Wish(model) } then: { wish in if wish.isReady { await PushRegistration.shared.refresh(model: model) } }
@@ -66,6 +68,7 @@ final class SystemServices {
             }
         case .background:
             BackgroundRefresh.schedule()
+            GodwitAccount.shared.handOver()
             Task { await publish() }
         default: break
         }
@@ -185,6 +188,16 @@ final class SystemServices {
         }
         router.show(router.mailbox)
         router.open(.init(thread: thread, message: id))
+    }
+
+    /// Opens a draft that a notification or a toast is about, or the list of them for 0. What the user does in a sheet goes first.
+    func open(draft id: Int) async {
+        opening = UUID()
+        let router = router
+        router.show(.unified("drafts"))
+        await model.start()
+        guard id != 0, model.state == .ready, router.sheet == nil, (try? await engine.getDraft(id: id)) != nil, router.sheet == nil else { return }
+        router.sheet = .compose(.init(start: .draft(id)))
     }
 
     /// Opens a mail, waiting for the sync that brings it.

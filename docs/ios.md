@@ -233,12 +233,27 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   that something moved: read the draft again. An outbox item that failed with `Reason` `unconfirmed` did not leave: « Renvoyer »
   (`ResolveOutbox` "resend") sends it although another device may have.
 - `drafts.conflict` has four more kinds: `device_newer` and `device_older` (`DraftID` is the other version, kept as a draft of its own), `sent_elsewhere`
-  (`DraftID` is what was written here since, 0 for nothing) and `taken_back`.
+  (`DraftID` is what was written here since, 0 for nothing) and `taken_back`. With the first two, `OwnDraftID` is the version written here.
 - A draft carries `Program` (who wrote it: "Hermes"; "" the user) next to the existing mark of ADR 0043. `ListDrafts` has it, and a device shows
   these drafts under « Préparés par Hermes ». `ProgramDraftCounts() → [{Program, Count}]` is for the sidebar. Only the user sends, from a device (ADR 0003, 0043).
 - Hermes's side: the same engine, headless on the VPS (`godwit --headless --peer`), with the accounts' names and signatures and no credentials, so it
   fetches and sends no mail. Hermes writes drafts through its MCP tools, and reads the mail it answers through godwit-archive.
 - To run both on a server: docs/godwit-account.md.
+
+How the phone does it:
+
+- `GodwitAccount` (System) holds the account's state, the programs with drafts that wait and the drafts with two versions. It follows the events
+  and announces a prepared draft once (`PreparedDrafts` in GodwitKit): one notification for all that the user has not seen, none while he looks at the drafts.
+  « Brouillons préparés » in the notification settings turns it off on this device.
+- **Time.** In front, the engine's own request waits at the server, so a change shows within seconds. `SetUIForeground(true)` asks again, since that request may have
+  died while the phone slept. Behind, `BackgroundRefresh` makes one round beside the mail's, and `handOver` one as the user leaves. iOS chooses when a
+  refresh runs, and the relay's push does not start the app (no `content-available`): a draft prepared while Godwit is closed can be announced late.
+- **Nothing jumps.** A program's drafts keep the order they came in, however often they are written again. A list changes only when a row does.
+- **Compose** sends a program's draft with `ApproveDraft`, and no other screen sends one. A draft that another device sends is read-only there, with « Reprendre ici ».
+  Text typed in a draft that was sent or deleted elsewhere meanwhile can go on as a draft of its own (`DraftSession.Clash`).
+- **Two versions** show as a section of their own at the top of Brouillons, until one of them is gone.
+- A mail account « À connecter » (`ToConnectRow`) leads to the scanner, from Boîtes and from the settings.
+- A key made on the phone (`InviteSyncDevice`) needs Face ID or the device's code, as the set-up code does.
 
 ### Invitations (contract; ADR 0079)
 

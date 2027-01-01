@@ -114,6 +114,8 @@ struct OutboxListView: View {
     private func failure(_ item: Core.OutboxItem) -> String {
         guard let f = item.failure else { return item.lastError.isEmpty ? "Échec de l'envoi" : item.lastError }
         if f.reason == "expired" { return "Non envoyé : il a attendu trop longtemps" }
+        // The engine asks before a mail leaves that another device may have sent too (ADR 0078).
+        if f.reason == "unconfirmed" { return "Non envoyé : le compte Godwit ne répond pas, et un autre appareil l'a peut-être déjà envoyé. « Renvoyer » l'envoie quand même." }
         if f.message == Self.noSubmission { return "La connexion de ce compte ne permet pas d'envoyer. Dans ses réglages, mettez un jeton d'API qui autorise l'envoi." }
         let why = if ["5.3.4", "5.2.3"].contains(f.enhanced) || f.code == 552 && f.stage == "DATA" { "Le message est trop volumineux" }
         else if f.stage == "RCPT", !f.recipient.isEmpty { "Le serveur a refusé le destinataire \(f.recipient)" }

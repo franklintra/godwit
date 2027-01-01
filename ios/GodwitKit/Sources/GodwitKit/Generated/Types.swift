@@ -6309,6 +6309,7 @@ extension Core {
         public var notification: String = ""
         public var open: String = ""
         public var draftID: Int = 0
+        public var ownDraftID: Int = 0
         public var progress: Core.Progress? = nil
         public init() {}
         enum CodingKeys: String, CodingKey {
@@ -6325,6 +6326,7 @@ extension Core {
             case notification = "Notification"
             case open = "Open"
             case draftID = "DraftID"
+            case ownDraftID = "OwnDraftID"
             case progress = "Progress"
         }
         public init(from decoder: any Decoder) throws {
@@ -6342,6 +6344,7 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .notification) { notification = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .open) { open = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .ownDraftID) { ownDraftID = v }
             progress = try c.decodeIfPresent(Core.Progress.self, forKey: .progress)
         }
         public func encode(to encoder: any Encoder) throws {
@@ -6359,6 +6362,7 @@ extension Core {
             try c.encode(notification, forKey: .notification)
             try c.encode(open, forKey: .open)
             try c.encode(draftID, forKey: .draftID)
+            try c.encode(ownDraftID, forKey: .ownDraftID)
             try c.encodeIfPresent(progress, forKey: .progress)
         }
     }

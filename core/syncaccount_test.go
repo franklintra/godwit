@@ -368,6 +368,9 @@ func TestSyncAccountDraftConflict(t *testing.T) {
 	other, err := phone.s.GetDraft(bg, told[0].DraftID)
 	require.NoError(t, err)
 	require.Contains(t, other.HTML, "from the mac")
+	own, err := phone.s.GetDraft(bg, told[0].OwnDraftID)
+	require.NoError(t, err)
+	require.Contains(t, own.HTML, "from the phone")
 
 	// Both wrote the same: one draft.
 	d := mac.write("same", "x")
@@ -500,6 +503,20 @@ func TestSyncAccountTwoSend(t *testing.T) {
 		require.Contains(t, d.draft("again").HTML, "and more", d.name)
 		require.Empty(t, d.outbox(), d.name)
 	}
+
+	// Changed on one while the other sends it: both versions are named.
+	one.write("third", "text")
+	settle(ds...)
+	two.edit(two.draft("third"), "<p>text, changed</p>")
+	two.sync()
+	own := one.draft("third").ID
+	one.send(one.draft("third"))
+	told = one.told(one.sync)
+	require.Len(t, told, 1)
+	require.Equal(t, []any{DraftDeviceNewer, own}, []any{told[0].Kind, told[0].OwnDraftID})
+	other, err := one.s.GetDraft(bg, told[0].DraftID)
+	require.NoError(t, err)
+	require.Contains(t, other.HTML, "changed")
 }
 
 // Without an answer from the account, a mail that another device may have

@@ -26,6 +26,50 @@ enum Demo {
     static var code: String?
     static var scan: ((SetupLink) -> Void)?
 
+    /// A Godwit account as the screens show it: no server of one runs beside the simulator.
+    static var account: Core.SyncAccount?
+    static var devices: [Core.SyncDevice] = []
+    private static let prepared = ["Réservation du gîte", "Mes remarques sur le compte rendu"]
+
+    /// Drafts of this app that pass for Hermes's: an interface cannot write one in a program's name.
+    static func signed(_ drafts: [Core.Draft]) -> [Core.Draft] {
+        guard account != nil else { return drafts }
+        return drafts.map { d in
+            guard prepared.contains(d.subject) else { return d }
+            var d = d
+            (d.fromProgram, d.program) = (true, "Hermes")
+            return d
+        }
+    }
+
+    private static func join(_ model: AppModel) async throws -> [Core.Draft] {
+        UserDefaults.standard.set(false, forKey: GodwitAccount.announces) // iOS would ask over the picture
+        func device(_ name: String, _ kind: String, _ seen: Double, this: Bool = false, program: String = "") -> Core.SyncDevice {
+            var d = Core.SyncDevice()
+            (d.id, d.name, d.kind, d.lastSeen, d.this, d.program) = (name, name, kind, GoTime(.now - seen), this, program)
+            return d
+        }
+        let phone = PairingUI.device
+        devices = [device(phone, phone.lowercased(), 0, this: true), device("MacBook Pro", "mac", 30), device(phone == "iPad" ? "iPhone" : "iPad", phone == "iPad" ? "iphone" : "ipad", 26 * 3600),
+                   device("Hermes", "program", 20, program: "Hermes")]
+        var (on, other) = (Core.SyncAccount(), Core.SyncMailAccount())
+        (other.email, other.name) = ("alice@association.example", "Alice Martin")
+        (on.on, on.url, on.deviceName, on.lastSync, on.toConnect) = (true, "https://godwit.demo.example", phone, GoTime(.now), [other])
+        account = on
+        let accounts = model.accounts.map(\.id)
+        var drafts = try await GodwitAccount.drafts(model.engine, accounts: accounts)
+        let texts = ["<p>Bonjour,</p><p>Nous serons quatre, du vendredi 15 au dimanche 17. Pouvez-vous nous garder le gîte, et nous dire à quelle heure arriver ?</p><p>Merci d'avance,<br>Alice</p>",
+                     "<p>Bonjour Hugo,</p><p>Merci pour le compte rendu. Deux points à corriger : la date de livraison est le 22, et le budget ne compte pas encore la formation.</p><p>Alice</p>"]
+        for (i, subject) in prepared.enumerated() where !drafts.contains(where: { $0.subject == subject }) {
+            var draft = try await model.engine.newDraft(accountID: accounts[i % accounts.count], mode: "new", sourceMessageID: 0)
+            (draft.to, draft.subject, draft.html) = ([i == 0 ? "Gîte des Falaises <reservation@gite.example>" : "Hugo Bernard <hugo@projet.example>"], subject, texts[i])
+            _ = try await model.engine.saveDraft(d: draft)
+        }
+        drafts = try await GodwitAccount.drafts(model.engine, accounts: accounts)
+        await GodwitAccount.shared.refresh()
+        return PreparedDrafts.of(drafts)
+    }
+
     static func run(_ model: AppModel, _ router: Router) async {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["GODWIT_DEMO"] else { return }
@@ -59,7 +103,19 @@ enum Demo {
                     try? await wait("the return") { try await engine.listThreads(v: inbox, cursor: "", limit: 1).items.first?.returned.isZero == false }
                 }
             case "sidebar": router.compactColumn = .sidebar
-            case "accounts":
+            case "account":
+                _ = try await join(model)
+                router.sheet = .settings(account: nil, page: .godwit)
+            case "prepared":
+                _ = try await join(model)
+                router.mailbox = .unified("drafts")
+            case "hermes":
+                let drafts = try await join(model)
+                guard let draft = drafts.last else { return say("failed: no draft") }
+                router.mailbox = .unified("drafts")
+                router.sheet = .compose(.init(start: .draft(draft.id)))
+            case "accounts", "connect": // connect: with an account of another device at the end
+                if env["GODWIT_SCREEN"] == "connect" { _ = try await join(model) }
                 (router.columns, router.compactColumn) = (.all, .sidebar)
                 try await Task.sleep(for: .seconds(2))
                 // The cards are under the mailboxes of all accounts.

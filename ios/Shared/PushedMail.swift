@@ -69,4 +69,6 @@ enum MailNotification {
     static let job = "job"
     /// userInfo: the engine's conversation that comes back (Snoozes).
     static let thread = "thread"
+    /// userInfo: the draft that a local notification leads to, 0 for the list of them (GodwitAccount).
+    static let draft = "draft"
 }

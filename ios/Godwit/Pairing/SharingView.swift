@@ -45,7 +45,7 @@ final class SharingFlow {
     func allow(_ model: AppModel) async {
         let check = state.check
         answers = true
-        if await Self.isOwner() {
+        if await Self.isOwner("Envoyer vos comptes et leurs mots de passe à un autre appareil") {
             do { try await model.engine.approveDeviceTransfer(check: check) }
             // That device went away meanwhile: the code is over, and the page says so.
             catch let error as EngineError where error.is(ErrorCode.deviceTransferCode) {}
@@ -67,9 +67,9 @@ final class SharingFlow {
         Task { try? await model.engine.stopDeviceTransfer() }
     }
 
-    private static func isOwner() async -> Bool {
+    static func isOwner(_ reason: String) async -> Bool {
         let context = LAContext()
-        do { return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Envoyer vos comptes et leurs mots de passe à un autre appareil") }
+        do { return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) }
         catch { return (error as? LAError)?.code == .passcodeNotSet } // nothing to check
     }
 
@@ -171,6 +171,15 @@ struct SharingView: View {
                 }
             } header: { Text("Ce qui est envoyé") } footer: {
                 Text("Les mots de passe, les signatures, les étiquettes et les vues partent aussi. L'autre appareil ne reçoit rien tant que vous ne l'avez pas autorisé ici.")
+            }
+            if GodwitAccount.shared.state.on || !offer.syncProblem.isEmpty {
+                Section("Compte Godwit") {
+                    if offer.syncProblem.isEmpty { Text("L'autre appareil rejoindra aussi votre compte.") } else {
+                        Label { Text("Votre compte ne répond pas. Ce code n'y ajoutera pas l'autre appareil.") } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                }
             }
         }
     }

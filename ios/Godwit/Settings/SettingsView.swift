@@ -10,10 +10,11 @@ struct SettingsView: View {
 }
 
 enum SettingsPage: String, Hashable {
-    case notifications, reading, swipes, compose, views, labels, masked, archive, wit, privacy, storage, about
+    case godwit, notifications, reading, swipes, compose, views, labels, masked, archive, wit, privacy, storage, about
 
     var title: String {
         switch self {
+        case .godwit: "Compte Godwit"
         case .notifications: "Notifications"
         case .reading: "Liste et lecture"
         case .swipes: "Balayages"
@@ -31,6 +32,7 @@ enum SettingsPage: String, Hashable {
 
     var icon: (symbol: String, colour: Color) {
         switch self {
+        case .godwit: ("arrow.triangle.2.circlepath", .cyan)
         case .notifications: ("bell.badge.fill", .red)
         case .reading: ("list.bullet.rectangle.fill", .blue)
         case .swipes: ("hand.draw.fill", .green)
@@ -68,6 +70,7 @@ private struct SettingsRoot: View {
         NavigationStack(path: $path) {
             List {
                 accounts
+                Section { row(.godwit).badge(godwit.isEmpty ? nil : Text(verbatim: godwit)) }
                 Section { row(.notifications); row(.reading); row(.swipes); row(.compose) }
                 Section { row(.views); row(.labels); row(.masked); row(.archive) }
                 Section { row(.wit) }
@@ -82,6 +85,7 @@ private struct SettingsRoot: View {
             .navigationDestination(for: SettingsPage.self) { page in
                 Group {
                     switch page {
+                    case .godwit: GodwitSettings()
                     case .notifications: NotificationSettings()
                     case .reading: ReadingSettings()
                     case .swipes: SwipeSettings()
@@ -137,11 +141,24 @@ private struct SettingsRoot: View {
                     do { try await model.engine.reorderAccounts(ids: ids) } catch { order = model.accounts; draft.failure = EngineMessage.text(error) }
                 }
             }
+            ForEach(GodwitAccount.shared.state.toConnect, id: \.email) { ToConnectRow(account: $0) }
             Button("Ajouter un compte", systemImage: "plus") { adds = true }
             Button("Scanner le code d'un autre appareil", systemImage: "qrcode.viewfinder") { router.sheet = .pairing(link: nil) }
             if !model.accounts.isEmpty {
                 Button("Configurer un autre appareil", systemImage: "qrcode") { router.sheet = .sharing }
             }
+        }
+    }
+
+    /// The Godwit account in a word.
+    private var godwit: String {
+        let account = GodwitAccount.shared
+        guard account.isLoaded else { return "" }
+        guard account.state.on else { return account.state.problem.isEmpty ? "" : "Interrompu" }
+        return switch GodwitAccountWords(account.state).tone {
+        case .fine: "À jour"
+        case .busy: "En cours"
+        case .trouble: "À vérifier"
         }
     }
 

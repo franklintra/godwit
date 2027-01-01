@@ -526,6 +526,9 @@ const (
 	DraftTakenBack     = "taken_back"
 )
 
+// partedDraft is a draft that part made, and when it was last changed.
+type partedDraft struct{ id, changedAt int64 }
+
 // part makes what is here a draft of its own, under the row it has: a window
 // open on it goes on. The account's version then comes as another draft. So a
 // draft that two devices changed is two drafts on both, and nothing is merged
@@ -548,7 +551,7 @@ func (r *syncRound) part(ctx context.Context, ch *syncChange) (syncVerdict, erro
 	if _, err := r.exec(ctx, stmts...); err != nil {
 		return verdictWait, err
 	}
-	r.s.acct.parted.Store(row.id, own.changedAt) // putDraft tells the user, once the other is here
+	r.s.acct.parted.Store(row.id, partedDraft{id, own.changedAt}) // putDraft tells the user, once the other is here
 	return verdictAgain, nil
 }
 
@@ -579,7 +582,7 @@ func (r *syncRound) keepTheirs(ctx context.Context, row *syncRow) (kept bool, er
 	}
 	own.seen = syncOther
 	s.acct.parted.Delete(row.id)
-	s.bus.Publish(events.Event{Type: events.DraftConflict, AccountID: r.emails[emailKey(d.Account)], Kind: DraftDeviceNewer, DraftID: own.local})
+	s.bus.Publish(events.Event{Type: events.DraftConflict, AccountID: r.emails[emailKey(d.Account)], Kind: DraftDeviceNewer, DraftID: own.local, OwnDraftID: row.local})
 	r.rows[kindDraft] = append(r.rows[kindDraft], own)
 	return true, s.exec(ctx, own.save())
 }
@@ -811,12 +814,12 @@ func (r *syncRound) putDraft(ctx context.Context, ch *syncChange) error {
 		os.Remove(p)
 	}
 	s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: id})
-	if here, ok := s.acct.parted.LoadAndDelete(row.id); ok {
-		kind := DraftDeviceNewer
-		if r.serverTime(here.(int64)) > row.env.At {
+	if v, ok := s.acct.parted.LoadAndDelete(row.id); ok {
+		here, kind := v.(partedDraft), DraftDeviceNewer
+		if r.serverTime(here.changedAt) > row.env.At {
 			kind = DraftDeviceOlder
 		}
-		s.bus.Publish(events.Event{Type: events.DraftConflict, AccountID: account, Kind: kind, DraftID: id})
+		s.bus.Publish(events.Event{Type: events.DraftConflict, AccountID: account, Kind: kind, DraftID: id, OwnDraftID: here.id})
 	}
 	return nil
 }
@@ -984,13 +987,13 @@ func (s *Service) mayLeave(ctx context.Context, o outboxRow) (bool, error) {
 		return true, nil
 	}
 	now := s.clk().Now()
-	if at, ok := s.acct.granted.Load(o.id); ok && now.Sub(at.(time.Time)) < grantFresh {
+	if at, ok := s.acct.granted.Load(o.id); ok && now.Round(0).Sub(at.(time.Time)).Abs() < grantFresh {
 		return true, nil
 	}
 	leave, err := s.askLeave(ctx, id, o.id)
 	switch {
 	case err == nil && leave:
-		s.acct.granted.Store(o.id, now)
+		s.acct.granted.Store(o.id, now.Round(0)) // the wall clock: the other one stops while a phone sleeps
 		s.acct.waiting.Delete(o.id)
 		return true, nil
 	case err == nil:

@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let job = (info[MailNotification.job] as? String).flatMap(UUID.init)
         let thread = info[MailNotification.thread] as? Int
         let wit = info[WitAway.key] as? Int
+        let draft = info[MailNotification.draft] as? Int
         let action = response.actionIdentifier
         let text = (response as? UNTextInputNotificationResponse)?.userText
         // iOS calls this on the main thread, and wants its answer there.
@@ -57,6 +58,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 if action == UNNotificationDefaultActionIdentifier { await WitAway.shared.open(wit) }
             } else if let thread {
                 if action == UNNotificationDefaultActionIdentifier { await SystemServices.shared.open(thread: thread) }
+            } else if let draft {
+                if action == UNNotificationDefaultActionIdentifier { await SystemServices.shared.open(draft: draft) }
             } else {
                 await SystemServices.shared.answered(action, text: text, mail: PushedMail(sealed: sealed))
             }
