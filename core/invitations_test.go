@@ -419,6 +419,21 @@ func TestInvitationAnsweredElsewhere(t *testing.T) {
 	assert.Equal(t, "tentative", mac.invitation(t, mac.idOf(t, "inv@x")).Status)
 }
 
+// The copy of his answer can be read before its folder is known as Sent: the
+// user chooses it later, or Gmail's All Mail came first.
+func TestInvitationAnswerSeenBeforeSent(t *testing.T) {
+	e, id := invited(t)
+	reply := strings.NewReplacer("louis@projet.example", "alice@example.com", "alice@demo.example", "bob@example.org", "reunion-alice-1@demo.example", "4kq0f2u8example@google.com").
+		Replace(calFile(t, "reply.ics", "alice@demo.example", "bob@example.org"))
+	mail := invitation("answer@x", "Alice <alice@example.com>", "bob@example.org", reply, "In-Reply-To: <inv@x>", "References: <inv@x>")
+	require.NoError(t, e.im.User.Create("Envois", nil))
+	e.put(t, "Envois", mail)
+	e.sync(t)
+	assert.Equal(t, gomail.InviteNeedsAction, e.invitation(t, id).Status)
+	require.NoError(t, e.s.SetRoleFolder(bg, e.acc.ID, "sent", e.rows(t, "SELECT id FROM folders WHERE name = 'Envois'")[0][0].(int64)))
+	assert.Equal(t, gomail.InviteDeclined, e.invitation(t, id).Status)
+}
+
 // Two of his addresses are invited, by a mail each: neither mail is an older
 // version of the other, and each has its own answer.
 func TestInvitationOfTwoAddresses(t *testing.T) {

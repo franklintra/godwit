@@ -130,6 +130,10 @@ type InvitationAnswer struct {
 // the file no better type than octet-stream.
 const calendarPart = `(lower(a.content_type) IN ('text/calendar', 'application/ics', 'text/x-vcalendar') OR a.filename LIKE '%.ics')`
 
+// msgInSent is the SQL test that message m is in the Sent folder.
+const msgInSent = `EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+	WHERE l.message_id = m.id AND l.shown AND COALESCE(NULLIF(f.role_override, ''), f.role) = 'sent')`
+
 // inviteMail is what the engine knows of a message with a calendar part.
 type inviteMail struct {
 	id, account, thread         int64
@@ -140,9 +144,7 @@ type inviteMail struct {
 
 func (s *Service) inviteMail(ctx context.Context, id int64) (inviteMail, error) {
 	rows, err := s.db.Query(ctx, `SELECT m.account_id, COALESCE(m.thread_id, 0), m.from_addr, COALESCE(m.auth_results, ''), COALESCE(m.security_status, ''),
-		COALESCE(m.security_reason, ''), `+msgInJunk+`, EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
-			WHERE l.message_id = m.id AND l.shown AND COALESCE(NULLIF(f.role_override, ''), f.role) = 'sent')
-		FROM messages m WHERE m.id = ?`, id)
+		COALESCE(m.security_reason, ''), `+msgInJunk+`, `+msgInSent+` FROM messages m WHERE m.id = ?`, id)
 	if err != nil {
 		return inviteMail{}, err
 	}
@@ -294,14 +296,16 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 
 // readSiblings reads the calendar parts of the conversation not read yet: a
 // later version, a cancellation, or the answer that another Godwit of the
-// user's sent. What it cannot read is left for the next time.
+// user's sent, also when its copy was read before it was in Sent. What it
+// cannot read is left for the next time.
 func (s *Service) readSiblings(ctx context.Context, f *attachmentFetcher, m inviteMail, me userAddresses) {
 	if m.thread == 0 {
 		return
 	}
 	rows, err := s.db.Query(ctx, `SELECT m.id FROM messages m WHERE m.thread_id = ? AND m.id != ? AND m.has_attachments = 1
 		AND EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND `+calendarPart+`)
-		AND NOT EXISTS (SELECT 1 FROM invitation_mail i WHERE i.message_id = m.id) ORDER BY m.date DESC LIMIT 6`, m.thread, m.id)
+		AND NOT EXISTS (SELECT 1 FROM invitation_mail i WHERE i.message_id = m.id
+			AND NOT (i.method = 'REPLY' AND i.trusted = 0 AND `+msgInSent+`)) ORDER BY m.date DESC LIMIT 6`, m.thread, m.id)
 	if err != nil {
 		return
 	}
