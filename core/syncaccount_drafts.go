@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -135,6 +136,17 @@ func (d *syncDraft) textHash() string {
 	list := func(l []string) []string { return append([]string{}, l...) }
 	b, _ := json.Marshal([]any{list(d.To), list(d.Cc), list(d.Bcc), d.ReplyTo, d.Subject, d.HTML, files})
 	return syncHash(b)
+}
+
+// claimData is was, a draft as the others know it, held as now is: this device sends
+// it, and has files for it that take a while to reach the server.
+func claimData(was, now json.RawMessage) json.RawMessage {
+	d := syncData[map[string]json.RawMessage](was)
+	if d["hold"] = syncData[map[string]json.RawMessage](now)["hold"]; d["hold"] == nil {
+		delete(d, "hold")
+	}
+	b, _ := json.Marshal(d)
+	return b
 }
 
 func sentData(text string) json.RawMessage {
@@ -391,10 +403,27 @@ func fileName(key *scopeKey, data []byte) string {
 	return key.id("file", hex.EncodeToString(sum[:]))
 }
 
-// draftBlobs are the files that data, a draft's, names.
-func (r *syncRound) draftBlobs(data json.RawMessage) (out []syncFile) {
-	for _, f := range syncData[struct{ Files []syncDraftFile }](data).Files {
-		out = append(out, syncFile{blob: f.Blob})
+// blobName is whether name is one that fileName gives. Any other may be a path
+// out of syncFilesDir, from whoever else has the shared key (a program's Godwit).
+func blobName(name string) bool {
+	return len(name) == draftUIDSize && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz234567") == ""
+}
+
+// draftBlobs are the files that row's record names, each from where it is
+// here: a server put back to before it had them wants them again.
+func (r *syncRound) draftBlobs(row *syncRow) (out []syncFile) {
+	here := map[string]syncFile{}
+	for _, it := range r.items[row.kind] {
+		if it.draft != nil && it.local == row.local {
+			for _, f := range it.draft.files {
+				here[f.blob] = f
+			}
+		}
+	}
+	for _, f := range syncData[struct{ Files []syncDraftFile }](row.env.Data).Files {
+		file := here[f.Blob]
+		file.blob = f.Blob
+		out = append(out, file)
 	}
 	return out
 }
@@ -625,6 +654,10 @@ func (r *syncRound) putDraft(ctx context.Context, ch *syncChange) error {
 	d := syncData[syncDraft](row.env.Data)
 	account := r.emails[emailKey(d.Account)]
 	if account == 0 || !draftModes[d.Mode] {
+		return nil
+	}
+	if i := slices.IndexFunc(d.Files, func(f syncDraftFile) bool { return !blobName(f.Blob) }); i >= 0 {
+		slog.Warn("a draft of the Godwit account names a file as no device does: it is left out")
 		return nil
 	}
 	identity := func(account int64, i *syncSender) (any, bool, error) {
@@ -1075,6 +1108,7 @@ func (s *Service) askLeave(ctx context.Context, id, item int64) (bool, error) {
 		if !row.dirty() {
 			row.seen = syncOther // what it says is known: it is the version that counts
 		}
+		r.claims = row
 		again, err := r.push(ctx, syncClaimTimeout, func(o *syncRow) bool { return o == row })
 		if err != nil {
 			return false, err
@@ -1085,7 +1119,7 @@ func (s *Service) askLeave(ctx context.Context, id, item int64) (bool, error) {
 			}
 			continue
 		}
-		if !again && row.applied && !row.dirty() && row.base == row.version {
+		if !again && r.claimed && row.applied && row.base == row.version {
 			return true, nil
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -146,9 +147,21 @@ func (s *Store) device(ctx context.Context, bearer string) (Device, error) {
 		return Device{}, err
 	}
 	if now-num(r[3]) >= 60 || now < num(r[3]) {
-		_, err = s.db.Execute(ctx, "UPDATE devices SET seen_at = ? WHERE id = ?", now, d.ID)
+		// A full disk takes no note of it, and still gives what it has.
+		if _, err := s.db.Execute(ctx, "UPDATE devices SET seen_at = ? WHERE id = ?", now, d.ID); err != nil && ctx.Err() == nil {
+			slog.Warn("when a device was seen", "err", err)
+		}
 	}
-	return d, err
+	return d, nil
+}
+
+// still is errUnknown for a device that was taken out since its request began.
+func (d Device) still(tx *tx) error {
+	rows, err := tx.Query("SELECT 1 FROM devices WHERE id = ?", d.ID)
+	if err == nil && len(rows.Values) == 0 {
+		err = errUnknown
+	}
+	return err
 }
 
 // Enrol makes a key to join with, once, within EnrolTTL.
@@ -266,9 +279,14 @@ func (s *Store) Devices(ctx context.Context) ([]DeviceInfo, error) {
 	return out, nil
 }
 
-// Remove takes a device out: its token is worth nothing from here.
+// Remove takes a device out: its token is worth nothing from here, nor is a key
+// to join with that nobody used yet, which it may have made to come back.
 func (s *Store) Remove(ctx context.Context, id string) error {
-	rs, err := s.db.Transaction(ctx, []statement{{SQL: "DELETE FROM devices WHERE id = ?", Args: []any{id}}, {SQL: devicesMoved}})
+	return s.leave(ctx, id, statement{SQL: "DELETE FROM enrolments WHERE device = ''"})
+}
+
+func (s *Store) leave(ctx context.Context, id string, also ...statement) error {
+	rs, err := s.db.Transaction(ctx, append([]statement{{SQL: "DELETE FROM devices WHERE id = ?", Args: []any{id}}, {SQL: devicesMoved}}, also...))
 	if err == nil && rs[0] == 0 {
 		return errMissing
 	}
@@ -416,10 +434,14 @@ type Result struct {
 	Missing  []string `json:"missing,omitempty"`
 }
 
-// write applies each of ws on its own, all in one transaction.
-func (s *Store) write(ctx context.Context, d Device, ws []Write) ([]Result, error) {
-	out := make([]Result, len(ws))
-	err := s.db.TransactionFunc(ctx, func(tx *tx) error {
+// write applies each of ws on its own, all in one transaction. seq is the last
+// change there is then.
+func (s *Store) write(ctx context.Context, d Device, ws []Write) (out []Result, seq int64, err error) {
+	out = make([]Result, len(ws))
+	err = s.db.TransactionFunc(ctx, func(tx *tx) error {
+		if err := d.still(tx); err != nil {
+			return err
+		}
 		if err := s.room(tx, ws); err != nil {
 			return err
 		}
@@ -467,23 +489,48 @@ func (s *Store) write(ctx context.Context, d Device, ws []Write) ([]Result, erro
 				}
 			}
 		}
-		return nil
+		head, err := tx.Query("SELECT IFNULL(max(seq), 0) FROM records")
+		if err == nil {
+			seq = num(head.Values[0][0])
+		}
+		return err
 	})
-	return out, err
+	return out, seq, err
 }
 
-// room is errFull when what ws bring does not fit. Deleting always does.
+// smallGrowth is what a record may grow by when there is no room: enough to
+// say that a device sends a draft.
+const smallGrowth = 4 << 10
+
+// room is errFull when what ws bring does not fit. What deletes a record, or
+// hardly makes it larger, has an eighth more.
 func (s *Store) room(tx *tx, ws []Write) error {
-	var more int64
+	var more, small int64
 	for _, w := range ws {
-		if !w.Deleted {
-			more += int64(len(w.Data))
+		n := int64(len(w.Data))
+		if w.Base > 0 {
+			rows, err := tx.Query("SELECT length(data) FROM records WHERE scope = ? AND id = ?", w.Scope, w.ID)
+			if err != nil {
+				return err
+			}
+			if len(rows.Values) > 0 {
+				n = max(0, n-num(rows.Values[0][0]))
+			}
+		}
+		if w.Deleted || w.Base > 0 && n <= smallGrowth {
+			small += n
+		} else {
+			more += n
 		}
 	}
-	return s.fits(tx, more)
+	if err := s.fits(tx, more, s.max); err != nil {
+		return err
+	}
+	return s.fits(tx, small, s.max+s.max/8)
 }
 
-func (s *Store) fits(tx *tx, more int64) error {
+// fits is errFull when more bytes would take the database over limit.
+func (s *Store) fits(tx *tx, more, limit int64) error {
 	if more == 0 {
 		return nil
 	}
@@ -491,20 +538,23 @@ func (s *Store) fits(tx *tx, more int64) error {
 	if err != nil {
 		return err
 	}
-	if num(rows.Values[0][0])*num(rows.Values[0][1])+more > s.max {
+	if num(rows.Values[0][0])*num(rows.Values[0][1])+more > limit {
 		return errFull
 	}
 	return nil
 }
 
 // putBlob keeps a file; one that is here already waits for its record anew.
-func (s *Store) putBlob(ctx context.Context, scope, id string, data []byte) error {
+func (s *Store) putBlob(ctx context.Context, d Device, scope, id string, data []byte) error {
 	return s.db.TransactionFunc(ctx, func(tx *tx) error {
+		if err := d.still(tx); err != nil {
+			return err
+		}
 		n, err := tx.Execute("UPDATE blobs SET created_at = ? WHERE scope = ? AND id = ?", s.now().Unix(), scope, id)
 		if err != nil || n > 0 {
 			return err
 		}
-		if err := s.fits(tx, int64(len(data))); err != nil {
+		if err := s.fits(tx, int64(len(data)), s.max); err != nil {
 			return err
 		}
 		_, err = tx.Execute("INSERT INTO blobs(scope, id, data, created_at) VALUES (?, ?, ?, ?)", scope, id, data, s.now().Unix())

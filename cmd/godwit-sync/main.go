@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -144,6 +145,9 @@ func serve(ctx context.Context, store *syncserver.Store, addr string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
+	}
+	if os.Getenv("GOMEMLIMIT") == "" { // the unit's MemoryMax is 256 MB (docs/godwit-account.md)
+		debug.SetMemoryLimit(128 << 20)
 	}
 	// A phone with a poor line takes its time over a file: 10 minutes at most.
 	srv := &http.Server{Handler: syncserver.NewServer(ctx, store), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 11 * time.Minute,

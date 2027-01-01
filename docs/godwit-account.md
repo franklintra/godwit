@@ -16,7 +16,7 @@ Build one static file (11 MB, no other file needed):
 | `godwit-sync serve [--listen 127.0.0.1:18453] [--max-mb 2048] [--verbose]` | Answers the devices. Loopback addresses only |
 | `godwit-sync enrol` | Prints the first device's key, good once, for 15 minutes. Refuses once the account has a device: later keys come from a device |
 | `godwit-sync devices` | Lists ids, kinds and when each was last seen. Names are sealed |
-| `godwit-sync remove ID` | Takes a device out |
+| `godwit-sync remove ID` | Takes a device out, and voids the keys to join with that nobody used yet |
 | `godwit-sync backup FILE` | Copies everything to FILE, which must not exist. The server may run |
 | `godwit-sync reset --yes` | Empties the account. Each device then has to join again |
 
@@ -51,7 +51,7 @@ The other commands then run as that user:
   put back what is newer.
 - **Lost for good**: start an empty one. On each device: leave the account, then join. The first one brings everything.
 - **Check**: `curl -s http://127.0.0.1:18453/v1/health` answers `{"ok":true,"service":"godwit-sync"}`.
-- It takes 13 MB of memory at rest.
+- It takes 13 MB of memory at rest, and up to 200 MB while a device sends files of 25 MB (three at once).
 
 ## The first device
 

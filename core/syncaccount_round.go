@@ -60,6 +60,7 @@ const (
 	syncGone  = "-"  // deleted here
 	syncSent  = "-s" // a draft that left from here
 	syncOther = "~"  // not what this device has: there is something to tell
+	syncClaim = "~c" // that this device sends the draft, and not yet what is in it (claimData)
 )
 
 // syncRow is a row of sync_records.
@@ -215,6 +216,8 @@ type syncRound struct {
 	again   bool             // a draft changed while it was being put in place
 	came    bool             // the account had something new
 	moved   bool             // something was written or put in place
+	claims  *syncRow         // a draft whose mail waits: that it leaves is told before its files are there
+	claimed bool             // and the server took it
 }
 
 func (r *syncRound) me() string { return r.cfg.Device }
@@ -268,6 +271,18 @@ func (r *syncRound) local(ctx context.Context, kind, ref string) (id int64, ok b
 // look finds what this device has of each kind, gives each thing its row, and
 // notes what changed.
 func (r *syncRound) look(ctx context.Context) error {
+	if err := r.readEmails(ctx); err != nil {
+		return err
+	}
+	for _, k := range r.kinds {
+		if err := r.lookAt(ctx, k); err != nil {
+			return fmt.Errorf("%s: %w", k.name, err)
+		}
+	}
+	return nil
+}
+
+func (r *syncRound) readEmails(ctx context.Context) error {
 	accs, err := r.s.ListAccounts(ctx)
 	if err != nil {
 		return err
@@ -276,11 +291,6 @@ func (r *syncRound) look(ctx context.Context) error {
 	for _, a := range accs {
 		if a.Kind != KindLocalArchive {
 			r.emails[emailKey(a.Email)] = a.ID
-		}
-	}
-	for _, k := range r.kinds {
-		if err := r.lookAt(ctx, k); err != nil {
-			return fmt.Errorf("%s: %w", k.name, err)
 		}
 	}
 	return nil
@@ -341,9 +351,16 @@ func (r *syncRound) lookAt(ctx context.Context, k *syncKind) error {
 			save = append(save, row.save())
 		}
 	}
+	again := k.away != nil // the mail accounts are read again, once
 	for _, row := range rows {
 		if here[row] || row.changed == "" || row.changed == syncGone || row.changed == syncSent {
 			continue
+		}
+		if again { // its account may have been removed since this look began, and it with it
+			if err := r.readEmails(ctx); err != nil {
+				return err
+			}
+			again = false
 		}
 		row.local = 0
 		switch {
@@ -428,9 +445,9 @@ func (r *syncRound) pull(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if r.cfg.Epoch != c.Epoch {
-			// Another database than last time, or none yet: a copy put back. All
-			// that this device knows is compared with it.
+		if r.cfg.Epoch != c.Epoch || !c.More && c.Seq < max(r.cfg.Cursor, r.cfg.Head) {
+			// Another database than last time, or none yet, or one behind what this
+			// device read or wrote there: a copy put back. All that it knows is compared with it.
 			if err := r.s.exec(ctx, sqlite.Statement{SQL: "UPDATE sync_records SET base = 0"}); err != nil {
 				return err
 			}
@@ -441,7 +458,7 @@ func (r *syncRound) pull(ctx context.Context) error {
 				}
 			}
 			again := r.cfg.Cursor != 0
-			r.cfg.Epoch, r.cfg.Cursor = c.Epoch, 0
+			r.cfg.Epoch, r.cfg.Cursor, r.cfg.Head = c.Epoch, 0, 0
 			if again {
 				continue
 			}
@@ -520,6 +537,11 @@ func (r *syncRound) take(ctx context.Context, rec wireRecord) (*syncRow, error) 
 	row.version = max(row.version, rec.Version)
 	row.setEnv(env)
 	row.applied = false
+	if n := env.Seen[r.me()]; n > row.pushes {
+		// This device wrote more than it knows of: it was put back from a copy
+		// of itself. What it wrote then is another's to it now (decide).
+		row.pushes, row.pushed = n, syncOther
+	}
 	return row, nil
 }
 
@@ -660,7 +682,7 @@ func (r *syncRound) ownRow(kind string, local int64) *syncRow {
 // decide settles what a record says with what this device has.
 func (r *syncRound) decide(ctx context.Context, k *syncKind, ch *syncChange) (syncVerdict, error) {
 	row, env := ch.row, ch.row.env
-	if env.By == r.me() {
+	if env.By == r.me() && row.pushed != syncOther {
 		// Its own write, whose answer was lost: what is here came after it.
 		row.applied = true
 		if row.seen = syncOther; env.Seen[r.me()] == row.pushes {
@@ -710,6 +732,9 @@ const (
 // maxSyncRecord is the most that one record says: the server takes 8 MB sealed.
 var maxSyncRecord = 8<<20 - 1024
 
+// maxSyncFiles is how many files a record may name at the server.
+const maxSyncFiles = 200
+
 // push writes what this device has to tell. again: some of it met another
 // device's, which is to be settled first.
 func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*syncRow) bool) (again bool, err error) {
@@ -742,11 +767,19 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 			if !ok {
 				continue
 			}
+			if len(blobs) > maxSyncFiles {
+				slog.Warn("too many files for the Godwit account: it stays on this device", "kind", row.kind, "files", len(blobs))
+				continue
+			}
 			if missing, err := r.unsent(ctx, row.scope, blobs); err != nil {
 				return false, err
 			} else if len(missing) > 0 {
-				r.files = append(r.files, missing...)
-				continue
+				if row != r.claims || row.env == nil || row.gone {
+					r.files = append(r.files, missing...)
+					continue
+				}
+				env.Data, blobs, news = claimData(row.env.Data, env.Data), r.draftBlobs(row), false
+				row.pushed = syncClaim
 			}
 			raw, err := json.Marshal(env)
 			if err != nil {
@@ -782,20 +815,29 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 		if len(ws) == 0 {
 			continue
 		}
-		results, now, err := r.srv.write(ctx, timeout, ws)
+		got, err := r.srv.write(ctx, timeout, ws)
 		if err != nil {
 			return false, err
 		}
-		r.cfg.Offset = now - r.now()
+		r.cfg.Offset = got.Now - r.now()
+		if got.Seq > r.cfg.Head {
+			r.cfg.Head = got.Seq
+			if err := r.s.saveSyncConfig(ctx, r.cfg); err != nil {
+				return false, err
+			}
+		}
 		var save []sqlite.Statement
-		for i, a := range results {
+		for i, a := range got.Results {
 			row := sent[i]
 			switch {
 			case len(a.Missing) > 0: // swept there since this device sent them
 				for _, b := range a.Missing {
 					save = append(save, sqlite.Statement{SQL: "DELETE FROM sync_blobs WHERE blob = ?", Args: []any{b}})
 				}
-				again = true
+				// Unless another device alone can send them again.
+				again = again || told[i] || slices.ContainsFunc(r.draftBlobs(row), func(f syncFile) bool {
+					return slices.Contains(a.Missing, f.blob) && (f.path != "" || f.data != nil)
+				})
 			case a.Conflict && a.Current == nil:
 				row.base, again = 0, true
 			case a.Conflict:
@@ -812,6 +854,7 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 				if row.gone {
 					row.local = 0
 				}
+				r.claimed = r.claimed || row == r.claims
 				if row.leave == leaveAsked {
 					save = append(save, row.setLeave(leaveGranted))
 				}
@@ -837,7 +880,7 @@ func (r *syncRound) envelope(row *syncRow) (env *syncEnvelope, blobs []syncFile,
 		if row.env == nil {
 			return nil, nil, false
 		}
-		return row.env, r.draftBlobs(row.env.Data), true
+		return row.env, r.draftBlobs(row), true
 	}
 	env = &syncEnvelope{Kind: row.kind, Name: row.name, At: r.serverTime(row.changedAt), By: r.me(), Seen: seen,
 		Weak: onPhone && r.cfg.Fresh && row.seen == ""}
@@ -855,6 +898,9 @@ func (r *syncRound) envelope(row *syncRow) (env *syncEnvelope, blobs []syncFile,
 		}
 		it := r.items[row.kind][i]
 		env.Data = it.data
+		if row.kind == kindAccount {
+			env.Data = r.withParent(row, it.data)
+		}
 		if it.draft != nil {
 			blobs = it.draft.files
 		}

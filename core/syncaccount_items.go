@@ -241,6 +241,25 @@ func listSyncAccounts(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 	return out, nil
 }
 
+// withParent is data, a mail account's, still under the one that row's record
+// has it grouped with when that one is not connected here: this device cannot
+// show the group, and nobody ended it.
+func (r *syncRound) withParent(row *syncRow, data json.RawMessage) json.RawMessage {
+	in := syncData[syncMailAccount](data)
+	if row.env == nil || row.gone || in.Parent != "" {
+		return data
+	}
+	in.Parent = syncData[syncMailAccount](row.env.Data).Parent
+	if in.Parent == "" || r.emails[emailKey(in.Parent)] != 0 {
+		return data
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return data
+	}
+	return b
+}
+
 func putSyncAccounts(ctx context.Context, r *syncRound, changes []*syncChange) error {
 	s, moved := r.s, false
 	err := each(changes, func(ch *syncChange) (bool, error) {
@@ -406,6 +425,17 @@ func putSyncIdentities(ctx context.Context, r *syncRound, changes []*syncChange)
 			stmts = []sqlite.Statement{{SQL: "UPDATE identities SET name = name || ' ' || id WHERE id = ?", Args: []any{twin.ID}}, stmt}
 			if !twin.leaves {
 				stmts = append(stmts, twin.takes(twin.ID, id)...)
+			}
+		}
+		if ch.row.local != 0 { // as UpdateIdentity: who approves a draft saw the address it had
+			cur, err := s.identity(ctx, id, 0)
+			if err != nil {
+				return false, err
+			}
+			if cur.Email != clean.Email {
+				s.editMu.Lock()
+				defer s.editMu.Unlock()
+				stmts = append(stmts, invalidateIdentityDrafts(id))
 			}
 		}
 		if err := s.identityWrite(ctx, account, id, clean.IsDefault, stmts); err != nil {
@@ -962,7 +992,8 @@ func listSyncSettings(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 // putSyncSettings saves them together, or one by one when together they are
 // refused: another build may have a value this one does not know.
 func putSyncSettings(ctx context.Context, r *syncRound, changes []*syncChange) error {
-	changes = slices.DeleteFunc(changes, func(ch *syncChange) bool { return ch.row.gone || !slices.Contains(syncSettingNames, ch.row.name) })
+	// Of a copy: the exchange goes on with its own, where a newer build's setting stays.
+	changes = slices.DeleteFunc(slices.Clone(changes), func(ch *syncChange) bool { return ch.row.gone || !slices.Contains(syncSettingNames, ch.row.name) })
 	save := func(changes []*syncChange) (bool, error) {
 		p := devicePayload{Settings: map[string]json.RawMessage{}}
 		for _, ch := range changes {
@@ -1051,13 +1082,13 @@ var syncServers = []struct {
 	}, func(ctx context.Context, s *Service, v syncOwnServer) error {
 		return s.saveArchiveServer(ctx, ArchiveServer{URL: v.URL, Key: v.Key})
 	}, func(ctx context.Context, s *Service) error { return s.forgetArchive(ctx) }},
-	// Its models are each device's choice. Setting it asks the server: one out of reach is tried again.
+	// Its models are each device's choice.
 	{"wit", func(ctx context.Context, s *Service) (syncOwnServer, error) {
 		w, _, err := s.witServer(ctx)
 		return syncOwnServer{w.URL, w.Key}, err
 	}, func(ctx context.Context, s *Service, v syncOwnServer) error {
-		return s.SetWitServer(ctx, WitServer{URL: v.URL, Key: v.Key})
-	}, func(ctx context.Context, s *Service) error { return s.SetWitServer(ctx, WitServer{}) }},
+		return s.takeWitServer(ctx, v)
+	}, func(ctx context.Context, s *Service) error { return s.setWitServer(ctx, WitServer{}) }},
 }
 
 func listSyncServers(ctx context.Context, r *syncRound) ([]*syncItem, error) {
@@ -1067,8 +1098,10 @@ func listSyncServers(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 		if err != nil {
 			return nil, err
 		}
-		if have.Key != "" && !deviceLoopback(hostOnly(urlHost(have.URL))) {
-			out = append(out, syncThing(0, v.name, have))
+		if have.Key != "" {
+			it := syncThing(0, v.name, have)
+			it.unsaid = deviceLoopback(hostOnly(urlHost(have.URL))) // this computer's own: the others keep theirs
+			out = append(out, it)
 		}
 	}
 	return out, nil

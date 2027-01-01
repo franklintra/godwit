@@ -238,8 +238,11 @@ func (s *Service) SetPushRelay(ctx context.Context, r PushRelay) error {
 		if err := s.exec(ctx, sqlite.Statement{SQL: "DELETE FROM settings WHERE key = 'push_relay'"}); err != nil {
 			return err
 		}
-		defer s.hearAccount()
-		return deleteSecret(s.pushRelayUser())
+		err := deleteSecret(s.pushRelayUser())
+		if err == nil { // or an exchange that cannot would wake the next
+			s.hearAccount()
+		}
+		return err
 	}
 	if r, err = cleanPushRelay(r); err != nil {
 		return err
@@ -266,11 +269,14 @@ func (s *Service) savePushRelay(ctx context.Context, r PushRelay) error {
 		return err
 	}
 	b, _ := json.Marshal(struct{ URL string }{r.URL})
-	defer s.hearAccount()
 	s.devices.routeMu.Lock()
 	defer s.devices.routeMu.Unlock()
-	return s.writeSecret(s.pushRelayUser(), r.Key, false, func() error {
+	err = s.writeSecret(s.pushRelayUser(), r.Key, false, func() error {
 		return s.exec(ctx, sqlite.Statement{SQL: `INSERT INTO settings(key, value) VALUES ('push_relay', ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, Args: []any{string(b)}})
 	})
+	if err == nil {
+		s.hearAccount()
+	}
+	return err
 }

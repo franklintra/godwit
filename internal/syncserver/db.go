@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	_ "modernc.org/sqlite" // the "sqlite" driver
+	"modernc.org/sqlite" // the "sqlite" driver
 )
 
 // database is SQLite in Go alone, so that the server is one file to copy to a
@@ -34,6 +34,12 @@ func openDatabase(path string) (*database, error) {
 	}
 	pool.SetMaxOpenConns(1)
 	return &database{pool}, nil
+}
+
+// diskFull is whether err is SQLite's for a disk with no room (SQLITE_FULL).
+func diskFull(err error) bool {
+	e := (*sqlite.Error)(nil)
+	return errors.As(err, &e) && e.Code()&0xff == 13
 }
 
 func (d *database) Close() error { return d.pool.Close() }
