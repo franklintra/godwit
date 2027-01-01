@@ -204,28 +204,34 @@ struct WitWriteSheet: View {
         }
     }
 
-    @ViewBuilder private var buttons: some View {
-        HStack(spacing: 10) {
-            switch writer.phase {
-            case .idle: EmptyView()
-            case .writing: Button { writer.stop() } label: { Text("Arrêter").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-            case .proposal(let p):
-                Button { writer.refuse(p) } label: { Text("Refuser").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                if !adjusts { Button { (wish, adjusts) = ("", true); isFocused = true } label: { Text("Ajuster").frame(maxWidth: .infinity) }.buttonStyle(.bordered) }
-                Button { writer.accept(p) } label: { Text(writer.hasText ? "Remplacer" : "Insérer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            case .asks: EmptyView()
-            case .said: Button { writer.reset() } label: { Text("Autre demande").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            case .failed:
-                Button { writer.reset() } label: { Text("Retour").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                Button { writer.retry() } label: { Text("Réessayer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            case .applied:
-                Button { Task { if await writer.draft.undoWit() { writer.reset() } } } label: { Text("Annuler").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!writer.draft.canUndoWit)
-                Button { dismiss() } label: { Text("Terminé").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-            }
+    private var buttons: some View {
+        // At the largest text sizes they go under each other, as on a card.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { choice }
+            VStack(spacing: 10) { choice }
         }
-        .buttonBorderShape(.capsule).controlSize(.large).lineLimit(1).minimumScaleFactor(0.8)
+        .buttonBorderShape(.capsule).controlSize(.large).lineLimit(1)
         .disabled(writer.isBusy)
         .padding(.horizontal).padding(.bottom, 8).frame(maxWidth: 640)
+    }
+
+    @ViewBuilder private var choice: some View {
+        switch writer.phase {
+        case .idle: EmptyView()
+        case .writing: Button { writer.stop() } label: { Text("Arrêter").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+        case .proposal(let p):
+            Button { writer.refuse(p) } label: { Text("Refuser").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+            if !adjusts { Button { (wish, adjusts) = ("", true); isFocused = true } label: { Text("Ajuster").frame(maxWidth: .infinity) }.buttonStyle(.bordered) }
+            Button { writer.accept(p) } label: { Text(writer.hasText ? "Remplacer" : "Insérer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        case .asks: EmptyView()
+        case .said: Button { writer.reset() } label: { Text("Autre demande").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        case .failed:
+            Button { writer.reset() } label: { Text("Retour").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+            Button { writer.retry() } label: { Text("Réessayer").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        case .applied:
+            Button { Task { if await writer.draft.undoWit() { writer.reset() } } } label: { Text("Annuler").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!writer.draft.canUndoWit)
+            Button { dismiss() } label: { Text("Terminé").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+        }
     }
 
     // MARK: What to ask
