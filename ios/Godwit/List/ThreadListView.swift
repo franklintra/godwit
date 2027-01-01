@@ -227,6 +227,9 @@ struct MailListView: View {
         .onKeyPress(.upArrow) { step(-1, scroll) }
         .onAppear {
             if width == .regular { focused = true }
+            #if DEBUG
+            Demo.list = (search, { sheet = .snooze(Array(visible.prefix(1))) })
+            #endif
         }
     }
 
