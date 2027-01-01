@@ -21,7 +21,7 @@ struct WitSettings: View {
                     connection
                     models
                     Section {
-                        NavigationLink { WitSkillSettings() } label: { LabeledContent("Compétences", value: "\(wit.skills.count { $0.enabled }) actives") }
+                        NavigationLink { WitSkillSettings() } label: { LabeledContent("Compétences", value: ReaderWords.count(wit.skills.count { $0.enabled }, "active", "actives")) }
                         ForEach(tools, id: \.id) { t in
                             NavigationLink { WitToolSettings(server: t, host: host(t.url)) { Task { await loadTools() } } } label: {
                                 LabeledContent(tools.count > 1 ? "Outils de \(t.name)" : "Outils", value: t.error.isEmpty ? "\(t.tools.count)" : "Injoignables")
@@ -168,7 +168,7 @@ private struct WitSkillSettings: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: WitSkills.name(skill))
                                 // The built-in ones are described for the model, in English.
-                                if !skill.error.isEmpty { Text("Cette compétence ne se lit pas.").font(.footnote).foregroundStyle(.orange) } else if !skill.builtin { Text(verbatim: skill.description).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
+                                if !skill.error.isEmpty { Text("Cette compétence est illisible.").font(.footnote).foregroundStyle(.orange) } else if !skill.builtin { Text(verbatim: skill.description).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
                             }
                         } icon: { Image(systemName: WitSkills.symbol(skill)) }
                     }

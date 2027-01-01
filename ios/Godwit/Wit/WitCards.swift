@@ -501,7 +501,7 @@ private struct WitCleanupCard: View {
             switch end {
             case .closed: line("Rien n'a été supprimé.", "xmark.circle")
             case .gone(let why): line(why, "clock.badge.xmark")
-            case .undone(let u): line(ReaderWords.count(u.restored, "e-mail remis en place", "e-mails remis en place") + (u.gone > 0 ? ", \(u.gone) déjà supprimés" : ""), "arrow.uturn.backward.circle")
+            case .undone(let u): line(ReaderWords.count(u.restored, "e-mail remis en place", "e-mails remis en place") + (u.gone > 0 ? ", \(ReaderWords.count(u.gone, "déjà supprimé", "déjà supprimés"))" : ""), "arrow.uturn.backward.circle")
             case .deleted(let r, let canUndo):
                 HStack {
                     line("\(ReaderWords.count(r.messages, "e-mail supprimé", "e-mails supprimés")) (\(ReaderWords.size(r.bytes)))", "checkmark.circle")

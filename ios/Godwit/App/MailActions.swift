@@ -519,7 +519,7 @@ final class MailActions {
         }
         withAnimation {
             if !out.problems.isEmpty { failure = out.problems.formatted(.list(type: .and, width: .narrow)) }
-            if !out.purged.isEmpty { last = Done(text: "\(out.purged.count) supprimés définitivement", undo: back([], out)) }
+            if !out.purged.isEmpty { last = Done(text: out.purged.count > 1 ? "\(out.purged.count) supprimés définitivement" : "Supprimé définitivement", undo: back([], out)) }
             else if out.problems.isEmpty { last = Done(text: "Il n'y a rien à supprimer") }
         }
     }
