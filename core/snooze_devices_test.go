@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -756,5 +757,132 @@ func TestSnoozeReturnWithoutKeywords(t *testing.T) {
 			assert.Empty(t, a.waiting(t))
 			clean(t, a)
 		})
+	}
+}
+
+// The user takes back a Snooze of a conversation of which one mail waited
+// already, and the other, with the same Message-ID, was in the inbox. That one
+// is in the inbox again, and stays there.
+func TestSnoozeUndoOfAnotherCopy(t *testing.T) {
+	for name := range stormServers {
+		t.Run(name, func(t *testing.T) {
+			im, ds := newDevices(t, 2, stormServers[name]...)
+			a, b := ds[0], ds[1]
+			arrive := func(day int) {
+				raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(day), "body")
+				if name == "gmail" {
+					im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
+					return
+				}
+				a.put(t, "INBOX", raw)
+			}
+			if name == "gmail" {
+				im.AppendInAllMail()
+			}
+			arrive(5)
+			a.sync(t)
+			until := a.clock.Now().Add(100 * time.Hour).Truncate(time.Second)
+			a.putAway(t, until, "old@x")
+			a.sync(t)
+			arrive(6)
+			a.sync(t)
+			b.sync(t)
+			a.clock.Advance(time.Minute)
+			b.clock.Advance(time.Minute)
+			u := a.putAway(t, a.clock.Now().Add(time.Hour), "old@x")
+			require.NoError(t, a.s.SyncSnoozed(bg))
+			a.clock.Advance(5 * time.Second)
+			require.NoError(t, a.s.UndoSnooze(bg, u))
+			for range 3 {
+				assert.Len(t, a.inbox(t), 1)
+				require.NoError(t, a.s.SyncSnoozed(bg))
+				a.sync(t)
+				b.sync(t)
+			}
+			assert.Equal(t, []string{"INBOX", mail.SnoozeFolder}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder))
+			for _, d := range ds {
+				assert.Equal(t, []string{"old"}, d.inbox(t))
+				ts, err := d.s.Snoozed(bg)
+				require.NoError(t, err)
+				require.Len(t, ts, 1)
+				assert.Equal(t, until.Unix(), ts[0].Until.Unix())
+			}
+			a.later(t, 100*time.Hour)
+			b.later(t, 100*time.Hour)
+			a.sync(t)
+			assert.Equal(t, []string{"INBOX", "INBOX"}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder))
+			clean(t, ds...)
+		})
+	}
+}
+
+// The user brings a mail back on one device without a connection, and gives it
+// another time on the other. What he did last holds, whichever device the
+// server hears first.
+func TestSnoozeBackOrAnotherTime(t *testing.T) {
+	for name := range stormServers {
+		for _, backLast := range []bool{false, true} {
+			for _, macFirst := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, back last %v, mac first %v", name, backLast, macFirst), func(t *testing.T) {
+					im, ds := newDevices(t, 2, stormServers[name]...)
+					mac, phone := ds[0], ds[1]
+					raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "x")
+					if name == "gmail" {
+						im.AppendInAllMail()
+						im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
+					} else {
+						mac.put(t, "INBOX", raw)
+					}
+					mac.sync(t)
+					mac.snooze(t, mac.clock.Now().Add(10*time.Hour), "old@x")
+					mac.sync(t)
+					phone.sync(t)
+					pass := func(by time.Duration) {
+						mac.clock.Advance(by)
+						phone.clock.Advance(by)
+					}
+					pass(time.Minute)
+					until := mac.clock.Now().Add(50 * time.Hour).Truncate(time.Second)
+					back := func() {
+						_, err := mac.s.Unsnooze(bg, []int64{mac.threadOf(t, "old@x")})
+						require.NoError(t, err)
+					}
+					if backLast {
+						phone.snooze(t, until, "old@x")
+						pass(time.Minute)
+						back()
+					} else {
+						back()
+						pass(time.Minute)
+						phone.snooze(t, until, "old@x")
+					}
+					pass(time.Minute)
+					first, second := mac, phone
+					if !macFirst {
+						first, second = phone, mac
+					}
+					for range 3 {
+						first.sync(t)
+						second.sync(t)
+					}
+					want := mail.SnoozeFolder
+					if backLast {
+						want = "INBOX"
+					}
+					assert.Equal(t, []string{want}, everywhere(t, mac, "old@x", "INBOX", mail.SnoozeFolder))
+					for _, d := range ds {
+						if backLast {
+							assert.Equal(t, []string{"old"}, d.inbox(t))
+							continue
+						}
+						ts, err := d.s.Snoozed(bg)
+						require.NoError(t, err)
+						require.Len(t, ts, 1)
+						assert.Equal(t, until.Unix(), ts[0].Until.Unix())
+					}
+					clean(t, ds...)
+				})
+			}
+		}
 	}
 }

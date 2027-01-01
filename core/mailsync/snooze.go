@@ -232,6 +232,19 @@ func ReleaseBacks(accountID int64) sqlite.Statement {
 	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE account_id = ? AND state = 'pending' AND " + opReturn, Args: []any{accountID}}
 }
 
+// asking is the SQL expression, with its args, of the payload p of a move of
+// message msg that the user asks for now. Its Asked compares with the Seq of
+// the states that name the message: it is no less than that of any which this
+// device knows, so a state with a higher one is what the user did later, on
+// another device. A zero now is the clock asking.
+func asking(p movePayload, msg int64, now time.Time) (string, []any) {
+	if now.IsZero() {
+		return "?", []any{payload(p)}
+	}
+	return `json_set(?, '$.asked', max(?, IFNULL((SELECT max(s.seq) FROM messages m JOIN snooze_mail k ON k.message_id_hdr = m.message_id
+		JOIN snoozes s ON s.id = k.snooze_id AND s.account_id = m.account_id WHERE m.id = ? AND s.kind = '` + mail.SnoozeWait + `'), 0)))`, []any{payload(p), now.Unix(), msg}
+}
+
 // Back is a queued move that brings a message back from the snooze folder
 // From, where the server still has it, and that no later change of the message
 // waits for.
@@ -240,12 +253,15 @@ type Back struct {
 	// Sent: an attempt may have reached the server. Unread: the message is
 	// marked unread with it, which the server does not know yet.
 	Sent, Unread bool
+	// Asked is movePayload.Asked: 0 when the clock brings it back.
+	Asked int64
 }
 
 // Backs lists the account's.
 func Backs(ctx context.Context, db *store.DB, accountID int64) ([]Back, error) {
 	rows, err := db.Query(ctx, `SELECT id, message_id, src_folder_id, attempts > 0,
-			EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.kind = 'flags' AND o.state = 'pending' AND json_valid(o.payload) AND json_extract(o.payload, '$.in') = ops.src_folder_id)
+			EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.kind = 'flags' AND o.state = 'pending' AND json_valid(o.payload) AND json_extract(o.payload, '$.in') = ops.src_folder_id),
+			IFNULL(json_extract(payload, '$.asked'), 0)
 		FROM ops WHERE account_id = ? AND state = 'pending' AND `+opBack+`
 			AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.id > ops.id AND o.state IN `+unfinished+`)
 			AND EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = ops.message_id AND l.folder_id = ops.src_folder_id AND l.server_ref IS NOT NULL)`, accountID)
@@ -254,7 +270,7 @@ func Backs(ctx context.Context, db *store.DB, accountID int64) ([]Back, error) {
 	}
 	out := make([]Back, len(rows.Values))
 	for i, v := range rows.Values {
-		out[i] = Back{op: store.Int(v[0]), Message: store.Int(v[1]), From: store.Int(v[2]), Sent: store.Int(v[3]) != 0, Unread: store.Int(v[4]) != 0}
+		out[i] = Back{op: store.Int(v[0]), Message: store.Int(v[1]), From: store.Int(v[2]), Sent: store.Int(v[3]) != 0, Unread: store.Int(v[4]) != 0, Asked: store.Int(v[5])}
 	}
 	return out, nil
 }
@@ -349,8 +365,8 @@ func UnsentSnoozes(ctx context.Context, db *store.DB, accountID int64) (map[stri
 // QueueBack queues moving message msg back out of the snooze folder src into
 // dst, for one transaction, and with unread marking it unread there first. Both
 // are held until ReleaseBacks. A move into src that nothing has sent yet is
-// cancelled instead.
-func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool) ([]sqlite.Statement, error) {
+// cancelled instead. asked is when the user asked for it, zero for the clock.
+func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool, asked time.Time) ([]sqlite.Statement, error) {
 	r, err := db.Query(ctx, `SELECT id FROM ops WHERE message_id = ? AND kind = 'move' AND dst_folder_id = ? AND src_folder_id = ?
 		AND state = 'pending' AND attempts = 0 ORDER BY id DESC LIMIT 1`, msg, src, dst)
 	if err != nil {
@@ -367,11 +383,12 @@ func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64
 			VALUES (?, ?, 'flags', ?, ` + latestOp + `, unixepoch())`,
 			Args: []any{accountID, msg, payload(flagsPayload{Remove: []string{`\Seen`}, In: at, DueAt: heldAt}), msg}})
 	}
+	p, args := asking(movePayload{Back: true, DueAt: heldAt}, msg, asked)
 	return append(out,
 		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", cancel),
 		sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-			SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')`,
-			Args: []any{accountID, msg, src, dst, payload(movePayload{Back: true, DueAt: heldAt}), msg, cancel}}), nil
+			SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')`,
+			Args: append(append([]any{accountID, msg, src, dst}, args...), msg, cancel)}), nil
 }
 
 // ClaimLease is how long a device that said it brings a mail back keeps the

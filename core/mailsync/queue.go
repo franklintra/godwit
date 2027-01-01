@@ -256,14 +256,16 @@ type flagsPayload struct {
 // at heldAt, until that state is on the server (ReleaseSnooze). Back marks a move
 // that brings mail back from a snooze folder, which every device of the user's
 // may do at once (ADR 0076): it waits too, until this device has read what the
-// others said (ReleaseBacks). Mark is the proof such a move found, at MarkedAt
-// (unix milliseconds), that the inbox has the copy of a move cut off before it
-// (claimBack).
+// others said (ReleaseBacks). Asked says that the user asked for the move, and
+// when (asking); 0 is a move that the clock asked for. Mark is the proof such a
+// move found, at MarkedAt (unix milliseconds), that the inbox has the copy of a
+// move cut off before it (claimBack).
 type movePayload struct {
 	DueAt    int64                 `json:"due_at,omitempty"`
 	Before   *backend.MoveBaseline `json:"before,omitempty"`
 	Snooze   string                `json:"snooze,omitempty"`
 	Back     bool                  `json:"back,omitempty"`
+	Asked    int64                 `json:"asked,omitempty"`
 	Mark     string                `json:"mark,omitempty"`
 	MarkedAt int64                 `json:"marked_at,omitempty"`
 }

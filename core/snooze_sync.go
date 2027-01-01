@@ -199,17 +199,19 @@ func (s *Service) returnSnoozes(ctx context.Context, accountID int64) error {
 	}
 	c := s.newSnoozeChange()
 	c.kind = SnoozeReturned
-	if err := c.bring(ctx, due, true); err != nil {
+	if err := c.bring(ctx, due, true, false); err != nil {
 		return err
 	}
 	return c.commit(ctx)
 }
 
 // keepAway takes back the returns shown here whose mail still waits: another
-// device gave it a later time, which this one has just read. Mail the user
-// did something with since stays in the inbox. A move that may have reached a
-// server on which it is several steps (atomic is false) goes on, or it could
-// leave two copies.
+// device gave it a later time, which this one has just read. One that the user
+// asked for here gives way only to a time that he chose after that: the state
+// may speak of another mail with the same Message-ID, or be the one that an
+// UndoSnooze put back. Mail the user did something with since stays in the
+// inbox. A move that may have reached a server on which it is several steps
+// (atomic is false) goes on, or it could leave two copies.
 func (s *Service) keepAway(ctx context.Context, accountID int64, atomic bool) error {
 	backs, err := mailsync.Backs(ctx, s.db, accountID)
 	if err != nil || len(backs) == 0 {
@@ -239,10 +241,10 @@ func (s *Service) keepAway(ctx context.Context, accountID int64, atomic bool) er
 	c := s.newSnoozeChange()
 	for _, m := range ms {
 		h := holds[m.key()]
-		if h == nil || h.until <= now {
+		b := byID[m.id]
+		if h == nil || h.until <= now || b.Asked != 0 && h.seq <= b.Asked {
 			continue
 		}
-		b := byID[m.id]
 		c.stmts = append(append(c.stmts, mailsync.ShowIn(m.id, b.From, []int64{m.folder})...), mailsync.CancelBack(b)...)
 		if b.Unread {
 			c.stmts = append(c.stmts, localFlags(m.id, append(strings.Fields(m.flags), `\Seen`)))
@@ -630,7 +632,7 @@ func (s *Service) giveBack(ctx context.Context, accountID int64, o ownSnooze, pr
 		return err
 	}
 	c := s.newSnoozeChange()
-	if err := c.bring(ctx, ms, false); err != nil {
+	if err := c.bring(ctx, ms, false, false); err != nil {
 		return err
 	}
 	// Also the moves of mail that shows elsewhere by now.
