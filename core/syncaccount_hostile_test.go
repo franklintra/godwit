@@ -469,3 +469,32 @@ func TestSyncAccountServerOfOneComputer(t *testing.T) {
 		require.Zero(t, acct.Pending)
 	}
 }
+
+// Nor does one put back to before a mail left send it again.
+func TestSyncAccountDeviceRestoredOutbox(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac := ds[0]
+	mac.write("once", "text")
+	settle(ds...)
+	mac.send(mac.draft("once"))
+	settle(ds...)
+	require.NoError(t, mac.s.Close())
+	keep := t.TempDir()
+	require.NoError(t, os.CopyFS(keep, os.DirFS(mac.opts.DataDir)))
+	mac.start()
+	mac.post()
+	settle(ds...)
+	require.Len(t, e.inbox.Messages(), 1)
+
+	require.NoError(t, mac.s.Close())
+	require.NoError(t, os.RemoveAll(mac.opts.DataDir))
+	require.NoError(t, os.CopyFS(mac.opts.DataDir, os.DirFS(keep)))
+	mac.start()
+	require.Len(t, mac.outbox(), 1)
+	mac.post()
+	settle(ds...)
+	require.Len(t, e.inbox.Messages(), 1)
+	require.Empty(t, mac.drafts())
+	require.Empty(t, mac.outbox())
+}
