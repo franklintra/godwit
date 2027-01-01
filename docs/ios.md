@@ -9,7 +9,7 @@ French interface, bundle `org.tranie.godwit`.
 - Everything on screen is native SwiftUI. Web views show the body of a mail and nothing else.
 - First version: unified and per-account mailboxes, conversations, search, compose, reply, attachments, swipes,
   undo send, three columns and a keyboard menu on the iPad, the user's views, labels, sign-in codes, masked
-  addresses, widgets, share sheet, Shortcuts, Apple notifications. No Wit and no AI.
+  addresses, widgets, share sheet, Shortcuts, Apple notifications. Wit came with the third round (below).
 - Another Godwit sets the phone up with one QR code (ADR 0074).
 - Mail behind DavMail and Proton Bridge is reached over Tailscale with TLS. Plaintext stays loopback-only.
 
@@ -149,3 +149,57 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   that it cannot connect to within 10 s is `archive_unreachable`: only that one is about the network or Tailscale.
   Cancel the call when the user leaves the search: the server then stops its work, and only two searches run at once.
 - Messages whose Message-ID starts with `godwit-snooze.` (ADR 0076) never come out of a search or a read.
+
+## Third round (the user's choices, 2027-01-01, after a first use on his iPad)
+
+- **iPad spacing.** "Not enough room between the blue dot of unread mail and the sidebar."
+- **Wit, whole.** Questions about mail, drafts, triage with his approval, rewriting in compose, summary, translation, reply
+  suggestions. It reaches the same models as on his Mac, the read tools of msgvault (people, mail, chats) and Hermes.
+  Every AI feature runs **on demand only**: a button, never on opening a mail. Automatic ones stay off by default.
+- **A Godwit account** (« Compte Godwit »): his own server keeps views, labels, signatures, settings and drafts the same on all
+  his Godwits, without a new QR code. **Drafts that Hermes opens show on every device**, in a place of their own, live.
+- **A real iPad app**: drag mail to a mailbox, compose in its own window, attachments out to other apps, the Mac's shortcuts.
+- **Spotlight and Siri**: mail in the iPhone's search, « Demander à Wit » from Siri and Shortcuts. The index stays on the device.
+- **Calendar invitations**: a card with the date, accept or decline, add to the calendar. On the Mac too.
+
+### Wit on the phone (contract; ADR 0077)
+
+- The engine in the app runs Wit itself (`core/wit.go`, pi on moejs). Only the models and the context tools are remote.
+- The door is `vps/godwit-wit` in the user's chezmoi repo, `https://personal-vps.tail2293cd.ts.net:18452`, with
+  `Authorization: Bearer <key>` on every path:
+  - `GET /v1/health` → `{"ok":true,"models":["gpt-6.2-sol",…],"tools":13}`
+  - `GET /v1/models`, `POST /v1/responses` → the user's model gateway (OpenAI Responses, streamed), for the models it lists and no other.
+  - `/mcp` → an MCP server over streamable HTTP with the 12 read tools of `wit-context-mcp` and `ask_hermes`.
+  - Errors are `{"error":"<code>"}`: 401 `unauthorized`, 403 `model_not_allowed`, 404 `not_found`, 429 `busy`, 503 `unavailable`.
+- core: `WitServer{URL, Key, KeySet, DefaultModel, SmallModel, Models}` with `GetWitServer`, `SetWitServer` and `CheckWitServer`, ui role only, kept as
+  `ArchiveServer` is (`core/archiveserver.go`). The computer stores it only to hand it over. On a phone it makes one managed model
+  service and one managed MCP server, granted, whose tools have the trust that they have on the computer.
+- The set-up code carries it, with the user's instructions (`AGENTS.md`), masking settings and account profiles. The preview names the host.
+
+### The Godwit account (contract; ADR 0078)
+
+- Server: `cmd/godwit-sync`, one Go binary over SQLite, on the VPS at `https://personal-vps.tail2293cd.ts.net:18453`. It stores ciphertext and
+  versions and never sees a key. Each device has its own token, which the user can revoke from any other device.
+- Two scopes, each with its own 32-byte key: `shared` (accounts without credentials, identities, signatures, drafts) and `private`
+  (views, labels, settings, trusted and blocked senders, the servers of push, archive and Wit). Hermes's Godwit has only `shared`.
+- **Passwords and tokens of mail accounts never go to it**, in any scope. An account added on one device shows on the others as
+  « À connecter », with the QR code as the way to do it.
+- core: `GetSyncAccount() → SyncAccount{On, URL, DeviceName, LastSync, Problem, Pending}`, `JoinSyncAccount(url, key, deviceName)`, `LeaveSyncAccount()`,
+  `ListSyncDevices() → [SyncDevice{ID, Name, Kind, LastSeen, This, Program}]`, `RemoveSyncDevice(id)`, `SyncAccountNow()`; ui role only.
+  The event `syncaccount.changed`. The set-up code enrols the new device by itself: it is the normal way in.
+- A draft carries `Program` (who wrote it: "Hermes"; "" the user) next to the existing mark of ADR 0043. `ListDrafts` has it, and a device shows
+  these drafts under « Préparés par Hermes ». Only the user sends, from a device (ADR 0003, 0043).
+- Hermes's side: the same engine, headless on the VPS, with the accounts' names and signatures and no credentials, so it fetches and
+  sends no mail. Hermes writes drafts through its MCP tools, and reads the mail it answers through godwit-archive.
+
+### Invitations (contract; ADR 0079)
+
+- core: `core/mail/invite.go` reads `text/calendar`; `GetInvitation(messageID) → Invitation{UID, Method, Summary, Start, End, AllDay, Zone, Location, Link,
+  Organizer, Attendees, Mine, Status, Recurrence, Cancelled, Changed}`, `AnswerInvitation(messageID, answer)` with "accepted", "tentative" or "declined",
+  and `InvitationFile(messageID)` for a calendar app. The answer is a mail (iTIP REPLY) that leaves through the outbox, after the user's tap.
+
+### Who works where
+
+One branch each, merged into `feat/ios` by the main session. Shared files (`Router`, `GodwitApp`, `Demo`, `SettingsView`, `ReaderView`, `MailActions`,
+`rpcbind/bind.go`, `core/store/fork.go`, `devicetransfer_payload.go`) get small additions, in a place of their own, never a reformat.
+Generated files (`ios/GodwitKit/…/Generated`, `uiclient`, i18n) conflict by nature: regenerate them, never merge them by hand.

@@ -495,6 +495,261 @@ extension Core {
 }
 
 extension Core {
+    /// MCPServerInput configures a server. Transport is "stdio" (Command, Args,
+    /// Env) or "http" (URL, Headers). Env and Header values go to the keychain;
+    /// an empty value in an update keeps the stored one, a key left out is removed.
+    public struct MCPServerInput: Codable, Hashable, Sendable {
+        public var name: String = ""
+        public var transport: String = ""
+        public var command: String = ""
+        public var args: [String] = []
+        public var env: [String: String] = [:]
+        public var url: String = ""
+        public var headers: [String: String] = [:]
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case name = "Name"
+            case transport = "Transport"
+            case command = "Command"
+            case args = "Args"
+            case env = "Env"
+            case url = "URL"
+            case headers = "Headers"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .transport) { transport = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .command) { command = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .args) { args = v }
+            if let v = try c.decodeIfPresent([String: String].self, forKey: .env) { env = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent([String: String].self, forKey: .headers) { headers = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(transport, forKey: .transport)
+            try c.encode(command, forKey: .command)
+            if !args.isEmpty { try c.encode(args, forKey: .args) }
+            if !env.isEmpty { try c.encode(env, forKey: .env) }
+            try c.encode(url, forKey: .url)
+            if !headers.isEmpty { try c.encode(headers, forKey: .headers) }
+        }
+    }
+}
+
+extension Core {
+    /// MCPServer is a configured server. Granted means the current Version is
+    /// granted; Tools are the last listed for this version; Error is why it last
+    /// failed to connect or was stopped.
+    public struct MCPServer: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var name: String = ""
+        public var transport: String = ""
+        public var command: String = ""
+        public var args: [String] = []
+        public var envKeys: [String] = []
+        public var headerKeys: [String] = []
+        public var url: String = ""
+        public var version: Int = 0
+        public var enabled: Bool = false
+        public var granted: Bool = false
+        public var tools: [Core.MCPTool] = []
+        public var error: String = ""
+        public var managedBy: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case name = "Name"
+            case transport = "Transport"
+            case command = "Command"
+            case args = "Args"
+            case envKeys = "EnvKeys"
+            case headerKeys = "HeaderKeys"
+            case url = "URL"
+            case version = "Version"
+            case enabled = "Enabled"
+            case granted = "Granted"
+            case tools = "Tools"
+            case error = "Error"
+            case managedBy = "ManagedBy"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .transport) { transport = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .command) { command = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .args) { args = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .envKeys) { envKeys = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .headerKeys) { headerKeys = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .version) { version = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .enabled) { enabled = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .granted) { granted = v }
+            if let v = try c.decodeIfPresent([Core.MCPTool].self, forKey: .tools) { tools = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .managedBy) { managedBy = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(transport, forKey: .transport)
+            try c.encode(command, forKey: .command)
+            if !args.isEmpty { try c.encode(args, forKey: .args) }
+            if !envKeys.isEmpty { try c.encode(envKeys, forKey: .envKeys) }
+            if !headerKeys.isEmpty { try c.encode(headerKeys, forKey: .headerKeys) }
+            try c.encode(url, forKey: .url)
+            try c.encode(version, forKey: .version)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(granted, forKey: .granted)
+            if !tools.isEmpty { try c.encode(tools, forKey: .tools) }
+            try c.encode(error, forKey: .error)
+            try c.encode(managedBy, forKey: .managedBy)
+        }
+    }
+}
+
+extension Core {
+    /// ModelServiceInput is a service as the user entered it. An empty KeyAction
+    /// means replace when APIKey is set, else keep (update) or none (add).
+    /// Provider "" is the stored one, or for a new service the one its address
+    /// implies (inferProvider). A capability that is on needs its models.
+    public struct ModelServiceInput: Codable, Hashable, Sendable {
+        public var name: String = ""
+        public var kind: String = ""
+        public var baseURL: String = ""
+        public var apiKey: String = ""
+        public var keyAction: String = ""
+        public var oAuthFlowID: String = ""
+        public var models: [String] = []
+        public var provider: String = ""
+        public var judgeFormat: String = ""
+        public var judgeModel: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case name = "Name"
+            case kind = "Kind"
+            case baseURL = "BaseURL"
+            case apiKey = "APIKey"
+            case keyAction = "KeyAction"
+            case oAuthFlowID = "OAuthFlowID"
+            case models = "Models"
+            case provider = "Provider"
+            case judgeFormat = "JudgeFormat"
+            case judgeModel = "JudgeModel"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .baseURL) { baseURL = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .apiKey) { apiKey = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .keyAction) { keyAction = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .oAuthFlowID) { oAuthFlowID = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .models) { models = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .provider) { provider = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .judgeFormat) { judgeFormat = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .judgeModel) { judgeModel = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(baseURL, forKey: .baseURL)
+            try c.encode(apiKey, forKey: .apiKey)
+            try c.encode(keyAction, forKey: .keyAction)
+            try c.encode(oAuthFlowID, forKey: .oAuthFlowID)
+            if !models.isEmpty { try c.encode(models, forKey: .models) }
+            try c.encode(provider, forKey: .provider)
+            try c.encode(judgeFormat, forKey: .judgeFormat)
+            try c.encode(judgeModel, forKey: .judgeModel)
+        }
+    }
+}
+
+extension Core {
+    /// ModelService is a model service and its two capabilities. Kind is the
+    /// generate format: ai.KindOpenAI (chat), ai.KindResponses or ai.KindAnthropic
+    /// (messages); "" turns generate off. JudgeFormat is ai.FormatDecisions or
+    /// ai.FormatSystemOne; "" turns judge off. BaseURL is one base for both,
+    /// normalized the same for every format.
+    public struct ModelService: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var name: String = ""
+        public var kind: String = ""
+        public var baseURL: String = ""
+        public var provider: String = ""
+        public var slug: String = ""
+        public var models: [String] = []
+        public var names: [String: String] = [:]
+        public var judgeFormat: String = ""
+        public var judgeModel: String = ""
+        public var email: String = ""
+        public var hasKey: Bool = false
+        public var version: Int = 0
+        public var managedBy: String = ""
+        public var status: [String: Core.CapStatus] = [:]
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case name = "Name"
+            case kind = "Kind"
+            case baseURL = "BaseURL"
+            case provider = "Provider"
+            case slug = "Slug"
+            case models = "Models"
+            case names = "Names"
+            case judgeFormat = "JudgeFormat"
+            case judgeModel = "JudgeModel"
+            case email = "Email"
+            case hasKey = "HasKey"
+            case version = "Version"
+            case managedBy = "ManagedBy"
+            case status = "Status"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .baseURL) { baseURL = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .provider) { provider = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .slug) { slug = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .models) { models = v }
+            if let v = try c.decodeIfPresent([String: String].self, forKey: .names) { names = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .judgeFormat) { judgeFormat = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .judgeModel) { judgeModel = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .hasKey) { hasKey = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .version) { version = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .managedBy) { managedBy = v }
+            if let v = try c.decodeIfPresent([String: Core.CapStatus].self, forKey: .status) { status = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(baseURL, forKey: .baseURL)
+            try c.encode(provider, forKey: .provider)
+            try c.encode(slug, forKey: .slug)
+            if !models.isEmpty { try c.encode(models, forKey: .models) }
+            if !names.isEmpty { try c.encode(names, forKey: .names) }
+            try c.encode(judgeFormat, forKey: .judgeFormat)
+            try c.encode(judgeModel, forKey: .judgeModel)
+            try c.encode(email, forKey: .email)
+            try c.encode(hasKey, forKey: .hasKey)
+            try c.encode(version, forKey: .version)
+            try c.encode(managedBy, forKey: .managedBy)
+            if !status.isEmpty { try c.encode(status, forKey: .status) }
+        }
+    }
+}
+
+extension Core {
     /// Label is a mail label. Count is the messages it is on, Unread those unread.
     public struct Label: Codable, Hashable, Sendable {
         public var id: Int = 0
@@ -787,6 +1042,112 @@ extension Core {
             if !moved.isEmpty { try c.encode(moved, forKey: .moved) }
             if !marks.isEmpty { try c.encode(marks, forKey: .marks) }
             try c.encode(skipped, forKey: .skipped)
+        }
+    }
+}
+
+extension Core {
+    /// WitEvent is one event of a Wit run of conversation ConversationID, for
+    /// its turn Turn (Turn.ID). A run that starts (not a resume) sends "start"
+    /// first; an Assist run then a "context" event whose Citations are the mail
+    /// its context shows the model. An interrupted event carries the approvals
+    /// it recorded, in call order. Ends: the run is over for now, done, failed,
+    /// or waiting on the user (an interrupt whose calls were all decided at
+    /// once goes on in a resume instead).
+    public struct WitEvent: Codable, Hashable, Sendable {
+        public var kind: String = ""
+        public var text: String = ""
+        public var call: Core.ToolCall? = nil
+        public var result: Core.ToolResult? = nil
+        public var interrupts: [Core.ToolCall] = []
+        public var err: Core.Error? = nil
+        public var model: String = ""
+        public var translations: [String: String] = [:]
+        public var subject: String = ""
+        public var conversationID: Int = 0
+        public var runID: Int = 0
+        public var turn: String = ""
+        public var ends: Bool = false
+        public var citations: [Core.Citation] = []
+        public var approvals: [Core.Approval] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case kind = "Kind"
+            case text = "Text"
+            case call = "Call"
+            case result = "Result"
+            case interrupts = "Interrupts"
+            case err = "Err"
+            case model = "Model"
+            case translations = "Translations"
+            case subject = "Subject"
+            case conversationID = "ConversationID"
+            case runID = "RunID"
+            case turn = "Turn"
+            case ends = "Ends"
+            case citations = "Citations"
+            case approvals = "Approvals"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
+            call = try c.decodeIfPresent(Core.ToolCall.self, forKey: .call)
+            result = try c.decodeIfPresent(Core.ToolResult.self, forKey: .result)
+            if let v = try c.decodeIfPresent([Core.ToolCall].self, forKey: .interrupts) { interrupts = v }
+            err = try c.decodeIfPresent(Core.Error.self, forKey: .err)
+            if let v = try c.decodeIfPresent(String.self, forKey: .model) { model = v }
+            if let v = try c.decodeIfPresent([String: String].self, forKey: .translations) { translations = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .subject) { subject = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .conversationID) { conversationID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .runID) { runID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .turn) { turn = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .ends) { ends = v }
+            if let v = try c.decodeIfPresent([Core.Citation].self, forKey: .citations) { citations = v }
+            if let v = try c.decodeIfPresent([Core.Approval].self, forKey: .approvals) { approvals = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(text, forKey: .text)
+            try c.encodeIfPresent(call, forKey: .call)
+            try c.encodeIfPresent(result, forKey: .result)
+            if !interrupts.isEmpty { try c.encode(interrupts, forKey: .interrupts) }
+            try c.encodeIfPresent(err, forKey: .err)
+            try c.encode(model, forKey: .model)
+            if !translations.isEmpty { try c.encode(translations, forKey: .translations) }
+            try c.encode(subject, forKey: .subject)
+            try c.encode(conversationID, forKey: .conversationID)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(turn, forKey: .turn)
+            try c.encode(ends, forKey: .ends)
+            if !citations.isEmpty { try c.encode(citations, forKey: .citations) }
+            if !approvals.isEmpty { try c.encode(approvals, forKey: .approvals) }
+        }
+    }
+}
+
+extension Core {
+    /// SkillOptions are AssistSkill's options. Selection, if set, limits the skill
+    /// to that range; TargetLanguage is translate-draft's target (empty: the
+    /// reading language).
+    public struct SkillOptions: Codable, Hashable, Sendable {
+        public var selection: Core.Selection? = nil
+        public var targetLanguage: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case selection = "Selection"
+            case targetLanguage = "TargetLanguage"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            selection = try c.decodeIfPresent(Core.Selection.self, forKey: .selection)
+            if let v = try c.decodeIfPresent(String.self, forKey: .targetLanguage) { targetLanguage = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(selection, forKey: .selection)
+            try c.encode(targetLanguage, forKey: .targetLanguage)
         }
     }
 }
@@ -1103,6 +1464,63 @@ extension Core {
             try c.encode(name, forKey: .name)
             try c.encode(enabled, forKey: .enabled)
             try c.encode(cardCount, forKey: .cardCount)
+        }
+    }
+}
+
+extension Core {
+    /// ServiceCheck is what probing a service before saving found. Endpoint and
+    /// Models are generate's ("" and nil when it is off); JudgeEndpoint and
+    /// JudgeModels judge's.
+    public struct ServiceCheck: Codable, Hashable, Sendable {
+        public var baseURL: String = ""
+        public var endpoint: String = ""
+        public var models: [String] = []
+        public var names: [String: String] = [:]
+        public var listSupported: Bool = false
+        public var noListStatus: Int = 0
+        public var judgeEndpoint: String = ""
+        public var judgeModels: [String] = []
+        public var judgeListed: Bool = false
+        public var judgeNoListStatus: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case baseURL = "BaseURL"
+            case endpoint = "Endpoint"
+            case models = "Models"
+            case names = "Names"
+            case listSupported = "ListSupported"
+            case noListStatus = "NoListStatus"
+            case judgeEndpoint = "JudgeEndpoint"
+            case judgeModels = "JudgeModels"
+            case judgeListed = "JudgeListed"
+            case judgeNoListStatus = "JudgeNoListStatus"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .baseURL) { baseURL = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .endpoint) { endpoint = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .models) { models = v }
+            if let v = try c.decodeIfPresent([String: String].self, forKey: .names) { names = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .listSupported) { listSupported = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .noListStatus) { noListStatus = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .judgeEndpoint) { judgeEndpoint = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .judgeModels) { judgeModels = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .judgeListed) { judgeListed = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .judgeNoListStatus) { judgeNoListStatus = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(baseURL, forKey: .baseURL)
+            try c.encode(endpoint, forKey: .endpoint)
+            if !models.isEmpty { try c.encode(models, forKey: .models) }
+            if !names.isEmpty { try c.encode(names, forKey: .names) }
+            try c.encode(listSupported, forKey: .listSupported)
+            try c.encode(noListStatus, forKey: .noListStatus)
+            try c.encode(judgeEndpoint, forKey: .judgeEndpoint)
+            if !judgeModels.isEmpty { try c.encode(judgeModels, forKey: .judgeModels) }
+            try c.encode(judgeListed, forKey: .judgeListed)
+            try c.encode(judgeNoListStatus, forKey: .judgeNoListStatus)
         }
     }
 }
@@ -1895,6 +2313,34 @@ extension Core {
 }
 
 extension Core {
+    /// QuickReply is one suggested reply: sanitized HTML, a plain-text preview,
+    /// and a short label naming its intent ("" from answers cached before it).
+    public struct QuickReply: Codable, Hashable, Sendable {
+        public var label: String = ""
+        public var preview: String = ""
+        public var html: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case label = "Label"
+            case preview = "Preview"
+            case html = "HTML"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .label) { label = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .preview) { preview = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .html) { html = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(label, forKey: .label)
+            try c.encode(preview, forKey: .preview)
+            try c.encode(html, forKey: .html)
+        }
+    }
+}
+
+extension Core {
     /// InlineImage is a message body's inline image cached on disk.
     public struct InlineImage: Codable, Hashable, Sendable {
         public var cid: String = ""
@@ -1917,6 +2363,44 @@ extension Core {
             try c.encode(cid, forKey: .cid)
             try c.encode(path, forKey: .path)
             try c.encode(contentType, forKey: .contentType)
+        }
+    }
+}
+
+extension Core {
+    /// Rule is a stored rule, in the order rules run. Background keeps Godwit
+    /// running after the window closes (运行方式 后台运行). Confirmed are the
+    /// forward recipients the user confirmed in Godwit, lower-cased bare
+    /// addresses, kept apart from Doc: a forward to any other does not send.
+    public struct Rule: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var enabled: Bool = false
+        public var background: Bool = false
+        public var doc: Core.RuleDoc = Core.RuleDoc()
+        public var confirmed: [String] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case enabled = "Enabled"
+            case background = "Background"
+            case doc = "Doc"
+            case confirmed = "Confirmed"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .enabled) { enabled = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .background) { background = v }
+            if let v = try c.decodeIfPresent(Core.RuleDoc.self, forKey: .doc) { doc = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .confirmed) { confirmed = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(background, forKey: .background)
+            try c.encode(doc, forKey: .doc)
+            if !confirmed.isEmpty { try c.encode(confirmed, forKey: .confirmed) }
         }
     }
 }
@@ -2386,6 +2870,84 @@ extension Core {
             try c.encode(bytes, forKey: .bytes)
             if !groups.isEmpty { try c.encode(groups, forKey: .groups) }
             try c.encode(batchID, forKey: .batchID)
+        }
+    }
+}
+
+extension Core {
+    /// Conversation is a Wit chat: kind "ask" (the mailbox panel) or "assist" (one
+    /// draft's compose panel, DraftID set). Turns are its questions and answers;
+    /// ActiveRunID is its run that is running, resuming or waiting for approvals
+    /// (0: none). ListConversations leaves both empty.
+    public struct Conversation: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var kind: String = ""
+        public var title: String = ""
+        public var model: String = ""
+        public var effort: String = ""
+        public var draftID: Int = 0
+        public var turns: [Core.Turn] = []
+        public var activeRunID: Int = 0
+        public var updatedAt: GoTime = GoTime()
+        public var usage: Core.Usage = Core.Usage()
+        public var historyUse: Double = 0
+        public var summaryUse: Double = 0
+        public var compactable: Bool = false
+        public var answering: Bool = false
+        public var awaiting: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case kind = "Kind"
+            case title = "Title"
+            case model = "Model"
+            case effort = "Effort"
+            case draftID = "DraftID"
+            case turns = "Turns"
+            case activeRunID = "ActiveRunID"
+            case updatedAt = "UpdatedAt"
+            case usage = "Usage"
+            case historyUse = "HistoryUse"
+            case summaryUse = "SummaryUse"
+            case compactable = "Compactable"
+            case answering = "Answering"
+            case awaiting = "Awaiting"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .title) { title = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .model) { model = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .effort) { effort = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
+            if let v = try c.decodeIfPresent([Core.Turn].self, forKey: .turns) { turns = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .activeRunID) { activeRunID = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .updatedAt) { updatedAt = v }
+            if let v = try c.decodeIfPresent(Core.Usage.self, forKey: .usage) { usage = v }
+            if let v = try c.decodeIfPresent(Double.self, forKey: .historyUse) { historyUse = v }
+            if let v = try c.decodeIfPresent(Double.self, forKey: .summaryUse) { summaryUse = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .compactable) { compactable = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .answering) { answering = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .awaiting) { awaiting = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(title, forKey: .title)
+            try c.encode(model, forKey: .model)
+            try c.encode(effort, forKey: .effort)
+            try c.encode(draftID, forKey: .draftID)
+            if !turns.isEmpty { try c.encode(turns, forKey: .turns) }
+            try c.encode(activeRunID, forKey: .activeRunID)
+            try c.encode(updatedAt, forKey: .updatedAt)
+            try c.encode(usage, forKey: .usage)
+            try c.encode(historyUse, forKey: .historyUse)
+            try c.encode(summaryUse, forKey: .summaryUse)
+            try c.encode(compactable, forKey: .compactable)
+            try c.encode(answering, forKey: .answering)
+            try c.encode(awaiting, forKey: .awaiting)
         }
     }
 }
@@ -3143,6 +3705,37 @@ extension Core {
 }
 
 extension Core {
+    /// ActionInfo is an action a running plugin registered; ID is <plugin>/<id>.
+    public struct ActionInfo: Codable, Hashable, Sendable {
+        public var id: String = ""
+        public var plugin: String = ""
+        public var label: JSONValue = .null
+        public var on: [String] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case plugin = "Plugin"
+            case label = "Label"
+            case on = "On"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .plugin) { plugin = v }
+            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .label) { label = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .on) { on = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(plugin, forKey: .plugin)
+            try c.encode(label, forKey: .label)
+            if !on.isEmpty { try c.encode(on, forKey: .on) }
+        }
+    }
+}
+
+extension Core {
     public struct AddressBookPreset: Codable, Hashable, Sendable {
         public var id: String = ""
         public var name: String = ""
@@ -3172,6 +3765,85 @@ extension Core {
             try c.encode(defaultURL, forKey: .defaultURL)
             try c.encode(authType, forKey: .authType)
             try c.encode(helpURL, forKey: .helpURL)
+        }
+    }
+}
+
+extension Core {
+    /// Approval is a call waiting for the user or decided. State goes
+    /// pending → executing → done or failed, or pending → rejected or stale. Error
+    /// is what the model was told for any end state but done. Destinations are
+    /// the hosts (host[:port]) the call sends data to, if any. CallID is the
+    /// tool call it answers ("skill" for a skill's proposal).
+    public struct Approval: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var runID: Int = 0
+        public var conversationID: Int = 0
+        public var seq: Int = 0
+        public var callID: String = ""
+        public var tool: String = ""
+        public var args: JSONValue = .null
+        public var summary: String = ""
+        public var state: String = ""
+        public var error: String = ""
+        public var destinations: [String] = []
+        public var sessionAllow: Bool = false
+        public var draftID: Int = 0
+        public var draftEdit: Bool = false
+        public var form: JSONValue = .null
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case runID = "RunID"
+            case conversationID = "ConversationID"
+            case seq = "Seq"
+            case callID = "CallID"
+            case tool = "Tool"
+            case args = "Args"
+            case summary = "Summary"
+            case state = "State"
+            case error = "Error"
+            case destinations = "Destinations"
+            case sessionAllow = "SessionAllow"
+            case draftID = "DraftID"
+            case draftEdit = "DraftEdit"
+            case form = "Form"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .runID) { runID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .conversationID) { conversationID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .seq) { seq = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .tool) { tool = v }
+            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .args) { args = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .summary) { summary = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .state) { state = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .destinations) { destinations = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .sessionAllow) { sessionAllow = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .draftEdit) { draftEdit = v }
+            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .form) { form = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(conversationID, forKey: .conversationID)
+            try c.encode(seq, forKey: .seq)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(tool, forKey: .tool)
+            try c.encode(args, forKey: .args)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(state, forKey: .state)
+            try c.encode(error, forKey: .error)
+            if !destinations.isEmpty { try c.encode(destinations, forKey: .destinations) }
+            try c.encode(sessionAllow, forKey: .sessionAllow)
+            try c.encode(draftID, forKey: .draftID)
+            try c.encode(draftEdit, forKey: .draftEdit)
+            try c.encode(form, forKey: .form)
         }
     }
 }
@@ -3297,6 +3969,72 @@ extension Core {
 }
 
 extension Core {
+    public struct SkillInfo: Codable, Hashable, Sendable {
+        public var name: String = ""
+        public var description: String = ""
+        public var displayName: String = ""
+        public var icon: String = ""
+        public var on: [String] = []
+        public var output: String = ""
+        public var model: String = ""
+        public var tier: String = ""
+        public var builtin: Bool = false
+        public var enabled: Bool = false
+        public var ui: Bool = false
+        public var error: String = ""
+        public var managedBy: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case name = "Name"
+            case description = "Description"
+            case displayName = "DisplayName"
+            case icon = "Icon"
+            case on = "On"
+            case output = "Output"
+            case model = "Model"
+            case tier = "Tier"
+            case builtin = "Builtin"
+            case enabled = "Enabled"
+            case ui = "UI"
+            case error = "Error"
+            case managedBy = "ManagedBy"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .description) { description = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .displayName) { displayName = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .icon) { icon = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .on) { on = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .output) { output = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .model) { model = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .tier) { tier = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .builtin) { builtin = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .enabled) { enabled = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .ui) { ui = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .managedBy) { managedBy = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(description, forKey: .description)
+            try c.encode(displayName, forKey: .displayName)
+            try c.encode(icon, forKey: .icon)
+            if !on.isEmpty { try c.encode(on, forKey: .on) }
+            try c.encode(output, forKey: .output)
+            try c.encode(model, forKey: .model)
+            try c.encode(tier, forKey: .tier)
+            try c.encode(builtin, forKey: .builtin)
+            try c.encode(enabled, forKey: .enabled)
+            try c.encode(ui, forKey: .ui)
+            try c.encode(error, forKey: .error)
+            try c.encode(managedBy, forKey: .managedBy)
+        }
+    }
+}
+
+extension Core {
     /// ThreadPage is one page of threads.
     public struct ThreadPage: Codable, Hashable, Sendable {
         public var items: [Core.ThreadSummary] = []
@@ -3315,6 +4053,47 @@ extension Core {
             var c = encoder.container(keyedBy: CodingKeys.self)
             if !items.isEmpty { try c.encode(items, forKey: .items) }
             try c.encode(nextCursor, forKey: .nextCursor)
+        }
+    }
+}
+
+extension Core {
+    /// TranslatorInfo is a translation channel: ID "" is the model, else
+    /// "plugin/<name>" for an installed plugin declaring translate or a built-in
+    /// one that translates, whose Title is its display name.
+    public struct TranslatorInfo: Codable, Hashable, Sendable {
+        public var id: String = ""
+        public var name: String = ""
+        public var title: JSONValue = .null
+        public var native: Bool = false
+        public var running: Bool = false
+        public var builtin: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case name = "Name"
+            case title = "Title"
+            case native = "Native"
+            case running = "Running"
+            case builtin = "Builtin"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .title) { title = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .native) { native = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .running) { running = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .builtin) { builtin = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(title, forKey: .title)
+            try c.encode(native, forKey: .native)
+            try c.encode(running, forKey: .running)
+            try c.encode(builtin, forKey: .builtin)
         }
     }
 }
@@ -3342,6 +4121,31 @@ extension Core {
             try c.encode(whole, forKey: .whole)
             try c.encode(remoteImagesBlocked, forKey: .remoteImagesBlocked)
             try c.encode(trackersBlocked, forKey: .trackersBlocked)
+        }
+    }
+}
+
+extension Core {
+    /// MCPScope is the mcp role's access scope (ADR 0045), kept on this device.
+    /// Unscoped, the mcp role reads every account; scoped, only the accounts
+    /// listed, and none when the list is empty.
+    public struct MCPScope: Codable, Hashable, Sendable {
+        public var scoped: Bool = false
+        public var accounts: [Core.MCPScopeAccount] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case scoped = "Scoped"
+            case accounts = "Accounts"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .scoped) { scoped = v }
+            if let v = try c.decodeIfPresent([Core.MCPScopeAccount].self, forKey: .accounts) { accounts = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(scoped, forKey: .scoped)
+            if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
         }
     }
 }
@@ -3412,6 +4216,64 @@ extension Core {
             try c.encode(messages, forKey: .messages)
             try c.encode(unread, forKey: .unread)
             try c.encode(last, forKey: .last)
+        }
+    }
+}
+
+extension Core {
+    /// MaskRecord is a value a request to a model service or a translation
+    /// plugin held (脱敏记录): which request (the values of one share it; 0 for
+    /// records kept from before requests were told apart) and feature sent it,
+    /// its kind and category ("": the user's own), its first character and
+    /// length, never the value; what was done with it (MaskMask, MaskWarn or
+    /// MaskBlock); and what found it (MaskSourceRule or MaskSourceRecognizer). A value
+    /// of maskShortLen characters or fewer keeps no first character: of a
+    /// two-character name it would be half.
+    public struct MaskRecord: Codable, Hashable, Sendable {
+        public var at: GoTime = GoTime()
+        public var request: Int = 0
+        public var feature: String = ""
+        public var kind: String = ""
+        public var category: String = ""
+        public var first: String = ""
+        public var len: Int = 0
+        public var action: String = ""
+        public var source: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case at = "At"
+            case request = "Request"
+            case feature = "Feature"
+            case kind = "Kind"
+            case category = "Category"
+            case first = "First"
+            case len = "Len"
+            case action = "Action"
+            case source = "Source"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .at) { at = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .request) { request = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .feature) { feature = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .category) { category = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .first) { first = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .len) { len = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .action) { action = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .source) { source = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(at, forKey: .at)
+            try c.encode(request, forKey: .request)
+            try c.encode(feature, forKey: .feature)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(category, forKey: .category)
+            try c.encode(first, forKey: .first)
+            try c.encode(len, forKey: .len)
+            try c.encode(action, forKey: .action)
+            try c.encode(source, forKey: .source)
         }
     }
 }
@@ -4023,6 +4885,35 @@ extension Core {
 }
 
 extension Core {
+    /// Selection is a byte range [Start, End) of the draft's editable HTML (the
+    /// first value mail.SplitDraft returns) at Revision. Neither end may fall
+    /// inside a tag or a character reference.
+    public struct Selection: Codable, Hashable, Sendable {
+        public var revision: Int = 0
+        public var start: Int = 0
+        public var end: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case revision = "Revision"
+            case start = "Start"
+            case end = "End"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .revision) { revision = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .start) { start = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .end) { end = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(revision, forKey: .revision)
+            try c.encode(start, forKey: .start)
+            try c.encode(end, forKey: .end)
+        }
+    }
+}
+
+extension Core {
     /// RuleHit is a rule's run on a message, its actions' results in order.
     public struct RuleHit: Codable, Hashable, Sendable {
         public var runID: Int = 0
@@ -4066,39 +4957,79 @@ extension Core {
 }
 
 extension Core {
-    /// Rule is a stored rule, in the order rules run. Background keeps Godwit
-    /// running after the window closes (运行方式 后台运行). Confirmed are the
-    /// forward recipients the user confirmed in Godwit, lower-cased bare
-    /// addresses, kept apart from Doc: a forward to any other does not send.
-    public struct Rule: Codable, Hashable, Sendable {
+    /// Target is what a skill runs on: message, thread, selection (ID is the
+    /// message the text was selected in) or draft.
+    public struct Target: Codable, Hashable, Sendable {
+        public var kind: String = ""
         public var id: Int = 0
-        public var enabled: Bool = false
-        public var background: Bool = false
-        public var doc: Core.RuleDoc = Core.RuleDoc()
-        public var confirmed: [String] = []
+        public var text: String = ""
+        public var preserveHTML: Bool = false
         public init() {}
         enum CodingKeys: String, CodingKey {
+            case kind = "Kind"
             case id = "ID"
-            case enabled = "Enabled"
-            case background = "Background"
-            case doc = "Doc"
-            case confirmed = "Confirmed"
+            case text = "Text"
+            case preserveHTML = "PreserveHTML"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .enabled) { enabled = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .background) { background = v }
-            if let v = try c.decodeIfPresent(Core.RuleDoc.self, forKey: .doc) { doc = v }
-            if let v = try c.decodeIfPresent([String].self, forKey: .confirmed) { confirmed = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .preserveHTML) { preserveHTML = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(kind, forKey: .kind)
             try c.encode(id, forKey: .id)
-            try c.encode(enabled, forKey: .enabled)
-            try c.encode(background, forKey: .background)
-            try c.encode(doc, forKey: .doc)
-            if !confirmed.isEmpty { try c.encode(confirmed, forKey: .confirmed) }
+            try c.encode(text, forKey: .text)
+            try c.encode(preserveHTML, forKey: .preserveHTML)
+        }
+    }
+}
+
+extension Core {
+    public struct RunActionOptions: Codable, Hashable, Sendable {
+        public var approveEgress: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case approveEgress = "ApproveEgress"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .approveEgress) { approveEgress = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(approveEgress, forKey: .approveEgress)
+        }
+    }
+}
+
+extension Core {
+    /// ActionResult is what an action returned: text, HTML sanitized for reading,
+    /// or a draft it made for the UI to open.
+    public struct ActionResult: Codable, Hashable, Sendable {
+        public var text: String = ""
+        public var html: String = ""
+        public var draftID: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case text = "Text"
+            case html = "HTML"
+            case draftID = "DraftID"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .html) { html = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(text, forKey: .text)
+            try c.encode(html, forKey: .html)
+            try c.encode(draftID, forKey: .draftID)
         }
     }
 }
@@ -4876,6 +5807,36 @@ extension Core {
 }
 
 extension Core {
+    /// SummaryArrival is 收到就总结's state for the settings page: Service is the
+    /// model service it was chosen with ("" never chosen), Current the one
+    /// summaries use now with its host, "name (host)" ("" none). Paused: they differ, and nothing is summarized
+    /// on arrival until ConfirmSummaryService.
+    public struct SummaryArrival: Codable, Hashable, Sendable {
+        public var service: String = ""
+        public var current: String = ""
+        public var paused: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case service = "Service"
+            case current = "Current"
+            case paused = "Paused"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .service) { service = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .current) { current = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .paused) { paused = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(service, forKey: .service)
+            try c.encode(current, forKey: .current)
+            try c.encode(paused, forKey: .paused)
+        }
+    }
+}
+
+extension Core {
     /// ReaderDeadline is what the reader's 等你处理 line, or its 待跟进 band,
     /// says of a conversation: its dated 期限 in effect (nil for none), whether it
     /// is 未回复, or 等待回复 and for how many days.
@@ -5592,6 +6553,42 @@ extension Core {
 }
 
 extension Core {
+    /// MCPTool is a tool of a server. ReadOnlyHint is the server's own claim, for
+    /// display only; Trusted holds while the user trusted this DefinitionHash.
+    public struct MCPTool: Codable, Hashable, Sendable {
+        public var name: String = ""
+        public var description: String = ""
+        public var readOnlyHint: Bool = false
+        public var trusted: Bool = false
+        public var definitionHash: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case name = "Name"
+            case description = "Description"
+            case readOnlyHint = "ReadOnlyHint"
+            case trusted = "Trusted"
+            case definitionHash = "DefinitionHash"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .description) { description = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .readOnlyHint) { readOnlyHint = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .trusted) { trusted = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .definitionHash) { definitionHash = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(description, forKey: .description)
+            try c.encode(readOnlyHint, forKey: .readOnlyHint)
+            try c.encode(trusted, forKey: .trusted)
+            try c.encode(definitionHash, forKey: .definitionHash)
+        }
+    }
+}
+
+extension Core {
     /// Header is a header field a draft adds to the message it sends, such as a
     /// program's X-Tracking-ID. Godwit writes the fields it owns itself; see
     /// CheckHeaders.
@@ -5730,6 +6727,156 @@ extension Core {
             try c.encode(date, forKey: .date)
             try c.encode(archivedAt, forKey: .archivedAt)
             try c.encode(archivedVersion, forKey: .archivedVersion)
+        }
+    }
+}
+
+extension Core {
+    public struct ToolCall: Codable, Hashable, Sendable {
+        public var id: String = ""
+        public var name: String = ""
+        public var args: JSONValue = .null
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case name = "Name"
+            case args = "Args"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .args) { args = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(args, forKey: .args)
+        }
+    }
+}
+
+extension Core {
+    public struct ToolResult: Codable, Hashable, Sendable {
+        public var callID: String = ""
+        public var name: String = ""
+        public var output: JSONValue = .null
+        public var error: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case callID = "CallID"
+            case name = "Name"
+            case output = "Output"
+            case error = "Error"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .output) { output = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(name, forKey: .name)
+            try c.encode(output, forKey: .output)
+            try c.encode(error, forKey: .error)
+        }
+    }
+}
+
+extension Core {
+    /// Error is a run failure. Msg never holds a key or a request or response body.
+    public struct Error: Codable, Hashable, Sendable {
+        public var code: Core.Code = Core.Code()
+        public var msg: String = ""
+        public var detail: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case code = "Code"
+            case msg = "Msg"
+            case detail = "Detail"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Core.Code.self, forKey: .code) { code = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .msg) { msg = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .detail) { detail = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(code, forKey: .code)
+            try c.encode(msg, forKey: .msg)
+            try c.encode(detail, forKey: .detail)
+        }
+    }
+}
+
+extension Core {
+    /// Citation is a message a run's tools showed the model: RunID's call CallID
+    /// (its tool_result), or when CallID is "" what Source says: mail the user
+    /// quoted (citeQuote) or an assist run's context (citeContext). N is the message's
+    /// citation number in the conversation (from 1, by first citation): the
+    /// model knows the mail by it alone (its id) and cites it as <mail id="N"/>.
+    public struct Citation: Codable, Hashable, Sendable {
+        public var n: Int = 0
+        public var messageID: Int = 0
+        public var subject: String = ""
+        public var from: String = ""
+        public var date: GoTime = GoTime()
+        public var suspect: Bool = false
+        public var quote: String = ""
+        public var snippet: String = ""
+        public var gone: Bool = false
+        public var runID: Int = 0
+        public var callID: String = ""
+        public var source: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case n = "N"
+            case messageID = "MessageID"
+            case subject = "Subject"
+            case from = "From"
+            case date = "Date"
+            case suspect = "Suspect"
+            case quote = "Quote"
+            case snippet = "Snippet"
+            case gone = "Gone"
+            case runID = "RunID"
+            case callID = "CallID"
+            case source = "Source"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .n) { n = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .messageID) { messageID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .subject) { subject = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .from) { from = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .suspect) { suspect = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .quote) { quote = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .snippet) { snippet = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .gone) { gone = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .runID) { runID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .source) { source = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(n, forKey: .n)
+            try c.encode(messageID, forKey: .messageID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(date, forKey: .date)
+            try c.encode(suspect, forKey: .suspect)
+            try c.encode(quote, forKey: .quote)
+            try c.encode(snippet, forKey: .snippet)
+            try c.encode(gone, forKey: .gone)
+            try c.encode(runID, forKey: .runID)
+            try c.encode(callID, forKey: .callID)
+            try c.encode(source, forKey: .source)
         }
     }
 }
@@ -6302,6 +7449,128 @@ extension Core {
 }
 
 extension Core {
+    /// Turn is one question of a conversation, a command included, and its
+    /// answer: everything Wit did for it up to the next question.
+    public struct Turn: Codable, Hashable, Sendable {
+        public var id: String = ""
+        public var question: String = ""
+        public var command: Core.Command? = nil
+        public var quoted: [Core.Citation] = []
+        public var text: String = ""
+        public var reasoning: String = ""
+        public var calls: [Core.TurnCall] = []
+        public var steps: [Core.TurnStep] = []
+        public var approvals: [Core.Approval] = []
+        public var cited: [Core.Cited] = []
+        public var runs: [Int] = []
+        public var elapsed: Int = 0
+        public var masked: Int = 0
+        public var warned: Int = 0
+        public var asked: GoTime = GoTime()
+        public var answered: GoTime = GoTime()
+        public var canAskAgain: Bool = false
+        public var failed: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case question = "Question"
+            case command = "Command"
+            case quoted = "Quoted"
+            case text = "Text"
+            case reasoning = "Reasoning"
+            case calls = "Calls"
+            case steps = "Steps"
+            case approvals = "Approvals"
+            case cited = "Cited"
+            case runs = "Runs"
+            case elapsed = "Elapsed"
+            case masked = "Masked"
+            case warned = "Warned"
+            case asked = "Asked"
+            case answered = "Answered"
+            case canAskAgain = "CanAskAgain"
+            case failed = "Failed"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .question) { question = v }
+            command = try c.decodeIfPresent(Core.Command.self, forKey: .command)
+            if let v = try c.decodeIfPresent([Core.Citation].self, forKey: .quoted) { quoted = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .reasoning) { reasoning = v }
+            if let v = try c.decodeIfPresent([Core.TurnCall].self, forKey: .calls) { calls = v }
+            if let v = try c.decodeIfPresent([Core.TurnStep].self, forKey: .steps) { steps = v }
+            if let v = try c.decodeIfPresent([Core.Approval].self, forKey: .approvals) { approvals = v }
+            if let v = try c.decodeIfPresent([Core.Cited].self, forKey: .cited) { cited = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .runs) { runs = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .elapsed) { elapsed = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .masked) { masked = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .warned) { warned = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .asked) { asked = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .answered) { answered = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .canAskAgain) { canAskAgain = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .failed) { failed = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(question, forKey: .question)
+            try c.encodeIfPresent(command, forKey: .command)
+            if !quoted.isEmpty { try c.encode(quoted, forKey: .quoted) }
+            try c.encode(text, forKey: .text)
+            try c.encode(reasoning, forKey: .reasoning)
+            if !calls.isEmpty { try c.encode(calls, forKey: .calls) }
+            if !steps.isEmpty { try c.encode(steps, forKey: .steps) }
+            if !approvals.isEmpty { try c.encode(approvals, forKey: .approvals) }
+            if !cited.isEmpty { try c.encode(cited, forKey: .cited) }
+            if !runs.isEmpty { try c.encode(runs, forKey: .runs) }
+            try c.encode(elapsed, forKey: .elapsed)
+            try c.encode(masked, forKey: .masked)
+            try c.encode(warned, forKey: .warned)
+            try c.encode(asked, forKey: .asked)
+            try c.encode(answered, forKey: .answered)
+            try c.encode(canAskAgain, forKey: .canAskAgain)
+            try c.encode(failed, forKey: .failed)
+        }
+    }
+}
+
+extension Core {
+    /// Usage is the tokens a run's model calls took, as the service reported them:
+    /// Input and Output summed over its calls, Last the last call's input (the
+    /// history the model was last shown), Cached the part of Input read from the
+    /// service's prompt cache. 0 where the service reports none.
+    public struct Usage: Codable, Hashable, Sendable {
+        public var input: Int = 0
+        public var output: Int = 0
+        public var last: Int = 0
+        public var cached: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case input = "Input"
+            case output = "Output"
+            case last = "Last"
+            case cached = "Cached"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .input) { input = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .output) { output = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .last) { last = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .cached) { cached = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(input, forKey: .input)
+            try c.encode(output, forKey: .output)
+            try c.encode(last, forKey: .last)
+            try c.encode(cached, forKey: .cached)
+        }
+    }
+}
+
+extension Core {
     /// MaskCategories are 脱敏's categories, as mask names them.
     public struct MaskCategories: Codable, Hashable, Sendable {
         public var secrets: Core.MaskCategory = Core.MaskCategory()
@@ -6456,6 +7725,39 @@ extension Core {
             try c.encode(code, forKey: .code)
             try c.encode(enhanced, forKey: .enhanced)
             try c.encode(message, forKey: .message)
+        }
+    }
+}
+
+extension Core {
+    /// MCPScopeAccount is one account of the scope: the whole account, or only the
+    /// mail in FolderIDs or carrying LabelIDs. A partial account with neither is
+    /// no mail at all, and is not stored.
+    public struct MCPScopeAccount: Codable, Hashable, Sendable {
+        public var accountID: Int = 0
+        public var whole: Bool = false
+        public var folderIDs: [Int] = []
+        public var labelIDs: [Int] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case accountID = "AccountID"
+            case whole = "Whole"
+            case folderIDs = "FolderIDs"
+            case labelIDs = "LabelIDs"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .whole) { whole = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .folderIDs) { folderIDs = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .labelIDs) { labelIDs = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(whole, forKey: .whole)
+            if !folderIDs.isEmpty { try c.encode(folderIDs, forKey: .folderIDs) }
+            if !labelIDs.isEmpty { try c.encode(labelIDs, forKey: .labelIDs) }
         }
     }
 }
@@ -7341,6 +8643,32 @@ extension Core {
 }
 
 extension Core {
+    public struct Code: RawRepresentable, Codable, Hashable, Sendable {
+        public var rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init() { rawValue = "" }
+        public init(from decoder: any Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+        public func encode(to encoder: any Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+        public static let canceled = Code(rawValue: "canceled")
+        public static let unauthorized = Code(rawValue: "unauthorized")
+        public static let rateLimited = Code(rawValue: "rate_limited")
+        public static let unavailable = Code(rawValue: "unavailable")
+        public static let badResponse = Code(rawValue: "bad_response")
+        public static let `internal` = Code(rawValue: "internal")
+        /// CodeStale: the model service changed or was removed since the model was
+        /// resolved, or while the run was in flight.
+        public static let stale = Code(rawValue: "stale")
+        /// CodeIncomplete: the service ended the reply abnormally (cut off at the
+        /// output limit, filtered, failed part-way); nothing of it is kept.
+        public static let incomplete = Code(rawValue: "incomplete")
+        /// CodeBlocked: 脱敏 sent nothing, for the request held values of the
+        /// categories Detail lists (mask's names, comma-separated) the user set
+        /// to 拦截.
+        public static let blocked = Code(rawValue: "blocked")
+    }
+}
+
+extension Core {
     /// FailureKind is the broad cause of a failed dial, for diagnostics.
     public struct FailureKind: RawRepresentable, Codable, Hashable, Sendable {
         public var rawValue: String
@@ -7382,84 +8710,6 @@ extension Core {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(id, forKey: .id)
             try c.encode(secret, forKey: .secret)
-        }
-    }
-}
-
-extension Core {
-    /// Conversation is a Wit chat: kind "ask" (the mailbox panel) or "assist" (one
-    /// draft's compose panel, DraftID set). Turns are its questions and answers;
-    /// ActiveRunID is its run that is running, resuming or waiting for approvals
-    /// (0: none). ListConversations leaves both empty.
-    public struct Conversation: Codable, Hashable, Sendable {
-        public var id: Int = 0
-        public var kind: String = ""
-        public var title: String = ""
-        public var model: String = ""
-        public var effort: String = ""
-        public var draftID: Int = 0
-        public var turns: [Core.Turn] = []
-        public var activeRunID: Int = 0
-        public var updatedAt: GoTime = GoTime()
-        public var usage: Core.Usage = Core.Usage()
-        public var historyUse: Double = 0
-        public var summaryUse: Double = 0
-        public var compactable: Bool = false
-        public var answering: Bool = false
-        public var awaiting: Bool = false
-        public init() {}
-        enum CodingKeys: String, CodingKey {
-            case id = "ID"
-            case kind = "Kind"
-            case title = "Title"
-            case model = "Model"
-            case effort = "Effort"
-            case draftID = "DraftID"
-            case turns = "Turns"
-            case activeRunID = "ActiveRunID"
-            case updatedAt = "UpdatedAt"
-            case usage = "Usage"
-            case historyUse = "HistoryUse"
-            case summaryUse = "SummaryUse"
-            case compactable = "Compactable"
-            case answering = "Answering"
-            case awaiting = "Awaiting"
-        }
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .title) { title = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .model) { model = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .effort) { effort = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
-            if let v = try c.decodeIfPresent([Core.Turn].self, forKey: .turns) { turns = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .activeRunID) { activeRunID = v }
-            if let v = try c.decodeIfPresent(GoTime.self, forKey: .updatedAt) { updatedAt = v }
-            if let v = try c.decodeIfPresent(Core.Usage.self, forKey: .usage) { usage = v }
-            if let v = try c.decodeIfPresent(Double.self, forKey: .historyUse) { historyUse = v }
-            if let v = try c.decodeIfPresent(Double.self, forKey: .summaryUse) { summaryUse = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .compactable) { compactable = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .answering) { answering = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .awaiting) { awaiting = v }
-        }
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(id, forKey: .id)
-            try c.encode(kind, forKey: .kind)
-            try c.encode(title, forKey: .title)
-            try c.encode(model, forKey: .model)
-            try c.encode(effort, forKey: .effort)
-            try c.encode(draftID, forKey: .draftID)
-            if !turns.isEmpty { try c.encode(turns, forKey: .turns) }
-            try c.encode(activeRunID, forKey: .activeRunID)
-            try c.encode(updatedAt, forKey: .updatedAt)
-            try c.encode(usage, forKey: .usage)
-            try c.encode(historyUse, forKey: .historyUse)
-            try c.encode(summaryUse, forKey: .summaryUse)
-            try c.encode(compactable, forKey: .compactable)
-            try c.encode(answering, forKey: .answering)
-            try c.encode(awaiting, forKey: .awaiting)
         }
     }
 }
@@ -7563,152 +8813,6 @@ extension Core {
 }
 
 extension Core {
-    /// MaskCategory is one category of 脱敏: whether it is found, and what is
-    /// done with its values (MaskMask, MaskWarn or MaskBlock).
-    public struct MaskCategory: Codable, Hashable, Sendable {
-        public var on: Bool = false
-        public var action: String = ""
-        public init() {}
-        enum CodingKeys: String, CodingKey {
-            case on = "On"
-            case action = "Action"
-        }
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .on) { on = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .action) { action = v }
-        }
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(on, forKey: .on)
-            try c.encode(action, forKey: .action)
-        }
-    }
-}
-
-extension Core {
-    /// Turn is one question of a conversation, a command included, and its
-    /// answer: everything Wit did for it up to the next question.
-    public struct Turn: Codable, Hashable, Sendable {
-        public var id: String = ""
-        public var question: String = ""
-        public var command: Core.Command? = nil
-        public var quoted: [Core.Citation] = []
-        public var text: String = ""
-        public var reasoning: String = ""
-        public var calls: [Core.TurnCall] = []
-        public var steps: [Core.TurnStep] = []
-        public var approvals: [Core.Approval] = []
-        public var cited: [Core.Cited] = []
-        public var runs: [Int] = []
-        public var elapsed: Int = 0
-        public var masked: Int = 0
-        public var warned: Int = 0
-        public var asked: GoTime = GoTime()
-        public var answered: GoTime = GoTime()
-        public var canAskAgain: Bool = false
-        public var failed: String = ""
-        public init() {}
-        enum CodingKeys: String, CodingKey {
-            case id = "ID"
-            case question = "Question"
-            case command = "Command"
-            case quoted = "Quoted"
-            case text = "Text"
-            case reasoning = "Reasoning"
-            case calls = "Calls"
-            case steps = "Steps"
-            case approvals = "Approvals"
-            case cited = "Cited"
-            case runs = "Runs"
-            case elapsed = "Elapsed"
-            case masked = "Masked"
-            case warned = "Warned"
-            case asked = "Asked"
-            case answered = "Answered"
-            case canAskAgain = "CanAskAgain"
-            case failed = "Failed"
-        }
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .question) { question = v }
-            command = try c.decodeIfPresent(Core.Command.self, forKey: .command)
-            if let v = try c.decodeIfPresent([Core.Citation].self, forKey: .quoted) { quoted = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .reasoning) { reasoning = v }
-            if let v = try c.decodeIfPresent([Core.TurnCall].self, forKey: .calls) { calls = v }
-            if let v = try c.decodeIfPresent([Core.TurnStep].self, forKey: .steps) { steps = v }
-            if let v = try c.decodeIfPresent([Core.Approval].self, forKey: .approvals) { approvals = v }
-            if let v = try c.decodeIfPresent([Core.Cited].self, forKey: .cited) { cited = v }
-            if let v = try c.decodeIfPresent([Int].self, forKey: .runs) { runs = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .elapsed) { elapsed = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .masked) { masked = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .warned) { warned = v }
-            if let v = try c.decodeIfPresent(GoTime.self, forKey: .asked) { asked = v }
-            if let v = try c.decodeIfPresent(GoTime.self, forKey: .answered) { answered = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .canAskAgain) { canAskAgain = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .failed) { failed = v }
-        }
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(id, forKey: .id)
-            try c.encode(question, forKey: .question)
-            try c.encodeIfPresent(command, forKey: .command)
-            if !quoted.isEmpty { try c.encode(quoted, forKey: .quoted) }
-            try c.encode(text, forKey: .text)
-            try c.encode(reasoning, forKey: .reasoning)
-            if !calls.isEmpty { try c.encode(calls, forKey: .calls) }
-            if !steps.isEmpty { try c.encode(steps, forKey: .steps) }
-            if !approvals.isEmpty { try c.encode(approvals, forKey: .approvals) }
-            if !cited.isEmpty { try c.encode(cited, forKey: .cited) }
-            if !runs.isEmpty { try c.encode(runs, forKey: .runs) }
-            try c.encode(elapsed, forKey: .elapsed)
-            try c.encode(masked, forKey: .masked)
-            try c.encode(warned, forKey: .warned)
-            try c.encode(asked, forKey: .asked)
-            try c.encode(answered, forKey: .answered)
-            try c.encode(canAskAgain, forKey: .canAskAgain)
-            try c.encode(failed, forKey: .failed)
-        }
-    }
-}
-
-extension Core {
-    /// Usage is the tokens a run's model calls took, as the service reported them:
-    /// Input and Output summed over its calls, Last the last call's input (the
-    /// history the model was last shown), Cached the part of Input read from the
-    /// service's prompt cache. 0 where the service reports none.
-    public struct Usage: Codable, Hashable, Sendable {
-        public var input: Int = 0
-        public var output: Int = 0
-        public var last: Int = 0
-        public var cached: Int = 0
-        public init() {}
-        enum CodingKeys: String, CodingKey {
-            case input = "Input"
-            case output = "Output"
-            case last = "Last"
-            case cached = "Cached"
-        }
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(Int.self, forKey: .input) { input = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .output) { output = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .last) { last = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .cached) { cached = v }
-        }
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(input, forKey: .input)
-            try c.encode(output, forKey: .output)
-            try c.encode(last, forKey: .last)
-            try c.encode(cached, forKey: .cached)
-        }
-    }
-}
-
-extension Core {
     /// Command is a question that runs a skill on a draft (翻译, 调整格式): the
     /// model never sees it. Lang is the target language of a translation.
     public struct Command: Codable, Hashable, Sendable {
@@ -7728,73 +8832,6 @@ extension Core {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(skill, forKey: .skill)
             try c.encode(lang, forKey: .lang)
-        }
-    }
-}
-
-extension Core {
-    /// Citation is a message a run's tools showed the model: RunID's call CallID
-    /// (its tool_result), or when CallID is "" what Source says: mail the user
-    /// quoted (citeQuote) or an assist run's context (citeContext). N is the message's
-    /// citation number in the conversation (from 1, by first citation): the
-    /// model knows the mail by it alone (its id) and cites it as <mail id="N"/>.
-    public struct Citation: Codable, Hashable, Sendable {
-        public var n: Int = 0
-        public var messageID: Int = 0
-        public var subject: String = ""
-        public var from: String = ""
-        public var date: GoTime = GoTime()
-        public var suspect: Bool = false
-        public var quote: String = ""
-        public var snippet: String = ""
-        public var gone: Bool = false
-        public var runID: Int = 0
-        public var callID: String = ""
-        public var source: String = ""
-        public init() {}
-        enum CodingKeys: String, CodingKey {
-            case n = "N"
-            case messageID = "MessageID"
-            case subject = "Subject"
-            case from = "From"
-            case date = "Date"
-            case suspect = "Suspect"
-            case quote = "Quote"
-            case snippet = "Snippet"
-            case gone = "Gone"
-            case runID = "RunID"
-            case callID = "CallID"
-            case source = "Source"
-        }
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(Int.self, forKey: .n) { n = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .messageID) { messageID = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .subject) { subject = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .from) { from = v }
-            if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .suspect) { suspect = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .quote) { quote = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .snippet) { snippet = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .gone) { gone = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .runID) { runID = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .source) { source = v }
-        }
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(n, forKey: .n)
-            try c.encode(messageID, forKey: .messageID)
-            try c.encode(subject, forKey: .subject)
-            try c.encode(from, forKey: .from)
-            try c.encode(date, forKey: .date)
-            try c.encode(suspect, forKey: .suspect)
-            try c.encode(quote, forKey: .quote)
-            try c.encode(snippet, forKey: .snippet)
-            try c.encode(gone, forKey: .gone)
-            try c.encode(runID, forKey: .runID)
-            try c.encode(callID, forKey: .callID)
-            try c.encode(source, forKey: .source)
         }
     }
 }
@@ -7859,85 +8896,6 @@ extension Core {
             try c.encode(kind, forKey: .kind)
             try c.encode(text, forKey: .text)
             try c.encode(call, forKey: .call)
-        }
-    }
-}
-
-extension Core {
-    /// Approval is a call waiting for the user or decided. State goes
-    /// pending → executing → done or failed, or pending → rejected or stale. Error
-    /// is what the model was told for any end state but done. Destinations are
-    /// the hosts (host[:port]) the call sends data to, if any. CallID is the
-    /// tool call it answers ("skill" for a skill's proposal).
-    public struct Approval: Codable, Hashable, Sendable {
-        public var id: Int = 0
-        public var runID: Int = 0
-        public var conversationID: Int = 0
-        public var seq: Int = 0
-        public var callID: String = ""
-        public var tool: String = ""
-        public var args: JSONValue = .null
-        public var summary: String = ""
-        public var state: String = ""
-        public var error: String = ""
-        public var destinations: [String] = []
-        public var sessionAllow: Bool = false
-        public var draftID: Int = 0
-        public var draftEdit: Bool = false
-        public var form: JSONValue = .null
-        public init() {}
-        enum CodingKeys: String, CodingKey {
-            case id = "ID"
-            case runID = "RunID"
-            case conversationID = "ConversationID"
-            case seq = "Seq"
-            case callID = "CallID"
-            case tool = "Tool"
-            case args = "Args"
-            case summary = "Summary"
-            case state = "State"
-            case error = "Error"
-            case destinations = "Destinations"
-            case sessionAllow = "SessionAllow"
-            case draftID = "DraftID"
-            case draftEdit = "DraftEdit"
-            case form = "Form"
-        }
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .runID) { runID = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .conversationID) { conversationID = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .seq) { seq = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .tool) { tool = v }
-            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .args) { args = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .summary) { summary = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .state) { state = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
-            if let v = try c.decodeIfPresent([String].self, forKey: .destinations) { destinations = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .sessionAllow) { sessionAllow = v }
-            if let v = try c.decodeIfPresent(Int.self, forKey: .draftID) { draftID = v }
-            if let v = try c.decodeIfPresent(Bool.self, forKey: .draftEdit) { draftEdit = v }
-            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .form) { form = v }
-        }
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(id, forKey: .id)
-            try c.encode(runID, forKey: .runID)
-            try c.encode(conversationID, forKey: .conversationID)
-            try c.encode(seq, forKey: .seq)
-            try c.encode(callID, forKey: .callID)
-            try c.encode(tool, forKey: .tool)
-            try c.encode(args, forKey: .args)
-            try c.encode(summary, forKey: .summary)
-            try c.encode(state, forKey: .state)
-            try c.encode(error, forKey: .error)
-            if !destinations.isEmpty { try c.encode(destinations, forKey: .destinations) }
-            try c.encode(sessionAllow, forKey: .sessionAllow)
-            try c.encode(draftID, forKey: .draftID)
-            try c.encode(draftEdit, forKey: .draftEdit)
-            try c.encode(form, forKey: .form)
         }
     }
 }
@@ -8016,31 +8974,25 @@ extension Core {
 }
 
 extension Core {
-    public struct ToolResult: Codable, Hashable, Sendable {
-        public var callID: String = ""
-        public var name: String = ""
-        public var output: JSONValue = .null
-        public var error: String = ""
+    /// MaskCategory is one category of 脱敏: whether it is found, and what is
+    /// done with its values (MaskMask, MaskWarn or MaskBlock).
+    public struct MaskCategory: Codable, Hashable, Sendable {
+        public var on: Bool = false
+        public var action: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
-            case callID = "CallID"
-            case name = "Name"
-            case output = "Output"
-            case error = "Error"
+            case on = "On"
+            case action = "Action"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let v = try c.decodeIfPresent(String.self, forKey: .callID) { callID = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
-            if let v = try c.decodeIfPresent(JSONValue.self, forKey: .output) { output = v }
-            if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .on) { on = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .action) { action = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(callID, forKey: .callID)
-            try c.encode(name, forKey: .name)
-            try c.encode(output, forKey: .output)
-            try c.encode(error, forKey: .error)
+            try c.encode(on, forKey: .on)
+            try c.encode(action, forKey: .action)
         }
     }
 }
