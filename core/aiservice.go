@@ -40,6 +40,8 @@ type Target struct {
 	Text string
 	// PreserveHTML translates message text nodes for the reader, without rewriting markup.
 	PreserveHTML bool
+	// Lang is the language the skill writes in; "" the reading language.
+	Lang string `json:",omitempty"`
 }
 
 const (
@@ -139,7 +141,7 @@ func (s *Service) runSkill(ctx context.Context, end func(), name string, t Targe
 	if err != nil {
 		return nil, err
 	}
-	lang := s.readingLanguage(ctx)
+	lang := cmp.Or(t.Lang, s.readingLanguage(ctx))
 	system := sk.Body + "\n\n" + ai.UntrustedSystemNote + "\n\nAnswer in " + lang + "."
 	translate := name == "translate"
 	var keep []string // translate's own setting, part of its cache key
@@ -373,6 +375,17 @@ const quickReplySkip = `EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON
 // cached like RunSkill's, by the thread's content; an answer that is not the
 // requested JSON is an error.
 func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickReply, error) {
+	return s.quickReplies(ctx, messageID, false)
+}
+
+// SuggestReplies is QuickReplies when the user asks for them: whatever
+// Settings.QuickReplies says, which is about offering them unasked, and under
+// any label. Still none for the account's own message.
+func (s *Service) SuggestReplies(ctx context.Context, messageID int64) ([]QuickReply, error) {
+	return s.quickReplies(ctx, messageID, true)
+}
+
+func (s *Service) quickReplies(ctx context.Context, messageID int64, asked bool) ([]QuickReply, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return nil, err
@@ -383,7 +396,7 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 		return nil, err
 	}
 	st, err := s.loadSettings(ctx)
-	if err != nil || !st.QuickReplies {
+	if err != nil || !st.QuickReplies && !asked {
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, "SELECT m.from_addr, m.thread_id, "+quickReplySkip+", m.reply_to, "+listIDIfReplyTo+" FROM messages m WHERE m.id = ?", messageID)
@@ -418,7 +431,7 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 		return nil, err
 	}
 	// The user's own mail needs no reply; a list's mail through their address does (ADR 0052).
-	if own, _ := fromSelf(addrKeys(selves), store.Str(r0[0]), store.Str(r0[3]), store.Str(r0[4])); store.Int(r0[2]) != 0 || own {
+	if own, _ := fromSelf(addrKeys(selves), store.Str(r0[0]), store.Str(r0[3]), store.Str(r0[4])); store.Int(r0[2]) != 0 && !asked || own {
 		return nil, nil
 	}
 	model, _, err := s.resolveTask(ctx, "", true)
