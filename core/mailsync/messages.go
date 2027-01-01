@@ -321,22 +321,28 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 // deleted; the copy in the destination was imported as a message of its own.
 // A Gmail message still in another folder stays, shown where the server has it.
 func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opSnoozed+` FROM ops o LEFT JOIN folders f ON f.id = o.dst_folder_id
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.message_id IS NOT NULL`, accountID)
+	if err := rejoin(ctx, db, accountID, r); err != nil {
+		return err
+	}
+	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opSnoozed+`, `+strayed+` FROM ops o JOIN messages m ON m.id = o.message_id LEFT JOIN folders f ON f.id = o.dst_folder_id
+		WHERE o.account_id = ? AND o.state = 'awaiting_claim'`, accountID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
 	}
 	var msgs []any
 	var names []string
-	loud := 0
+	loud, strays := 0, 0
 	for _, v := range rows.Values {
 		msgs = append(msgs, v[0])
-		if store.Int(v[2]) == 0 { // another device put it away or brought it back: nothing to tell
+		if store.Int(v[2]) == 0 {
 			loud, names = loud+1, append(names, fmt.Sprintf("%q", store.Str(v[1])))
+		} else if store.Int(v[3]) != 0 { // else another device put it away or brought it back: nothing to tell
+			strays++
 		}
 	}
 	msg := fmt.Sprintf("%d message(s) moved to %s could not be matched to the copy there; the copy is kept as a new message and changes queued for the original were not applied",
 		loud, strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
+	const stray = "message(s) put away had been moved on another device, so what was done to them here was not applied"
 	// One transaction per deleteBatch messages: each message's ops, delete
 	// and settle commit together, so a failed batch leaves the next round
 	// its messages, still awaiting their claim. Each batch tidies its own
@@ -346,6 +352,9 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	defer func() {
 		if done > 0 && loud > 0 { // the committed batches' messages are in conflict now
 			r.conflicts = append(r.conflicts, msg)
+		}
+		if done > 0 && strays > 0 {
+			r.conflicts = append(r.conflicts, fmt.Sprintf("%d %s", strays, stray))
 		}
 	}()
 	for batch := range slices.Chunk(msgs, deleteBatch) {
@@ -432,7 +441,7 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 		case !ok:
 			stmts := goneFrom(id, f.id)
 			if f.role == RoleSnoozed {
-				stmts = append(stmts, broughtBack(id, f.id)...)
+				stmts = append(append(stmts, broughtBack(id, f.id)...), follow(id, f.id, stable)...)
 			}
 			changes = append(changes, change{stmts: stmts, id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:

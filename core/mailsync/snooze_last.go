@@ -1,0 +1,228 @@
+package mailsync
+
+import (
+	"context"
+	"slices"
+
+	"github.com/egoist/mygo/plugins/sqlite"
+	"github.com/godwit-email/godwit/backend"
+	"github.com/godwit-email/godwit/core/store"
+)
+
+// What the user does to a mail on a device with an old list (ADR 0076). Another
+// device has put the mail away since, or brought it back, so it is in the other
+// of the two folders. What he did last holds: his change follows the mail there,
+// or gives way when he did something later on the other device, which the states
+// tell. A mail that left both folders stays where it is, and he is told.
+
+// sameMail is the condition on messages aliases w and m that they are one mail,
+// whichever copy of it.
+const sameMail = `(w.account_id = m.account_id AND w.message_id = m.message_id AND w.size = m.size AND w.date = m.date AND w.sent_at = m.sent_at
+	AND w.from_addr = m.from_addr AND w.subject = m.subject)`
+
+// opAsked is when the user asked for the move (movePayload.Asked), 0 for none.
+const opAsked = "(CASE WHEN kind = 'move' AND json_valid(payload) THEN IFNULL(json_extract(payload, '$.asked'), 0) ELSE 0 END)"
+
+// MovesUnsent reports whether changes of mail in the account's inbox or snooze
+// folder wait to be sent, on an account that has one: another device may have
+// moved that mail, so what it said is read first.
+func MovesUnsent(ctx context.Context, db *store.DB, accountID int64) (bool, error) {
+	rows, err := db.Query(ctx, `SELECT EXISTS (SELECT 1 FROM folders WHERE account_id = ?1 AND role = '`+RoleSnoozed+`' AND server_ref IS NOT NULL) AND (
+		EXISTS (SELECT 1 FROM ops o JOIN folders f ON f.id = o.src_folder_id WHERE o.account_id = ?1 AND o.state = 'pending' AND o.kind = 'move' AND f.role IN ('inbox', '`+RoleSnoozed+`'))
+		OR EXISTS (SELECT 1 FROM ops o JOIN message_locations l ON l.message_id = o.message_id JOIN folders f ON f.id = l.folder_id
+			WHERE o.account_id = ?1 AND o.state = 'pending' AND o.kind = 'flags' AND f.role = '`+RoleSnoozed+`'))`, accountID)
+	return err == nil && len(rows.Values) > 0 && store.Int(rows.Values[0][0]) != 0, err
+}
+
+// QueueStay queues that message msg, which waits in the snooze folder already,
+// waits for the state token from now on, whose Seq is seq. While the server has
+// it there, this move from the folder to itself does nothing. Once another
+// device has brought it back, it puts the message away again (follow).
+func QueueStay(accountID, msg, folder int64, token string, seq int64) []sqlite.Statement {
+	return []sqlite.Statement{CancelStay(msg, folder), {SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
+		VALUES (?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch())`,
+		Args: []any{accountID, msg, folder, folder, payload(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}), msg}}}
+}
+
+// CancelStay takes back what QueueStay queued: the message is to leave the
+// folder, or waits for another state.
+func CancelStay(msg, folder int64) sqlite.Statement {
+	return opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'move' AND src_folder_id = ? AND dst_folder_id = ? AND attempts = 0", msg, folder, folder)
+}
+
+// follow are the statements for message msg, which the server has no longer in
+// the snooze folder f, when changes of it wait here that were never sent: another
+// device has brought it back. They wait for it to be found in the inbox, like
+// those queued after a move of this device's that the server did without saying
+// where, and take it from there. A change of flags alone needs no such care with
+// a stable identity.
+func follow(msg, f int64, stable bool) []sqlite.Statement {
+	const back = "(SELECT max(id) FROM ops WHERE message_id = ? AND state = 'awaiting_claim' AND src_folder_id = ? AND " + opBack + ")"
+	return []sqlite.Statement{
+		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, state, created_at)
+			SELECT m.account_id, m.id, 'move', ?1, i.id, ?3, 'awaiting_claim', unixepoch()
+			FROM messages m JOIN folders i ON i.account_id = m.account_id AND i.role = 'inbox' AND i.server_ref IS NOT NULL
+			WHERE m.id = ?2 AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = m.id AND (state = 'awaiting_claim' OR state = 'pending' AND attempts > 0))
+				AND EXISTS (SELECT 1 FROM ops WHERE message_id = m.id AND state = 'pending' AND (kind = 'move' AND src_folder_id = ?1 OR kind = 'flags' AND NOT ?4))
+			ORDER BY i.id LIMIT 1`, Args: []any{f, msg, payload(movePayload{Back: true}), stable}},
+		{SQL: `UPDATE ops SET src_folder_id = (SELECT dst_folder_id FROM ops WHERE id = ` + back + `) WHERE src_folder_id = ?
+			AND id = (SELECT min(id) FROM ops WHERE message_id = ? AND kind = 'move' AND state = 'pending') AND ` + back + " IS NOT NULL",
+			Args: []any{msg, f, f, msg, msg, f}},
+		{SQL: "UPDATE ops SET depends_on = " + back + " WHERE id = (SELECT min(id) FROM ops WHERE message_id = ? AND state = 'pending') AND " + back + " IS NOT NULL",
+			Args: []any{msg, f, msg, msg, f}},
+		{SQL: `INSERT INTO message_locations(message_id, folder_id, shown, entered_at, date)
+			SELECT m.id, o.dst_folder_id, 1, unixepoch(), m.date FROM messages m JOIN ops o ON o.id = ` + back + ` WHERE m.id = ?
+				AND NOT EXISTS (SELECT 1 FROM message_locations WHERE message_id = m.id AND shown)
+			ON CONFLICT(message_id, folder_id) DO UPDATE SET shown = 1`, Args: []any{msg, f, msg}},
+	}
+}
+
+// Followed reports whether changes wait for the account's mail to be found in
+// the inbox (follow).
+func Followed(ctx context.Context, db *store.DB, accountID int64) (bool, error) {
+	rows, err := db.Query(ctx, `SELECT 1 FROM ops WHERE account_id = ? AND state = 'awaiting_claim' AND `+opBack+`
+		AND EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.state = 'pending') LIMIT 1`, accountID)
+	return err == nil && len(rows.Values) > 0, err
+}
+
+// Ask is what the user last did here to a message of the inbox or the snooze
+// folder, a move that the server does not know of yet.
+type Ask struct {
+	Message int64
+	Asked   int64 // movePayload.Asked
+	back    int64 // the folder where it is looked for (awaiting_claim), 0 for none
+}
+
+// Asks lists the account's that can be taken back. Without atomic, one of which
+// an attempt may have reached the server goes on, or it could leave two copies.
+// A return is not one: CancelBack.
+func Asks(ctx context.Context, db *store.DB, accountID int64, atomic bool) ([]Ask, error) {
+	rows, err := db.Query(ctx, `SELECT message_id, `+opAsked+`, (SELECT max(dst_folder_id) FROM ops o WHERE o.message_id = ops.message_id AND o.state = 'awaiting_claim')
+		FROM ops WHERE account_id = ?1 AND message_id IS NOT NULL AND state = 'pending' AND `+opAsked+` != 0 AND NOT `+opBack+`
+			AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.id > ops.id AND o.kind = 'move' AND o.state = 'pending')
+			AND NOT EXISTS (SELECT 1 FROM (SELECT *, `+opAsked+` = 0 AND NOT `+opBack+` AS other FROM ops) o WHERE o.message_id = ops.message_id AND o.kind = 'move' AND o.state = 'pending' AND (o.other
+				OR o.attempts > 0 AND NOT (?2 AND EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+					WHERE l.message_id = o.message_id AND l.folder_id = o.src_folder_id AND l.server_ref IS NOT NULL AND f.role = '`+RoleSnoozed+`'))))`, accountID, atomic)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Ask, len(rows.Values))
+	for i, v := range rows.Values {
+		out[i] = Ask{Message: store.Int(v[0]), Asked: store.Int(v[1]), back: store.Int(v[2])}
+	}
+	return out, nil
+}
+
+// TakeBack drops the moves of a's message that wait, which shows where the
+// server has it again. Only for the goroutine that pushes the account's ops.
+func TakeBack(a Ask) []sqlite.Statement {
+	out := []sqlite.Statement{
+		opsTo(opCancelled, fromPending, "", "message_id = ? AND (kind = 'move' OR "+opReturn+")", a.Message),
+		markSnapshotNeeded(a.Message),
+	}
+	if a.back != 0 {
+		return append(out, ShowIn(a.Message, a.back, nil)...)
+	}
+	return append(out, settle(a.Message)...)
+}
+
+// putAway has o, a move of the user's out of the inbox that was never sent, take
+// its message from the snooze folder when the mail is there now and no longer in
+// the inbox: another device put it away after the list that the user saw. That
+// device's mail is a message of its own here until now, and becomes o's.
+func (p *pusher) putAway(ctx context.Context, o *op) error {
+	if o.kind != "move" || o.back || o.attempts > 0 || o.src == 0 || o.src == o.dst {
+		return nil
+	}
+	r, err := p.db.Query(ctx, `SELECT w.id, a.folder_id, m.message_id, fi.server_ref, i.server_ref FROM messages m
+		JOIN folders fi ON fi.id = ? AND fi.role = 'inbox' AND fi.server_ref IS NOT NULL
+		JOIN message_locations i ON i.message_id = m.id AND i.folder_id = fi.id AND i.server_ref IS NOT NULL
+		JOIN folders fs ON fs.account_id = m.account_id AND fs.role = '`+RoleSnoozed+`'
+		JOIN messages w ON w.id = m.id OR `+sameMail+`
+		JOIN message_locations a ON a.message_id = w.id AND a.folder_id = fs.id AND a.server_ref IS NOT NULL
+		WHERE m.id = ? AND m.message_id != '' AND a.entered_at >= (SELECT created_at FROM ops WHERE id = ?)
+			AND (w.id = m.id OR NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`))
+		ORDER BY w.id = m.id DESC, w.id DESC LIMIT 1`, o.src, o.msg, o.id)
+	if err != nil || len(r.Values) == 0 {
+		return err
+	}
+	v := r.Values[0]
+	twin, away := store.Int(v[0]), store.Int(v[1])
+	here, err := p.recv.Find(ctx, backend.FolderRef(store.Str(v[3])), store.Str(v[2]), 0)
+	if err != nil || slices.Contains(here, backend.MessageRef(store.Str(v[4]))) {
+		return refusedLook(*o, err)
+	}
+	var stmts []sqlite.Statement
+	if twin != o.msg {
+		m, tids, err := merge(ctx, p.db, o.msg, []int64{twin})
+		if err != nil {
+			return err
+		}
+		stmts = append(m, tidyThreads(o.accountID, tids)...)
+	}
+	if o.dst != away {
+		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE message_locations SET shown = 0 WHERE message_id = ? AND folder_id = ?", Args: []any{o.msg, away}})
+	}
+	stmts = append(append(stmts, unlocate(o.msg, o.src)...), sqlite.Statement{SQL: "UPDATE ops SET src_folder_id = ? WHERE id = ?", Args: []any{away, o.id}})
+	if _, err := p.db.Transaction(ctx, stmts); err != nil {
+		return err
+	}
+	o.src = away
+	return nil
+}
+
+// there reports whether the folder that o moves its message to has it, or the
+// same mail: then another device did the same.
+func there(ctx context.Context, db *store.DB, o op) (bool, error) {
+	r, err := db.Query(ctx, `SELECT 1 FROM messages m JOIN messages w ON w.id = m.id OR `+sameMail+`
+		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = ? AND l.server_ref IS NOT NULL WHERE m.id = ? LIMIT 1`, o.dst, o.msg)
+	return err == nil && len(r.Values) > 0, err
+}
+
+// rejoin gives the messages that still wait, after a complete fetch, to be found
+// where another device moved them, and that have changes waiting, the row of the
+// same mail there: the fetch stored it before this device knew of the move.
+func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error {
+	rows, err := db.Query(ctx, `SELECT o.id, m.id, max(w.id) FROM (SELECT * FROM ops WHERE `+opSnoozed+`) o JOIN messages m ON m.id = o.message_id
+		JOIN messages w ON w.id != m.id AND `+sameMail+`
+		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = o.dst_folder_id AND l.server_ref IS NOT NULL
+		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND m.message_id != ''
+			AND EXISTS (SELECT 1 FROM ops WHERE message_id = m.id AND state = 'pending')
+			AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`) GROUP BY o.id`, accountID)
+	if err != nil {
+		return err
+	}
+	taken := map[int64]bool{}
+	for _, v := range rows.Values {
+		op, keep, drop := store.Int(v[0]), store.Int(v[1]), store.Int(v[2])
+		if taken[drop] {
+			continue
+		}
+		taken[drop] = true
+		stmts, tids, err := merge(ctx, db, keep, []int64{drop})
+		if err != nil {
+			return err
+		}
+		stmts = append(append(stmts, opsTo(opDone, fromAwaiting, "", "id = ?", op)), tidyThreads(accountID, tids)...)
+		// It shows where its changes take it.
+		stmts = append(stmts, sqlite.Statement{SQL: `UPDATE message_locations SET shown = 0 WHERE message_id = ? AND server_ref IS NOT NULL
+			AND EXISTS (SELECT 1 FROM message_locations o WHERE o.message_id = message_locations.message_id AND o.folder_id != message_locations.folder_id AND o.shown)
+			AND EXISTS (SELECT 1 FROM ops WHERE message_id = message_locations.message_id AND kind = 'move' AND state = 'pending')`, Args: []any{keep}})
+		if _, err := db.Transaction(ctx, stmts); err != nil {
+			return err
+		}
+		r.gone([]int64{drop, keep}, tids)
+	}
+	return nil
+}
+
+// strayed is the condition on ops alias o, of message alias m, which waits to be
+// put away or brought back and was not found there, that the user must be told:
+// he asked for it, or for a change after it, and the folder where the mail was
+// to end does not have it.
+const strayed = `((SELECT max(asked) FROM (SELECT message_id, state, ` + opAsked + ` OR kind = 'flags' AND NOT ` + opReturn + ` AS asked FROM ops) a
+		WHERE a.message_id = o.message_id AND a.state IN ` + unfinished + `)
+	AND NOT EXISTS (SELECT 1 FROM ops e LEFT JOIN messages w ON w.id = m.id OR ` + sameMail + `
+		LEFT JOIN message_locations l ON l.message_id = w.id AND l.folder_id = e.dst_folder_id AND l.server_ref IS NOT NULL
+		WHERE e.id = (SELECT id FROM ops WHERE message_id = o.message_id AND kind = 'move' AND state IN ` + unfinished + ` ORDER BY state = 'pending' DESC, id DESC LIMIT 1)
+			AND (e.dst_folder_id IS NULL OR l.folder_id IS NOT NULL)))`

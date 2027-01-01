@@ -106,7 +106,9 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 		}
 		if o.quiet && problem != "" { // gone from where it was: another device put it away or brought it back
 			if r, qerr := db.Query(ctx, "SELECT 1 FROM ops WHERE id = ? AND state = 'conflict'", o.id); qerr == nil && len(r.Values) > 0 {
-				problem = ""
+				if same, qerr := there(ctx, db, o); o.asked == 0 || qerr == nil && same {
+					problem = ""
+				}
 			}
 		}
 		if o.kind == "purge" && err == nil && problem == "" {
@@ -144,6 +146,9 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 		if wait, err := unadopted(ctx, db, o.msg, o.src); wait || err != nil {
 			return "", err
 		}
+	}
+	if err := p.putAway(ctx, &o); err != nil {
+		return "", err
 	}
 	if o.away && o.attempts > 0 {
 		if home, err := p.neverLeft(ctx, o); home || err != nil {

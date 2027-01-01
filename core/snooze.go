@@ -377,7 +377,7 @@ func (s *Service) snoozeLocally(ctx context.Context, threadIDs []int64, places m
 					was.Until = time.Unix(h.until, 0)
 				}
 				undo.Retimed = append(undo.Retimed, was)
-				c.touch(m)
+				c.stay(m, tokens[m.mid])
 				continue
 			}
 			c.away(m, places[m.account].folder, tokens[m.mid], mailsync.Back{})
@@ -420,25 +420,43 @@ func (s *Service) UndoSnooze(ctx context.Context, u SnoozeUndo) error {
 	if err != nil || len(ms) == 0 {
 		return err
 	}
+	all, holds, err := s.snoozeRows(ctx, 0)
+	if err != nil {
+		return err
+	}
 	c := s.newSnoozeChange()
 	var back, retimed []snoozeMail
-	again := map[int64]map[int64][]snoozeMail{} // by account, then time
 	now := s.clk().Now().Unix()
 	for _, m := range ms {
-		if t := before[m.id]; t > now {
-			if again[m.account] == nil {
-				again[m.account] = map[int64][]snoozeMail{}
-			}
-			again[m.account][t], retimed = append(again[m.account][t], m), append(retimed, m)
-			c.touch(m)
-			continue
+		if before[m.id] > now {
+			retimed = append(retimed, m)
+		} else {
+			back = append(back, m)
 		}
-		back = append(back, m)
+	}
+	again := map[int64]map[int64][]snoozeMail{} // by account, then time
+	for _, m := range retimed {
+		t := before[m.id]
+		if h := holds[m.key()]; h != nil {
+			if p := untold(all, h, m.mid, t); p != nil && !slices.ContainsFunc(back, func(b snoozeMail) bool { return b.account == m.account && slices.Contains(p.mids, b.mid) }) {
+				c.stmts = append(append(c.stmts, mailsync.CancelStay(m.id, m.folder)), dropSnooze(h.id)...)
+				c.touch(m)
+				continue
+			}
+		}
+		if again[m.account] == nil {
+			again[m.account] = map[int64][]snoozeMail{}
+		}
+		again[m.account][t] = append(again[m.account][t], m)
 	}
 	for acc, times := range again {
 		for t, g := range times {
-			if _, err := c.wait(ctx, acc, mids(g), t); err != nil {
+			tokens, err := c.wait(ctx, acc, mids(g), t)
+			if err != nil {
 				return err
+			}
+			for _, m := range g {
+				c.stay(m, tokens[m.mid])
 			}
 		}
 	}
@@ -449,6 +467,26 @@ func (s *Service) UndoSnooze(ctx context.Context, u SnoozeUndo) error {
 		return err
 	}
 	return c.commit(ctx)
+}
+
+// untold is the state that holds again for the message mid, until until, once
+// what h says is taken back before any server knew of it: then nothing is left
+// to say, and what the user did on another device meanwhile counts. nil when
+// that takes a state of its own.
+func untold(all []*snoozeRow, h *snoozeRow, mid string, until int64) *snoozeRow {
+	if h.status != "queued" {
+		return nil
+	}
+	var p *snoozeRow
+	for _, r := range all {
+		if r != h && r.account == h.account && slices.Contains(r.mids, mid) && (p == nil || r.newer(p) > 0) {
+			p = r
+		}
+	}
+	if p == nil || p.status != "" || p.until != until {
+		return nil
+	}
+	return p
 }
 
 // Unsnooze brings conversations back now, unread. What it returns is for
@@ -517,12 +555,35 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 	if err != nil {
 		return err
 	}
+	all, holds, err := s.snoozeRows(ctx, 0)
+	if err != nil {
+		return err
+	}
 	c := s.newSnoozeChange()
 	type when struct{ account, until int64 }
 	again := map[when][]snoozeMail{}
 	folders := map[int64]int64{}
 	backs := map[int64]mailsync.Back{} // what has yet to move on the server stays there
 	now := s.clk().Now().Unix()
+	putBack := func(m snoozeMail, token string) error {
+		b := backs[m.id]
+		if b.Sent || b.From != folders[m.account] {
+			b = mailsync.Back{}
+		}
+		if was[m.id].Read && !m.seen() {
+			if b.Unread { // here only
+				c.stmts = append(c.stmts, localFlags(m.id, append(strings.Fields(m.flags), `\Seen`)))
+			} else {
+				read, err := flagWrites(m.account, []target{m.target()}, []string{`\Seen`}, nil)
+				if err != nil {
+					return err
+				}
+				c.stmts = append(c.stmts, read...)
+			}
+		}
+		c.away(m, folders[m.account], token, b)
+		return nil
+	}
 	for _, m := range ms {
 		if _, ok := folders[m.account]; !ok {
 			if folders[m.account], _, err = s.snoozeFolder(ctx, m.account); err != nil {
@@ -537,6 +598,16 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 			}
 		}
 		if t := was[m.id].Until.Unix(); t > now && folders[m.account] != 0 {
+			if h, b := holds[m.key()], backs[m.id]; h != nil && !b.Sent && b.From == folders[m.account] {
+				if p := untold(all, h, m.mid, t); p != nil {
+					c.stmts = append(c.stmts, dropSnooze(h.id)...)
+					c.seq = max(c.seq, now)
+					if err := putBack(m, p.token); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			again[when{m.account, t}] = append(again[when{m.account, t}], m)
 		}
 	}
@@ -546,22 +617,9 @@ func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 			return err
 		}
 		for _, m := range g {
-			b := backs[m.id]
-			if b.Sent || b.From != folders[m.account] {
-				b = mailsync.Back{}
+			if err := putBack(m, tokens[m.mid]); err != nil {
+				return err
 			}
-			if was[m.id].Read && !m.seen() {
-				if b.Unread { // here only
-					c.stmts = append(c.stmts, localFlags(m.id, append(strings.Fields(m.flags), `\Seen`)))
-				} else {
-					read, err := flagWrites(m.account, []target{m.target()}, []string{`\Seen`}, nil)
-					if err != nil {
-						return err
-					}
-					c.stmts = append(c.stmts, read...)
-				}
-			}
-			c.away(m, folders[m.account], tokens[m.mid], b)
 		}
 	}
 	return c.commit(ctx)
@@ -751,10 +809,16 @@ func (c *snoozeChange) touch(ms ...snoozeMail) {
 }
 
 // away puts m, which shows in an inbox, away into the snooze folder place, for
-// the state token. instead is m's return, when the server has yet to do it.
+// the state token, the last that wait made. instead is m's return, when the server has yet to do it.
 func (c *snoozeChange) away(m snoozeMail, place int64, token string, instead mailsync.Back) {
 	c.stmts = append(append(append(c.stmts, mailsync.ShowIn(m.id, place, []int64{m.folder})...), mailsync.CancelPurges(m.id)),
-		mailsync.QueueSnooze(m.account, m.id, m.folder, place, token, instead)...)
+		mailsync.QueueSnooze(m.account, m.id, m.folder, place, token, c.seq, instead)...)
+	c.touch(m)
+}
+
+// stay has m, which waits already, wait for the state token.
+func (c *snoozeChange) stay(m snoozeMail, token string) {
+	c.stmts = append(c.stmts, mailsync.QueueStay(m.account, m.id, m.folder, token, c.seq)...)
 	c.touch(m)
 }
 

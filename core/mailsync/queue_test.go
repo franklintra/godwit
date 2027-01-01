@@ -115,7 +115,7 @@ func TestQueuedMoveWaitsForItsDeadline(t *testing.T) {
 	now := time.Now()
 	due := now.Add(10 * time.Second)
 	msg, inbox, archive := e.id("a@x"), e.folder("INBOX"), e.folder("Archive")
-	_, op := e.exec(append(mailsync.ShowIn(msg, archive, []int64{inbox}), mailsync.QueueMove(acct, msg, inbox, archive, due))...)
+	_, op := e.exec(append(mailsync.ShowIn(msg, archive, []int64{inbox}), mailsync.QueueMove(acct, msg, inbox, archive, due, time.Now()))...)
 
 	next, err := mailsync.NextOpDue(e.ctx, e.db, acct, now)
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestRestoreTakesBackAnUnsentArchive(t *testing.T) {
 	msg, inbox := e.id("a@x"), e.folder("INBOX")
 	due := time.Now().Add(10 * time.Second)
 
-	_, archived := e.exec(mailsync.QueueMove(acct, msg, inbox, 0, due))
+	_, archived := e.exec(mailsync.QueueMove(acct, msg, inbox, 0, due, time.Now()))
 	restore, err := mailsync.QueueRestore(e.ctx, e.db, acct, msg, inbox, true)
 	require.NoError(t, err)
 	e.exec(restore...)
@@ -176,7 +176,7 @@ func TestRestoreTakesBackAnUnsentArchive(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ops, "nothing to push")
 
-	_, archived = e.exec(mailsync.QueueMove(acct, msg, inbox, 0, due))
+	_, archived = e.exec(mailsync.QueueMove(acct, msg, inbox, 0, due, time.Now()))
 	require.NoError(t, mailsync.MarkSent(e.ctx, e.db, archived, nil))
 	restore, err = mailsync.QueueRestore(e.ctx, e.db, acct, msg, inbox, true)
 	require.NoError(t, err)

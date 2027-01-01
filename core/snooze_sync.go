@@ -254,6 +254,43 @@ func (s *Service) keepAway(ctx context.Context, accountID int64, atomic bool) er
 	return c.commit(ctx)
 }
 
+// giveWay takes back what the user did here to mail of the inbox or of the
+// snooze folder, when he put that mail away or brought it back on another device
+// after it: what he did last holds. The server does not know yet of what is
+// taken back.
+func (s *Service) giveWay(ctx context.Context, accountID int64, atomic bool) error {
+	asks, err := mailsync.Asks(ctx, s.db, accountID, atomic)
+	if err != nil || len(asks) == 0 {
+		return err
+	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	if asks, err = mailsync.Asks(ctx, s.db, accountID, atomic); err != nil { // as it is now
+		return err
+	}
+	byID := map[int64]mailsync.Ask{}
+	for _, a := range asks {
+		byID[a.Message] = a
+	}
+	rows, err := s.db.Query(ctx, "SELECT m.id, m.thread_id, m.message_id FROM messages m WHERE m.message_id != '' AND "+inMessages, intList(slices.Collect(maps.Keys(byID))))
+	if err != nil {
+		return err
+	}
+	_, holds, err := s.snoozeRows(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	c := s.newSnoozeChange()
+	for _, r := range rows.Values {
+		m := snoozeMail{id: store.Int(r[0]), account: accountID, thread: store.Int(r[1]), mid: store.Str(r[2])}
+		if h := holds[m.key()]; h != nil && h.seq > byID[m.id].Asked {
+			c.stmts = append(c.stmts, mailsync.TakeBack(byID[m.id])...)
+			c.touch(m)
+		}
+	}
+	return c.commit(ctx)
+}
+
 // learnSnoozes reads what the other devices said since this one last looked:
 // the account's snooze folder, and when the server refuses that, whether it is
 // gone. known is false when that could not be told. The caller holds the
@@ -292,13 +329,19 @@ func refusedFolder(err error) bool {
 // sendSnoozes tells the account's server of the mail put away and brought back
 // here, as far as states and released moves go; the push that follows sends the
 // moves. learned: this round has read the snooze folder already. Without
-// anything to tell it asks nothing. A server's refusal is no error: it must
+// anything to tell, nor a change of mail that another device may have put away
+// or brought back, it asks nothing. A server's refusal is no error: it must
 // not keep the account's other mail from syncing, and the next round tries
 // again. The caller holds the account's lock.
 func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accountID int64, learned bool) error {
 	unsent, err := mailsync.SnoozesUnsent(ctx, s.db, accountID)
 	if err != nil {
 		return err
+	}
+	if !unsent {
+		if unsent, err = mailsync.MovesUnsent(ctx, s.db, accountID); err != nil {
+			return err
+		}
 	}
 	if !unsent {
 		if due, err := s.dueSnoozes(ctx, accountID); err != nil || len(due) == 0 {
@@ -333,6 +376,9 @@ func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accoun
 		}
 	}
 	if err := s.keepAway(ctx, accountID, atomic); err != nil {
+		return err
+	}
+	if err := s.giveWay(ctx, accountID, atomic); err != nil {
 		return err
 	}
 	if err := s.returnSnoozes(ctx, accountID); err != nil {
@@ -403,6 +449,29 @@ func (s *Service) syncSnoozed(ctx context.Context, accountID int64) error {
 	}
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushOps); err != nil {
 		return err
+	}
+	// Mail that another device brought back, and that the user put away here: the
+	// inbox tells where it is.
+	if followed, err := mailsync.Followed(ctx, s.db, accountID); err != nil {
+		return err
+	} else if followed {
+		rows, err := s.db.Query(ctx, "SELECT server_ref FROM folders WHERE account_id = ? AND role = 'inbox' AND server_ref IS NOT NULL", accountID)
+		if err != nil {
+			return err
+		}
+		inbox := make([]backend.FolderRef, len(rows.Values))
+		for i, r := range rows.Values {
+			inbox[i] = backend.FolderRef(store.Str(r[0]))
+		}
+		if _, err := mailsync.Fetch(ctx, s.db, recv, accountID, s.bus, inbox, originals{s, accountID}); err != nil {
+			return err
+		}
+		if err := s.sendSnoozes(ctx, recv, accountID, true); err != nil {
+			return err
+		}
+		if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
+			return err
+		}
 	}
 	s.snoozeMu.Lock()
 	defer s.snoozeMu.Unlock()
@@ -669,7 +738,8 @@ func (s *Service) giveBack(ctx context.Context, accountID int64, o ownSnooze, pr
 		names = append(names, m)
 	}
 	ms, err := s.snoozeMails(ctx, awayRoles, "m.account_id = ? AND m.message_id IN ("+placeholders(len(o.mids))+`)
-		AND EXISTS (SELECT 1 FROM ops o WHERE o.message_id = m.id AND o.kind = 'move' AND o.state = 'pending' AND json_extract(o.payload, '$.snooze') = ?)`, append(names, o.token)...)
+		AND EXISTS (SELECT 1 FROM ops o WHERE o.message_id = m.id AND o.kind = 'move' AND o.state = 'pending' AND o.src_folder_id != o.dst_folder_id
+			AND json_extract(o.payload, '$.snooze') = ?)`, append(names, o.token)...)
 	if err != nil {
 		return err
 	}

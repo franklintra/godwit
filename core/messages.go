@@ -1704,7 +1704,7 @@ func moveWrites(accountID int64, ts []target, from, folderID int64, binned bool,
 			due = now.Add(UndoArchiveWindow)
 		}
 		for _, src := range out {
-			stmts = append(stmts, mailsync.QueueMove(accountID, m.id, src, folderID, due))
+			stmts = append(stmts, mailsync.QueueMove(accountID, m.id, src, folderID, due, now))
 		}
 	}
 	return moved, stmts

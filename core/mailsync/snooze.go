@@ -300,18 +300,18 @@ func FolderLost(ctx context.Context, db *store.DB, accountID int64, stable bool)
 }
 
 // QueueSnooze queues moving message msg out of src into the snooze folder
-// dst, held until ReleaseSnooze says that the state token names is on the
-// server: no mail is put away that nothing would bring back. instead is its
-// return, if one is queued that nothing has sent yet: that is cancelled, and
+// dst, held until ReleaseSnooze says that the state token names, whose Seq is
+// seq, is on the server: no mail is put away that nothing would bring back.
+// instead is its return, if one is queued that nothing has sent yet: that is cancelled, and
 // the message stays where it waits.
-func QueueSnooze(accountID, msg, src, dst int64, token string, instead Back) []sqlite.Statement {
+func QueueSnooze(accountID, msg, src, dst int64, token string, seq int64, instead Back) []sqlite.Statement {
 	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
 	return []sqlite.Statement{
 		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", instead.op),
 		opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'flags' AND "+opReturn+" AND "+cancelled, msg, instead.op),
 		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
 			SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
-			Args: []any{accountID, msg, src, dst, payload(movePayload{DueAt: heldAt, Snooze: token}), msg, instead.op}},
+			Args: []any{accountID, msg, src, dst, payload(movePayload{DueAt: heldAt, Snooze: token, Asked: seq}), msg, instead.op}},
 	}
 }
 
@@ -385,7 +385,7 @@ func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64
 		cancel = store.Int(r.Values[0][0])
 	}
 	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
-	out := []sqlite.Statement{opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", cancel)}
+	out := []sqlite.Statement{CancelStay(msg, src), opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", cancel)}
 	if unread {
 		home := markSnapshotNeeded(msg)
 		out = append(out, sqlite.Statement{SQL: home.SQL + " AND " + cancelled, Args: append(home.Args, cancel)},
