@@ -197,6 +197,23 @@ func TestSyncAccountServerRolledBack(t *testing.T) {
 	}
 }
 
+// A mail account removed from this device while an exchange looks takes its
+// drafts away from here, and from nowhere else.
+func TestSyncAccountRemovedWhileLooking(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	mac.write("kept", "x")
+	settle(ds...)
+	r, err := mac.s.newSyncRound(nil)
+	require.NoError(t, err)
+	require.NoError(t, r.look(bg))
+	require.NoError(t, mac.s.RemoveAccount(bg, mac.acc.ID))
+	require.NoError(t, r.lookAt(bg, draftKind())) // as were it in the middle of its look
+	settle(ds...)
+	require.Len(t, phone.drafts(), 1)
+}
+
 // A Wit server that does not answer is not asked again and again.
 func TestSyncAccountWitServerDown(t *testing.T) {
 	setFor(t, &syncSettle, 10*time.Millisecond)

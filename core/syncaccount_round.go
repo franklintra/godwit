@@ -268,6 +268,18 @@ func (r *syncRound) local(ctx context.Context, kind, ref string) (id int64, ok b
 // look finds what this device has of each kind, gives each thing its row, and
 // notes what changed.
 func (r *syncRound) look(ctx context.Context) error {
+	if err := r.readEmails(ctx); err != nil {
+		return err
+	}
+	for _, k := range r.kinds {
+		if err := r.lookAt(ctx, k); err != nil {
+			return fmt.Errorf("%s: %w", k.name, err)
+		}
+	}
+	return nil
+}
+
+func (r *syncRound) readEmails(ctx context.Context) error {
 	accs, err := r.s.ListAccounts(ctx)
 	if err != nil {
 		return err
@@ -276,11 +288,6 @@ func (r *syncRound) look(ctx context.Context) error {
 	for _, a := range accs {
 		if a.Kind != KindLocalArchive {
 			r.emails[emailKey(a.Email)] = a.ID
-		}
-	}
-	for _, k := range r.kinds {
-		if err := r.lookAt(ctx, k); err != nil {
-			return fmt.Errorf("%s: %w", k.name, err)
 		}
 	}
 	return nil
@@ -341,9 +348,16 @@ func (r *syncRound) lookAt(ctx context.Context, k *syncKind) error {
 			save = append(save, row.save())
 		}
 	}
+	again := k.away != nil // the mail accounts are read again, once
 	for _, row := range rows {
 		if here[row] || row.changed == "" || row.changed == syncGone || row.changed == syncSent {
 			continue
+		}
+		if again { // its account may have been removed since this look began, and it with it
+			if err := r.readEmails(ctx); err != nil {
+				return err
+			}
+			again = false
 		}
 		row.local = 0
 		switch {
