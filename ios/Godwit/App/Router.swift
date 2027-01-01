@@ -111,7 +111,7 @@ final class Router {
         var canSnooze = false
     }
 
-    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn, chosen) = (nil, [], false, .content, .init()) } } }
+    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn, chosen, listCommand) = (nil, [], false, .content, .init(), nil) } } }
     /// The open conversation; set alone, it is open as a whole.
     var thread: Int? {
         didSet {

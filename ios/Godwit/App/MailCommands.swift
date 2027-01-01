@@ -92,7 +92,7 @@ private struct MenuItems: View {
         Button("Relever le courrier", systemImage: "arrow.clockwise") { Task { await model.syncAll() } }
             .keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.state != .ready)
         Divider()
-        Button("Tout marquer comme lu", systemImage: "envelope.open") { router?.listCommand = .readAll }.disabled(!isMain || isBin || role == "sent")
+        Button("Tout marquer comme lu", systemImage: "envelope.open") { router?.listCommand = .readAll }.disabled(!isMain || isBin || role.hasPrefix("drafts") || ["sent", "outbox", "snoozed", "wit"].contains(role) || router?.mailbox == .masked)
         Button("Vider la corbeille…", systemImage: "trash") { router?.listCommand = .empty }.disabled(!isMain || role != "trash")
         Button("Vider les indésirables…", systemImage: "xmark.bin") { router?.listCommand = .empty }.disabled(!isMain || role != "junk")
     }
