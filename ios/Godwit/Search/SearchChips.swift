@@ -231,6 +231,6 @@ private struct SearchDates: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
     }
 }

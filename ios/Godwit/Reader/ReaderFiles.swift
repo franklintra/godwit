@@ -71,7 +71,7 @@ final class ReaderFiles {
         let provider = NSItemProvider(), name = Self.name(file)
         // The system adds the type's extension to the name.
         provider.suggestedName = (name as NSString).deletingPathExtension
-        provider.registerFileRepresentation(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data) { done in
+        provider.registerFileRepresentation(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data) { @Sendable done in
             nonisolated(unsafe) let done = done
             return MailExport.run { url, error in done(url, false, error) } _: {
                 guard let url = try await self.copies(of: [file]).first else { throw CocoaError(.fileNoSuchFile) }

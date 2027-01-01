@@ -510,7 +510,7 @@ private struct ReaderPane: View {
         case .masked(let address): ReaderMasked(address: address)
         case .source(let mail): ReaderSource(mail: mail)
         case .whole(let mail): ReaderWhole(mail: mail)
-        case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save ? [.large] : [.medium, .large])
+        case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save || width == .regular ? [.large] : [.medium, .large])
         case .move: MoveSheet(targets: talk.targets, from: router.mailbox) { move = $0 }
         case .snooze: SnoozeSheet(until: isAway ? waits : nil) { move = .snooze($0) }
         case .labels:

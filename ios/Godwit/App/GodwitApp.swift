@@ -29,12 +29,14 @@ struct GodwitApp: App {
             if let mail { MailWindowView(mail: mail).environment(model) }
         }
         .defaultSize(width: 820, height: 900)
+        .windowResizability(.contentMinSize)
         .handlesExternalEvents(matching: [])
 
         WindowGroup("Nouveau message", id: WindowID.draft, for: DraftWindow.self) { $draft in
             if let draft { DraftWindowView(draft: draft.draft).environment(model) }
         }
         .defaultSize(width: 720, height: 760)
+        .windowResizability(.contentMinSize)
         .handlesExternalEvents(matching: [])
     }
 }

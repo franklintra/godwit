@@ -44,8 +44,9 @@ extension View {
     }
 }
 
-/// A short choice about some mail (where to move it, when it comes back): half a
-/// sheet on the iPhone; on the iPad, a popover by what it is about, or a card.
+/// A short choice or a few lines about some mail: half a sheet on the iPhone; on
+/// the iPad, a popover by what it is about or a card, where half a sheet would
+/// hang at the bottom, mostly empty.
 private struct ChoiceFrame: ViewModifier {
     @Environment(\.windowWidth) private var width
 

@@ -27,7 +27,7 @@ final class MailDrag {
     @ObservationIgnored private var sprung: [String: () -> Void] = [:]
 
     /// What a drag of these rows carries: for the app, what they are; for another, a mail as the file it
-    /// is, several in a folder, and their text.
+    /// is, several in a zip, and their text.
     func begin(_ rows: [MailRow], from mailbox: Mailbox?, act: @escaping (MailOperation) -> Void) -> NSItemProvider {
         end()
         let new = Load(targets: rows.map(\.target), mailbox: mailbox, act: act)
@@ -35,16 +35,17 @@ final class MailDrag {
         let (engine, targets, id) = (AppModel.shared.engine, new.targets, new.id)
         let provider = Provider { Task { @MainActor in MailDrag.shared.end(id) } }
         provider.suggestedName = rows.count == 1 ? ReaderText.fileName(rows[0].subject, fallback: "Message") : "\(rows.count) messages"
-        provider.registerFileRepresentation(for: rows.count == 1 ? .eml : .zip) { done in
+        // iOS calls these on a queue of its own.
+        provider.registerFileRepresentation(for: rows.count == 1 ? .eml : .zip) { @Sendable done in
             nonisolated(unsafe) let done = done
             return MailExport.run { file, error in done(file, false, error) } _: { try await MailExport.file(targets, engine) }
         }
-        provider.registerDataRepresentation(for: .utf8PlainText, visibility: .all) { done in
+        provider.registerDataRepresentation(for: .utf8PlainText, visibility: .all) { @Sendable done in
             nonisolated(unsafe) let done = done
             return MailExport.run { data, error in done(data, error) } _: { Data(try await MailExport.text(targets, engine).utf8) }
         }
         // Last: a mail being written in this app takes the first that it can, and this one is empty.
-        provider.registerDataRepresentation(for: .godwitMail, visibility: .ownProcess) { done in
+        provider.registerDataRepresentation(for: .godwitMail, visibility: .ownProcess) { @Sendable done in
             done(Data(), nil)
             return nil
         }
