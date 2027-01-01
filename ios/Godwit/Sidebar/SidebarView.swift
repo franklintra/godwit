@@ -13,6 +13,7 @@ struct SidebarView: View {
     var body: some View {
         List(selection: choice) {
             trouble
+            Section { line(.wit, "Wit", "sparkles", 0) }
             unified
             views
             labels
@@ -49,6 +50,7 @@ struct SidebarView: View {
     private var choice: Binding<Mailbox?> {
         Binding { width == .compact ? nil : router.mailbox } set: { mailbox in
             guard let mailbox else { return }
+            if mailbox == .wit { return Wit.shared.openPage(router) }
             router.mailbox = mailbox
             router.compactColumn = .content
         }

@@ -51,6 +51,8 @@ enum AppSheet: Identifiable, Hashable {
     case pairing(link: URL?)
     /// The code that sets another device up from this one.
     case sharing
+    /// Wit's conversation about the mail behind it.
+    case wit
 
     var id: String {
         switch self {
@@ -59,6 +61,7 @@ enum AppSheet: Identifiable, Hashable {
         case .addAccount: "addAccount"
         case .pairing: "pairing"
         case .sharing: "sharing"
+        case .wit: "wit"
         }
     }
 }
@@ -104,6 +107,8 @@ final class Router {
     var isCovered: Bool { sheet != nil && !isSheetSmall }
     /// The compose sheet is down to its title: the mail behind it is in use.
     var isSheetSmall: Bool { if case .compose = sheet { composeDetent == Self.titleOnly } else { false } }
+    /// Wit's column beside the mail, on a wide screen; on a narrow one it is a sheet.
+    var showsWit = false
     var searching = false
     /// What a shortcut searches for; the list takes it with `searching` and clears it.
     var pendingSearch: String?
@@ -121,7 +126,7 @@ final class Router {
     func show(_ mailbox: Mailbox) {
         switch sheet {
         case .compose: composeDetent = Self.titleOnly
-        case .settings, .addAccount: sheet = nil
+        case .settings, .addAccount, .wit: sheet = nil
         case .pairing, .sharing, nil: break
         }
         self.mailbox = mailbox

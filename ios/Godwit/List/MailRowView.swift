@@ -108,6 +108,7 @@ extension Mailbox {
             case "trash": "Toute la corbeille"
             case "outbox": "Boîte d'envoi"
             case "snoozed": "En attente"
+            case "wit": "Wit"
             default: "Suivis"
             }
         case .view(let id): model.views.first { $0.id == id }?.name ?? "Vue"

@@ -53,6 +53,7 @@ struct RootView: View {
                 case .addAccount: AddAccountView()
                 case .sharing: SharingView()
                 case .pairing(let link): PairingView(link: link)
+                case .wit: WitSheet()
                 }
             }
             .showsFailures()
@@ -70,19 +71,27 @@ struct MailView: View {
         NavigationSplitView(columnVisibility: $router.columns, preferredCompactColumn: $router.compactColumn) {
             SidebarView()
         } content: {
-            ThreadListView(mailbox: router.mailbox).id(router.mailbox)
+            if router.mailbox == .wit { WitList() } else { ThreadListView(mailbox: router.mailbox).id(router.mailbox) }
         } detail: {
-            if let hit = router.archived {
-                ArchivedMailView(hit: hit).id(hit.id)
-            } else if let thread = router.thread {
-                ReaderView(threadID: thread, messageID: router.message).id(router.place)
-            } else {
-                ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")
+            detail.inspector(isPresented: Binding { router.showsWit && width == .regular && router.mailbox != .wit } set: { if !$0, width == .regular, router.mailbox != .wit { router.showsWit = false } }) {
+                WitPanel(isColumn: true).inspectorColumnWidth(min: 320, ideal: 380, max: 520)
             }
         }
         .navigationSplitViewStyle(.balanced)
         .environment(\.windowWidth, width)
         .overlay(alignment: .bottom) { UndoToast() }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if router.mailbox == .wit, router.thread == nil, router.archived == nil {
+            WitPage()
+        } else if let hit = router.archived {
+            ArchivedMailView(hit: hit).id(hit.id)
+        } else if let thread = router.thread {
+            ReaderView(threadID: thread, messageID: router.message).id(router.place)
+        } else {
+            ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")
+        }
     }
 }
 
@@ -99,6 +108,7 @@ struct MailCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             MailCommand("Nouveau message", router) { $0.sheet = .compose(.new()) }.keyboardShortcut("n")
+            MailCommand("Nouvelle conversation avec Wit", router) { Wit.shared.startConversation($0) }.keyboardShortcut("n", modifiers: [.command, .option])
         }
         CommandMenu("Message") {
             MailCommand("Répondre", router) { $0.reply(.reply) }.keyboardShortcut("r")

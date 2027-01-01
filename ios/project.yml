@@ -73,6 +73,8 @@ targets:
           - remote-notification
         BGTaskSchedulerPermittedIdentifiers:
           - org.tranie.godwit.refresh
+          # An answer of Wit that goes on while the app is away, with a name of its own each time (Wit/WitAway.swift).
+          - org.tranie.godwit.wit.*
         GodwitCommit: $(GODWIT_COMMIT)
         # The same as aps-environment in Entitlements/Godwit.entitlements; the relay needs it.
         GodwitAPNsEnvironment: development
