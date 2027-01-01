@@ -25,7 +25,7 @@ import (
 func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m backend.MessageAppeared, p *mail.Parsed, twins int, arrival bool, r *result) error {
 	size := m.Content.Size
 	ref := string(m.Ref)
-	if id, err := claim(ctx, db, a.id, f, ref, p.MessageID, size, twins, r); err != nil || id != 0 {
+	if id, err := claim(ctx, db, a.id, f, ref, p, size, twins, r); err != nil || id != 0 {
 		if id != 0 {
 			r.changed = append(r.changed, id)
 		}
@@ -254,9 +254,31 @@ func (r *result) logArrivalBatch(ctx context.Context, db *store.DB, accountID, f
 // waiting, another arrival, or a message already in f with the same Message-ID
 // and size), nothing is merged: the ops become conflicts, the local rows waiting
 // are deleted and every server copy is imported as a message of its own.
-func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref string, messageID string, size int64, twins int, r *result) (int64, error) {
+//
+// Mail put away or brought back (ADR 0076) is claimed all the same when the
+// arrival has the date, the sender and the subject of the one waiting too: then
+// it does not matter which copy it is, and what the user did to the message
+// meanwhile would be lost with its row.
+func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref string, p *mail.Parsed, size int64, twins int, r *result) (int64, error) {
+	messageID := p.MessageID
 	if messageID == "" {
 		return 0, nil
+	}
+	claimed := func(op, id int64) (int64, error) {
+		if _, err := db.Transaction(ctx, append(locate(id, f.id, ref), opsTo(opDone, fromAwaiting, "", "id = ?", op))); err != nil {
+			return 0, err
+		}
+		return id, nil
+	}
+	same, err := db.Query(ctx, `SELECT o.id, m.id FROM (SELECT * FROM ops WHERE `+opSnoozed+`) o JOIN messages m ON m.id = o.message_id
+		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?
+			AND m.date = ? AND m.sent_at = ? AND m.from_addr = ? AND m.subject = ? ORDER BY o.id LIMIT 1`,
+		accountID, f.id, messageID, size, p.ArrivedAt().Unix(), p.Date.Unix(), p.From, p.Subject)
+	if err != nil {
+		return 0, err
+	}
+	if len(same.Values) > 0 {
+		return claimed(store.Int(same.Values[0][0]), store.Int(same.Values[0][1]))
 	}
 	rows, err := db.Query(ctx, `SELECT o.id, m.id FROM ops o JOIN messages m ON m.id = o.message_id
 		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?`,
@@ -269,13 +291,7 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 		return 0, err
 	}
 	if len(rows.Values) == 1 && twins <= 1 && store.Int(present.Values[0][0]) == 0 {
-		op, id := store.Int(rows.Values[0][0]), store.Int(rows.Values[0][1])
-		_, err = db.Transaction(ctx, append(locate(id, f.id, ref),
-			opsTo(opDone, fromAwaiting, "", "id = ?", op)))
-		if err != nil {
-			return 0, err
-		}
-		return id, nil
+		return claimed(store.Int(rows.Values[0][0]), store.Int(rows.Values[0][1]))
 	}
 	msg := fmt.Sprintf("a message moved to %q (Message-ID %s) could not be told apart from another copy there; the copies are kept as separate messages", f.name, messageID)
 	var ops, msgs []any
