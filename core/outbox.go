@@ -700,6 +700,7 @@ func (s *Service) failOutbox(ctx context.Context, o outboxRow, lastError string,
 		return err
 	}
 	_, err = s.moveOutbox(ctx, o, "failed", []string{o.state}, "last_error = ?, failure = ?", lastError, string(b))
+	s.acct.granted.Delete(o.id) // another device may have it now (ADR 0078)
 	return err
 }
 

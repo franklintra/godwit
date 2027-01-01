@@ -231,6 +231,7 @@ func (r *syncRound) row(ctx context.Context, scope, id string) (*syncRow, error)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
+	r.rows[rows[0].kind] = append(r.rows[rows[0].kind], rows[0]) // one that was settled, and may not be any more
 	return rows[0], nil
 }
 
@@ -687,6 +688,9 @@ const (
 	batchBytes   = 8 << 20
 )
 
+// maxSyncRecord is the most that one record says: the server takes 8 MB sealed.
+var maxSyncRecord = 8<<20 - 1024
+
 // push writes what this device has to tell. again: some of it met another
 // device's, which is to be settled first.
 func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*syncRow) bool) (again bool, err error) {
@@ -698,6 +702,9 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 			}
 		}
 	}
+	// What was deleted goes first, and apart: a server with no room takes that.
+	gone := func(row *syncRow) bool { return row.changed == syncGone || row.changed == syncSent }
+	slices.SortStableFunc(due, func(a, b *syncRow) int { return b2i(gone(b)) - b2i(gone(a)) })
 	for len(due) > 0 {
 		var ws []wireWrite
 		var sent []*syncRow
@@ -707,6 +714,9 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 		size := 0
 		for len(due) > 0 && len(ws) < batchRecords && (size < batchBytes || len(ws) == 0) {
 			row := due[0]
+			if len(sent) > 0 && gone(sent[0]) != gone(row) {
+				break
+			}
 			due = due[1:]
 			news := row.dirty()
 			env, blobs, ok := r.envelope(row)
@@ -722,6 +732,10 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 			raw, err := json.Marshal(env)
 			if err != nil {
 				return false, err
+			}
+			if len(raw) > maxSyncRecord {
+				slog.Warn("too large for the Godwit account: it stays on this device", "kind", row.kind, "bytes", len(raw))
+				continue
 			}
 			w := wireWrite{wireRecord: wireRecord{Scope: row.scope, ID: row.id, Version: max(row.version, row.base) + 1, Deleted: env.Gone}, Base: row.base}
 			w.Data = r.keys[row.scope].seal(raw, recordPlace(row.scope, row.id, w.Version)...)
@@ -888,6 +902,10 @@ func (s *Service) moveSyncFile(ctx context.Context, srv *syncServer, keys map[st
 // exchange brings this device and the account together. kinds are what to
 // look at here, nil for all; pull asks what changed there first.
 func (s *Service) exchange(ctx context.Context, kinds []*syncKind, pull bool) error {
+	cfg, _, _, err := s.syncIdentity()
+	if err != nil {
+		return err
+	}
 	for range 20 {
 		files, again, err := s.exchangeOnce(ctx, kinds, pull)
 		if err == nil {
@@ -909,7 +927,7 @@ func (s *Service) exchange(ctx context.Context, kinds []*syncKind, pull bool) er
 			}
 		}
 		if err != nil {
-			s.syncFailed(ctx, err)
+			s.syncFailed(ctx, cfg.Device, err)
 			return err
 		}
 		if !again && len(files) == 0 {

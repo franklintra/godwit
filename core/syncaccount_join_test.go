@@ -535,11 +535,32 @@ func TestSyncAccountLive(t *testing.T) {
 	require.NoError(t, mac.s.DeleteDraft(bg, dr.ID))
 	soon("a deletion", func() bool { return len(phone.drafts()) == 0 })
 
-	// Quiet, each device has one request waiting, and no more.
-	time.Sleep(300 * time.Millisecond)
+	// The servers' addresses and keys, which no event tells of.
+	require.NoError(t, mac.s.savePushRelay(bg, PushRelay{URL: "https://push.example.org", Key: "relay-key"}))
+	soon("a server", func() bool { r, err := phone.s.PushRelay(bg); return err == nil && r.Key == "relay-key" })
+
+	// Quiet, each device has one request waiting, and no more: nor does a view
+	// that waits for an account have the phone look again and again.
+	second, err := mac.s.AddAccount(bg, internalInput(t, e.im.Addr, e.smtp, "second@example.org", false))
+	require.NoError(t, err)
+	_, err = mac.s.SaveView(bg, SavedView{Name: "Second", Icon: "team", Doc: SavedViewDoc{Account: second.ID, Match: MatchAll,
+		Conditions: []RuleCondition{{Field: FieldSubject, Op: OpContains, Value: "x"}}}})
+	require.NoError(t, err)
+	soon("the view waits", func() bool {
+		rows, err := phone.s.db.Query(bg, "SELECT 1 FROM sync_records WHERE kind = 'view' AND applied = 0")
+		return err == nil && len(rows.Values) == 1
+	})
+	time.Sleep(500 * time.Millisecond)
 	before := mac.net.asked + phone.net.asked
+	for len(ch) > 0 {
+		<-ch
+	}
 	time.Sleep(700 * time.Millisecond)
 	require.Equal(t, before, mac.net.asked+phone.net.asked, "a device that has nothing to say is quiet")
+	for len(ch) > 0 {
+		ev := <-ch
+		require.NotContains(t, []string{events.LabelsChanged, events.DraftsChanged, events.SignaturesChanged, events.SettingsChanged, events.AccountsChanged}, ev.Type)
+	}
 
 	l, err := mac.s.ListSyncDevices(bg)
 	require.NoError(t, err)

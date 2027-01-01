@@ -45,16 +45,16 @@ func init() { // a literal would refer to itself
 		{name: kindSignature, scope: scopeShared, on: []string{events.SignaturesChanged}, list: listSyncSignatures, put: putSyncSignatures},
 		{name: kindAccount, scope: scopeShared, on: []string{events.AccountsChanged, events.SignaturesChanged}, list: listSyncAccounts, put: putSyncAccounts,
 			away: func(*syncRound, *syncRow) bool { return true }}, // removed from this device, which the others keep
-		{name: kindIdentity, scope: scopeShared, on: []string{events.IdentitiesChanged, events.SignaturesChanged}, list: listSyncIdentities, put: putSyncIdentities, away: accountAway},
+		{name: kindIdentity, scope: scopeShared, on: []string{events.IdentitiesChanged, events.SignaturesChanged, events.AccountsChanged}, list: listSyncIdentities, put: putSyncIdentities, away: accountAway},
 		{name: kindLabel, scope: scopePrivate, on: []string{events.LabelsChanged}, list: listSyncLabels, put: putSyncLabels},
-		{name: kindView, scope: scopePrivate, on: []string{events.LabelsChanged}, list: listSyncViews, put: putSyncViews},
+		{name: kindView, scope: scopePrivate, on: []string{events.LabelsChanged, events.AccountsChanged}, list: listSyncViews, put: putSyncViews},
 		{name: kindOrder, scope: scopePrivate, on: []string{events.LabelsChanged, events.AccountsChanged}, list: listSyncOrders, put: putSyncOrders},
 		{name: kindSetting, scope: scopePrivate, on: []string{events.SettingsChanged}, list: listSyncSettings, put: putSyncSettings},
 		{name: kindSender, scope: scopePrivate, on: []string{events.SettingsChanged}, list: listSyncSenders, put: putSyncSenders},
 		{name: kindServer, scope: scopePrivate, list: listSyncServers, put: putSyncServers},
 		{name: kindProfile, scope: scopePrivate, on: []string{events.AccountsChanged}, list: listSyncProfiles, put: putSyncProfiles, away: accountAway},
 		{name: kindCopies, scope: scopeShared, on: []string{events.AccountsChanged}, list: listSyncCopies, put: putSyncCopies, away: accountAway},
-		{name: kindDraft, scope: scopeShared, on: []string{events.DraftsChanged, events.OutboxChanged}, list: listSyncDrafts, put: putSyncDrafts, away: accountAway, settle: settleSyncDraft},
+		{name: kindDraft, scope: scopeShared, on: []string{events.DraftsChanged, events.OutboxChanged, events.AccountsChanged}, list: listSyncDrafts, put: putSyncDrafts, away: accountAway, settle: settleSyncDraft},
 	}
 }
 
@@ -128,6 +128,12 @@ func each(changes []*syncChange, put func(*syncChange) (bool, error)) error {
 	return nil
 }
 
+// anyDone is whether there is something to announce: what only waits must not
+// wake the loop, which would look at it again, for ever.
+func anyDone(changes []*syncChange) bool {
+	return slices.ContainsFunc(changes, func(ch *syncChange) bool { return ch.done })
+}
+
 func (r *syncRound) exec(ctx context.Context, stmts ...sqlite.Statement) ([]sqlite.Result, error) {
 	return r.s.db.Transaction(ctx, stmts)
 }
@@ -185,7 +191,9 @@ func putSyncSignatures(ctx context.Context, r *syncRound, changes []*syncChange)
 		ch.row.local = id
 		return true, nil
 	})
-	s.bus.Publish(events.Event{Type: events.SignaturesChanged})
+	if anyDone(changes) {
+		s.bus.Publish(events.Event{Type: events.SignaturesChanged})
+	}
 	return err
 }
 
@@ -462,7 +470,9 @@ func putSyncLabels(ctx context.Context, r *syncRound, changes []*syncChange) err
 		ch.row.local = res[0].LastInsertID
 		return true, nil
 	})
-	s.bus.Publish(events.Event{Type: events.LabelsChanged})
+	if anyDone(changes) {
+		s.bus.Publish(events.Event{Type: events.LabelsChanged})
+	}
 	return err
 }
 
@@ -668,7 +678,9 @@ func putSyncViews(ctx context.Context, r *syncRound, changes []*syncChange) erro
 		ch.row.local = res.LastInsertID
 		return true, nil
 	})
-	s.publishView()
+	if anyDone(changes) {
+		s.publishView()
+	}
 	return err
 }
 

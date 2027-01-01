@@ -5293,7 +5293,7 @@
     }
   },
   "settings_sync_problem_unreachable": "The Godwit account does not answer. Check the connection, and Tailscale if your server is on it. Your changes wait here.",
-  "settings_sync_problem_revoked": "Another of your devices removed this one from the account. It keeps all it had. To come back, use a new key.",
+  "settings_sync_problem_revoked": "This device is no longer in the account. It keeps all it had. To come back, use a new key.",
   "settings_sync_problem_server": "No Godwit account answers at this address.",
   "settings_sync_problem_full": "Your server has no room left for the Godwit account. Your changes wait here.",
   "settings_sync_problem_damaged": "Something on your server was changed by another hand, or damaged. Your devices put back what they have.",
@@ -5388,7 +5388,7 @@
   "mail_draft_conflict_device_newer": "A draft was also changed on another of your devices. Both versions are kept, as two drafts.",
   "mail_draft_conflict_sent_elsewhere": "Another of your devices sends this draft, so it does not leave from here. What you wrote since is kept in Drafts.",
   "mail_draft_conflict_taken_back": "You took a draft back on another device, so it does not leave from here.",
-  "outbox_failure_unconfirmed": "Not sent: the Godwit account does not answer, so another of your devices may have sent it already. Resend to send it all the same.",
+  "outbox_failure_unconfirmed": "Not sent: this device could not ask the Godwit account, and another of your devices may have sent it already. Resend to send it all the same.",
   "error_sync_account_address": "Enter the https address of your Godwit account’s server.",
   "error_sync_account_key": "This key is wrong, used or expired. Make a new one.",
   "error_sync_account_keys": "This account already has devices: make the key on one of them.",

@@ -238,6 +238,7 @@ func (s *Service) SetPushRelay(ctx context.Context, r PushRelay) error {
 		if err := s.exec(ctx, sqlite.Statement{SQL: "DELETE FROM settings WHERE key = 'push_relay'"}); err != nil {
 			return err
 		}
+		defer s.hearAccount()
 		return deleteSecret(s.pushRelayUser())
 	}
 	if r, err = cleanPushRelay(r); err != nil {
@@ -265,6 +266,7 @@ func (s *Service) savePushRelay(ctx context.Context, r PushRelay) error {
 		return err
 	}
 	b, _ := json.Marshal(struct{ URL string }{r.URL})
+	defer s.hearAccount()
 	s.devices.routeMu.Lock()
 	defer s.devices.routeMu.Unlock()
 	return s.writeSecret(s.pushRelayUser(), r.Key, false, func() error {

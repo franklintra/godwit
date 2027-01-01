@@ -147,6 +147,7 @@ type draftItem struct {
 	d      syncDraft
 	rev    int64
 	outbox int64 // the item that holds it
+	failed bool  // which did not leave, and will not by itself
 	nonce  string
 	text   string
 	files  []syncFile
@@ -155,7 +156,7 @@ type draftItem struct {
 // note keeps in the draft's row what only its own device needs.
 func (i *draftItem) note(row *syncRow) *sqlite.Statement {
 	row.outbox, row.nonce, row.text = i.outbox, i.nonce, i.text
-	if i.outbox == 0 && row.leave != "" { // taken back
+	if (i.outbox == 0 || i.failed) && row.leave != "" { // taken back, or to be asked for anew
 		stmt := row.setLeave("")
 		return &stmt
 	}
@@ -182,7 +183,25 @@ func (s *Service) draftUID(ctx context.Context, id int64) (string, error) {
 	return store.Str(rows.Values[0][0]), nil
 }
 
+// answerArrived is the condition on drafts alias d that the mail it answers
+// was not here as the draft came, and is now.
+const answerArrived = `d.source_message_id IS NULL AND EXISTS (SELECT 1 FROM archived_drafts x JOIN messages m ON m.message_id = x.message_id
+	WHERE x.draft_id = d.id AND m.account_id = d.account_id AND ` + notServerDraft + `)`
+
+// linkAnswers gives such drafts their mail: its conversation then shows them.
+func (s *Service) linkAnswers(ctx context.Context) error {
+	r, err := s.db.Execute(ctx, `UPDATE drafts AS d SET source_message_id = (SELECT m.id FROM archived_drafts x JOIN messages m ON m.message_id = x.message_id
+		WHERE x.draft_id = d.id AND m.account_id = d.account_id AND `+notServerDraft+` ORDER BY m.id LIMIT 1) WHERE `+answerArrived)
+	if err == nil && r.Changes > 0 {
+		s.bus.Publish(events.Event{Type: events.DraftsChanged})
+	}
+	return err
+}
+
 func listSyncDrafts(ctx context.Context, r *syncRound) ([]*syncItem, error) {
+	if err := r.s.linkAnswers(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := r.s.db.Query(ctx, "SELECT id FROM drafts ORDER BY id")
 	if err != nil {
 		return nil, err
@@ -219,7 +238,7 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 	rows, err := s.db.Query(ctx, `SELECT a.email, d.mode, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to, d.subject, d.body_html, d.headers, d.read_receipt, d.format,
 		d.openpgp_sign, d.openpgp_encrypt, d.group_cc, d.from_program, d.program, d.updated_at, d.revision,
 		i.name, i.email, m.message_id, m.refs, x.message_id, x.refs, sl.alias, ap.alias, mk.recipient, ma.email, mi.name, mi.email,
-		IFNULL(o.id, 0), IFNULL(o.send_at, 0), IFNULL(sr.outbox_id, 0), IFNULL(sr.nonce, ''), IFNULL(sr.leave, ''), IFNULL(sr.version, 0), sr.id, mk.draft_id, IFNULL(sr.pushes, 0)
+		IFNULL(o.id, 0), IFNULL(o.send_at, 0), IFNULL(sr.outbox_id, 0), IFNULL(sr.nonce, ''), IFNULL(sr.leave, ''), IFNULL(sr.version, 0), sr.id, mk.draft_id, IFNULL(sr.pushes, 0), IFNULL(o.state, '')
 		FROM drafts d JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
 		LEFT JOIN messages m ON m.id = d.source_message_id LEFT JOIN archived_drafts x ON x.draft_id = d.id
 		LEFT JOIN simplelogin_drafts sl ON sl.draft_id = d.id LEFT JOIN apple_relay_drafts ap ON ap.draft_id = d.id
@@ -267,7 +286,7 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 	if s.expandDraft(ctx, &x) == nil {
 		d.Subject, d.HTML, d.ReplyTo, d.To, d.Cc, d.Bcc, d.Headers = x.Subject, x.HTML, x.ReplyTo, x.To, x.Cc, x.Bcc, x.Headers
 	}
-	di := &draftItem{rev: store.Int(v[17]), outbox: store.Int(v[30])}
+	di := &draftItem{rev: store.Int(v[17]), outbox: store.Int(v[30]), failed: store.Str(v[39]) == "failed"}
 	whole := true
 	if d.Files, di.files, whole, err = r.draftFiles(ctx, id, d.HTML); err != nil {
 		return nil, err
@@ -283,7 +302,7 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 			di.nonce = strings.ToLower(randText()) + "." + strconv.FormatInt(store.Int(v[38])+1, 10)
 		}
 		leave := store.Str(v[34])
-		hold = &syncHold{By: r.me(), Nonce: di.nonce, Started: leave == leaveAsked || leave == leaveGranted || leave == leaveForced, At: store.Int(v[31])}
+		hold = &syncHold{By: r.me(), Nonce: di.nonce, Started: !di.failed && (leave == leaveAsked || leave == leaveGranted || leave == leaveForced), At: store.Int(v[31])}
 	}
 	it := syncThing(id, uid, d)
 	if d.Hold = hold; hold != nil { // apart, so that being sent is no change of the draft (written)
@@ -758,6 +777,9 @@ func (r *syncRound) putDraft(ctx context.Context, ch *syncChange) error {
 		return err
 	}
 	committed, r.moved = true, true
+	for _, f := range add {
+		os.Remove(filepath.Join(s.syncFilesDir(), f.Blob))
+	}
 	if err := r.agreed(ctx, row); err != nil {
 		return err
 	}
@@ -911,7 +933,7 @@ func (s *Service) mayLeave(ctx context.Context, o outboxRow) (bool, error) {
 	if o.draftID == nil {
 		return true, nil
 	}
-	_, keys, _, err := s.syncIdentity()
+	cfg, keys, _, err := s.syncIdentity()
 	if errors.Is(err, ErrSyncAccountOff) {
 		return true, nil
 	} else if err != nil {
@@ -926,11 +948,11 @@ func (s *Service) mayLeave(ctx context.Context, o outboxRow) (bool, error) {
 		return true, nil // gone: sendItem finds the item gone too
 	}
 	// One that no other device ever had needs nobody's leave. From here the
-	// exchanges keep it here (push).
+	// exchanges keep it here (push). A device that just joined does not know yet.
 	row := &syncRow{scope: scopeShared, id: keys[scopeShared].id(kindDraft, uid), kind: kindDraft, name: uid, local: id, applied: true, outbox: o.id, leave: leaveFree}
 	res, err := s.db.DurableTransaction(ctx, []sqlite.Statement{
 		{SQL: "INSERT OR IGNORE INTO sync_records(" + syncCols + ") VALUES (" + placeholders(20) + ")", Args: row.args()},
-		{SQL: "UPDATE sync_records SET leave = 'free' WHERE scope = ? AND id = ? AND version = 0 AND pushes = 0", Args: []any{row.scope, row.id}}})
+		{SQL: "UPDATE sync_records SET leave = 'free' WHERE scope = ? AND id = ? AND version = 0 AND pushes = 0 AND ?", Args: []any{row.scope, row.id, b2i(!cfg.Fresh)}}})
 	if err != nil {
 		return false, err
 	}
@@ -959,8 +981,12 @@ func (s *Service) mayLeave(ctx context.Context, o outboxRow) (bool, error) {
 	if len(rows) > 0 && rows[0].leave == leaveForced {
 		return true, nil // the user said so
 	}
-	if errors.Is(err, ErrSyncAccountRevoked) || errors.Is(err, ErrSyncAccountOff) {
+	if errors.Is(err, ErrSyncAccountOff) {
 		return true, nil // on its own from now on
+	}
+	if errors.Is(err, ErrSyncAccountRevoked) {
+		s.syncFailed(ctx, cfg.Device, err) // which has the user decide about this item
+		return false, nil
 	}
 	first, _ := s.acct.waiting.LoadOrStore(o.id, now)
 	if now.Sub(first.(time.Time)) < leavePatience {

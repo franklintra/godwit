@@ -20,7 +20,8 @@ import (
 // The storm: the user's devices write, delete and send drafts and change
 // settings in a random order, with clocks that are wrong, offline for hours,
 // with answers and requests that get lost, and devices that stop at any step
-// and start again. In the end every device has the same; each word that was
+// and start again. In each third storm devices leave the account too, or are
+// removed, and come back. In the end every device has the same; each word that was
 // written is in a draft, in a mail that left, or was deleted by someone who
 // could see it; and no draft left twice.
 //
@@ -38,7 +39,9 @@ type syncStorm struct {
 	// asked are the words of the mails that the user sent after Godwit told
 	// him that another device may have: two of them may be out.
 	asked map[string]bool
-	log   []string
+	// out are the devices that left, or that another one removed.
+	out map[*device]bool
+	log []string
 }
 
 func (s *syncStorm) note(format string, args ...any) {
@@ -135,7 +138,7 @@ func (s *syncStorm) outbox(d *device) {
 		case it.State == "failed" && it.Failure != nil && it.Failure.Reason == OutboxUnconfirmed:
 			action := []string{"edit", "resend"}[s.rng.IntN(2)]
 			s.note("%s is asked about %s: %s", d.name, it.Subject, action)
-			if action == "resend" {
+			if action == "resend" || s.out[d] { // out, the draft he edits is one of two
 				for _, w := range s.itemWords(d, it.ID) {
 					s.asked[w] = true
 				}
@@ -255,8 +258,75 @@ func (s *syncStorm) stops(d *device) {
 	d.start()
 }
 
+// in is a device other than d that can speak for the account, if any.
+func (s *syncStorm) in(d *device) *device {
+	for _, i := range s.rng.Perm(len(s.ds)) {
+		if o := s.ds[i]; o != d && !s.out[o] && !o.net.down {
+			return o
+		}
+	}
+	return nil
+}
+
+// leaves takes d out of the account, or has another device do it. What d has
+// is the user's twice from then on, but for what is in d's outbox.
+func (s *syncStorm) leaves(d *device) {
+	o := s.in(d)
+	if s.out[d] || o == nil {
+		return
+	}
+	queued := map[string]bool{}
+	for _, it := range d.outbox() {
+		if it.State == "queued" {
+			for _, w := range s.itemWords(d, it.ID) {
+				queued[w] = true
+			}
+		}
+	}
+	for _, dr := range d.drafts() {
+		for _, w := range wordsOf(dr.HTML) {
+			s.asked[w] = s.asked[w] || !queued[w]
+		}
+	}
+	if s.one(2) {
+		bad := s.rng.IntN(3)
+		d.net.fault = func(*http.Request) (bool, bool) { return bad > 0 && s.one(4), bad > 1 && s.one(5) }
+		require.NoError(s.t, d.s.LeaveSyncAccount(bg))
+		d.net.fault = nil
+		s.note("%s leaves, offline: %v", d.name, d.net.down)
+	} else {
+		err := o.s.RemoveSyncDevice(bg, d.s.syncDevice())
+		s.note("%s removes %s: %v", o.name, d.name, err)
+		require.NoError(s.t, err)
+	}
+	s.out[d] = true
+}
+
+func (s *syncStorm) returns(d *device) {
+	o := s.in(d)
+	if !s.out[d] || o == nil || d.net.down {
+		return
+	}
+	if d.s.syncDevice() != "" { // it may not know yet
+		require.ErrorIs(s.t, d.s.SyncAccountNow(bg), ErrSyncAccountRevoked)
+	}
+	inv, err := o.s.InviteSyncDevice(bg, false)
+	require.NoError(s.t, err)
+	d.join(inv.URL, inv.Key)
+	s.note("%s comes back, asked by %s", d.name, o.name)
+	delete(s.out, d)
+}
+
 func (s *syncStorm) step() {
 	d := s.ds[s.rng.IntN(len(s.ds))]
+	if s.out != nil && s.one(12) {
+		if s.out[d] {
+			s.returns(d)
+		} else {
+			s.leaves(d)
+		}
+		return
+	}
 	d.clock.Advance(time.Duration(s.rng.IntN(5)) * time.Second)
 	switch n := s.rng.IntN(20); {
 	case n < 5:
@@ -290,6 +360,9 @@ func (s *syncStorm) calm() {
 	for _, d := range s.ds {
 		d.net.cut(false)
 	}
+	for _, d := range s.ds {
+		s.returns(d)
+	}
 	for range 4 {
 		for _, d := range s.ds {
 			d.sync()
@@ -305,6 +378,12 @@ func (s *syncStorm) calm() {
 		}
 	}
 	settle(s.ds...)
+	if s.out != nil { // what a device had in its outbox as it went
+		for range 10 {
+			s.takes(s.ds[0])
+		}
+		settle(s.ds...)
+	}
 }
 
 func (s *syncStorm) check() {
@@ -386,6 +465,9 @@ func TestSyncAccountStorm(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			e := newAccountTest(t)
 			s := &syncStorm{t: t, e: e, rng: rand.New(rand.NewPCG(seed, 7)), gone: map[string]bool{}, asked: map[string]bool{}}
+			if seed%3 == 0 {
+				s.out = map[*device]bool{}
+			}
 			s.ds = e.devices(t, []string{"mac", "phone", "pad"}[:2+s.rng.IntN(2)]...)
 			defer func() {
 				if t.Failed() {

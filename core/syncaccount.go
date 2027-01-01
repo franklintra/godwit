@@ -30,6 +30,7 @@ import (
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/store"
+	"github.com/zalando/go-keyring"
 )
 
 // SyncAccount is the Godwit account as this device knows it.
@@ -178,29 +179,61 @@ func (s *Service) loadSyncAccount(ctx context.Context) error {
 	if cfg.Revoked {
 		return s.useSyncAccount(cfg, syncSecret{})
 	}
-	raw, err := keychainGet(s.syncAccountUser())
-	if err != nil {
-		return err
+	sec, err := s.syncAccountSecret()
+	if errors.Is(err, keyring.ErrNotFound) { // restored without its keychain: it has to join again
+		if err := s.useSyncAccount(cfg, syncSecret{}); err != nil {
+			return err
+		}
+		s.endSyncAccount(ctx, true)
+		return nil
 	}
-	var sec syncSecret
-	if err := json.Unmarshal([]byte(raw), &sec); err != nil {
-		return errors.New("the Godwit account's keychain entry cannot be read") // never its text
+	if err != nil {
+		// A keychain that is locked: the account is there, and out of reach. A
+		// mail that other devices may have waits (mayLeave).
+		return errors.Join(err, s.useSyncAccount(cfg, syncSecret{}))
 	}
 	return s.useSyncAccount(cfg, sec)
 }
 
-func (s *Service) useSyncAccount(cfg *syncConfig, sec syncSecret) error {
+func (s *Service) syncAccountSecret() (sec syncSecret, err error) {
+	raw, err := keychainGet(s.syncAccountUser())
+	if err == nil && json.Unmarshal([]byte(raw), &sec) != nil {
+		err = errors.New("the Godwit account's keychain entry cannot be read") // never its text
+	}
+	return sec, err
+}
+
+// syncDevice is this device's name in the account, "" for none.
+func (s *Service) syncDevice() string {
+	s.acct.mu.Lock()
+	defer s.acct.mu.Unlock()
+	if s.acct.cfg == nil {
+		return ""
+	}
+	return s.acct.cfg.Device
+}
+
+// scopeKeys are sec's keys, with all of it hidden by Redact.
+func scopeKeys(sec syncSecret) (map[string]*scopeKey, error) {
 	keys := map[string]*scopeKey{}
 	for scope, raw := range sec.Keys {
 		k, err := newScopeKey(raw)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		keys[scope] = k
 		keychainValues.Add(base64.RawURLEncoding.EncodeToString(raw))
 	}
 	if sec.Token != "" {
 		keychainValues.Add(sec.Token)
+	}
+	return keys, nil
+}
+
+func (s *Service) useSyncAccount(cfg *syncConfig, sec syncSecret) error {
+	keys, err := scopeKeys(sec)
+	if err != nil {
+		return err
 	}
 	a := &s.acct
 	a.mu.Lock()
@@ -222,6 +255,16 @@ func (s *Service) syncIdentity() (*syncConfig, map[string]*scopeKey, *syncServer
 		return nil, nil, nil, ErrSyncAccountOff
 	}
 	cfg := *a.cfg
+	if len(a.keys) == 0 { // the keychain was locked as Godwit started
+		sec, err := s.syncAccountSecret()
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%w: %w", ErrSyncAccountUnreachable, err)
+		}
+		if a.keys, err = scopeKeys(sec); err != nil {
+			return nil, nil, nil, err
+		}
+		a.token = sec.Token
+	}
 	return &cfg, a.keys, s.syncServerAt(cfg.URL, a.token), nil
 }
 
@@ -308,9 +351,16 @@ func (s *Service) setSyncProblem(p string) {
 	}
 }
 
-// syncFailed notes why an exchange failed. A device that was removed stops:
-// it forgets the keys, and keeps all it has.
-func (s *Service) syncFailed(ctx context.Context, err error) {
+// syncFailed notes why an exchange failed, which was device's: this one may be
+// in another account by now. A device that was removed stops: it forgets the
+// keys, and keeps all it has.
+func (s *Service) syncFailed(ctx context.Context, device string, err error) {
+	s.acct.mu.Lock()
+	now := s.acct.cfg != nil && s.acct.cfg.Device == device
+	s.acct.mu.Unlock()
+	if !now {
+		return
+	}
 	switch {
 	case ctx.Err() != nil, errors.Is(err, ErrSyncAccountOff), errors.Is(err, ErrClosed):
 	case errors.Is(err, ErrSyncAccountRevoked):
@@ -330,34 +380,48 @@ func (s *Service) syncFailed(ctx context.Context, err error) {
 // knew of its records. The drafts get names of their own, as they are this
 // device's alone from now on.
 func (s *Service) endSyncAccount(ctx context.Context, revoked bool) {
+	s.acct.turn <- struct{}{}
+	defer func() { <-s.acct.turn }()
+	s.dropSyncAccount(ctx, revoked, false)
+}
+
+// dropSyncAccount is endSyncAccount for who has the turn. told: the others
+// know that what waits in this device's outbox leaves from here. Else they may
+// send it, and the user decides.
+func (s *Service) dropSyncAccount(ctx context.Context, revoked, told bool) {
+	s.editMu.Lock()
 	a := &s.acct
 	a.mu.Lock()
 	cfg := a.cfg
 	if cfg == nil || cfg.Revoked && revoked {
 		a.mu.Unlock()
+		s.editMu.Unlock()
 		return
 	}
+	next, problem := (*syncConfig)(nil), ""
 	row := sqlite.Statement{SQL: "DELETE FROM settings WHERE key = 'sync_account'"}
-	a.cfg, a.keys, a.token, a.problem = nil, nil, "", ""
 	if revoked {
-		a.cfg, a.problem = &syncConfig{URL: cfg.URL, Name: cfg.Name, Revoked: true}, SyncProblemRevoked
-		row = syncConfigRow(a.cfg)
+		next, problem = &syncConfig{URL: cfg.URL, Name: cfg.Name, Revoked: true}, SyncProblemRevoked
+		row = syncConfigRow(next)
 	}
-	a.mu.Unlock()
-	a.turn <- struct{}{}
-	defer func() { <-a.turn }()
-	s.acct.looked = map[int64]lookedDraft{}
-	s.editMu.Lock()
-	_, err := s.db.Transaction(ctx, []sqlite.Statement{row, {SQL: "DELETE FROM sync_records"}, {SQL: "DELETE FROM sync_blobs"}, {SQL: "DELETE FROM sync_files"},
+	unconfirmed, _ := json.Marshal(OutboxFailure{Reason: OutboxUnconfirmed})
+	// Before mayLeave hears that there is no account to ask any more.
+	_, err := s.db.Transaction(ctx, []sqlite.Statement{
+		{SQL: `UPDATE outbox SET state = 'failed', failure = ?, last_error = 'send: no longer in the Godwit account' WHERE ? AND state = 'queued'
+			AND id IN (SELECT outbox_id FROM sync_records WHERE kind = 'draft' AND (version > 0 OR pushes > 0) AND leave != 'forced')`, Args: []any{string(unconfirmed), b2i(!told)}},
+		row, {SQL: "DELETE FROM sync_records"}, {SQL: "DELETE FROM sync_blobs"}, {SQL: "DELETE FROM sync_files"},
 		{SQL: "UPDATE drafts SET uid = ''"},
 		// Its copies on a mail server are other devices' too: this one makes its own.
 		{SQL: "UPDATE server_drafts SET token = lower(hex(randomblob(13))), revision = 0 WHERE draft_id IS NOT NULL"}})
+	a.cfg, a.keys, a.token, a.problem, a.looked = next, nil, "", problem, map[int64]lookedDraft{}
+	a.mu.Unlock()
 	s.editMu.Unlock()
 	if err = errors.Join(err, deleteSecret(s.syncAccountUser())); err != nil {
 		slog.Warn("leaving the Godwit account", "err", err)
 	}
 	s.bus.Publish(events.Event{Type: events.SyncAccountChanged})
 	s.bus.Publish(events.Event{Type: events.DraftsChanged}) // none is held elsewhere any more
+	s.bus.Publish(events.Event{Type: events.OutboxChanged})
 }
 
 // readRoster lists the account's devices anew.
@@ -573,13 +637,58 @@ func (s *Service) LeaveSyncAccount(ctx context.Context) error {
 	if err := s.auditAPI(ctx, "LeaveSyncAccount", 0); err != nil {
 		return err
 	}
-	_, _, srv, err := s.syncIdentity()
-	if err == nil {
-		if _, err := srv.do(ctx, syncClaimTimeout, http.MethodDelete, "/v1/devices/self", nil, syncAnswerMax); err != nil && ctx.Err() == nil {
+	// Without the turn an exchange would give the others back what takeAlong took.
+	unlock, err := s.syncTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	told := false
+	if _, _, srv, err := s.syncIdentity(); err == nil {
+		if err := s.takeAlong(ctx); err != nil {
+			slog.Warn("the other devices were not told which drafts this one sends", "err", err)
+		} else {
+			told = true
+		}
+		if _, err := srv.do(ctx, syncClaimTimeout, http.MethodDelete, "/v1/devices/self", nil, syncAnswerMax); err != nil {
 			slog.Warn("the Godwit account's server was not told that this device left", "err", err)
 		}
 	}
-	s.endSyncAccount(context.WithoutCancel(ctx), false)
+	s.dropSyncAccount(context.WithoutCancel(ctx), false, told)
+	return nil
+}
+
+// takeAlong tells the others what they do not know of the drafts yet, and that
+// those in this device's outbox leave with it: it sends them, and nobody else
+// does.
+func (s *Service) takeAlong(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, syncClaimTimeout)
+	defer cancel()
+	r, err := s.newSyncRound([]*syncKind{draftKind()})
+	if err != nil {
+		return err
+	}
+	if err := r.look(ctx); err != nil {
+		return err
+	}
+	held := map[*syncRow]bool{}
+	for _, row := range r.rows[kindDraft] {
+		if row.outbox == 0 || row.gone || row.version == 0 && row.pushes == 0 {
+			continue
+		}
+		if !row.applied { // another device's word on it waits
+			return ErrStaleDraft
+		}
+		row.changed, row.changedAt, held[row] = syncSent, r.now(), true
+	}
+	if _, err = r.push(ctx, syncClaimTimeout, func(row *syncRow) bool { return held[row] || row.outbox == 0 }); err != nil {
+		return err
+	}
+	for row := range held {
+		if row.dirty() { // it met another device's word
+			return ErrStaleDraft
+		}
+	}
 	return nil
 }
 
@@ -597,7 +706,7 @@ func (s *Service) ListSyncDevices(ctx context.Context) ([]SyncDevice, error) {
 	if err := s.readRoster(ctx, srv, keys, cfg); errors.Is(err, ErrSyncAccountUnreachable) && len(cfg.Roster) > 0 {
 		// as last listed
 	} else if err != nil {
-		s.syncFailed(ctx, err)
+		s.syncFailed(ctx, s.syncDevice(), err)
 		return nil, err
 	} else if err := s.saveRoster(ctx, cfg.Roster); err != nil {
 		return nil, err
@@ -643,7 +752,7 @@ func (s *Service) RemoveSyncDevice(ctx context.Context, id string) error {
 		return err
 	}
 	if _, err := srv.do(ctx, syncCallTimeout, http.MethodDelete, "/v1/devices/"+url.PathEscape(id), nil, syncAnswerMax); err != nil && !errors.Is(err, errSyncMissing) {
-		s.syncFailed(ctx, err)
+		s.syncFailed(ctx, s.syncDevice(), err)
 		return err
 	}
 	s.hearAccount()
@@ -666,7 +775,7 @@ func (s *Service) InviteSyncDevice(ctx context.Context, program bool) (SyncInvit
 	}
 	url, k, expires, err := s.inviteDevice(ctx, program)
 	if err != nil {
-		s.syncFailed(ctx, err)
+		s.syncFailed(ctx, s.syncDevice(), err)
 		return SyncInvite{}, err
 	}
 	return SyncInvite{URL: url, Key: k.String(), ExpiresAt: expires}, nil
@@ -709,7 +818,7 @@ func (s *Service) inviteByTransfer(ctx context.Context, p *devicePayload) (probl
 		p.Sync = &deviceSync{URL: url, Key: k.String()}
 	case errors.Is(err, ErrSyncAccountOff):
 	case errors.Is(err, ErrSyncAccountRevoked):
-		s.syncFailed(context.WithoutCancel(ctx), err)
+		s.syncFailed(context.WithoutCancel(ctx), s.syncDevice(), err)
 		return SyncProblemRevoked
 	case errors.Is(err, ErrSyncAccountServer):
 		return SyncProblemServer
@@ -829,12 +938,13 @@ func (s *Service) ProgramDraftCounts(ctx context.Context) ([]ProgramDrafts, erro
 
 // Times of the loop. Variables so tests can shorten them.
 var (
-	syncSettle  = 1500 * time.Millisecond // a change waits for the next keystroke this long
-	syncSettled = 4 * time.Second         // and no longer than this
-	syncRetry   = []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
+	syncLookEvery = 10 * time.Minute        // should something have changed here without a word
+	syncSettle    = 1500 * time.Millisecond // a change waits for the next keystroke this long
+	syncSettled   = 4 * time.Second         // and no longer than this
+	syncRetry     = []time.Duration{time.Second, 2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 )
 
-// hearAccount has the loop ask the server now.
+// hearAccount has the loop look at all that is here, and ask the server, now.
 func (s *Service) hearAccount() {
 	select {
 	case s.acct.hear <- struct{}{}:
@@ -924,8 +1034,11 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 		polled  chan error
 		endPoll = func() {}
 		fails   int
+		device  string // whose request waits at the server
+		often   = time.NewTicker(syncLookEvery)
 	)
 	defer settle.Stop()
+	defer often.Stop()
 	defer func() { endPoll() }()
 	due := func(wait time.Duration) {
 		if since.IsZero() {
@@ -954,8 +1067,8 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 				}
 				due(wait)
 			}
-			if ev.Type == events.SyncFinished || ev.Type == events.FoldersChanged { // what waited for a folder or an account
-				if rows, err := s.db.Query(ctx, "SELECT 1 FROM sync_records WHERE applied = 0 LIMIT 1"); err == nil && len(rows.Values) > 0 {
+			if ev.Type == events.SyncFinished || ev.Type == events.FoldersChanged { // a view may have waited for a folder, a draft for the mail it answers
+				if rows, err := s.db.Query(ctx, "SELECT 1 FROM sync_records WHERE applied = 0 AND gone = 0 AND kind = 'view' UNION ALL SELECT 1 FROM drafts d WHERE "+answerArrived+" LIMIT 1"); err == nil && len(rows.Values) > 0 {
 					all = true
 					due(syncSettle)
 				}
@@ -964,7 +1077,11 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 			kinds[draftKind()] = true
 			due(syncSettle)
 		case <-s.acct.hear:
-			all, ask = true, true
+			endPoll() // it may be another account by now
+			polled, all, ask = nil, true, true
+			due(0)
+		case <-often.C:
+			all = true
 			due(0)
 		case err := <-polled:
 			polled = nil
@@ -973,7 +1090,7 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 				ask = true
 				due(0)
 			case ctx.Err() == nil:
-				s.syncFailed(ctx, err)
+				s.syncFailed(ctx, device, err)
 				ask = true
 				since = time.Time{}
 				due(syncRetry[min(fails, len(syncRetry)-1)])
@@ -1015,7 +1132,7 @@ func (s *Service) followAccount(ctx context.Context, changes <-chan events.Event
 		if polled == nil && !ask && fails == 0 {
 			if cfg, _, srv, err := s.syncIdentity(); err == nil {
 				pctx, cancel := context.WithCancel(ctx)
-				endPoll = cancel
+				endPoll, device = cancel, cfg.Device
 				polled = make(chan error, 1)
 				go func(out chan<- error) {
 					defer cancel()
