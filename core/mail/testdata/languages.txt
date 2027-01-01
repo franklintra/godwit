@@ -1,0 +1,794 @@
+Made-up mail for TestLanguages. An entry starts with "@@ <languages>": the
+languages a good part of the sender's own text is in, the main one first, or
+"-" when it is too short, or no language, to say. "html" after it: the entry
+is an HTML body. Nothing here is from a real person or company.
+
+@@ fr
+Ok merci, bonne journée !
+@@ fr
+Bonjour Paul,
+
+Peux-tu m'envoyer le devis avant vendredi ? Je dois le présenter à la direction lundi matin.
+
+Merci d'avance,
+Claire
+@@ fr
+Salut, on se retrouve à 19h devant le cinéma ? J'ai pris les billets.
+@@ fr
+Madame, Monsieur,
+
+Nous accusons réception de votre demande et vous répondrons dans les meilleurs délais. Votre numéro de dossier est le 48213.
+
+Cordialement,
+Le service client
+@@ fr
+Bonjour, je vous ecris au sujet de la reunion de demain. Est-ce qu'on peut la decaler a 15h ? Desole pour le changement de derniere minute.
+@@ fr
+Hello tout le monde,
+
+Petit reminder : le kick-off du projet est décalé à jeudi, même heure, même call. Le deck est sur le drive, n'hésitez pas à mettre vos feedbacks en commentaire.
+
+A+
+Sam
+@@ fr
+Votre colis est arrivé. Présentez-vous au point relais avec une pièce d'identité avant le 14 mars. Suivre mon colis : https://example.com/de/sendungsverfolgung?nummer=123456789&sprache=deutsch
+@@ fr
+Cher client,
+
+Votre facture du mois de février est disponible dans votre espace personnel. Montant : 39,99 €. Le prélèvement aura lieu le 5 mars.
+
+Ceci est un message automatique, merci de ne pas y répondre.
+@@ fr
+Bonjour Jürgen,
+
+Voici l'adresse de Frau Müller : Bahnhofstrasse 12, 8001 Zürich. Le rendez-vous avec Herr Schneider von der Deutschen Bank est confirmé.
+
+Bien à toi,
+Hélène
+@@ fr
+Bonjour,
+
+Merci pour votre retour, c'est noté.
+
+Cordialement,
+Anne
+
+Diese E-Mail kann vertrauliche und/oder rechtlich geschützte Informationen enthalten. Wenn Sie nicht der richtige Adressat sind oder diese E-Mail irrtümlich erhalten haben, informieren Sie bitte sofort den Absender und vernichten Sie diese E-Mail. Das unerlaubte Kopieren sowie die unbefugte Weitergabe dieser E-Mail ist nicht gestattet.
+@@ fr
+Je suis d'accord avec ta proposition.
+
+Le 12 mars 2026 à 10:22, Anna Weber <anna@example.com> a écrit :
+> Hallo zusammen,
+> anbei findet ihr den Entwurf für das nächste Treffen. Bitte schaut ihn euch an
+> und gebt mir bis Freitag Bescheid, ob ihr damit einverstanden seid.
+> Viele Grüße
+> Anna
+@@ fr
+C'est parfait pour moi, on signe.
+
+-----Message d'origine-----
+De : Marco Rossi
+Envoyé : lundi 3 février 2026 09:12
+Objet : Contratto
+
+Buongiorno, in allegato trova il contratto che abbiamo discusso la settimana scorsa. Resto a disposizione per qualsiasi chiarimento.
+@@ fr
+On teste ça demain ? Le script plante ici :
+
+func main() {
+	for i := 0; i < 10; i++ {
+		fmt.Println("der die das und nicht", i)
+	}
+}
+
+Je pense que la boucle est mauvaise.
+@@ fr
+Coucou mamie, on est bien arrivés ! Les enfants sont ravis, il fait beau et la mer est chaude. On t'appelle ce soir. Gros bisous
+@@ fr
+Votre réservation est confirmée
+
+Hôtel : Gasthof zum Goldenen Hirschen, Rothenburg ob der Tauber
+Arrivée : 12 juillet
+Départ : 15 juillet
+Nombre de personnes : 2
+
+Annulation gratuite jusqu'au 10 juillet.
+@@ fr
+Bonsoir à tous,
+Le procès-verbal de l'assemblée générale est en pièce jointe. Les copropriétaires absents disposent de deux mois pour contester les décisions. Le syndic reste à votre disposition.
+@@ fr
+je serai en retard desole, commencez sans moi
+@@ fr
+Bonjour, est-ce que le poste est toujours à pourvoir ? Je suis développeur depuis six ans et votre annonce m'intéresse beaucoup. Vous trouverez mon CV ci-joint.
+@@ fr
+Re bonjour,
+Voici les liens :
+https://example.com/a
+https://example.com/b
+https://example.com/c
+Dis-moi si ça marche chez toi.
+@@ fr
+Chers parents, la sortie scolaire de mardi est annulée à cause de la météo. Elle sera reportée à une date ultérieure. Les élèves auront cours normalement.
+@@ fr
+Nouvelle connexion à votre compte
+
+Nous avons détecté une connexion depuis un nouvel appareil. Si c'était vous, vous n'avez rien à faire. Sinon, changez votre mot de passe.
+@@ fr
+Bonjour,
+
+Je vous confirme notre entretien du 4 avril.
+
+Bien cordialement,
+Katrin Vogel
+Leiterin Personalabteilung
+Muster Versicherungen AG
+Postfach 120, 3000 Bern
+Tel. +41 31 555 00 00
+@@ fr html
+<html><head><style>.der{color:red} .und{margin:0}</style></head><body><p>Bonjour Luc,</p><p>Le chantier commence lundi. Les ouvriers arriveront vers 8h, pensez &agrave; d&eacute;gager l'acc&egrave;s.</p><p>Bonne soir&eacute;e</p></body></html>
+@@ fr html
+<div dir="ltr">Oui, ça me va très bien.</div><br><div class="gmail_quote"><div dir="ltr">Am Mo., 2. März 2026 um 09:14 Uhr schrieb Jonas &lt;jonas@example.com&gt;:<br></div><blockquote>Hallo Marie, können wir das Treffen auf Mittwoch verschieben? Ich bin am Dienstag leider den ganzen Tag unterwegs und komme erst am Abend zurück.</blockquote></div>
+@@ fr html
+<table><tr><td>Récapitulatif de votre commande</td></tr><tr><td>1 × Küchenmesser Solingen</td><td>49,00 €</td></tr><tr><td>1 × Schneidebrett aus Holz</td><td>19,00 €</td></tr><tr><td>Livraison offerte</td></tr><tr><td>Merci pour votre achat et à bientôt sur notre site !</td></tr></table>
+@@ fr html
+<p>Bonjour,</p><p>La maintenance est prévue cette nuit entre 2h et 4h. Le service sera coupé pendant quelques minutes.</p><pre>ALTER TABLE users ADD COLUMN sprache TEXT; -- nicht ohne die Sicherung ausführen, sonst ist alles weg</pre><p>L'équipe technique</p>
+@@ fr
+Bonjour Maria, tout est prêt pour samedi. Rendez-vous à la Piazza del Duomo à midi, puis déjeuner chez Da Enzo al 29. Ciao !
+@@ fr
+Info trafic : ligne 4 interrompue entre Montparnasse et Châtelet. Reprise estimée à 18h30.
+@@ fr
+Merci beaucoup pour ton aide, tu m'as sauvé la vie. Je te revaudrai ça !
+@@ fr
+Avis d'échéance
+
+Loyer de mars : 850 €
+Charges : 60 €
+Total à payer avant le 5 : 910 €
+
+@@ en
+Ok thanks, see you tomorrow
+@@ en
+Hi John,
+
+Could you send me the report before Friday? I have to show it to the board on Monday morning.
+
+Thanks,
+Kate
+@@ en
+Your order has shipped! Track your package with the link below. It should arrive by Thursday.
+@@ en
+Hi all, the office will be closed on Monday for the bank holiday. Please plan your deliveries accordingly.
+@@ en
+Dear customer,
+
+We have received your request and will get back to you within two working days. Your ticket number is 48213.
+
+Kind regards,
+The support team
+@@ en
+Hey, are you around tonight? We are going to the pub at 8 if you want to join.
+@@ en
+Hi Hans,
+
+Please find attached the minutes of the meeting in Düsseldorf. Herr Weber from the Bundesministerium für Wirtschaft could not attend.
+
+Best regards,
+Sophie
+@@ en
+Sounds good to me.
+
+Am 03.02.2026 um 14:10 schrieb Peter Schulz:
+> Hallo Tom,
+> ich habe die Unterlagen geprüft und würde vorschlagen, dass wir den Vertrag
+> bis Ende der Woche unterschreiben. Ist das für dich in Ordnung?
+@@ en
+This is what I changed in the config, let me know if it works for you.
+
+server:
+  sprache: de
+  nachricht: "Bitte warten Sie, die Seite wird geladen"
+
+I will deploy it tonight.
+@@ en
+Thanks for the update. I have no further questions.
+
+--
+Stefan Brandt
+Geschäftsführer
+Brandt Maschinenbau GmbH
+Sitz der Gesellschaft: Hamburg, Registergericht: Amtsgericht Hamburg
+@@ en
+Your weekly summary: 12 new followers, 3 mentions and 48 likes. See what you missed.
+@@ en
+Hello,
+
+I'm writing about the apartment on Rua Augusta. Is it still available from September? We are a couple with no pets.
+
+Many thanks,
+Ines and Tiago
+@@ en
+Security alert: a new device signed in to your account. If this was not you, please reset your password right away.
+@@ en
+Running late, start without me
+@@ en
+Dear Dr. Nguyen, thank you for submitting your manuscript. The reviewers have recommended major revisions, which are listed below. Please return the revised version within sixty days.
+@@ en
+Hi team, quick reminder that timesheets are due today. Anyone who has not filled theirs in will be paid next month.
+@@ en html
+<html><body><p>Hi Marta,</p><p>The flight is booked. We land in Madrid at 10:40 and leave on Sunday evening.</p><p>See you there,<br>Ben</p><hr><p style="font-size:9px">Este mensaje y sus archivos adjuntos van dirigidos exclusivamente a su destinatario y pueden contener información confidencial sometida a secreto profesional. No está permitida su reproducción o distribución sin la autorización expresa del remitente.</p></body></html>
+@@ en html
+<div>Yes, go ahead.</div><div id="appendonsend"></div><hr><div id="divRplyFwdMsg"><b>Von:</b> Lena Koch<br><b>Gesendet:</b> Montag, 2. Februar 2026<br><b>Betreff:</b> Freigabe</div><div>Guten Morgen, können Sie bitte die Freigabe für das neue Angebot erteilen? Der Kunde wartet seit gestern auf eine Antwort.</div>
+@@ en
+We've updated our terms of service. The changes take effect on 1 May. By continuing to use the app after that date, you agree to the new terms.
+@@ en
+Lunch at Zum Alten Markt? They do a great Schnitzel mit Kartoffelsalat and the Apfelstrudel is the best in town.
+@@ en
+Can you review my pull request when you get a minute? It fixes the crash on startup and adds a test.
+@@ en
+Happy birthday! Hope you have a lovely day and eat far too much cake.
+@@ en
+Invoice 2026-118 is attached. Payment is due within 30 days. Please use the invoice number as the reference.
+@@ en
+no worries, take your time
+@@ en
+The package could not be delivered because nobody was home. You can pick it up at the post office from tomorrow.
+
+@@ de
+Hallo zusammen,
+
+anbei findet ihr das Protokoll der letzten Sitzung. Bitte gebt mir bis Freitag Bescheid, falls etwas fehlt.
+
+Viele Grüße
+Jonas
+@@ de
+Sehr geehrte Damen und Herren,
+
+hiermit kündige ich meinen Vertrag mit der Nummer 48213 fristgerecht zum nächstmöglichen Zeitpunkt. Bitte bestätigen Sie mir den Eingang der Kündigung schriftlich.
+
+Mit freundlichen Grüßen
+Petra Lang
+@@ de
+Ihre Bestellung wurde versandt. Sie können die Sendung jederzeit online verfolgen. Die Lieferung erfolgt voraussichtlich am Donnerstag.
+@@ de
+Hi Max, kommst du heute Abend auch? Wir treffen uns um acht am Bahnhof und gehen dann was essen.
+@@ de
+Guten Tag
+
+Ihre Rechnung ist ab sofort in Ihrem Kundenkonto verfügbar. Der Betrag wird in den nächsten Tagen von Ihrem Konto abgebucht.
+
+Freundliche Grüsse
+Ihr Kundendienst
+@@ de
+Hallo Herr Weber,
+
+vielen Dank für Ihre Nachricht. Ich habe die Unterlagen erhalten und melde mich nächste Woche bei Ihnen.
+
+Beste Grüße
+Sabine Kurz
+
+This e-mail may contain confidential and/or privileged information. If you are not the intended recipient (or have received this e-mail in error) please notify the sender immediately and destroy this e-mail. Any unauthorized copying, disclosure or distribution of the material in this e-mail is strictly forbidden.
+@@ de
+Passt für mich, danke dir. Ich bringe die Getränke mit und du kümmerst dich um das Essen.
+
+On Mon, 2 Feb 2026 at 10:12, Kate Miller <kate@example.com> wrote:
+> Hi Jan, are we still on for Saturday? I was thinking that we could do a barbecue
+> if the weather stays nice. Let me know what you think.
+@@ de html
+<html><body><h1>Der große Frühlingsverkauf</h1><p>Sparen Sie jetzt bis zu 50 % auf alle Gartenmöbel. Nur noch bis Sonntag!</p><p>Wenn Sie diesen Newsletter nicht mehr erhalten möchten, klicken Sie <a href="https://example.com/en/unsubscribe-from-the-list">hier</a>.</p></body></html>
+@@ de
+Ich komme ein bisschen spaeter, der Zug hat wieder Verspaetung. Fangt ruhig schon ohne mich an.
+@@ de
+Liebe Eltern, der Ausflug am Dienstag muss wegen des Wetters leider ausfallen. Der Unterricht findet wie gewohnt statt.
+
+@@ de fr
+Sehr geehrte Kundin, sehr geehrter Kunde
+
+Wir passen unsere Allgemeinen Geschäftsbedingungen per 1. Mai an. Die neuen Bedingungen finden Sie auf unserer Website. Sie müssen nichts unternehmen.
+
+Chère cliente, cher client,
+
+Nous adaptons nos conditions générales au 1er mai. Vous trouverez les nouvelles conditions sur notre site. Vous n'avez rien à faire.
+@@ de en
+(English version below)
+
+Liebe Kolleginnen und Kollegen,
+
+am Montag wird das Gebäude wegen Wartungsarbeiten geschlossen. Bitte arbeitet an diesem Tag von zu Hause.
+
+Dear colleagues,
+
+On Monday the building will be closed for maintenance. Please work from home on that day.
+@@ de fr it
+Guten Tag, Ihre Karte läuft Ende Monat ab. Sie erhalten die neue Karte in den nächsten Tagen per Post.
+
+Bonjour, votre carte arrive à échéance à la fin du mois. Vous recevrez la nouvelle carte ces prochains jours par la poste.
+
+Buongiorno, la sua carta scade alla fine del mese. Riceverà la nuova carta nei prossimi giorni per posta.
+@@ nl en
+Beste collega's, volgende week is er geen vergadering omdat veel mensen op vakantie zijn. We zien elkaar weer in september.
+
+Dear colleagues, there is no meeting next week because many people are on holiday. We will see each other again in September.
+@@ es en
+Hola a todos: la conferencia empieza el lunes a las nueve. Les pedimos que lleguen con tiempo para recoger su acreditación.
+
+Hello everyone: the conference starts on Monday at nine. Please arrive early so that you can pick up your badge.
+
+@@ nl
+Hallo allemaal,
+
+In de bijlage vinden jullie het verslag van de laatste vergadering. Laat het me weten als er iets ontbreekt.
+
+Groeten,
+Sanne
+@@ nl
+Beste klant, uw bestelling is verzonden. U kunt het pakket volgen via de onderstaande link. De bezorging is morgen tussen 10 en 12 uur.
+@@ nl
+Hoi Bram, ben je vanavond thuis? Dan kom ik even langs om de boeken terug te brengen.
+@@ nl
+Geachte heer De Vries,
+
+Hierbij bevestig ik onze afspraak van dinsdag 4 maart om 14.00 uur. Wij ontvangen u graag op ons kantoor in Utrecht.
+
+Met vriendelijke groet,
+Marieke Bakker
+@@ nl
+Uw factuur staat klaar. Het bedrag wordt rond de vijfde van de maand van uw rekening afgeschreven.
+@@ nl
+De trein heeft vertraging, ik ben er pas om half tien. Begin maar zonder mij.
+@@ nl
+We hebben een nieuwe aanmelding op je account gezien. Was jij dit niet? Wijzig dan meteen je wachtwoord.
+@@ nl
+Het was heel gezellig gisteren! Volgende keer komen jullie bij ons eten.
+
+@@ es
+Hola Marta:
+
+¿Me puedes mandar el informe antes del viernes? Lo tengo que presentar el lunes por la mañana.
+
+Gracias,
+Luis
+@@ es
+Estimado cliente, hemos recibido su solicitud y le responderemos lo antes posible. Su número de referencia es el 48213.
+@@ es
+Tu pedido ya está en camino. Puedes seguir el envío desde tu cuenta. Llegará el jueves.
+@@ es
+Oye, ¿vienes esta noche? Hemos quedado a las nueve en la plaza con los demás.
+@@ es
+Les informamos de que el próximo lunes la oficina permanecerá cerrada por ser festivo. Disculpen las molestias.
+@@ es
+Hemos detectado un nuevo inicio de sesión en su cuenta. Si no ha sido usted, cambie la contraseña de inmediato.
+@@ es
+Muchas gracias por todo, la cena estuvo riquísima y los niños se lo pasaron muy bien.
+@@ es
+Adjunto la factura del mes de febrero. El plazo de pago es de treinta días a partir de la fecha de emisión.
+
+Un saludo,
+Carmen
+
+@@ pt
+Olá Marta,
+
+Podes enviar-me o relatório até sexta-feira? Tenho de o apresentar na segunda de manhã.
+
+Obrigado,
+Rui
+@@ pt
+Prezado cliente, recebemos a sua solicitação e responderemos o mais breve possível. O número do seu protocolo é 48213.
+@@ pt
+Seu pedido foi enviado e deve chegar até quinta-feira. Você pode acompanhar a entrega pelo aplicativo.
+@@ pt
+Oi, você vem hoje à noite? A gente marcou às nove no bar da esquina com o pessoal.
+@@ pt
+Informamos que o escritório estará encerrado na próxima segunda-feira por ser feriado. Pedimos desculpa pelo incómodo.
+@@ pt
+Muito obrigada por tudo, o jantar estava ótimo e as crianças adoraram.
+@@ pt
+Segue em anexo a fatura do mês de fevereiro. O pagamento deve ser feito em até trinta dias.
+@@ pt
+Detectamos um novo acesso à sua conta. Se não foi você, altere a sua senha agora mesmo.
+
+@@ it
+Ciao Marta,
+
+mi puoi mandare la relazione entro venerdì? Devo presentarla lunedì mattina.
+
+Grazie,
+Luca
+@@ it
+Gentile cliente, abbiamo ricevuto la sua richiesta e le risponderemo il prima possibile. Il numero della pratica è 48213.
+@@ it
+Il tuo ordine è stato spedito. Puoi seguire la spedizione dal tuo account. Arriverà giovedì.
+@@ it
+Ehi, vieni stasera? Ci vediamo alle nove in piazza con gli altri.
+@@ it
+Si informa che lunedì prossimo gli uffici resteranno chiusi per festività. Ci scusiamo per il disagio.
+@@ it
+Grazie mille di tutto, la cena era buonissima e i bambini si sono divertiti molto.
+@@ it
+In allegato trova la fattura del mese di febbraio. Il pagamento è previsto entro trenta giorni.
+
+Cordiali saluti,
+Giulia
+@@ it
+Abbiamo rilevato un nuovo accesso al suo account. Se non è stato lei, cambi subito la password.
+
+@@ da
+Hej alle sammen,
+
+Her er referatet fra det sidste møde. Giv mig besked inden fredag, hvis der mangler noget.
+
+Venlig hilsen
+Mette
+@@ da
+Din pakke er på vej. Du kan følge den via linket nedenfor. Den bliver leveret på torsdag.
+@@ da
+Hej Lars, kommer du også i aften? Vi mødes klokken otte ved stationen og går ud og spiser bagefter.
+@@ da
+Vi har modtaget din henvendelse og vender tilbage hurtigst muligt. Dit sagsnummer er 48213.
+@@ da
+Mange tak for sidst, det var rigtig hyggeligt. Næste gang skal I komme hjem til os.
+@@ da
+Toget er forsinket, så jeg kommer først efter klokken ni. I skal bare begynde uden mig.
+
+@@ no
+Hei alle sammen,
+
+Her er referatet fra forrige møte. Gi meg beskjed innen fredag hvis noe mangler.
+
+Vennlig hilsen
+Ingrid
+@@ no
+Pakken din er på vei. Du kan følge den via lenken nedenfor. Den blir levert på torsdag.
+@@ no
+Hei Lars, kommer du også i kveld? Vi møtes klokka åtte ved stasjonen og går ut og spiser etterpå.
+@@ no
+Vi har mottatt henvendelsen din og svarer så snart vi kan. Saksnummeret ditt er 48213.
+@@ no
+Tusen takk for sist, det var veldig hyggelig. Neste gang må dere komme hjem til oss.
+@@ no
+Toget er forsinket, så jeg kommer ikke før etter klokka ni. Bare begynn uten meg.
+
+@@ sv
+Hej allihopa,
+
+Här kommer protokollet från förra mötet. Hör av er innan fredag om något saknas.
+
+Vänliga hälsningar
+Karin
+@@ sv
+Ditt paket är på väg. Du kan följa det via länken nedan. Det levereras på torsdag.
+@@ sv
+Hej Lars, kommer du också ikväll? Vi ses klockan åtta vid stationen och går och äter sedan.
+@@ sv
+Vi har tagit emot ditt ärende och återkommer så snart vi kan. Ditt ärendenummer är 48213.
+@@ sv
+Tack så mycket för senast, det var jättetrevligt. Nästa gång får ni komma hem till oss.
+@@ sv
+Tåget är försenat så jag kommer inte förrän efter nio. Börja gärna utan mig.
+
+@@ fi
+Hei kaikille,
+
+Tässä on viime kokouksen pöytäkirja. Ilmoittakaa minulle perjantaihin mennessä, jos jotain puuttuu.
+
+Ystävällisin terveisin
+Päivi
+@@ fi
+Pakettisi on matkalla. Voit seurata lähetystä alla olevasta linkistä. Se toimitetaan torstaina.
+@@ fi
+Kiitos paljon viestistäsi! Minulle sopii hyvin, nähdään huomenna kello kahdeksan aseman edessä.
+@@ fi
+Olemme vastaanottaneet yhteydenottosi ja vastaamme sinulle mahdollisimman pian.
+
+@@ pl
+Cześć wszystkim,
+
+w załączniku przesyłam protokół z ostatniego spotkania. Dajcie mi znać do piątku, jeśli czegoś brakuje.
+
+Pozdrawiam
+Ania
+@@ pl
+Szanowni Państwo, informujemy, że w poniedziałek biuro będzie nieczynne. Przepraszamy za utrudnienia.
+@@ pl
+Twoja paczka jest w drodze. Możesz ją śledzić na swoim koncie. Dostarczymy ją w czwartek.
+@@ pl
+Hej, przyjdziesz dzis wieczorem? Spotykamy sie o osmej pod dworcem, a potem idziemy cos zjesc.
+@@ pl
+Dziękuję bardzo za wszystko, kolacja była pyszna i dzieci świetnie się bawiły.
+@@ pl
+Otrzymaliśmy Pani zgłoszenie i odpowiemy tak szybko, jak to możliwe. Numer sprawy to 48213.
+
+@@ cs
+Ahoj všichni,
+
+v příloze posílám zápis z poslední schůzky. Dejte mi prosím vědět do pátku, pokud něco chybí.
+
+S pozdravem
+Jana
+@@ cs
+Vaše zásilka je na cestě. Můžete ji sledovat ve svém účtu. Doručíme ji ve čtvrtek.
+@@ cs
+Děkuji moc za všechno, večeře byla výborná a děti si to užily.
+@@ cs
+Dobrý den, obdrželi jsme váš požadavek a odpovíme vám co nejdříve.
+@@ sk
+Ahojte všetci,
+
+v prílohe posielam zápis z posledného stretnutia. Dajte mi prosím vedieť do piatku, ak niečo chýba.
+
+S pozdravom
+Zuzana
+@@ sk
+Vaša zásielka je na ceste. Môžete ju sledovať vo svojom účte. Doručíme ju vo štvrtok.
+@@ hu
+Sziasztok,
+
+mellékelten küldöm a legutóbbi megbeszélés jegyzőkönyvét. Kérlek, péntekig szóljatok, ha valami hiányzik.
+
+Üdvözlettel,
+Eszter
+@@ hu
+Csomagja úton van. A szállítást nyomon követheti a fiókjában. Csütörtökön kézbesítjük.
+@@ hu
+Köszönöm szépen a segítséget, nagyon örültem neki. Holnap este nyolckor találkozunk az állomás előtt.
+@@ ro
+Bună tuturor,
+
+vă trimit în atașament procesul-verbal al ultimei ședințe. Vă rog să îmi spuneți până vineri dacă lipsește ceva.
+
+Cu stimă,
+Ioana
+@@ ro
+Comanda dumneavoastră a fost expediată. Puteți urmări coletul din contul dumneavoastră. Va ajunge joi.
+@@ ro
+Multumesc mult pentru ajutor, chiar am avut nevoie. Ne vedem maine la ora opt in fata garii.
+@@ tr
+Herkese merhaba,
+
+son toplantının tutanağını ekte bulabilirsiniz. Eksik bir şey varsa lütfen cuma gününe kadar bana haber verin.
+
+İyi çalışmalar,
+Elif
+@@ tr
+Siparişiniz kargoya verildi. Gönderinizi hesabınızdan takip edebilirsiniz. Perşembe günü teslim edilecek.
+@@ tr
+Her şey için çok teşekkür ederim, yemek çok güzeldi. Yarın akşam saat sekizde istasyonun önünde buluşalım.
+@@ vi
+Chào mọi người,
+
+Tôi gửi kèm biên bản cuộc họp lần trước. Nếu thiếu gì thì hãy báo cho tôi trước thứ sáu nhé.
+
+Trân trọng,
+Lan
+@@ vi
+Đơn hàng của bạn đã được gửi đi. Bạn có thể theo dõi đơn hàng trong tài khoản của mình.
+@@ id
+Halo semuanya,
+
+berikut saya lampirkan notulen rapat terakhir. Tolong beri tahu saya sebelum hari Jumat jika ada yang kurang.
+
+Terima kasih,
+Dewi
+@@ id
+Pesanan Anda sudah dikirim. Anda dapat melacak paket ini melalui akun Anda. Paket akan tiba pada hari Kamis.
+@@ ca
+Hola a tothom,
+
+us envio l'acta de l'última reunió. Si us plau, digueu-me abans de divendres si hi falta alguna cosa.
+
+Salutacions,
+Núria
+@@ ca
+La teva comanda ja és en camí. Pots seguir l'enviament des del teu compte. Arribarà dijous amb el missatger.
+@@ hr
+Bok svima,
+
+u privitku šaljem zapisnik s prošlog sastanka. Molim vas, javite mi do petka ako nešto nedostaje.
+
+Lijep pozdrav,
+Ivana
+@@ sl
+Živjo vsi,
+
+v priponki pošiljam zapisnik zadnjega sestanka. Prosim, sporočite mi do petka, če kaj manjka.
+
+Lep pozdrav,
+Maja
+@@ et
+Tere kõigile,
+
+saadan manusega viimase koosoleku protokolli. Palun andke mulle reedeks teada, kui midagi on puudu.
+
+Parimate soovidega
+Liis
+@@ lv
+Sveiki visiem,
+
+pielikumā nosūtu pēdējās sanāksmes protokolu. Lūdzu, dodiet man ziņu līdz piektdienai, ja kaut kā trūkst.
+
+Ar cieņu
+Ilze
+@@ lt
+Sveiki visi,
+
+priede siunčiu paskutinio susitikimo protokolą. Prašau pranešti man iki penktadienio, jei ko nors trūksta.
+
+Pagarbiai
+Rasa
+
+@@ ru
+Всем привет!
+
+Во вложении протокол последнего совещания. Сообщите мне, пожалуйста, до пятницы, если чего-то не хватает.
+
+С уважением,
+Ольга
+@@ ru
+Ваш заказ отправлен. Вы можете отследить посылку в личном кабинете. Доставка ожидается в четверг.
+@@ ru
+Спасибо большое за помощь! Завтра встречаемся в восемь у вокзала.
+@@ ru
+Здравствуйте, Jean-Pierre! Высылаю счёт за февраль. Оплата в течение тридцати дней. Best regards, Dmitry
+@@ uk
+Усім привіт!
+
+У вкладенні протокол останньої наради. Повідомте мене, будь ласка, до п'ятниці, якщо чогось бракує.
+
+З повагою,
+Оксана
+@@ uk
+Ваше замовлення відправлено. Ви можете відстежити посилку в особистому кабінеті. Доставка очікується в четвер.
+@@ bg
+Здравейте на всички,
+
+прилагам протокола от последната среща. Моля, пишете ми до петък, ако нещо липсва.
+
+Поздрави,
+Мария
+@@ sr
+Здраво свима,
+
+у прилогу шаљем записник са прошлог састанка. Молим вас, јавите ми до петка ако нешто недостаје.
+
+Срдачан поздрав,
+Јелена
+@@ el
+Γεια σας,
+
+σας στέλνω συνημμένα τα πρακτικά της τελευταίας συνάντησης. Ενημερώστε με μέχρι την Παρασκευή αν λείπει κάτι.
+
+Με εκτίμηση,
+Ελένη
+@@ el
+Η παραγγελία σας έχει αποσταλεί. Μπορείτε να παρακολουθείτε το δέμα από τον λογαριασμό σας.
+@@ he
+שלום לכולם,
+
+מצורף פרוטוקול הישיבה האחרונה. אנא הודיעו לי עד יום שישי אם חסר משהו.
+
+בברכה,
+נועה
+@@ he
+ההזמנה שלך נשלחה. אפשר לעקוב אחרי החבילה דרך החשבון שלך.
+@@ ar
+مرحباً بالجميع،
+
+أرفقت لكم محضر الاجتماع الأخير. يرجى إبلاغي قبل يوم الجمعة إذا كان هناك شيء ناقص.
+
+مع أطيب التحيات،
+ليلى
+@@ ar
+تم شحن طلبك. يمكنك تتبع الطرد من خلال حسابك. سيصل يوم الخميس.
+@@ fa
+سلام به همه،
+
+صورت‌جلسهٔ جلسهٔ قبل را پیوست کرده‌ام. لطفاً اگر چیزی کم است تا جمعه به من خبر بدهید.
+
+با احترام،
+مریم
+@@ ja
+皆様
+
+お疲れ様です。先日の会議の議事録を添付いたします。不足している点がございましたら、金曜日までにご連絡ください。
+
+よろしくお願いいたします。
+田中
+@@ ja
+ご注文の商品を発送いたしました。お届け予定日は木曜日です。
+@@ ja
+明日の打ち合わせは Zoom で行います。URL は https://example.com/j/123 です。Marketing Team も参加します。
+@@ ko
+안녕하세요,
+
+지난 회의의 회의록을 첨부합니다. 빠진 내용이 있으면 금요일까지 알려 주세요.
+
+감사합니다.
+김민지 드림
+@@ ko
+주문하신 상품이 발송되었습니다. 배송은 목요일에 완료될 예정입니다.
+@@ zh-Hans
+大家好：
+
+附件是上次会议的纪要。如果有遗漏，请在星期五之前告诉我。
+
+谢谢！
+王芳
+@@ zh-Hans
+您的订单已发货，您可以在账户中查看物流信息，预计星期四送达。
+@@ zh-Hant
+大家好：
+
+附件是上次會議的紀錄。如果有遺漏，請在星期五之前告訴我。
+
+謝謝！
+陳怡君
+@@ zh-Hant
+您的訂單已出貨，您可以在帳戶中查詢物流資訊，預計星期四送達。
+@@ th
+สวัสดีทุกคน ผมแนบรายงานการประชุมครั้งล่าสุดมาด้วย หากมีอะไรขาดหายไป กรุณาแจ้งให้ทราบภายในวันศุกร์
+@@ hi
+सभी को नमस्ते, पिछली बैठक का कार्यवृत्त संलग्न है। अगर कुछ छूट गया हो तो कृपया शुक्रवार तक मुझे बताएं।
+
+@@ -
+👍
+@@ -
+Ok
+@@ -
+OK!
+
+Jean
+@@ -
+https://example.com/angebote/die-besten-der-woche
+@@ -
+482913
+@@ -
+Max Mustermann
+Musterstraße 1
+12345 Berlin
+@@ -
+IMG_2041.jpg
+IMG_2042.jpg
+@@ -
+
+@@ -
+Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
+@@ -
+-----BEGIN PGP MESSAGE-----
+
+hQEMA1x0k3Jd0vQpAQf/Z2VoZWltZSBOYWNocmljaHQgZGllIG5pZW1hbmQgbGVz
+ZW4ga2FubiB1bmQgZGFyZg==
+=aB3d
+-----END PGP MESSAGE-----
+@@ -
+Am Di., 3. Feb. 2026 um 14:10 Uhr schrieb Jan Kern <jan@example.com>:
+> Hallo Luc,
+> die Lieferung kommt erst nächste Woche an. Ich melde mich, sobald ich mehr
+> weiß, und schicke dir dann auch die Rechnung.
+
+Ok merci
+@@ de
+---------- Forwarded message ---------
+Von: Jan Kern <jan@example.com>
+Date: Di., 3. Feb. 2026 um 14:10 Uhr
+Subject: Lieferung
+To: Luc <luc@example.com>
+
+Hallo Luc, die Lieferung kommt erst nächste Woche an. Ich melde mich, sobald ich mehr weiß.
+@@ -
+Ça marche
+
+Gesendet von meinem iPhone
+@@ de
+CAUTION: This email originated from outside of the organization. Do not click links or open attachments unless you recognize the sender and know the content is safe.
+
+Guten Tag, das Angebot liegt bei. Es ist bis Ende des Monats gültig.
+@@ sv
+Jag håller med.
+
+Den tis 3 feb. 2026 kl 14:10 skrev Kate Miller <kate@example.com>:
+
+Hi Lars, I think that we should move the launch to the autumn, because the team needs more time for the tests. What do you think about it?
+@@ en html
+<div>Thanks, that works for us.</div><div class="gmail_signature"><div>Lukas Brunner</div><div>Leiter Vertrieb und Marketing für die Schweiz und Österreich</div><div>Wir freuen uns auf Ihren Besuch in unserem neuen Geschäft in der Altstadt!</div></div>
+@@ pt html
+<div style="display:none">See what is new this week and what you have missed</div><h2>Novidades da semana</h2><p>Confira as ofertas que preparamos para você. O frete é grátis em todas as compras até domingo.</p>
