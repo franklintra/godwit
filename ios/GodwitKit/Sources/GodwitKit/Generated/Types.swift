@@ -4964,12 +4964,14 @@ extension Core {
         public var id: Int = 0
         public var text: String = ""
         public var preserveHTML: Bool = false
+        public var lang: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
             case kind = "Kind"
             case id = "ID"
             case text = "Text"
             case preserveHTML = "PreserveHTML"
+            case lang = "Lang"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -4977,6 +4979,7 @@ extension Core {
             if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .text) { text = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .preserveHTML) { preserveHTML = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .lang) { lang = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -4984,6 +4987,7 @@ extension Core {
             try c.encode(id, forKey: .id)
             try c.encode(text, forKey: .text)
             try c.encode(preserveHTML, forKey: .preserveHTML)
+            try c.encode(lang, forKey: .lang)
         }
     }
 }
