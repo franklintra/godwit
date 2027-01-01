@@ -440,8 +440,11 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 			changes = append(changes, change{stmts: unlocate(id, f.id), id: id, tids: []int64{store.Int(v[3])}})
 		case !ok:
 			stmts := goneFrom(id, f.id)
-			if f.role == RoleSnoozed {
+			switch f.role {
+			case RoleSnoozed:
 				stmts = append(append(stmts, broughtBack(id, f.id)...), follow(id, f.id, stable)...)
+			case "inbox":
+				stmts = append(stmts, leftInbox(id, f.id))
 			}
 			changes = append(changes, change{stmts: stmts, id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:

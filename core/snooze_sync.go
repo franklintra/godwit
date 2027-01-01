@@ -565,7 +565,7 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 			if err != nil {
 				return err
 			}
-			if refs, err = s.undeleted(ctx, folderID, refs); err != nil {
+			if refs, err = s.standing(ctx, folderID, refs); err != nil {
 				return err
 			}
 			if len(refs) > 0 {
@@ -602,18 +602,20 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 	return refused
 }
 
-// undeleted is refs without the state messages of the snooze folder that are
-// flagged \Deleted: removed, on a server that cannot expunge one alone.
-func (s *Service) undeleted(ctx context.Context, folderID int64, refs []backend.MessageRef) ([]backend.MessageRef, error) {
-	rows, err := s.db.Query(ctx, "SELECT server_ref FROM snooze_locations WHERE folder_id = ? AND deleted != 0", folderID)
+// standing are those of refs, state messages that the server found in the snooze
+// folder, which this device has read there and which are not flagged \Deleted:
+// that one is removed, on a server that cannot expunge one alone. No fetch
+// reports one that was flagged before this device saw it.
+func (s *Service) standing(ctx context.Context, folderID int64, refs []backend.MessageRef) ([]backend.MessageRef, error) {
+	rows, err := s.db.Query(ctx, "SELECT server_ref FROM snooze_locations WHERE folder_id = ? AND deleted = 0", folderID)
 	if err != nil {
 		return nil, err
 	}
-	gone := map[backend.MessageRef]bool{}
+	known := map[backend.MessageRef]bool{}
 	for _, r := range rows.Values {
-		gone[backend.MessageRef(store.Str(r[0]))] = true
+		known[backend.MessageRef(store.Str(r[0]))] = true
 	}
-	return slices.DeleteFunc(refs, func(ref backend.MessageRef) bool { return gone[ref] }), nil
+	return slices.DeleteFunc(refs, func(ref backend.MessageRef) bool { return !known[ref] }), nil
 }
 
 // renewSnooze readies o, which the server does not have or no longer, to be

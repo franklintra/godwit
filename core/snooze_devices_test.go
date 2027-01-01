@@ -892,39 +892,45 @@ func TestSnoozeBackOrAnotherTime(t *testing.T) {
 // it. The first goes on, and the mail waits until its time.
 func TestSnoozeStateTidiedOnEveryServer(t *testing.T) {
 	for name := range stormServers {
-		if name == "gmail" {
-			continue // nothing is cut off between its labels
-		}
-		t.Run(name, func(t *testing.T) {
-			im, ds := newDevices(t, 2, stormServers[name]...)
-			a, b := ds[0], ds[1]
-			putThree(t, a)
-			a.sync(t)
-			im.DropBeforeNextCopy()
-			im.DropBeforeNextMove()
-			a.snooze(t, a.clock.Now().Add(100*time.Hour), "old@x")
-			require.Error(t, a.s.SyncNow(bg, a.acc.ID))
-			im.ClearFaults()
-			b.sync(t)
-			b.later(t, 2*time.Hour)
-			b.sync(t)
-			a.later(t, 3*time.Hour)
-			for range 3 {
+		for _, cut := range []string{"before the move", "after the append"} {
+			if name == "gmail" && cut == "before the move" {
+				continue // nothing is cut off between its labels
+			}
+			t.Run(name+", cut off "+cut, func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				a, b := ds[0], ds[1]
+				putOld(t, name, im, a)
+				proven(t, a, b)
+				if cut == "before the move" {
+					im.DropBeforeNextCopy()
+					im.DropBeforeNextMove()
+				} else {
+					im.DropAfterNextAppend()
+				}
+				a.snooze(t, a.clock.Now().Add(100*time.Hour), "old@x")
+				require.Error(t, a.s.SyncSnoozed(bg))
+				im.ClearFaults()
 				b.sync(t)
-				a.sync(t)
-				a.clock.Advance(20 * time.Minute)
-				b.clock.Advance(20 * time.Minute)
-			}
-			for _, d := range ds {
-				assert.Equal(t, []string{"old"}, d.waiting(t))
-			}
-			mails, _ := split(serverFolder(t, a, mail.SnoozeFolder))
-			assert.Equal(t, []string{"old"}, mails)
-			a.later(t, 100*time.Hour)
-			b.later(t, 100*time.Hour)
-			assert.Len(t, serverFolder(t, a, "INBOX"), 3)
-			clean(t, a, b)
-		})
+				b.later(t, 2*time.Hour)
+				b.sync(t)
+				a.later(t, 3*time.Hour)
+				for range 3 {
+					b.sync(t)
+					a.sync(t)
+					a.clock.Advance(20 * time.Minute)
+					b.clock.Advance(20 * time.Minute)
+				}
+				for _, d := range ds {
+					assert.Equal(t, []string{"old"}, d.waiting(t))
+				}
+				mails, _ := split(serverFolder(t, a, mail.SnoozeFolder))
+				assert.Equal(t, []string{"old"}, mails)
+				a.later(t, 100*time.Hour)
+				b.later(t, 100*time.Hour)
+				assert.Equal(t, "INBOX", a.where(t, name, "old@x"))
+				clean(t, a, b)
+			})
+		}
 	}
 }
 

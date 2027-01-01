@@ -86,6 +86,15 @@ func follow(msg, f int64, stable bool) []sqlite.Statement {
 	}
 }
 
+// leftInbox is the statement for message msg, which the server has no longer in
+// inbox f while a move of the user's from there waits: the mail is looked for
+// where that was to take it, as after a move that the server did without saying
+// where, and then where another device may have put it (rejoin).
+func leftInbox(msg, f int64) sqlite.Statement {
+	return opsTo(opAwaiting, fromPending, "", "src_folder_id = ? AND "+opAsked+" != 0 AND id = (SELECT min(id) FROM ops WHERE message_id = ? AND kind = 'move' AND state = 'pending')"+
+		" AND EXISTS (SELECT 1 FROM folders s WHERE s.account_id = ops.account_id AND s.role = '"+RoleSnoozed+"')", f, msg)
+}
+
 // Followed reports whether changes wait for the account's mail to be found in
 // the inbox (follow).
 func Followed(ctx context.Context, db *store.DB, accountID int64) (bool, error) {
