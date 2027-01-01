@@ -345,7 +345,6 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	}
 	msg := fmt.Sprintf("%d message(s) moved to %s could not be matched to the copy there; the copy is kept as a new message and changes queued for the original were not applied",
 		loud, strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
-	const stray = "message(s) put away had been moved on another device, so what was done to them here was not applied"
 	// One transaction per deleteBatch messages: each message's ops, delete
 	// and settle commit together, so a failed batch leaves the next round
 	// its messages, still awaiting their claim. Each batch tidies its own
@@ -356,8 +355,8 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 		if done > 0 && loud > 0 { // the committed batches' messages are in conflict now
 			r.conflicts = append(r.conflicts, msg)
 		}
-		if done > 0 && strays > 0 {
-			r.conflicts = append(r.conflicts, fmt.Sprintf("%d %s", strays, stray))
+		if done > 0 {
+			r.strays += strays
 		}
 	}()
 	for batch := range slices.Chunk(msgs, deleteBatch) {

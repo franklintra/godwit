@@ -5236,6 +5236,7 @@
   "mail_snooze_done": "Snoozed: {arg1}",
   "mail_snooze_returned": "Back since: {arg1}",
   "mail_snooze_refused": "The server refused to snooze an email. It is back in your inbox.",
+  "mail_snooze_moved": "You had already moved a snoozed email on another device. It stays where it is.",
   "mail_snooze_time_later": "Later today",
   "mail_snooze_time_tomorrow": "Tomorrow morning",
   "mail_snooze_time_weekend": "This weekend",

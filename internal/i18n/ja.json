@@ -3085,6 +3085,7 @@
   "mail_snooze_done": "スヌーズ中：{arg1}",
   "mail_snooze_returned": "戻りました：{arg1}",
   "mail_snooze_refused": "サーバーがメールのスヌーズを拒否しました。メールは受信トレイに戻っています。",
+  "mail_snooze_moved": "スヌーズ中のメールは、すでに別のデバイスで移動されています。メールは今の場所に残ります。",
   "mail_snooze_time_later": "今日の後ほど",
   "mail_snooze_time_tomorrow": "明日の朝",
   "mail_snooze_time_weekend": "今週末",

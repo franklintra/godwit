@@ -3085,6 +3085,7 @@
   "mail_snooze_done": "Отложено: {arg1}",
   "mail_snooze_returned": "Вернулось: {arg1}",
   "mail_snooze_refused": "Сервер отказался отложить письмо. Оно снова во входящих.",
+  "mail_snooze_moved": "Отложенное письмо уже было перемещено на другом устройстве. Оно останется там.",
   "mail_snooze_time_later": "Позже сегодня",
   "mail_snooze_time_tomorrow": "Завтра утром",
   "mail_snooze_time_weekend": "В эти выходные",

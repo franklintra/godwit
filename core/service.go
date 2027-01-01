@@ -1233,8 +1233,13 @@ func (s *Service) pushOps(ctx context.Context, recv backend.Receiver, accountID 
 		if len(problems.Changed) > 0 {
 			s.announce(ctx, accountID, problems.Changed)
 		}
+		if problems.Strayed > 0 {
+			s.bus.Publish(mailsync.SnoozesStrayed(accountID, problems.Strayed))
+		}
 		if err == error(problems) {
-			s.bus.Publish(events.Event{Type: events.SyncFailed, AccountID: accountID, Error: problems.Error()})
+			if len(problems.Problems) > 0 {
+				s.bus.Publish(events.Event{Type: events.SyncFailed, AccountID: accountID, Error: problems.Error()})
+			}
 			return nil
 		}
 	}

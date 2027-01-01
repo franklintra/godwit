@@ -35,6 +35,11 @@ var SnoozedView = View{Unified: mailsync.RoleSnoozed}
 // device just brought back, their time come: an interface notifies of them.
 const SnoozeReturned = "returned"
 
+// SnoozeMoved is the Kind of a snoozed.changed event with an Error: the user put
+// mail away here, or did something with mail that waited, which another device
+// had moved elsewhere before. It stays there.
+const SnoozeMoved = mailsync.SnoozeMoved
+
 // SnoozedThread is a conversation that waits.
 type SnoozedThread struct {
 	Thread ThreadSummary

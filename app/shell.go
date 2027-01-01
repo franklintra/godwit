@@ -251,7 +251,11 @@ func (a *App) onEvent(ev events.Event) {
 	case events.OutboxChanged:
 		a.offerUndo()
 	case events.SnoozedChanged:
-		if ev.Error != "" { // refused, and back in the inbox (ADR 0076)
+		switch {
+		case ev.Error == "":
+		case ev.Kind == core.SnoozeMoved: // on another device, before (ADR 0076)
+			a.toastAs(kit.ToastWarning, i18n.T("mail.snooze.moved"))
+		default: // refused, and back in the inbox
 			a.toastAs(kit.ToastWarning, i18n.T("mail.snooze.refused"))
 		}
 	case events.DraftConflict: // a server draft changed in another app too (ADR 0050)

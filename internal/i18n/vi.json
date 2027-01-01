@@ -3085,6 +3085,7 @@
   "mail_snooze_done": "Tạm ẩn: {arg1}",
   "mail_snooze_returned": "Đã trở lại: {arg1}",
   "mail_snooze_refused": "Máy chủ từ chối tạm ẩn một thư. Thư đã trở lại hộp thư đến.",
+  "mail_snooze_moved": "Bạn đã chuyển một thư tạm ẩn trên thiết bị khác. Thư vẫn ở nguyên chỗ đó.",
   "mail_snooze_time_later": "Lát nữa hôm nay",
   "mail_snooze_time_tomorrow": "Sáng mai",
   "mail_snooze_time_weekend": "Cuối tuần này",

@@ -81,6 +81,7 @@ type result struct {
 	dropped   []string // content hashes of messages deleted for good, for originals.Drop
 	core      Core     // nil when the caller gave none
 	snoozed   bool     // a state of mail put away came, changed or went (ADR 0076)
+	strays    int      // mail put away that was elsewhere (SnoozesStrayed)
 	backfill  func(messageID, threadID int64)
 }
 
@@ -817,6 +818,9 @@ func (r *result) publish(bus *events.Bus, accountID int64) {
 	}
 	if r.snoozed {
 		bus.Publish(events.Event{Type: events.SnoozedChanged, AccountID: accountID})
+	}
+	if r.strays > 0 {
+		bus.Publish(SnoozesStrayed(accountID, r.strays))
 	}
 	if len(r.conflicts) > 0 {
 		bus.Publish(events.Event{Type: events.SyncFailed, AccountID: accountID, Error: strings.Join(r.conflicts, "; ")})

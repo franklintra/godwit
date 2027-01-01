@@ -16,9 +16,12 @@ import (
 
 // OpsError lists ops that PushOps marked conflict or failed; the push went on.
 // Changed holds messages shown in a different folder because a move ended so.
+// Strayed counts the mail put away or brought back that was elsewhere by then
+// (SnoozesStrayed), which is among the Changed and has no problem in the list.
 type OpsError struct {
 	Problems []string
 	Changed  []int64
+	Strayed  int
 }
 
 func (e *OpsError) Error() string { return strings.Join(e.Problems, "; ") }
@@ -57,6 +60,7 @@ func PushNewOps(ctx context.Context, db *store.DB, recv backend.Receiver, accoun
 func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int64, now time.Time, newOnly bool) (rerr error) {
 	var problems []string
 	var changed []int64
+	strayed := 0
 	rs, err := db.Transaction(ctx, []sqlite.Statement{
 		// A purge of a message already gone has nothing left to do; nor has
 		// putting mail away or bringing it back, which another device did.
@@ -82,7 +86,7 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 	}
 	if len(ids) == 0 {
 		if len(problems) > 0 {
-			return &OpsError{problems, changed}
+			return &OpsError{problems, changed, 0}
 		}
 		return nil
 	}
@@ -106,9 +110,10 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 		}
 		if o.quiet && problem != "" { // gone from where it was: another device put it away or brought it back
 			if r, qerr := db.Query(ctx, "SELECT 1 FROM ops WHERE id = ? AND state = 'conflict'", o.id); qerr == nil && len(r.Values) > 0 {
-				if same, qerr := there(ctx, db, o); o.asked == 0 || qerr == nil && same {
-					problem = ""
+				if same, qerr := there(ctx, db, o); o.asked != 0 && qerr == nil && !same {
+					strayed, changed = strayed+1, append(changed, o.msg)
 				}
+				problem = ""
 			}
 		}
 		if o.kind == "purge" && err == nil && problem == "" {
@@ -124,13 +129,13 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 		}
 		if err != nil {
 			if len(problems) > 0 {
-				err = errors.Join(err, &OpsError{problems, changed})
+				err = errors.Join(err, &OpsError{problems, changed, strayed})
 			}
 			return err
 		}
 	}
-	if len(problems) > 0 {
-		return &OpsError{problems, changed}
+	if len(problems) > 0 || strayed > 0 {
+		return &OpsError{problems, changed, strayed}
 	}
 	return nil
 }

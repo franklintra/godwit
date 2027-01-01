@@ -3085,6 +3085,7 @@
   "mail_snooze_done": "稍后处理：{arg1}",
   "mail_snooze_returned": "已回来：{arg1}",
   "mail_snooze_refused": "服务器拒绝了稍后处理，邮件已回到收件箱。",
+  "mail_snooze_moved": "您已在另一台设备上移动了这封稍后处理的邮件，它会留在原处。",
   "mail_snooze_time_later": "今天晚些时候",
   "mail_snooze_time_tomorrow": "明天早上",
   "mail_snooze_time_weekend": "本周末",

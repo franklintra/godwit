@@ -3085,6 +3085,7 @@
   "mail_snooze_done": "Ertelendi: {arg1}",
   "mail_snooze_returned": "Geri geldi: {arg1}",
   "mail_snooze_refused": "Sunucu bir e-postayı ertelemeyi reddetti. E-posta yeniden gelen kutusunda.",
+  "mail_snooze_moved": "Ertelenen bir e-postayı başka bir cihazda zaten taşımıştınız. Olduğu yerde kalıyor.",
   "mail_snooze_time_later": "Bugün daha sonra",
   "mail_snooze_time_tomorrow": "Yarın sabah",
   "mail_snooze_time_weekend": "Bu hafta sonu",

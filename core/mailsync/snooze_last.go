@@ -2,12 +2,14 @@ package mailsync
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/backend"
+	"github.com/godwit-email/godwit/core/events"
 	"github.com/godwit-email/godwit/core/store"
 )
 
@@ -279,6 +281,17 @@ func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error
 		r.gone([]int64{drop, keep}, tids)
 	}
 	return nil
+}
+
+// SnoozeMoved is the Kind of the snoozed.changed event that SnoozesStrayed is.
+const SnoozeMoved = "moved"
+
+// SnoozesStrayed is the event that tells the user that n mails were elsewhere on
+// the server when he put them away here, or did something with them while they
+// waited: nothing was done to them.
+func SnoozesStrayed(accountID int64, n int) events.Event {
+	return events.Event{Type: events.SnoozedChanged, AccountID: accountID, Kind: SnoozeMoved,
+		Error: fmt.Sprintf("%d message(s) put away had been moved on another device, so what was done to them here was not applied", n)}
 }
 
 // strayed is the condition on ops alias o, of message alias m, which waits to be
