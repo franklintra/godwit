@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"mime"
 	netmail "net/mail"
 	"os"
@@ -54,8 +55,8 @@ type Draft struct {
 	// ApproveDraft. Local only; the user's own edits keep it (ADR 0043).
 	FromProgram bool
 	// Program is the program that wrote it, as it calls itself ("Hermes"): ""
-	// for the user's, and for a program that gave no name. SaveDraft ignores
-	// this field.
+	// for the user's, and for what gives no name (Wit, a plugin, a script).
+	// SaveDraft ignores this field.
 	Program string
 	// SendingFrom names the user's device that is sending the draft, "" for
 	// none: it is read-only here (ErrDraftElsewhere) until that one is done or
@@ -619,11 +620,30 @@ func fromProgram(ctx context.Context) int {
 	return 0
 }
 
+type programNameKey struct{}
+
+// WithProgramName says which program writes, as it calls itself (Draft.Program).
+func WithProgramName(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, programNameKey{}, name)
+}
+
+// programName is the name of the program that writes with ctx, "" when it gave none.
+func (s *Service) programName(ctx context.Context) string {
+	name, _ := ctx.Value(programNameKey{}).(string)
+	return cleanProgram(cmp.Or(s.opts.Program, name))
+}
+
 // programChanged tells the interface a program's write to draftID succeeded
 // (err nil), so an open thread shows the draft as it is now (GetThread) and
-// the draft's open compose window reloads it.
+// the draft's open compose window reloads it. The first program that writes
+// in a draft gives it its name.
 func (s *Service) programChanged(ctx context.Context, draftID int64, err error) {
 	if err == nil && fromProgram(ctx) == 1 {
+		if name := s.programName(ctx); name != "" {
+			if err := s.exec(ctx, sqlite.Statement{SQL: "UPDATE drafts SET program = ? WHERE id = ? AND program = ''", Args: []any{name, draftID}}); err != nil {
+				slog.Warn("a draft's program is not noted", "err", err)
+			}
+		}
 		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: draftID})
 	}
 }
@@ -681,10 +701,14 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 				return Draft{}, err
 			}
 		}
+		program := ""
+		if fromProgram(ctx) == 1 {
+			program = s.programName(ctx)
+		}
 		stmts := []sqlite.Statement{{SQL: `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
-			reply_to, subject, body_html, updated_at, from_program, identity_id, headers, read_receipt, format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?)`,
+			reply_to, subject, body_html, updated_at, from_program, identity_id, headers, read_receipt, format, program) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?, ?)`,
 			Args: []any{d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
-				d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt, d.Format}}}
+				d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt, d.Format, program}}}
 		if d.keepSender { // with the draft: a copy is never on its account's address when the original was not
 			stmts = append(stmts, copiedSenderStmts(d)...)
 		}
@@ -1489,6 +1513,9 @@ func (s *Service) prepareOutgoing(ctx context.Context, draftID int64, d Draft, r
 // queued already is ErrStaleDraft. A rule's send (rs) carries its marker
 // header and writes rs.stmts with the item, in one transaction.
 func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []string, rs *ruleSend) error {
+	if s.opts.Peer {
+		return ErrPeer
+	}
 	if err := s.prepareSimpleLoginSend(ctx, draftID, rev); err != nil { // its network before the locks
 		return err
 	}

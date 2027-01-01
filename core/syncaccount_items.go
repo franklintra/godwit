@@ -238,7 +238,7 @@ func putSyncAccounts(ctx context.Context, r *syncRound, changes []*syncChange) e
 	err := each(changes, func(ch *syncChange) (bool, error) {
 		id := ch.row.local
 		if ch.row.gone { // no device has it any more; this one keeps its mail
-			if id != 0 && s.opts.Peer != nil {
+			if id != 0 && s.opts.Peer {
 				moved = true
 				return true, s.exec(ctx, sqlite.Statement{SQL: "DELETE FROM accounts WHERE id = ?", Args: []any{id}})
 			}
@@ -246,7 +246,7 @@ func putSyncAccounts(ctx context.Context, r *syncRound, changes []*syncChange) e
 		}
 		in := syncData[syncMailAccount](ch.row.env.Data)
 		if id == 0 {
-			if s.opts.Peer == nil {
+			if !s.opts.Peer {
 				return false, nil // ToConnect, until the user does
 			}
 			if _, err := s.db.Execute(ctx, `INSERT INTO accounts(email, name, provider, username, status, created_at, recv_protocol, send_protocol, receive_only, is_default, position)
@@ -976,7 +976,7 @@ func hostOnly(host string) string {
 // takes it over from a phone, which sleeps, and anyone from a device that left.
 
 func listSyncCopies(ctx context.Context, r *syncRound) ([]*syncItem, error) {
-	if r.s.opts.Peer != nil {
+	if r.s.opts.Peer {
 		return nil, nil
 	}
 	accs, err := r.s.ListAccounts(ctx)

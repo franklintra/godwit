@@ -138,19 +138,15 @@ type Options struct {
 	ExternalDir string
 	// Peer makes this the Godwit of a program (ADR 0078): its mail accounts
 	// come from the Godwit account, with no servers and no passwords, so it
-	// fetches and sends nothing. nil: a Godwit of the user's.
-	Peer *PeerOptions
+	// fetches and sends nothing.
+	Peer bool
+	// Program is what the drafts that programs write here say wrote them
+	// (Draft.Program), whatever they call themselves; "" leaves it to them.
+	Program string
 	// StopWithUI runs StopUIBackend once the last interface's connection
 	// ends, however it ended and whatever 后台收信 says: the backend of a
 	// mygo dev session goes with its interface (ADR 0038).
 	StopWithUI bool
-}
-
-// PeerOptions is what a program's Godwit is told at its start.
-type PeerOptions struct {
-	// Program is what the drafts it writes say wrote them (Draft.Program),
-	// whatever an MCP client calls itself.
-	Program string
 }
 
 // Service owns the database and event bus of one Godwit data directory.
@@ -921,6 +917,13 @@ func (s *Service) SyncNow(ctx context.Context, accountID int64) error {
 	if local, err := s.localArchive(ctx, accountID); local || err != nil {
 		return err
 	}
+	if s.opts.Peer {
+		return ErrPeer
+	}
+	// The Godwit account goes along: a phone in the background gets no other
+	// moment. It holds nobody up for long.
+	account := s.hearAccountSoon(ctx)
+	defer account()
 	return s.syncNow(ctx, accountID, true, nil)
 }
 

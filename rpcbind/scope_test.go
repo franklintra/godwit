@@ -360,8 +360,10 @@ func TestMCPScopeHidesOtherAccounts(t *testing.T) {
 		"CleanupRecord":  {func(w bool) []any { return []any{pick(w, bBatch.BatchID)} }, func(bool) []any { return []any{mixedBatch.BatchID} }},
 		"CleanupBatches": {func(bool) []any { return nil }},
 		"SavedViews":     {func(bool) []any { return nil }},
-		"ViewContents":   {func(bool) []any { return []any{viewID, 50} }},
-		"ViewGroupPage":  {func(bool) []any { return []any{viewID, core.ViewGroupOther, "", 50} }},
+		// Refused here: only on a program's own Godwit (core.Options.Peer).
+		"DraftArchivedAnswer": {func(bool) []any { return []any{core.ArchivedAnswer{ArchiveID: 1, Mode: "reply"}} }},
+		"ViewContents":        {func(bool) []any { return []any{viewID, 50} }},
+		"ViewGroupPage":       {func(bool) []any { return []any{viewID, core.ViewGroupOther, "", 50} }},
 	}
 	params := []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`"new"`), json.RawMessage(`0`), json.RawMessage(`true`)} // NewDraft's and AddAttachmentAt's allowed forms
 	var allowed, covered []string

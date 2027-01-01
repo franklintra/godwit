@@ -93,6 +93,10 @@ const (
 // seven see only mail in the access scope: batches and lists with none of it
 // answer as missing, and nothing outside it is deleted or restored. None asks
 // a host but the account's own mail server, which is not egress (ADR 0071).
+// DraftArchivedAnswer writes a draft that answers a mail of the user's archive,
+// and reads that mail from the archive's server, audited: only on a program's
+// own Godwit (core.Options.Peer, ADR 0078), which the user gave the archive's
+// key; anywhere else core refuses it. It sends nothing.
 var mcpMethods = map[string]bool{
 	"ListAccounts": true, "ListFolders": true, "ListThreads": true, "GetThread": true,
 	"ListMessages": true, "GetMessageText": true, "Search": true, "SearchContacts": true, "FindMessagesByMessageID": true,
@@ -106,6 +110,7 @@ var mcpMethods = map[string]bool{
 	"StorageUsage": true, "DeleteMail": true, "ProposeCleanup": true, "GetCleanupList": true, "OpenCleanup": true,
 	"UndoCleanup": true, "CleanupBatches": true, "CleanupRecord": true,
 	"AttachmentText": true, "SaveAttachmentCopy": true,
+	"DraftArchivedAnswer": true,
 }
 
 // mcpDraftModes are the NewDraft modes the mcp role may use; forward is not

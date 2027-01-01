@@ -94,6 +94,9 @@ var table = []Error{
 	{Code: "sync_account_server", Err: core.ErrSyncAccountServer},
 	{Code: "sync_account_full", Err: core.ErrSyncAccountFull},
 	{Code: "draft_elsewhere", Err: core.ErrDraftElsewhere},
+	{Code: "peer", Err: core.ErrPeer},
+	{Code: "peer_only", Err: core.ErrPeerOnly},
+	{Code: "archive_message_id", Err: core.ErrArchiveMessageID},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
 	{Code: "no_address_books", Err: core.ErrNoAddressBooks},
 	{Code: "local_archive", Err: core.ErrLocalArchive},
@@ -486,6 +489,7 @@ func serverOptions(svc *core.Service, opts ListenOptions) (*rpc.Dispatcher, rpc.
 		Redact:          svc.Redact,
 		UIDispatcher:    ui,
 		CallContext:     callContext,
+		Program:         core.WithProgramName,
 		Context: func(ctx context.Context, role string) context.Context {
 			switch role {
 			case rpc.RoleFull:

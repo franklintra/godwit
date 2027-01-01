@@ -143,7 +143,8 @@ type syncAccountState struct {
 	keys    map[string]*scopeKey
 	token   string
 	problem string
-	round   time.Time // when the last exchange ended well
+	round   time.Time // when the server answered last
+	asked   time.Time // when a mail account's sync had it asked last
 
 	granted, waiting sync.Map // outbox item → when it got its leave, or was first refused an answer
 	parted           sync.Map // record → when its draft here was last changed (part)
@@ -390,7 +391,7 @@ func phoneKind(kind string) bool { return kind == "iphone" || kind == "ipad" }
 // syncDeviceKind is what this device is.
 func (s *Service) syncDeviceKind(name string) string {
 	switch {
-	case s.opts.Peer != nil:
+	case s.opts.Peer:
 		return "program"
 	case onPhone && strings.Contains(strings.ToLower(name), "ipad"):
 		return "ipad"
@@ -469,6 +470,13 @@ func (s *Service) JoinSyncAccount(ctx context.Context, url, key, deviceName stri
 		return SyncAccount{}, err
 	}
 	keychainValues.Add(k.code)
+	// A program's Godwit takes a key made for one, which opens the shared scope
+	// alone, and no other Godwit takes that.
+	if s.opts.Peer && len(k.keys) != 1 {
+		return SyncAccount{}, ErrSyncAccountKeys
+	} else if !s.opts.Peer && len(k.keys) == 1 {
+		return SyncAccount{}, ErrSyncAccountKey
+	}
 	if err := s.auditAPI(ctx, "JoinSyncAccount", 0, u); err != nil {
 		return SyncAccount{}, err
 	}
@@ -830,6 +838,42 @@ func (s *Service) hearAccount() {
 	}
 }
 
+// syncRoundEvery is how often the mail accounts' syncs ask the Godwit account
+// at most: an app syncs them all at once.
+const syncRoundEvery = 10 * time.Second
+
+// hearAccountSoon exchanges with the account beside an explicit sync, when the
+// last time is some seconds ago. wait waits for it, a little.
+func (s *Service) hearAccountSoon(ctx context.Context) (wait func()) {
+	a := &s.acct
+	a.mu.Lock()
+	now := s.clk().Now()
+	due := s.opts.AutoSync && a.cfg != nil && !a.cfg.Revoked && now.Sub(a.round).Abs() > syncRoundEvery && now.Sub(a.asked).Abs() > syncRoundEvery
+	if due {
+		a.asked = now
+	}
+	a.mu.Unlock()
+	if !due {
+		return func() {}
+	}
+	ctx, end, err := s.begin(context.WithoutCancel(ctx), 0) // it may outlast the call, and not the Service
+	if err != nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer end()
+		_ = s.exchange(ctx, nil, true) // its problem is the account's to show
+	}()
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
 // touchAccount tells the loop that a draft changed: the interface's own writes
 // announce nothing.
 func (s *Service) touchAccount() {
@@ -846,7 +890,7 @@ func (s *Service) startSyncAccount(ctx context.Context) {
 	if err := s.loadSyncAccount(ctx); err != nil {
 		slog.Warn("the Godwit account cannot be read", "err", err)
 	}
-	if !s.opts.AutoSync && s.opts.Peer == nil {
+	if !s.opts.AutoSync && !s.opts.Peer {
 		return
 	}
 	lctx, cancel := context.WithCancel(context.Background())

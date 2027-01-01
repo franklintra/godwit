@@ -10,6 +10,7 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -104,6 +105,7 @@ func add(s *mcp.Server, c *rpc.Client, t tool, meta mcp.Meta) {
 				_, cards := p.Capabilities.Extensions[appsExtension]
 				ctx = context.WithValue(ctx, cardsKey{}, cards)
 			}
+			ctx = rpc.WithProgram(ctx, clientName(req)) // who the drafts it writes are by
 			args := req.Params.Arguments
 			if len(args) == 0 || string(args) == "null" {
 				args = json.RawMessage("{}")
@@ -117,6 +119,21 @@ func add(s *mcp.Server, c *rpc.Client, t tool, meta mcp.Meta) {
 			}
 			return result(text, false), nil
 		})
+}
+
+// ClientHeader names an MCP client to this server over HTTP, where a call
+// comes without the client's initialize (package mcphttp sets it).
+const ClientHeader = "X-Godwit-Client"
+
+// clientName is what the client that calls said it is in initialize.
+func clientName(req *mcp.CallToolRequest) string {
+	if p := req.Session.InitializeParams(); p != nil && p.ClientInfo != nil && p.ClientInfo.Name != "" {
+		return cmp.Or(p.ClientInfo.Title, p.ClientInfo.Name)
+	}
+	if req.Extra != nil {
+		return req.Extra.Header.Get(ClientHeader)
+	}
+	return ""
 }
 
 func result(text string, isError bool) *mcp.CallToolResult {
