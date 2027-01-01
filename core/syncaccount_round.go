@@ -165,6 +165,9 @@ type syncChange struct {
 	row  *syncRow
 	item *syncItem // what this device has of it, nil for nothing
 	done bool
+	// aside: what was put in place has another name than row says, and the
+	// other devices are to hear of it.
+	aside bool
 }
 
 // syncKind is a kind of things that travel, in the order of syncKinds: what
@@ -632,6 +635,9 @@ func (r *syncRound) applyKind(ctx context.Context, k *syncKind) (again bool, err
 			}
 		}
 		row.agree()
+		if ch.aside {
+			row.seen, row.changedAt = syncOther, r.now()
+		}
 		save = append(save, row.save())
 	}
 	return again, r.write(ctx, save)

@@ -500,3 +500,61 @@ func TestSyncAccountStorm(t *testing.T) {
 	}
 	t.Logf("%d storms: %d mails sent, %d drafts left, %d words in mails the user was asked about", to-from+1, sent, drafts, asked)
 }
+
+// Labels alone, with few names for many: each clash of names ends the same on
+// every device, and no two labels have one name.
+func TestSyncAccountLabelStorm(t *testing.T) {
+	from, to := syncStormSeeds(t)
+	for seed := from; seed <= to; seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			e := newAccountTest(t)
+			ds := e.devices(t, "mac", "phone", "pad")
+			s := &syncStorm{t: t, e: e, rng: rand.New(rand.NewPCG(seed, 11)), ds: ds}
+			defer func() {
+				if t.Failed() {
+					t.Logf("seed %d\n%s", seed, strings.Join(s.log, "\n"))
+				}
+			}()
+			name := func() string { return []string{"Red", "red", "Blue", "Blue 2", "Green", "Green 3"}[s.rng.IntN(6)] }
+			for range 60 {
+				d := ds[s.rng.IntN(len(ds))]
+				d.clock.Advance(time.Second)
+				l, err := d.s.ListLabels(bg)
+				require.NoError(t, err)
+				switch n := s.rng.IntN(10); {
+				case n < 3 || len(l) == 0:
+					in := LabelInput{Name: name(), Color: "red", Icon: "team"}
+					_, err := d.s.CreateLabel(bg, in)
+					s.note("%s makes %s: %v", d.name, in.Name, err)
+				case n < 6:
+					x, in := l[s.rng.IntN(len(l))], LabelInput{Name: name(), Color: "blue", Icon: "team"}
+					_, err := d.s.UpdateLabel(bg, x.ID, in)
+					s.note("%s names %s %s: %v", d.name, x.Name, in.Name, err)
+				case n < 7:
+					x := l[s.rng.IntN(len(l))]
+					s.note("%s deletes %s", d.name, x.Name)
+					require.NoError(t, d.s.DeleteLabel(bg, x.ID))
+				default:
+					s.talks(d)
+				}
+			}
+			for range 4 {
+				settle(ds...)
+			}
+			for _, d := range ds {
+				require.Equal(t, ds[0].state(), d.state(), "%s and %s", ds[0].name, d.name)
+				names := map[string]bool{}
+				l, err := d.s.ListLabels(bg)
+				require.NoError(t, err)
+				for _, x := range l {
+					key := strings.ToLower(x.Name)
+					require.False(t, names[key], "two labels are %s", x.Name)
+					names[key] = true
+				}
+				acct, err := d.s.GetSyncAccount(bg)
+				require.NoError(t, err)
+				require.Zero(t, acct.Pending)
+			}
+		})
+	}
+}

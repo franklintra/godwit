@@ -106,6 +106,44 @@ func TestSyncAccountDeletedBefore(t *testing.T) {
 	require.Equal(t, mac.state(), other.state())
 }
 
+// Two labels that swap their names on one device swap them on the other.
+func TestSyncAccountLabelsSwap(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	a, err := mac.s.CreateLabel(bg, LabelInput{Name: "Clients", Color: "red", Icon: "team"})
+	require.NoError(t, err)
+	b, err := mac.s.CreateLabel(bg, LabelInput{Name: "Suppliers", Color: "blue", Icon: "team"})
+	require.NoError(t, err)
+	settle(ds...)
+	for _, x := range []struct {
+		id   int64
+		name string
+	}{{a.ID, "between"}, {b.ID, "Clients"}, {a.ID, "Suppliers"}} {
+		_, err := mac.s.UpdateLabel(bg, x.id, LabelInput{Name: x.name, Color: "red", Icon: "team"})
+		require.NoError(t, err)
+	}
+	settle(ds...)
+	require.Equal(t, mac.state(), phone.state())
+	require.NotContains(t, phone.state(), "Clients 2")
+	require.NotContains(t, phone.state(), "Suppliers 2")
+
+	// Two that got one name on two devices are told apart, alike on both.
+	_, err = mac.s.CreateLabel(bg, LabelInput{Name: "Friends 2", Color: "red", Icon: "team"})
+	require.NoError(t, err)
+	_, err = mac.s.UpdateLabel(bg, a.ID, LabelInput{Name: "Friends", Color: "red", Icon: "team"})
+	require.NoError(t, err)
+	l, err := phone.s.ListLabels(bg)
+	require.NoError(t, err)
+	_, err = phone.s.UpdateLabel(bg, l[slices.IndexFunc(l, func(l Label) bool { return l.Name == "Clients" })].ID, LabelInput{Name: "friends", Color: "blue", Icon: "team"})
+	require.NoError(t, err)
+	settle(ds...)
+	require.Equal(t, mac.state(), phone.state())
+	require.Equal(t, 3, strings.Count(strings.ToLower(mac.state()), "friends"))
+	require.Equal(t, 1, strings.Count(strings.ToLower(mac.state()), "friends 2"))
+	require.Equal(t, 1, strings.Count(strings.ToLower(mac.state()), "friends 3"))
+}
+
 // A view that names a label that is gone cannot be told, and meets the
 // account's of the same name all the same.
 func TestSyncAccountViewOfNothing(t *testing.T) {

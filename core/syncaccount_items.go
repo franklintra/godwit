@@ -444,9 +444,9 @@ func putSyncLabels(ctx context.Context, r *syncRound, changes []*syncChange) err
 		in := syncData[deviceLabel](ch.row.env.Data)
 		clean, err := s.cleanLabel(ctx, LabelInput{Name: in.Name, Description: in.Description, Color: in.Color, Icon: in.Icon}, id)
 		if errors.Is(err, ErrLabelExists) {
-			// Two labels got one name on two devices. The one with the later
-			// record's name steps aside, on every device the same.
-			if clean, err = r.labelAside(ctx, ch, in); err != nil {
+			// Two labels got one name on two devices. The one whose record's
+			// id is later steps aside, and the others are told its new name.
+			if clean, err = r.labelAside(ctx, ch, clean, changes); err != nil {
 				return false, err
 			}
 		}
@@ -476,32 +476,55 @@ func putSyncLabels(ctx context.Context, r *syncRound, changes []*syncChange) err
 	return err
 }
 
-// labelAside makes room for in, whose name another label here has.
-func (r *syncRound) labelAside(ctx context.Context, ch *syncChange, in deviceLabel) (LabelInput, error) {
+// labelAside makes room for in, whose name another label here has. One that
+// gets another name with the same changes is in nobody's way.
+func (r *syncRound) labelAside(ctx context.Context, ch *syncChange, in LabelInput, changes []*syncChange) (LabelInput, error) {
 	s := r.s
 	rows, err := s.db.Query(ctx, `SELECT l.id, l.name, COALESCE(r.id, ''), l.description, l.color, l.icon FROM labels l LEFT JOIN sync_records r ON r.kind = 'label' AND r.local_id = l.id WHERE l.id != ?`, ch.row.local)
 	if err != nil {
 		return LabelInput{}, err
 	}
+	rows.Values = slices.DeleteFunc(rows.Values, func(v []any) bool {
+		return !strings.EqualFold(strings.TrimSpace(store.Str(v[1])), in.Name) || slices.ContainsFunc(changes, func(o *syncChange) bool {
+			return !o.done && o.row.local == store.Int(v[0]) && (o.row.gone || !strings.EqualFold(strings.TrimSpace(syncData[deviceLabel](o.row.env.Data).Name), in.Name))
+		})
+	})
+	if len(rows.Values) == 0 {
+		return in, nil
+	}
 	for _, v := range rows.Values {
-		if foldName(store.Str(v[1])) != foldName(in.Name) || store.Str(v[2]) < ch.row.id {
+		if store.Str(v[2]) < ch.row.id {
 			continue
 		}
-		other, err := s.cleanLabel(ctx, LabelInput{Name: labelTwo(store.Str(v[1])), Description: store.Str(v[3]), Color: store.Str(v[4]), Icon: store.Str(v[5])}, store.Int(v[0]))
+		other, err := s.labelBeside(ctx, LabelInput{Name: store.Str(v[1]), Description: store.Str(v[3]), Color: store.Str(v[4]), Icon: store.Str(v[5])}, store.Int(v[0]))
 		if err != nil {
 			return LabelInput{}, err
 		}
 		if err := s.exec(ctx, sqlite.Statement{SQL: "UPDATE labels SET name = ? WHERE id = ?", Args: []any{other.Name, v[0]}}); err != nil {
 			return LabelInput{}, err
 		}
-		return s.cleanLabel(ctx, LabelInput{Name: in.Name, Description: in.Description, Color: in.Color, Icon: in.Icon}, ch.row.local)
+		return in, nil
 	}
-	return s.cleanLabel(ctx, LabelInput{Name: labelTwo(in.Name), Description: in.Description, Color: in.Color, Icon: in.Icon}, ch.row.local)
+	ch.aside = true
+	return s.labelBeside(ctx, in, ch.row.local)
 }
 
-func labelTwo(name string) string {
-	r := []rune(strings.TrimSpace(name))
-	return string(r[:min(len(r), MaxLabelName-2)]) + " 2"
+// labelBeside is in with a number after its name, the first that is free. A
+// name that has one gets the next.
+func (s *Service) labelBeside(ctx context.Context, in LabelInput, self int64) (out LabelInput, err error) {
+	words, number, _ := strings.CutLast(strings.TrimSpace(in.Name), " ")
+	first, _ := strconv.Atoi(number)
+	if first < 2 || first > 99 || words == "" {
+		words, first = strings.TrimSpace(in.Name), 1
+	}
+	name := []rune(words)
+	for n := first + 1; n < first+100; n++ {
+		in.Name = string(name[:min(len(name), MaxLabelName-4)]) + " " + strconv.Itoa(n)
+		if out, err = s.cleanLabel(ctx, in, self); !errors.Is(err, ErrLabelExists) {
+			break
+		}
+	}
+	return out, err
 }
 
 // seedGone tells the account, as its first device starts it, which of the
