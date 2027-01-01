@@ -18,6 +18,9 @@ import (
 // grow to twice what is in use, so that is what is measured (about 30 MB; on
 // its own, a run takes 70 to 86 MB in all).
 func TestWitRunStaysSmall(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector has a memory of its own")
+	}
 	p := newWitPhone(t)
 	for i := range 12 {
 		p.door.AddTool(wittest.Tool{Name: fmt.Sprint("tool_", i), Arg: "q", Description: strings.Repeat("what it does ", 40)})

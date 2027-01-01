@@ -30,10 +30,12 @@ var (
 	witTimeout        = 35 * time.Second // a check
 	witAwayFor        = 4 * time.Second  // how long a server just found out of reach stays so, without another try
 	witWatchEvery     = 2 * time.Second  // how often a request under way looks at the clock
-	witSuspended      = 20 * time.Second // a look this late means that the app stood still
 	witWakeBudget     = 40 * time.Second // how long a request has to go on once the app does, if the system says nothing
 	witRest           = 30 * time.Second // how long a connection without a request is kept
 )
+
+// witSuspended is how late a look at the clock is once the app stood still.
+const witSuspended = 20 * time.Second
 
 // witKeepAlive has the system end a dead connection in 20 s, where a model that
 // thinks in silence keeps its own.
@@ -57,7 +59,7 @@ type witDoor struct {
 	now      func() time.Time // nil is the wall clock; tests stop it
 }
 
-// loadWit has the door and the proxy's exceptions follow the saved address.
+// loadWit has the door follow the saved address.
 func (s *Service) loadWit(ctx context.Context) {
 	r, err := s.witStored(ctx)
 	if err != nil {
@@ -226,7 +228,7 @@ func (d *witDoor) fly(cancel context.CancelCauseFunc) *witFlight {
 	d.flights[f] = struct{}{}
 	if !d.watching {
 		d.watching = true
-		go d.watch(d.clock())
+		go d.watch(d.clock(), witWatchEvery, witWakeBudget)
 	}
 	return f
 }
@@ -239,9 +241,9 @@ func (d *witDoor) land(f *witFlight) {
 
 // watch runs while a request is under way. Nothing tells the engine that the
 // app was suspended, but a look at the clock that comes late does.
-func (d *witDoor) watch(last time.Time) {
+func (d *witDoor) watch(last time.Time, every, budget time.Duration) {
 	for {
-		time.Sleep(witWatchEvery)
+		time.Sleep(every)
 		d.mu.Lock()
 		now := d.clock()
 		if len(d.flights) == 0 {
@@ -249,7 +251,7 @@ func (d *witDoor) watch(last time.Time) {
 			d.mu.Unlock()
 			return
 		}
-		slept := now.Sub(last) > witWatchEvery+witSuspended
+		slept := now.Sub(last) > every+witSuspended
 		if slept {
 			d.drop()
 		}
@@ -257,7 +259,7 @@ func (d *witDoor) watch(last time.Time) {
 			n := f.bytes.Load()
 			switch {
 			case slept:
-				f.until, f.at = now.Add(witWakeBudget), n
+				f.until, f.at = now.Add(budget), n
 			case f.until.IsZero():
 			case n != f.at:
 				f.until = time.Time{}
