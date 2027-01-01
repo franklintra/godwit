@@ -25,6 +25,7 @@ final class SystemServices {
         SharedInbox.sweep()
         MailExport.sweep()
         model.observers.append { Snoozes.shared.take($0) }
+        model.observers.append { MailIndex.shared.take($0) }
         NewMailIntent.open = {
             Router.shared.sheet = .compose(.new())
             Windows.shared.raise(.shared)
@@ -60,6 +61,8 @@ final class SystemServices {
                 await publish()
                 await PushRegistration.shared.refresh(model: model)
                 await MailJobs.shared.resume()
+                // Once the user has what they came for.
+                MailIndex.shared.wake(after: .seconds(4))
             }
         case .background:
             BackgroundRefresh.schedule()
@@ -168,6 +171,20 @@ final class SystemServices {
         await Snoozes.shared.refresh()
         router.show(thread: id)
         Snoozes.shared.seen(id)
+    }
+
+    /// Opens a message that the engine holds, by its number: a result of Spotlight, a shortcut.
+    func open(message id: Int) async {
+        opening = UUID()
+        let router = router
+        await model.start()
+        guard model.state == .ready else { return }
+        guard let thread = try? await engine.getMessageText(id: id).threadID, thread != 0 else {
+            model.actions.failure = "Ce message n'est plus sur cet \(PairingUI.device)."
+            return
+        }
+        router.show(router.mailbox)
+        router.open(.init(thread: thread, message: id))
     }
 
     /// Opens a mail, waiting for the sync that brings it.

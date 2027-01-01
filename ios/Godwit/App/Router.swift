@@ -165,6 +165,8 @@ final class Router {
     enum Column: Hashable { case sidebar, list }
     /// The column that the arrow keys go to next; it takes the focus and clears this.
     var focusNext: Column?
+    /// A conversation with Wit to open, from Siri or a shortcut; Wit's interface opens it and clears this.
+    var pendingConversation: Int?
     /// A message to open, by its Message-ID header (a notification, a link); resolved by AppModel users in System/.
     var pendingMessageID: String?
 

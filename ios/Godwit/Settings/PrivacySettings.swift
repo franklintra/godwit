@@ -3,9 +3,14 @@ import SwiftUI
 
 struct PrivacySettings: View {
     @Environment(SettingsDraft.self) private var draft
+    /// This device's own choice: no other one follows it.
+    @AppStorage(MailIndex.key) private var inSpotlight = true
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Messages dans Spotlight", isOn: Binding { inSpotlight } set: { MailIndex.shared.turn(on: $0) })
+            } footer: { Text("La recherche de cet \(PairingUI.device) trouve vos messages, sauf les indésirables, la corbeille et les codes de connexion. Rien ne quitte l'appareil.") }
             Section {
                 Toggle("Avertir des expéditeurs suspects", isOn: draft.binding(\.securityWarnings))
                 Toggle("Signaler les expéditeurs vérifiés", isOn: draft.binding(\.verifiedBadge))

@@ -1,3 +1,4 @@
+import CoreSpotlight
 import GodwitKit
 import SwiftUI
 
@@ -204,6 +205,11 @@ struct WindowRoot<Content: View>: View {
             router = new
         }
         .onOpenURL { ((isMain ? router : nil) ?? .shared).open($0) }
+        // A result of Spotlight, where iOS does not run its entity's « Ouvrir un mail ».
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+            guard let name = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, let id = MailIndex.id(name) else { return }
+            Task { await SystemServices.shared.open(message: id) }
+        }
         .task {
             await model.start()
             #if DEBUG
