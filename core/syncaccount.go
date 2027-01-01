@@ -684,6 +684,75 @@ func (s *Service) inviteDevice(ctx context.Context, program bool) (string, joinK
 	return cfg.URL, k, time.Unix(out.ExpiresAt, 0), err
 }
 
+// inviteByTransfer puts a key to join with in a set-up code. Without an answer
+// from the server the code goes without, and the user is told.
+func (s *Service) inviteByTransfer(ctx context.Context, p *devicePayload) (problem string) {
+	ctx, cancel := context.WithTimeout(ctx, syncClaimTimeout)
+	defer cancel()
+	url, k, _, err := s.inviteDevice(ctx, false)
+	switch {
+	case err == nil && deviceLoopback(hostOnly(urlHost(url))): // only this computer reaches it
+	case err == nil:
+		keychainValues.Add(k.code)
+		p.Sync = &deviceSync{URL: url, Key: k.String()}
+	case errors.Is(err, ErrSyncAccountOff):
+	case errors.Is(err, ErrSyncAccountRevoked):
+		s.syncFailed(context.WithoutCancel(ctx), err)
+		return SyncProblemRevoked
+	case errors.Is(err, ErrSyncAccountServer):
+		return SyncProblemServer
+	default:
+		return SyncProblemUnreachable
+	}
+	return ""
+}
+
+// joinFromTransfer joins the account of a set-up code. A server out of reach
+// now (Tailscale off) is asked again while the key is good.
+func (s *Service) joinFromTransfer(ctx context.Context, in deviceSync, deviceName string) (joined bool, problem string) {
+	k, err := parseJoinKey(in.Key)
+	if err != nil {
+		return false, SyncProblemServer
+	}
+	if _, _, _, err := s.syncIdentity(); err == nil { // another account, which the user gave up
+		if err := s.LeaveSyncAccount(ctx); err != nil {
+			return false, SyncProblemUnreachable
+		}
+	}
+	if err = s.joinAccount(ctx, in.URL, k, deviceName); err == nil {
+		s.hearAccount()
+		return true, ""
+	}
+	if !errors.Is(err, ErrSyncAccountUnreachable) {
+		return false, SyncProblemServer
+	}
+	bg, end, err := s.begin(context.Background(), 0)
+	if err != nil {
+		return false, SyncProblemUnreachable
+	}
+	go func() {
+		defer end()
+		for until := time.Now().Add(syncJoinPatience); time.Now().Before(until); {
+			select {
+			case <-time.After(syncJoinRetry):
+			case <-bg.Done():
+				return
+			}
+			if _, _, _, err := s.syncIdentity(); err == nil { // the user did it by hand
+				return
+			}
+			if err := s.joinAccount(bg, in.URL, k, deviceName); !errors.Is(err, ErrSyncAccountUnreachable) {
+				s.hearAccount()
+				return
+			}
+		}
+	}()
+	return false, SyncProblemUnreachable
+}
+
+// syncJoinPatience is how long a set-up code's key is good (syncserver.EnrolTTL).
+var syncJoinPatience, syncJoinRetry = 15 * time.Minute, 10 * time.Second
+
 // SyncAccountNow exchanges what changed, now. With nothing new it is one small
 // request.
 func (s *Service) SyncAccountNow(ctx context.Context) error {

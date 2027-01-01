@@ -189,6 +189,7 @@ type deviceSetup struct {
 // receivedTransfer is a payload waiting for ApplyDeviceTransfer.
 type receivedTransfer struct {
 	id      string
+	name    string // what this device called itself to the other
 	payload devicePayload
 	stop    func() bool // the timer that forgets it
 }
@@ -219,6 +220,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context, deviceName string) (D
 		return DeviceTransfer{}, err
 	}
 	p.From = cmp.Or(cleanDeviceName(deviceName), p.From)
+	syncProblem := s.inviteByTransfer(ctx, &p)
 	payload, err := json.Marshal(p)
 	if err != nil {
 		return DeviceTransfer{}, err
@@ -238,7 +240,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context, deviceName string) (D
 	key := make([]byte, deviceKeySize)
 	rand.Read(key)
 	keychainValues.Add(base64.RawURLEncoding.EncodeToString(key)) // for Redact, before anything can print it
-	out := DeviceTransfer{URL: deviceLink{hosts: on, port: port, key: key}.String(), ExpiresAt: s.clk().Now().Add(deviceTransferTTL), Accounts: accounts}
+	out := DeviceTransfer{URL: deviceLink{hosts: on, port: port, key: key}.String(), ExpiresAt: s.clk().Now().Add(deviceTransferTTL), Accounts: accounts, SyncProblem: syncProblem}
 
 	// The offer outlives the call and ends with the Service.
 	octx, oend, err := s.begin(context.Background(), 0)
@@ -399,7 +401,7 @@ func (s *Service) ReceiveDeviceTransfer(ctx context.Context, url, deviceName str
 	if err != nil {
 		return DeviceTransferPreview{}, err
 	}
-	r := &receivedTransfer{id: rand.Text()}
+	r := &receivedTransfer{id: rand.Text(), name: cleanDeviceName(deviceName)}
 	if err := json.Unmarshal(raw, &r.payload); err != nil {
 		return DeviceTransferPreview{}, fmt.Errorf("%w: its payload cannot be read", ErrDeviceTransferVersion)
 	}

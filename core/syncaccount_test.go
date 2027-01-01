@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,9 +20,7 @@ import (
 	"github.com/godwit-email/godwit/core/internal/testclock"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/godwit-email/godwit/core/mail"
-	"github.com/godwit-email/godwit/core/store"
 	"github.com/godwit-email/godwit/internal/syncserver"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 )
@@ -35,6 +32,9 @@ type wires struct {
 	fault func(r *http.Request) (lostAnswer, lostAsk bool)    // for each request
 	seen  func(r *http.Request, body []byte, answered []byte) // each request that got through
 	asked int
+	live  map[*context.CancelFunc]bool // requests under way
+	// handler stands in for the server at the other end, if set.
+	handler http.Handler
 }
 
 var (
@@ -44,9 +44,20 @@ var (
 
 func (w *wires) RoundTrip(r *http.Request) (*http.Response, error) {
 	w.mu.Lock()
-	down, fault, seen := w.down, w.fault, w.seen
+	down, fault, seen, handler := w.down, w.fault, w.seen, w.handler
 	w.asked++
+	ctx, cancel := context.WithCancel(r.Context())
+	if w.live == nil {
+		w.live = map[*context.CancelFunc]bool{}
+	}
+	w.live[&cancel] = true
 	w.mu.Unlock()
+	r = r.WithContext(ctx)
+	defer func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		delete(w.live, &cancel)
+	}()
 	if down {
 		return nil, errCut
 	}
@@ -62,7 +73,18 @@ func (w *wires) RoundTrip(r *http.Request) (*http.Response, error) {
 		body, _ = io.ReadAll(r.Body)
 		r.Body = io.NopCloser(strings.NewReader(string(body)))
 	}
-	res, err := http.DefaultTransport.RoundTrip(r)
+	var res *http.Response
+	var err error
+	if handler != nil {
+		rec := httptest.NewRecorder()
+		if r.Body == nil {
+			r.Body = http.NoBody
+		}
+		handler.ServeHTTP(rec, r)
+		res = rec.Result()
+	} else {
+		res, err = http.DefaultTransport.RoundTrip(r)
+	}
 	if err == nil && lostAnswer {
 		res.Body.Close()
 		return nil, errCut
@@ -80,6 +102,11 @@ func (w *wires) cut(down bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.down = down
+	for cancel := range w.live {
+		if down {
+			(*cancel)()
+		}
+	}
 }
 
 // accountServer is a real account server.
@@ -737,7 +764,3 @@ func (s *Service) lookForTest(ctx context.Context) error {
 	}
 	return r.look(ctx)
 }
-
-var _ = assert.Equal
-var _ = json.Marshal
-var _ = store.Str
