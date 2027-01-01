@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -393,4 +394,27 @@ func TestSyncAccountSendLargeFile(t *testing.T) {
 		require.Len(t, d.drafts(), 2, d.name)
 		require.Equal(t, 1, files, d.name)
 	}
+}
+
+// A draft that the user approves leaves from the address he saw, or not at all.
+func TestSyncAccountApprovedSender(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	who, err := mac.s.AddIdentity(bg, mac.acc.ID, IdentityInput{Name: "Alice", Email: "alice@old.example"})
+	require.NoError(t, err)
+	dr := mac.write("prepared", "text")
+	_, err = mac.s.db.Execute(bg, "UPDATE drafts SET from_program = 1, program = 'Hermes', identity_id = ? WHERE id = ?", who.ID, dr.ID)
+	require.NoError(t, err)
+	settle(ds...)
+	shown := phone.draft("prepared")
+	require.Contains(t, shown.From, "alice@old.example")
+
+	_, err = mac.s.UpdateIdentity(bg, who.ID, IdentityPatch{Email: new("alice@new.example")})
+	require.NoError(t, err)
+	i := slices.IndexFunc(syncKinds, func(k *syncKind) bool { return k.name == kindIdentity })
+	require.NoError(t, mac.s.exchange(bg, syncKinds[i:i+1], true)) // as the loop does on its event
+	phone.sync()
+	require.Contains(t, phone.draft("prepared").From, "alice@new.example")
+	require.ErrorIs(t, phone.s.ApproveDraft(bg, shown.ID, shown.Revision), ErrStaleDraft)
 }

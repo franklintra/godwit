@@ -427,6 +427,17 @@ func putSyncIdentities(ctx context.Context, r *syncRound, changes []*syncChange)
 				stmts = append(stmts, twin.takes(twin.ID, id)...)
 			}
 		}
+		if ch.row.local != 0 { // as UpdateIdentity: who approves a draft saw the address it had
+			cur, err := s.identity(ctx, id, 0)
+			if err != nil {
+				return false, err
+			}
+			if cur.Email != clean.Email {
+				s.editMu.Lock()
+				defer s.editMu.Unlock()
+				stmts = append(stmts, invalidateIdentityDrafts(id))
+			}
+		}
 		if err := s.identityWrite(ctx, account, id, clean.IsDefault, stmts); err != nil {
 			return false, err
 		}
