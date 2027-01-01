@@ -73,8 +73,9 @@ first call still answers.
 ## When iOS stops the app
 
 - **Suspended.** iOS may close the connections without a word, and a read then waits for ever. Nothing tells the engine, but a clock that
-  jumps does: while a request is under way, a look every 2 s that comes 20 s late means a suspension. An answer that does not move in the 10 s after
-  it ends with `ai.CodeCut`. One that goes on is left alone. Connections that rested for 30 s are not used again.
+  jumps does: while a request is under way, a look every 2 s that comes 20 s late means a suspension. New requests then connect again. TCP keep-alive
+  ends a dead connection in 20 s, and a model that thinks in silence keeps its own. An answer that still does not move 40 s after the app went on
+  is given up. Both end with `ai.CodeCut`. Connections that rested for 30 s are not used again.
 - **Ended or killed.** The question of a run is kept with the run until it first stops. The next start shows it as a failed one, `ai:cut`, which the
   user asks again with one tap. Before, it was lost. This holds on the computer too.
 - **A call that waits for the user** waits across a restart. The engine connects to its server before it runs the call. Before, a tool that was not

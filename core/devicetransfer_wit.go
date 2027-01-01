@@ -37,6 +37,7 @@ type deviceWit struct {
 	Tools        int                        `json:"tools,omitempty"`
 	Info         map[string]OwnModel        `json:"info,omitempty"` // the models' names and context windows, as this computer knows them
 	Instructions string                     `json:"instructions,omitempty"`
+	Profiles     map[string]string          `json:"profiles,omitempty"` // by address, what the user told Wit of themselves as that sender
 	Settings     map[string]json.RawMessage `json:"settings,omitempty"` // of deviceWitSettingNames
 	SkillsOff    []string                   `json:"skills_off,omitempty"`
 	Skills       []deviceSkill              `json:"skills,omitempty"`
@@ -72,9 +73,9 @@ const (
 var deviceWitSettingNames = []string{"ReplyLanguage", "NoTranslate", "AIDelete", "HoldDays",
 	"MaskCategories", "MaskWords", "MaskWordsCase", "MaskWordsWhole", "MaskRules", "MaskAllow"}
 
-// gatherWit is what this device hands over for Wit, nil without a server that
-// another device reaches: Wit could not run there.
-func (s *Service) gatherWit(ctx context.Context, st Settings) (*deviceWit, error) {
+// gatherWit is what this device hands over for Wit with accounts, nil without
+// a server that another device reaches: Wit could not run there.
+func (s *Service) gatherWit(ctx context.Context, st Settings, accounts []deviceAccount) (*deviceWit, error) {
 	w, _, err := s.witServer(ctx)
 	if err != nil || !w.KeySet {
 		return nil, err
@@ -83,7 +84,12 @@ func (s *Service) gatherWit(ctx context.Context, st Settings) (*deviceWit, error
 		return nil, nil
 	}
 	out := &deviceWit{URL: w.URL, Key: w.Key, DefaultModel: w.DefaultModel, SmallModel: w.SmallModel, Models: w.Models, Tools: w.Tools,
-		Settings: map[string]json.RawMessage{}}
+		Profiles: map[string]string{}, Settings: map[string]json.RawMessage{}}
+	for _, a := range accounts {
+		if a.Account.AIInstructions != "" {
+			out.Profiles[emailKey(a.Account.Email)] = a.Account.AIInstructions
+		}
+	}
 	if out.Info, err = s.witModelInfo(ctx, w.Models); err != nil {
 		return nil, err
 	}
@@ -191,7 +197,7 @@ func (s *Service) fitWit(ctx context.Context, w *deviceWit) (*deviceWit, []strin
 		return !slices.Contains(w.Models, m) || len(i.Name) > 200 || i.Context < 0 || i.Context > 100_000_000
 	})
 	if !s.isPhone() { // it keeps the server to hand it over, and has a Wit of its own
-		w.Instructions, w.Settings, w.SkillsOff, w.Skills, w.Trust = "", nil, nil, nil, nil
+		w.Instructions, w.Profiles, w.Settings, w.SkillsOff, w.Skills, w.Trust = "", nil, nil, nil, nil, nil
 	}
 	cur, row, err := s.witServer(ctx)
 	if err != nil {
@@ -363,8 +369,8 @@ func (m *deviceMap) witParts(ctx context.Context, p devicePayload, added []int64
 		return nil
 	}
 	for _, a := range p.Accounts {
-		if id := m.accounts[a.ID]; id != 0 && a.Account.AIInstructions != "" && !slices.Contains(added, id) {
-			if _, err := s.db.Execute(ctx, "UPDATE accounts SET ai_instructions = ? WHERE id = ?", a.Account.AIInstructions, id); err != nil {
+		if id, text := m.accounts[a.ID], p.Wit.Profiles[emailKey(a.Account.Email)]; id != 0 && text != "" && !slices.Contains(added, id) {
+			if _, err := s.db.Execute(ctx, "UPDATE accounts SET ai_instructions = ? WHERE id = ?", text, id); err != nil {
 				return err
 			}
 		}

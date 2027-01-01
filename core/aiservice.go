@@ -377,8 +377,8 @@ func (s *Service) QuickReplies(ctx context.Context, messageID int64) ([]QuickRep
 }
 
 // SuggestReplies is QuickReplies as the user asks for them, whatever
-// Settings.QuickReplies says: that one is about replies that come by
-// themselves as mail opens (ADR 0010).
+// Settings.QuickReplies says and under any label: both are about replies that
+// come by themselves as mail opens (ADR 0010).
 func (s *Service) SuggestReplies(ctx context.Context, messageID int64) ([]QuickReply, error) {
 	return s.quickReplies(ctx, messageID, true)
 }
@@ -429,7 +429,7 @@ func (s *Service) quickReplies(ctx context.Context, messageID int64, asked bool)
 		return nil, err
 	}
 	// The user's own mail needs no reply; a list's mail through their address does (ADR 0052).
-	if own, _ := fromSelf(addrKeys(selves), store.Str(r0[0]), store.Str(r0[3]), store.Str(r0[4])); store.Int(r0[2]) != 0 || own {
+	if own, _ := fromSelf(addrKeys(selves), store.Str(r0[0]), store.Str(r0[3]), store.Str(r0[4])); store.Int(r0[2]) != 0 && !asked || own {
 		return nil, nil
 	}
 	model, _, err := s.resolveTask(ctx, "", true)

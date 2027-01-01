@@ -31,9 +31,13 @@ var (
 	witAwayFor        = 4 * time.Second  // how long a server just found out of reach stays so, without another try
 	witWatchEvery     = 2 * time.Second  // how often a request under way looks at the clock
 	witSuspended      = 20 * time.Second // a look this late means that the app stood still
-	witWakeBudget     = 10 * time.Second // how long a request has to go on once the app does
+	witWakeBudget     = 40 * time.Second // how long a request has to go on once the app does, if the system says nothing
 	witRest           = 30 * time.Second // how long a connection without a request is kept
 )
+
+// witKeepAlive has the system end a dead connection in 20 s, where a model that
+// thinks in silence keeps its own.
+var witKeepAlive = net.KeepAliveConfig{Enable: true, Idle: 5 * time.Second, Interval: 5 * time.Second, Count: 3}
 
 // errWitCut ends a request that did not go on after the app was suspended.
 var errWitCut = errors.New("the connection did not survive the app's suspension")
@@ -143,7 +147,7 @@ func (s *Service) witHTTP() *http.Transport {
 		t.TLSClientConfig = &tls.Config{RootCAs: conn.TLSRoots}
 		t.TLSHandshakeTimeout = witConnectTimeout
 		t.IdleConnTimeout = witRest
-		t.DialContext = (&net.Dialer{Timeout: witConnectTimeout, KeepAlive: 15 * time.Second}).DialContext
+		t.DialContext = (&net.Dialer{Timeout: witConnectTimeout, KeepAliveConfig: witKeepAlive}).DialContext
 		t.Proxy = func(r *http.Request) (*url.URL, error) {
 			if h := r.URL.Hostname(); onTailnet(h) || sysproxy.OnThisComputer(h) {
 				return nil, nil

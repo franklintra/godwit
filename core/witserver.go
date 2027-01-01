@@ -408,11 +408,11 @@ func (s *Service) useWitTools(ctx context.Context, w WitServer) error {
 		return err
 	}
 	in := MCPServerInput{Name: witServiceName, Transport: "http", URL: w.URL + "/mcp", Headers: map[string]string{"Authorization": "Bearer " + w.Key}, managedBy: witManager}
-	in.managedHash = entryHash([]string{in.URL, w.Key})
+	hash := entryHash([]string{in.URL, w.Key})
 	switch {
 	case srv == nil:
 		_, err = s.AddMCPServer(ctx, in)
-	case hashes[srv.ID] != in.managedHash:
+	case hashes[srv.ID] != hash:
 		_, err = s.UpdateMCPServer(ctx, srv.ID, in) // the trust in its tools goes, as they may be others
 	default:
 		return nil
@@ -420,8 +420,9 @@ func (s *Service) useWitTools(ctx context.Context, w WitServer) error {
 	if err != nil {
 		return err
 	}
-	// Enabled without connecting, which the first question does (mcpTools).
-	err = s.exec(ctx, sqlite.Statement{SQL: "UPDATE mcp_servers SET granted_version = version, enabled = 1 WHERE managed_by = ?", Args: []any{witManager}})
+	// Enabled without connecting, which the first question does (mcpTools). The
+	// hash comes with it: a start after a stop before this does it again.
+	err = s.exec(ctx, sqlite.Statement{SQL: "UPDATE mcp_servers SET granted_version = version, enabled = 1, managed_hash = ? WHERE managed_by = ?", Args: []any{hash, witManager}})
 	s.bus.Publish(events.Event{Type: events.MCPChanged})
 	return err
 }

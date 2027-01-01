@@ -362,7 +362,7 @@ func (s *Service) gatherDevicePayload(ctx context.Context) (devicePayload, []Dev
 	if u, err := url.Parse(archive.URL); err == nil && archive.KeySet && !deviceLoopback(u.Hostname()) {
 		p.Archive = &deviceArchive{URL: archive.URL, Key: archive.Key}
 	}
-	if p.Wit, err = s.gatherWit(ctx, st); err != nil {
+	if p.Wit, err = s.gatherWit(ctx, st, p.Accounts); err != nil {
 		return fail(err)
 	}
 	return p, shown, nil

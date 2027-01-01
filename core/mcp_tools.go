@@ -272,6 +272,15 @@ type mcpCallKey struct{}
 // at maxMCPResult; a result marked as an error is an error. Another version
 // is ErrStaleApproval: nothing is sent. A call that times out stops the server.
 func (s *Service) callMCP(ctx context.Context, call mcpCall, args json.RawMessage) (string, error) {
+	text, err := s.callMCPOnce(ctx, call, args)
+	if errors.Is(err, mcp.ErrSessionMissing) && s.mcpGet(call.id).conn == nil {
+		// the Wit server restarted and forgot the session: nothing ran, and a new one is a call away
+		return s.callMCPOnce(ctx, call, args)
+	}
+	return text, err
+}
+
+func (s *Service) callMCPOnce(ctx context.Context, call mcpCall, args json.RawMessage) (string, error) {
 	id, tool, hash := call.id, call.tool, call.hash
 	ctx = context.WithValue(ctx, mcpCallKey{}, call.callID) // for its HTTP requests' audit rows, a reconnect's too
 	c, err := s.mcpLive(ctx, id)

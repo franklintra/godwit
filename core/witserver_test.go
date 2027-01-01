@@ -443,6 +443,24 @@ func TestWitApprovalSurvivesARestart(t *testing.T) {
 	assert.Contains(t, string(p.door.LLM.Requests()[1].Messages), "Bob is a friend")
 }
 
+// The server restarts between two questions: the tools still answer.
+func TestWitServerRestarts(t *testing.T) {
+	p := newWitPhone(t)
+	name := p.toolNamed(t, "lookup")
+	srv, err := p.s.witTools(bg)
+	require.NoError(t, err)
+	require.NoError(t, p.s.SetMCPToolTrusted(bg, srv.ID, "lookup", true))
+	for range 2 {
+		p.door.Restart()
+		p.door.LLM.Script(testllm.Turn{Calls: []testllm.Call{{Name: name, Args: `{"who":"Bob"}`}}})
+		evs := p.ask(t, p.conv(t).ID, "Who is Bob?")
+		rs := witResults(evs, name)
+		require.Len(t, rs, 1)
+		assert.Empty(t, rs[0].Result.Error)
+		assert.Contains(t, string(rs[0].Result.Output), "Bob is a friend")
+	}
+}
+
 // A phone out of the plugins' network still reaches the user's own server,
 // around the proxy when it is on their Tailscale network.
 func TestWitServerProxy(t *testing.T) {
@@ -537,6 +555,13 @@ func TestSuggestReplies(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rs, 1)
 	assert.Equal(t, "Yes", rs[0].Label)
+
+	// Nobody is offered replies to a newsletter, but who asks gets them.
+	_, err = p.s.db.Execute(bg, `INSERT INTO message_labels(message_id, label_id, source, active) SELECT ?, id, 'user', 1 FROM labels WHERE slug = 'newsletter'`, p.msg)
+	require.NoError(t, err)
+	rs, err = p.s.SuggestReplies(bg, p.msg)
+	require.NoError(t, err)
+	assert.Len(t, rs, 1)
 }
 
 // witComputer makes e's computer the user's: a gateway's folder with their
@@ -642,23 +667,26 @@ func TestDeviceTransferWit(t *testing.T) {
 	p, _ = e.setUp(t)
 	assert.Empty(t, p.WitHost)
 
+	// A profile follows the computer.
+	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{AIInstructions: ptr("Sign as Alice.")})
+	require.NoError(t, err)
+	e.setUp(t)
+	accs, err = phone.ListAccounts(bg)
+	require.NoError(t, err)
+	require.Len(t, accs, 1)
+	assert.Equal(t, "Sign as Alice.", accs[0].AIInstructions)
+
 	// A skill that the user changed on the phone is theirs; one they did not
-	// follows the computer, as a profile does.
+	// follows the computer.
 	md := func(text string) map[string][]byte {
 		return map[string][]byte{"SKILL.md": []byte("---\nname: invoices\ndescription: Reads invoices\n---\n\n" + text)}
 	}
 	require.NoError(t, e.s.writeSkill(deviceSkill{Name: "invoices", Files: md("Second.")}))
-	_, err = e.s.UpdateAccount(bg, e.acc.ID, AccountPatch{AIInstructions: ptr("Sign as Alice.")})
-	require.NoError(t, err)
 	p, _ = e.setUp(t)
 	assert.Equal(t, []string{urlHost(door.URL), urlHost(door.URL)}, []string{p.WitHost, p.WitReplaces})
 	sk, err := phone.skill(bg, "invoices")
 	require.NoError(t, err)
 	assert.Equal(t, "Second.", sk.Body)
-	accs, err = phone.ListAccounts(bg)
-	require.NoError(t, err)
-	require.Len(t, accs, 1)
-	assert.Equal(t, "Sign as Alice.", accs[0].AIInstructions)
 	require.NoError(t, phone.writeSkill(deviceSkill{Name: "invoices", Files: md("Mine.")}))
 	require.NoError(t, e.s.writeSkill(deviceSkill{Name: "invoices", Files: md("Third.")}))
 	e.setUp(t)

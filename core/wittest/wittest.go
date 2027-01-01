@@ -37,6 +37,7 @@ type Server struct {
 
 	mcp      *mcp.Server
 	mu       sync.Mutex
+	sessions http.Handler // mcp's, over HTTP
 	requests []Request
 	tools    []string
 	status   int
@@ -51,13 +52,12 @@ func Start(t testing.TB, key string, tools ...Tool) *Server {
 	for _, tl := range tools {
 		s.AddTool(tl)
 	}
-	// Each request stands alone, as the door is restarted without its clients knowing.
-	tool := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	s.Restart()
 	models := http.StripPrefix("/v1", s.LLM.Mux)
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.requests = append(s.requests, Request{r.Method, r.URL.Path, r.Header.Get("Authorization")})
-		status, code, n := s.status, s.code, len(s.tools)
+		status, code, n, sessions := s.status, s.code, len(s.tools), s.sessions
 		s.mu.Unlock()
 		switch {
 		case r.Header.Get("Authorization") != "Bearer "+s.Key:
@@ -67,7 +67,7 @@ func Start(t testing.TB, key string, tools ...Tool) *Server {
 		case r.URL.Path == "/v1/health":
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "models": Models, "tools": n})
 		case r.URL.Path == "/mcp":
-			tool.ServeHTTP(w, r)
+			sessions.ServeHTTP(w, r)
 		case r.URL.Path == "/v1/models" || r.URL.Path == "/v1/responses":
 			models.ServeHTTP(w, r)
 		default:
@@ -104,6 +104,13 @@ func (s *Server) AddTool(tl Tool) {
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
 		})
+}
+
+// Restart forgets the sessions of the tools' clients, as a server started again does.
+func (s *Server) Restart() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s.mcp }, &mcp.StreamableHTTPOptions{JSONResponse: true})
 }
 
 // Fail makes every request end with status and the door's error code; 0
