@@ -85,6 +85,26 @@ public actor Engine {
         }
     }
 
+    /// A stream that is open once this returns: nothing the engine says after it
+    /// is missed, and a refusal is thrown here.
+    nonisolated func opened<T: Decodable & Sendable>(_ method: String, _ args: [any Encodable & Sendable]) async throws -> AsyncThrowingStream<T, any Error> {
+        let line = try await request(method, args)
+        guard let id = try JSONDecoder().decode(Answer<StreamID>.self, from: line).result?.stream else {
+            throw EngineError(message: "\(method) answered no stream")
+        }
+        let (events, out) = AsyncThrowingStream<T, any Error>.makeStream()
+        out.onTermination = { why in if case .cancelled = why { Task { await self.cancelStream(id) } } }
+        await open(id) { event in
+            switch event {
+            case .success(let line):
+                do { out.yield(try JSONDecoder().decode(Event<T>.self, from: line).value) } catch { out.finish(throwing: error) }
+            case .failure(let error): out.finish(throwing: error)
+            case nil: out.finish()
+            }
+        }
+        return events
+    }
+
     private func request(_ method: String, _ args: [any Encodable & Sendable]) async throws -> Data {
         guard !isClosed else { throw EngineError.closed }
         try Task.checkCancellation()
