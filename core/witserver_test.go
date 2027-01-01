@@ -828,6 +828,30 @@ func TestDeviceTransferWitGoesOn(t *testing.T) {
 	assert.NotEmpty(t, w.Skills)
 }
 
+// From the moment the phone has a server, whatever stops the app, no AI runs
+// by itself there.
+func TestWitServerComesQuiet(t *testing.T) {
+	setFor(t, &onPhone, true)
+	s := newMailContextService(t)
+	door := wittest.Start(t, witKey)
+	st, err := s.GetSettings(bg)
+	require.NoError(t, err)
+	require.True(t, st.AutoLabel, "on by default, for a device with a model")
+	set, seen := keyringSet, false
+	t.Cleanup(func() { keyringSet = set })
+	keyringSet = func(service, user, v string) error {
+		if user == s.witUser() {
+			seen = true
+			st, err := s.storedSettings(bg)
+			assert.NoError(t, err)
+			assert.False(t, st.AutoLabel, "a start after a stop here would label every new mail with the server's model")
+		}
+		return set(service, user, v)
+	}
+	require.NoError(t, s.SetWitServer(bg, WitServer{URL: door.URL, Key: witKey}))
+	assert.True(t, seen)
+}
+
 // When its key cannot be saved, the phone's Wit is as it was.
 func TestDeviceTransferWitUndone(t *testing.T) {
 	e := newDeviceEnv(t)
