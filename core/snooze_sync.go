@@ -466,7 +466,7 @@ func (s *Service) syncSnoozed(ctx context.Context, accountID int64) error {
 		if _, err := mailsync.Fetch(ctx, s.db, recv, accountID, s.bus, inbox, originals{s, accountID}); err != nil {
 			return err
 		}
-		if err := s.sendSnoozes(ctx, recv, accountID, true); err != nil {
+		if err := s.sendSnoozes(ctx, recv, accountID, false); err != nil {
 			return err
 		}
 		if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
