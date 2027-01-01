@@ -47,10 +47,12 @@ final class WitAway {
                 run.task = task
                 task.progress.totalUnitCount = 100
                 task.progress.completedUnitCount = Self.progress(since: run.began)
-                // The user stopped it there, or iOS has no more time for it.
+                // The user stopped it there, or iOS has no more time for it: nothing says which.
                 task.expirationHandler = { Task { @MainActor in
-                    session?.stop()
+                    let awake = Awake() // finish ends the run's own
+                    await session?.cut()
                     self.finish(key, success: false)
+                    awake.end()
                 } }
             }
         }

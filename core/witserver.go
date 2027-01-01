@@ -303,6 +303,11 @@ func (s *Service) saveWit(ctx context.Context, w WitServer, keep witRow) error {
 	if err != nil {
 		return err
 	}
+	if had.URL == "" && s.isPhone() { // before the row: a stop in between must not leave them on with a model
+		if err := s.quietWit(ctx); err != nil {
+			return err
+		}
+	}
 	s.secrets.Add(w.Key)
 	keep.URL, keep.DefaultModel, keep.SmallModel, keep.Models, keep.Tools = w.URL, w.DefaultModel, w.SmallModel, w.Models, w.Tools
 	if err := s.writeSecret(s.witUser(), w.Key, false, func() error { return s.writeWitRow(ctx, keep) }); err != nil {
@@ -311,11 +316,6 @@ func (s *Service) saveWit(ctx context.Context, w WitServer, keep witRow) error {
 	s.loadWit(ctx)
 	if !s.isPhone() {
 		return nil
-	}
-	if had.URL == "" {
-		if err := s.quietWit(ctx); err != nil {
-			return err
-		}
 	}
 	return s.useWit(ctx, w, keep.Info)
 }

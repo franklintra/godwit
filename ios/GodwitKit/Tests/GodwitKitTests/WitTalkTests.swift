@@ -194,13 +194,34 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     talk.ask("Écris plutôt à Dan", replacing: talk.turns[1])
     talk.refuse("run_active")
     #expect(talk.turns.map(\.question) == failed.after.turns.map(\.question))
-    talk.ask("Écris plutôt à Dan", replacing: talk.turns[1])
+    #expect(talk.takeReturned()?.failed == "run_active")
+    #expect(talk.takeReturned() == nil)
+    var mail = Core.Citation()
+    mail.messageID = 7
+    talk.ask("Écris plutôt à Dan", quoted: [mail], replacing: talk.turns[1])
     talk.take(again.events[0])
     var canceled = again.events.last!
     (canceled.kind, canceled.err) = ("error", Core.Error())
     canceled.err?.code = Core.Code(rawValue: "canceled")
     talk.take(canceled)
     #expect(talk.turns.map(\.question) == failed.after.turns.map(\.question))
+    // What was typed is not lost: the field has it back.
+    var back = talk.takeReturned()
+    #expect(back?.question == "Écris plutôt à Dan")
+    #expect(back?.quoted.map(\.messageID) == [7])
+    #expect(back?.failed == "")
+    #expect(back?.replacing?.id == talk.turns[1].id)
+
+    talk.ask("Écris plutôt à Dan", replacing: talk.turns[1])
+    var start = again.events[0], cut = again.events.last!
+    (start.runID, cut.runID) = (start.runID + 1, start.runID + 1)
+    (cut.kind, cut.err) = ("error", Core.Error())
+    cut.err?.code = Core.Code(rawValue: "cut")
+    talk.take(start)
+    talk.take(cut)
+    back = talk.takeReturned()
+    #expect(back?.question == "Écris plutôt à Dan")
+    #expect(back?.failed == "ai:cut")
 }
 
 @Test func aRefusedQuestionStaysWithWhy() {
@@ -215,6 +236,23 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     kept.turns.append(turn)
     talk.load(kept)
     #expect(talk.turns.map(\.question) == ["Quand ?", "Encore ?"])
+}
+
+/// iOS ended the answer: the engine saved nothing of it, until the app keeps the question (WitSession.cut).
+@Test func anAnswerThatIOSEndsCanBeAskedAgain() {
+    let stopped = Step.named("stopped")
+    #expect(!stopped.after.turns.contains { $0.question == "Stop ?" })
+    var talk = WitTalk(Step.named("resumed").after)
+    talk.ask("Stop ?")
+    for e in stopped.events { talk.take(e) }
+    talk.load(stopped.after)
+    #expect(talk.turns.last?.isStopped == true)
+    var kept = stopped.after, turn = Core.Turn()
+    (turn.id, turn.question, turn.failed) = ("failed", "Stop ?", "ai:cut")
+    kept.turns.append(turn)
+    talk.load(kept)
+    #expect(talk.turns.map(\.question) == ["Quand ?", "Écris à Carol", "Stop ?"])
+    #expect(talk.turns.last?.failed == "ai:cut" && talk.turns.last?.isStopped == false)
 }
 
 @Test func anOlderRunSaysNothingNew() {

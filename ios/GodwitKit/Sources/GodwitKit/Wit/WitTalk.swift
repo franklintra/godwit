@@ -88,6 +88,16 @@ public struct WitTalk: Hashable, Sendable {
         case waits(run: Int)
     }
 
+    /// A question asked in place of another that came to nothing: its words, for the field to have back.
+    public struct Returned: Hashable, Sendable {
+        public var question: String
+        public var quoted: [Core.Citation]
+        /// Why, for WitWords.failure; "" when the user stopped it.
+        public var failed: String
+        /// The turn it was to replace, there again.
+        public var replacing: WitTurn?
+    }
+
     public private(set) var conversation = 0
     public private(set) var title = ""
     public private(set) var model = ""
@@ -105,6 +115,7 @@ public struct WitTalk: Hashable, Sendable {
     private var over: Set<Int> = []
     /// What asking in place took off, back if it comes to nothing.
     private var shelved: [WitTurn]?
+    private var returned: Returned?
 
     public init() {}
     public init(_ c: Core.Conversation) { load(c) }
@@ -187,7 +198,7 @@ public struct WitTalk: Hashable, Sendable {
     /// It returns what AskAgain takes: nil for a turn that the engine did not save, which just goes.
     @discardableResult
     public mutating func ask(_ question: String, quoted: [Core.Citation] = [], command: Core.Command? = nil, replacing: WitTurn? = nil) -> String? {
-        shelved = nil
+        (shelved, returned) = (nil, nil)
         var again: String?
         if let replacing, let at = turns.firstIndex(where: { $0.id == replacing.id }) {
             if replacing.canAskAgain {
@@ -211,18 +222,24 @@ public struct WitTalk: Hashable, Sendable {
     /// Without a turn to put back, it stays with why, as the engine keeps it.
     public mutating func refuse(_ reason: String) {
         guard let last = turns.indices.last, turns[last].isLive else { return }
-        if shelved != nil { unshelve() } else {
-            turns[last].isLive = false
-            turns[last].failed = reason
-        }
+        turns[last].isLive = false
+        turns[last].failed = reason
+        unshelve()
         run = nil
     }
 
     private mutating func unshelve() {
         guard let back = shelved else { return }
-        turns.removeLast()
+        let asked = turns.removeLast()
+        returned = Returned(question: asked.question, quoted: asked.quoted, failed: asked.failed, replacing: back.first)
         turns += back
         shelved = nil
+    }
+
+    /// The question to put back in the field, once; nil for none.
+    public mutating func takeReturned() -> Returned? {
+        defer { returned = nil }
+        return returned
     }
 
     // MARK: Events

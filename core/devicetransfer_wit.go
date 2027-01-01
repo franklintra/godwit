@@ -70,8 +70,9 @@ const (
 // deviceWitSettingNames are the settings Wit follows. Left out on purpose:
 // Masking itself, which no code turns off, and every AI feature that runs by
 // itself (SummaryMode, QuickReplies, AutoLabel, SecurityAI, RuleAI). The
-// languages are deviceSettingNames' too: a device in use takes only these.
-var deviceWitSettingNames = []string{"ReplyLanguage", "NoTranslate", "TranslateTo", "TranslateMode", "AIDelete", "HoldDays",
+// languages are deviceSettingNames' too, as a device in use takes only these;
+// TranslateMode stays what the user chose there.
+var deviceWitSettingNames = []string{"ReplyLanguage", "NoTranslate", "TranslateTo", "AIDelete", "HoldDays",
 	"MaskCategories", "MaskWords", "MaskWordsCase", "MaskWordsWhole", "MaskRules", "MaskAllow"}
 
 // gatherWit is what this device hands over for Wit with accounts, nil without
@@ -278,7 +279,12 @@ func masksLess(st, next Settings) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(next.MaskAllow, func(v string) bool { return !slices.Contains(st.MaskAllow, v) })
+	missing := func(all []string) func(string) bool {
+		return func(v string) bool { return !slices.Contains(all, v) }
+	}
+	return slices.ContainsFunc(next.MaskAllow, missing(st.MaskAllow)) || slices.ContainsFunc(st.MaskWords, missing(next.MaskWords)) ||
+		len(st.MaskWords) > 0 && (next.MaskWordsCase && !st.MaskWordsCase || next.MaskWordsWhole && !st.MaskWordsWhole) ||
+		slices.ContainsFunc(st.MaskRules, func(r mask.Rule) bool { return !slices.Contains(next.MaskRules, r) })
 }
 
 // check is what is wrong with sk, which comes from outside: a file it may not
@@ -323,8 +329,12 @@ func (s *Service) adoptWit(ctx context.Context, w deviceWit) error {
 	if err != nil {
 		return err
 	}
+	done := w.hash
+	if s.isPhone() { // not before the rest is here (witParts), or the same code could not bring it
+		done = ""
+	}
 	if err := s.saveWit(ctx, WitServer{URL: w.URL, Key: w.Key, DefaultModel: w.DefaultModel, SmallModel: w.SmallModel, Models: w.Models, Tools: w.Tools},
-		witRow{Info: w.Info, Skills: row.Skills, Handover: w.hash}); err != nil || !s.isPhone() {
+		witRow{Info: w.Info, Skills: row.Skills, Handover: done}); err != nil || !s.isPhone() {
 		return err
 	}
 	srv, err := s.witTools(ctx)
@@ -412,7 +422,7 @@ func (m *deviceMap) witParts(ctx context.Context, p devicePayload, added []int64
 		}
 	}
 	s.bus.Publish(events.Event{Type: events.SkillsChanged})
-	row.Skills = versions
+	row.Skills, row.Handover = versions, p.Wit.hash
 	return s.writeWitRow(ctx, row)
 }
 

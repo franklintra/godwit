@@ -74,17 +74,30 @@ func (s *Service) loadWit(ctx context.Context) {
 }
 
 // openWit readies the Wit server as the engine starts. On a phone it finishes
-// what a stop may have cut between the row and the services.
+// what a stop may have cut between the row and the services, as it was set or
+// forgotten.
 func (s *Service) openWit(ctx context.Context) {
 	s.loadWit(ctx)
-	if !s.isPhone() || s.wit.door.base.Load() == nil {
+	if !s.isPhone() {
 		return
 	}
 	s.wit.mu.Lock()
 	defer s.wit.mu.Unlock()
-	w, row, err := s.witServer(ctx)
-	if err == nil && w.URL != "" {
-		err = s.useWit(ctx, w, row.Info)
+	row, err := s.witStored(ctx)
+	if err == nil && row.URL == "" {
+		var srv *MCPServer
+		var have map[string]managedRow
+		if srv, err = s.witTools(ctx); err == nil {
+			have, err = s.managedServices(ctx)
+		}
+		if err == nil && (srv != nil || have[witServiceName].by == witManager) {
+			err = s.forgetWit(ctx)
+		}
+	} else if err == nil {
+		var w WitServer
+		if w, row, err = s.witServer(ctx); err == nil && w.URL != "" {
+			err = s.useWit(ctx, w, row.Info)
+		}
 	}
 	if err != nil { // the keychain may be locked: a later start does it
 		slog.Warn("Wit server not ready", "err", s.Redact(err.Error()))

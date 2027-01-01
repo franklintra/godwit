@@ -131,6 +131,7 @@ final class WitSession {
         WitAway.shared.progressed(self)
         if wantsStop, let run = talk.run { stop(run) }
         guard let signal else { return }
+        putBack()
         WitAway.shared.ended(self, signal)
         onSignal?(signal)
         Task { await reload() }
@@ -160,11 +161,19 @@ final class WitSession {
                     try? await engine.failQuestion(conv: id, question: question, quoted: mail.map(\.messageID), reason: why)
                 }
                 talk.refuse(why)
-                if again != nil { AppModel.shared.actions.failure = WitWords.failure(why); if draft.isEmpty { draft = question } }
+                putBack()
                 WitAway.shared.gaveUp(self)
             }
             starting = nil
         }
+    }
+
+    /// A question asked in place of another that came to nothing goes back to
+    /// the field, still an edit, unless something was typed since.
+    private func putBack() {
+        guard let back = talk.takeReturned() else { return }
+        if !back.failed.isEmpty { AppModel.shared.actions.failure = WitWords.failure(back.failed) }
+        if draft.isEmpty { (draft, quoted, editing, attached) = (back.question, back.quoted, back.replacing, nil) }
     }
 
     private func start(_ question: String, _ mail: [Core.Citation], _ again: String?) async throws {
@@ -228,6 +237,19 @@ final class WitSession {
         guard talk.isLive else { return }
         // A run that is still starting has no number yet: it stops once it has.
         if let run = talk.run { stop(run) } else { wantsStop = true }
+    }
+
+    /// iOS ends the answer while the app is away. The engine keeps no question that
+    /// was stopped, and iOS may end the app next: it is kept as one cut short, to ask again.
+    func cut() async {
+        guard talk.isLive else { return }
+        stop()
+        for _ in 0..<60 where talk.isLive { try? await Task.sleep(for: .milliseconds(50)) }
+        await reload()
+        // One that went on after an approval is saved, and is not stopped any more.
+        guard !isWriting, !isDemo, !talk.isLive, let id, let turn = talk.turns.last, turn.isStopped else { return }
+        try? await engine.failQuestion(conv: id, question: turn.question, quoted: turn.quoted.map(\.messageID), reason: "ai:cut")
+        await reload()
     }
 
     private func stop(_ run: Int) {

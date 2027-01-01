@@ -416,6 +416,54 @@ func TestWitRunCutWithTheApp(t *testing.T) {
 	assert.Equal(t, "done", evs[len(evs)-1].Kind)
 }
 
+// So does a question asked in place of another, which has replaced nothing yet.
+func TestWitEditedQuestionCutWithTheApp(t *testing.T) {
+	p := newWitPhone(t)
+	c := p.conv(t)
+	p.ask(t, c.ID, "Where is Bob?")
+	turns := func() []Turn {
+		got, err := p.s.GetConversation(bg, c.ID)
+		require.NoError(t, err)
+		assert.Zero(t, got.ActiveRunID)
+		return got.Turns
+	}
+	edit := func(q string) {
+		p.door.LLM.Script(testllm.Turn{Text: []string{"Bob "}, Hang: true})
+		n := len(p.door.LLM.Requests())
+		_, err := p.s.AskAgain(bg, c.ID, turns()[0].ID, q, []int64{p.msg})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return len(p.door.LLM.Requests()) == n+1 }, 5*time.Second, time.Millisecond)
+	}
+	check := func(q string) {
+		got := turns()
+		require.Len(t, got, 2, "what was typed is lost")
+		assert.Equal(t, []string{"Where is Bob?", ""}, []string{got[0].Question, got[0].Failed})
+		assert.Equal(t, []string{q, "ai:cut"}, []string{got[1].Question, got[1].Failed})
+		assert.Len(t, got[1].Quoted, 1)
+	}
+	edit("Where is Bob on Friday?")
+	p.restart(t)
+	check("Where is Bob on Friday?")
+
+	// Killed, not closed: the run is as it was under way.
+	edit("And on Monday?")
+	rows, err := p.s.db.Query(bg, "SELECT id, snapshot, rewind_from, rewind_to FROM runs ORDER BY id DESC LIMIT 1")
+	require.NoError(t, err)
+	r := rows.Values[0]
+	require.NoError(t, p.s.Close())
+	s, err := New(bg, Options{DataDir: p.s.dataDir})
+	require.NoError(t, err)
+	_, err = s.db.Execute(bg, "UPDATE runs SET state = 'running', snapshot = ?, rewind_from = ?, rewind_to = ? WHERE id = ?", r[1], r[2], r[3], r[0])
+	require.NoError(t, err)
+	_, err = s.db.Execute(bg, "UPDATE conversations SET failed_question = '', failed_reason = '', failed_quoted = '[]'")
+	require.NoError(t, err)
+	p.s = s
+	p.restart(t)
+	check("And on Monday?")
+	evs := p.ask(t, c.ID, "And on Monday?")
+	assert.Equal(t, "done", evs[len(evs)-1].Kind)
+}
+
 // A call that waits for the user waits across a restart, and out of the
 // server's reach it goes on waiting.
 func TestWitApprovalSurvivesARestart(t *testing.T) {
@@ -782,6 +830,92 @@ func TestDeviceTransferWitOfAnotherVersion(t *testing.T) {
 		_, err := apply(`{"from":"x","accounts":[],"wit":` + bad + `}`)
 		assert.ErrorIs(t, err, ErrDeviceTransferVersion, name)
 	}
+}
+
+// The words and patterns that the user hides on the phone give way to the
+// other device's: the preview says so, whoever made the code.
+func TestDeviceTransferWitUnmasksNothingUnsaid(t *testing.T) {
+	s := newMailContextService(t)
+	s.phone = true
+	st, err := s.GetSettings(bg)
+	require.NoError(t, err)
+	st.MaskWords, st.MaskRules = []string{"Harbour"}, []MaskRule{{Kind: "CASE", Regex: "C-[0-9]+"}}
+	_, err = s.SetSettings(bg, st)
+	require.NoError(t, err)
+	for settings, want := range map[string][]string{
+		`{}`:                                nil,
+		`{"MaskWords":["Harbour","Plans"]}`: nil,
+		`{"MaskWords":null}`:                {"Masking"},
+		`{"MaskRules":[]}`:                  {"Masking"},
+		`{"MaskWordsCase":true}`:            {"Masking"},
+		`{"MaskWordsWhole":true}`:           {"Masking"},
+		`{"MaskRules":[{"Kind":"CASE","Regex":"C"}]}`: {"Masking"},
+	} {
+		w := &deviceWit{URL: "https://wit.example", Key: witKey, DefaultModel: "a", Models: []string{"a"}}
+		require.NoError(t, json.Unmarshal([]byte(settings), &w.Settings))
+		_, lowered, err := s.fitWit(bg, w)
+		require.NoError(t, err)
+		assert.Equal(t, want, lowered, settings)
+	}
+}
+
+// A set-up that stops before its end is not "all here already": the same code
+// brings the rest.
+func TestDeviceTransferWitGoesOn(t *testing.T) {
+	e := newDeviceEnv(t)
+	phone := e.phone.s
+	phone.phone = true
+	witComputer(t, e)
+	p, _, err := e.s.gatherDevicePayload(bg)
+	require.NoError(t, err)
+	again := *p.Wit
+	w, _, err := phone.fitWit(bg, p.Wit)
+	require.NoError(t, err)
+	require.NoError(t, phone.adoptWit(bg, *w)) // and the app is killed: no skills, no profiles
+	w, _, err = phone.fitWit(bg, &again)
+	require.NoError(t, err)
+	require.NotNil(t, w)
+	assert.NotEmpty(t, w.Skills)
+}
+
+// From the moment the phone has a server, whatever stops the app, no AI runs
+// by itself there.
+func TestWitServerComesQuiet(t *testing.T) {
+	setFor(t, &onPhone, true)
+	s := newMailContextService(t)
+	door := wittest.Start(t, witKey)
+	st, err := s.GetSettings(bg)
+	require.NoError(t, err)
+	require.True(t, st.AutoLabel, "on by default, for a device with a model")
+	set, seen := keyringSet, false
+	t.Cleanup(func() { keyringSet = set })
+	keyringSet = func(service, user, v string) error {
+		if user == s.witUser() {
+			seen = true
+			st, err := s.storedSettings(bg)
+			assert.NoError(t, err)
+			assert.False(t, st.AutoLabel, "a start after a stop here would label every new mail with the server's model")
+		}
+		return set(service, user, v)
+	}
+	require.NoError(t, s.SetWitServer(bg, WitServer{URL: door.URL, Key: witKey}))
+	assert.True(t, seen)
+}
+
+// The app is killed as the user forgets the server: the next start ends it.
+func TestWitServerForgottenHalfway(t *testing.T) {
+	p := newWitPhone(t)
+	_, err := p.s.db.Execute(bg, "DELETE FROM settings WHERE key = 'wit_server'") // forgetWit's first step
+	require.NoError(t, err)
+	p.restart(t)
+	list, err := p.s.ListModelServices(bg)
+	require.NoError(t, err)
+	assert.Empty(t, list, "mail would still go to it")
+	srv, err := p.s.witTools(bg)
+	require.NoError(t, err)
+	assert.Nil(t, srv)
+	_, err = keychainGet(p.s.witUser())
+	assert.ErrorIs(t, err, keyring.ErrNotFound)
 }
 
 // When its key cannot be saved, the phone's Wit is as it was.
