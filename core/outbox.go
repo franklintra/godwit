@@ -72,8 +72,8 @@ type OutboxItem struct {
 // field names.
 type OutboxFailure struct {
 	// Reason is "rejected": the server refused the message for good (a 5xx
-	// reply), described by the other fields; or "expired": it waited in the
-	// queue longer than OutboxExpiry and was not sent.
+	// reply), described by the other fields; "expired": it waited in the
+	// queue longer than OutboxExpiry and was not sent; or OutboxUnconfirmed.
 	Reason string `json:"reason"`
 	// Stage is the refused SMTP command, "MAIL", "RCPT" or "DATA" (rejected).
 	Stage string `json:"stage,omitempty"`
@@ -87,6 +87,11 @@ type OutboxFailure struct {
 	// Message is the server's reply text, untranslated (rejected).
 	Message string `json:"message,omitempty"`
 }
+
+// OutboxUnconfirmed (OutboxFailure.Reason): the draft is on the user's other
+// devices too, and the Godwit account did not answer, so one of them may have
+// sent it. Nothing left. ResolveOutbox "resend" sends it all the same.
+const OutboxUnconfirmed = "unconfirmed"
 
 // OutboxExpiry is how long an item may wait in the queue, counted from when it
 // is sent at the earliest (SendAfter; resend restarts it). Past it, the item

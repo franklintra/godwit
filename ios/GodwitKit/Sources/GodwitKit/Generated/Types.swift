@@ -823,6 +823,10 @@ extension Core {
         public var readReceipt: Bool = false
         public var revision: Int = 0
         public var fromProgram: Bool = false
+        public var program: String = ""
+        public var sendingFrom: String = ""
+        public var sendingAt: GoTime = GoTime()
+        public var sendingStarted: Bool = false
         public var scheduledFor: GoTime = GoTime()
         public var openPGP: Core.DraftOpenPGP = Core.DraftOpenPGP()
         public var identityID: Int = 0
@@ -850,6 +854,10 @@ extension Core {
             case readReceipt = "ReadReceipt"
             case revision = "Revision"
             case fromProgram = "FromProgram"
+            case program = "Program"
+            case sendingFrom = "SendingFrom"
+            case sendingAt = "SendingAt"
+            case sendingStarted = "SendingStarted"
             case scheduledFor = "ScheduledFor"
             case openPGP = "OpenPGP"
             case identityID = "IdentityID"
@@ -878,6 +886,10 @@ extension Core {
             if let v = try c.decodeIfPresent(Bool.self, forKey: .readReceipt) { readReceipt = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .revision) { revision = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .fromProgram) { fromProgram = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .program) { program = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .sendingFrom) { sendingFrom = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .sendingAt) { sendingAt = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .sendingStarted) { sendingStarted = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .scheduledFor) { scheduledFor = v }
             if let v = try c.decodeIfPresent(Core.DraftOpenPGP.self, forKey: .openPGP) { openPGP = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .identityID) { identityID = v }
@@ -906,6 +918,10 @@ extension Core {
             try c.encode(readReceipt, forKey: .readReceipt)
             try c.encode(revision, forKey: .revision)
             try c.encode(fromProgram, forKey: .fromProgram)
+            try c.encode(program, forKey: .program)
+            try c.encode(sendingFrom, forKey: .sendingFrom)
+            try c.encode(sendingAt, forKey: .sendingAt)
+            try c.encode(sendingStarted, forKey: .sendingStarted)
             try c.encode(scheduledFor, forKey: .scheduledFor)
             try c.encode(openPGP, forKey: .openPGP)
             try c.encode(identityID, forKey: .identityID)
@@ -973,23 +989,31 @@ extension Core {
         public var added: [Core.Account] = []
         public var skipped: [String] = []
         public var failed: [Core.DeviceTransferFailure] = []
+        public var syncJoined: Bool = false
+        public var syncProblem: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
             case added = "Added"
             case skipped = "Skipped"
             case failed = "Failed"
+            case syncJoined = "SyncJoined"
+            case syncProblem = "SyncProblem"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent([Core.Account].self, forKey: .added) { added = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .skipped) { skipped = v }
             if let v = try c.decodeIfPresent([Core.DeviceTransferFailure].self, forKey: .failed) { failed = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .syncJoined) { syncJoined = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .syncProblem) { syncProblem = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             if !added.isEmpty { try c.encode(added, forKey: .added) }
             if !skipped.isEmpty { try c.encode(skipped, forKey: .skipped) }
             if !failed.isEmpty { try c.encode(failed, forKey: .failed) }
+            try c.encode(syncJoined, forKey: .syncJoined)
+            try c.encode(syncProblem, forKey: .syncProblem)
         }
     }
 }
@@ -3601,6 +3625,49 @@ extension Core {
 }
 
 extension Core {
+    /// SyncAccount is the Godwit account as this device knows it.
+    public struct SyncAccount: Codable, Hashable, Sendable {
+        public var on: Bool = false
+        public var url: String = ""
+        public var deviceName: String = ""
+        public var lastSync: GoTime = GoTime()
+        public var problem: String = ""
+        public var pending: Int = 0
+        public var toConnect: [Core.SyncMailAccount] = []
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case on = "On"
+            case url = "URL"
+            case deviceName = "DeviceName"
+            case lastSync = "LastSync"
+            case problem = "Problem"
+            case pending = "Pending"
+            case toConnect = "ToConnect"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .on) { on = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .deviceName) { deviceName = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .lastSync) { lastSync = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .problem) { problem = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .pending) { pending = v }
+            if let v = try c.decodeIfPresent([Core.SyncMailAccount].self, forKey: .toConnect) { toConnect = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(on, forKey: .on)
+            try c.encode(url, forKey: .url)
+            try c.encode(deviceName, forKey: .deviceName)
+            try c.encode(lastSync, forKey: .lastSync)
+            try c.encode(problem, forKey: .problem)
+            try c.encode(pending, forKey: .pending)
+            if !toConnect.isEmpty { try c.encode(toConnect, forKey: .toConnect) }
+        }
+    }
+}
+
+extension Core {
     /// Thread is a conversation with its messages, oldest first. A message the
     /// server keeps in several folders (Gmail's INBOX, labels and All Mail) is one
     /// message, in all of its FolderIDs. One in the account's Sent folder is your
@@ -3700,6 +3767,33 @@ extension Core {
             try c.encode(duplicates, forKey: .duplicates)
             if !failed.isEmpty { try c.encode(failed, forKey: .failed) }
             try c.encode(canceled, forKey: .canceled)
+        }
+    }
+}
+
+extension Core {
+    /// SyncInvite is what another device joins with: once, before ExpiresAt.
+    public struct SyncInvite: Codable, Hashable, Sendable {
+        public var url: String = ""
+        public var key: String = ""
+        public var expiresAt: GoTime = GoTime()
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case url = "URL"
+            case key = "Key"
+            case expiresAt = "ExpiresAt"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .key) { key = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .expiresAt) { expiresAt = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(url, forKey: .url)
+            try c.encode(key, forKey: .key)
+            try c.encode(expiresAt, forKey: .expiresAt)
         }
     }
 }
@@ -4030,6 +4124,45 @@ extension Core {
             try c.encode(ui, forKey: .ui)
             try c.encode(error, forKey: .error)
             try c.encode(managedBy, forKey: .managedBy)
+        }
+    }
+}
+
+extension Core {
+    /// SyncDevice is a device of the Godwit account.
+    public struct SyncDevice: Codable, Hashable, Sendable {
+        public var id: String = ""
+        public var name: String = ""
+        public var kind: String = ""
+        public var lastSeen: GoTime = GoTime()
+        public var this: Bool = false
+        public var program: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case name = "Name"
+            case kind = "Kind"
+            case lastSeen = "LastSeen"
+            case this = "This"
+            case program = "Program"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .kind) { kind = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .lastSeen) { lastSeen = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .this) { this = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .program) { program = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(lastSeen, forKey: .lastSeen)
+            try c.encode(this, forKey: .this)
+            try c.encode(program, forKey: .program)
         }
     }
 }
@@ -4533,6 +4666,29 @@ extension Core {
 }
 
 extension Core {
+    /// ProgramDrafts is how many drafts a program wrote.
+    public struct ProgramDrafts: Codable, Hashable, Sendable {
+        public var program: String = ""
+        public var count: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case program = "Program"
+            case count = "Count"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .program) { program = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .count) { count = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(program, forKey: .program)
+            try c.encode(count, forKey: .count)
+        }
+    }
+}
+
+extension Core {
     /// ProposeRequest is a cleanup list to propose: the mail by IDs or a filter,
     /// suggested for deletion, and Maybe, mail the AI thinks may still be of use.
     public struct ProposeRequest: Codable, Hashable, Sendable {
@@ -4649,6 +4805,8 @@ extension Core {
         public var pushReplaces: String = ""
         public var archiveHost: String = ""
         public var archiveReplaces: String = ""
+        public var syncHost: String = ""
+        public var syncReplaces: String = ""
         public var lowered: [String] = []
         public init() {}
         enum CodingKeys: String, CodingKey {
@@ -4664,6 +4822,8 @@ extension Core {
             case pushReplaces = "PushReplaces"
             case archiveHost = "ArchiveHost"
             case archiveReplaces = "ArchiveReplaces"
+            case syncHost = "SyncHost"
+            case syncReplaces = "SyncReplaces"
             case lowered = "Lowered"
         }
         public init(from decoder: any Decoder) throws {
@@ -4680,6 +4840,8 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .pushReplaces) { pushReplaces = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .archiveHost) { archiveHost = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .archiveReplaces) { archiveReplaces = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .syncHost) { syncHost = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .syncReplaces) { syncReplaces = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .lowered) { lowered = v }
         }
         public func encode(to encoder: any Encoder) throws {
@@ -4696,6 +4858,8 @@ extension Core {
             try c.encode(pushReplaces, forKey: .pushReplaces)
             try c.encode(archiveHost, forKey: .archiveHost)
             try c.encode(archiveReplaces, forKey: .archiveReplaces)
+            try c.encode(syncHost, forKey: .syncHost)
+            try c.encode(syncReplaces, forKey: .syncReplaces)
             if !lowered.isEmpty { try c.encode(lowered, forKey: .lowered) }
         }
     }
@@ -5649,23 +5813,27 @@ extension Core {
         public var url: String = ""
         public var expiresAt: GoTime = GoTime()
         public var accounts: [Core.DeviceTransferAccount] = []
+        public var syncProblem: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
             case url = "URL"
             case expiresAt = "ExpiresAt"
             case accounts = "Accounts"
+            case syncProblem = "SyncProblem"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .expiresAt) { expiresAt = v }
             if let v = try c.decodeIfPresent([Core.DeviceTransferAccount].self, forKey: .accounts) { accounts = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .syncProblem) { syncProblem = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(url, forKey: .url)
             try c.encode(expiresAt, forKey: .expiresAt)
             if !accounts.isEmpty { try c.encode(accounts, forKey: .accounts) }
+            try c.encode(syncProblem, forKey: .syncProblem)
         }
     }
 }
@@ -7637,6 +7805,33 @@ extension Core {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(kind, forKey: .kind)
             try c.encode(regex, forKey: .regex)
+        }
+    }
+}
+
+extension Core {
+    /// SyncMailAccount is a mail account that another device has and this one does not.
+    public struct SyncMailAccount: Codable, Hashable, Sendable {
+        public var email: String = ""
+        public var name: String = ""
+        public var provider: String = ""
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case email = "Email"
+            case name = "Name"
+            case provider = "Provider"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .email) { email = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .name) { name = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .provider) { provider = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(email, forKey: .email)
+            try c.encode(name, forKey: .name)
+            try c.encode(provider, forKey: .provider)
         }
     }
 }

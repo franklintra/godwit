@@ -53,6 +53,18 @@ type Draft struct {
 	// created or changed it, so the interface labels it and offers
 	// ApproveDraft. Local only; the user's own edits keep it (ADR 0043).
 	FromProgram bool
+	// Program is the program that wrote it, as it calls itself ("Hermes"): ""
+	// for the user's, and for a program that gave no name. SaveDraft ignores
+	// this field.
+	Program string
+	// SendingFrom names the user's device that is sending the draft, "" for
+	// none: it is read-only here (ErrDraftElsewhere) until that one is done or
+	// TakeDraftBack. SendingAt is when it will, zero for at once, and
+	// SendingStarted that it may have left already. SaveDraft ignores these
+	// fields (ADR 0078).
+	SendingFrom    string
+	SendingAt      time.Time
+	SendingStarted bool
 	// ScheduledFor is the original send time of a scheduled message taken back
 	// from the outbox, or zero if none. SaveDraft ignores this field.
 	ScheduledFor time.Time

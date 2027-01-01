@@ -34,6 +34,9 @@ type DeviceTransfer struct {
 	// Accounts are the accounts it hands over, in the user's order. One with
 	// a Problem is named to the other device, without credentials.
 	Accounts []DeviceTransferAccount
+	// SyncProblem: this device has a Godwit account (ADR 0078) and the code
+	// cannot hand it over: a SyncProblem…. "" when it can, or there is none.
+	SyncProblem string
 }
 
 // DeviceTransferAccount is one account of a transfer, without its credentials.
@@ -125,6 +128,9 @@ type DeviceTransferPreview struct {
 	// are the relay and the archive it would forget.
 	ProxyHost, SimpleLoginHost, PushHost, PushReplaces string
 	ArchiveHost, ArchiveReplaces                       string
+	// SyncHost is the server of the Godwit account that this device would
+	// join, SyncReplaces that of the one it would leave.
+	SyncHost, SyncReplaces string
 	// Lowered names the Settings that would protect less than this device's
 	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders).
 	Lowered []string
@@ -135,6 +141,10 @@ type DeviceTransferResult struct {
 	Added   []Account
 	Skipped []string // addresses this device had already
 	Failed  []DeviceTransferFailure
+	// SyncJoined: the device is in the Godwit account now. SyncProblem is why
+	// not, when the code held one: it tries again for a while by itself.
+	SyncJoined  bool
+	SyncProblem string
 }
 
 // DeviceTransferFailure is an account that was not added.

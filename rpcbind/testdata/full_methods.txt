@@ -180,6 +180,7 @@ PreviewAccountImport
 PreviewMasking
 PreviewRule
 PreviewView
+ProgramDraftCounts
 ProposeCleanup
 ProposedRuleSaved
 Purges

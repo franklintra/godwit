@@ -84,6 +84,16 @@ var table = []Error{
 	{Code: "archive_answer", Err: core.ErrArchiveAnswer},
 	{Code: "archive_gone", Err: core.ErrArchiveGone},
 	{Code: "archive_query", Err: core.ErrArchiveQuery},
+	{Code: "sync_account_off", Err: core.ErrSyncAccountOff},
+	{Code: "sync_account_on", Err: core.ErrSyncAccountOn},
+	{Code: "sync_account_address", Err: core.ErrSyncAccountAddress},
+	{Code: "sync_account_key", Err: core.ErrSyncAccountKey},
+	{Code: "sync_account_keys", Err: core.ErrSyncAccountKeys},
+	{Code: "sync_account_revoked", Err: core.ErrSyncAccountRevoked},
+	{Code: "sync_account_unreachable", Err: core.ErrSyncAccountUnreachable}, // before "deadline", which it can be as well
+	{Code: "sync_account_server", Err: core.ErrSyncAccountServer},
+	{Code: "sync_account_full", Err: core.ErrSyncAccountFull},
+	{Code: "draft_elsewhere", Err: core.ErrDraftElsewhere},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
 	{Code: "no_address_books", Err: core.ErrNoAddressBooks},
 	{Code: "local_archive", Err: core.ErrLocalArchive},
@@ -318,6 +328,12 @@ var uiOnly = map[string]bool{
 	// The user's archive (ADR 0075): a search leaves this device for their own server.
 	"GetArchiveServer": true, "SetArchiveServer": true, "SearchArchive": true, "GetArchivedMail": true,
 	"ArchivedAttachment": true, "AnswerArchived": true,
+	// The Godwit account (ADR 0078): joining sends the user's drafts and settings to a server and
+	// a key lets another device read them, so only the user's click gives either.
+	"GetSyncAccount": true, "JoinSyncAccount": true, "LeaveSyncAccount": true, "SyncAccountNow": true,
+	"ListSyncDevices": true, "RemoveSyncDevice": true, "InviteSyncDevice": true, "ForgetSyncMailAccount": true,
+	// A draft that another device may have sent becomes the user's to send again.
+	"TakeDraftBack": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.

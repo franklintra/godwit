@@ -114,6 +114,26 @@ public enum ErrorCode {
     public static let archiveGone = "archive_gone"
     /// a search of the archive needs words or a sender
     public static let archiveQuery = "archive_query"
+    /// this device has no Godwit account
+    public static let syncAccountOff = "sync_account_off"
+    /// this device has a Godwit account already
+    public static let syncAccountOn = "sync_account_on"
+    /// the Godwit account needs an https address
+    public static let syncAccountAddress = "sync_account_address"
+    /// the key of the Godwit account is wrong, used or expired
+    public static let syncAccountKey = "sync_account_key"
+    /// this account has devices: the key must come from one of them
+    public static let syncAccountKeys = "sync_account_keys"
+    /// this device was removed from the Godwit account
+    public static let syncAccountRevoked = "sync_account_revoked"
+    /// the Godwit account's server cannot be reached
+    public static let syncAccountUnreachable = "sync_account_unreachable"
+    /// no Godwit account server answers there
+    public static let syncAccountServer = "sync_account_server"
+    /// the Godwit account's server has no room left
+    public static let syncAccountFull = "sync_account_full"
+    /// another device is sending this draft
+    public static let draftElsewhere = "draft_elsewhere"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server
