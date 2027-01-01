@@ -31,7 +31,7 @@ struct MoveSheet: View {
             .navigationTitle("Déplacer vers").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annuler", role: .cancel) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
         .task { accounts = await accountsOfMail() }
     }
 

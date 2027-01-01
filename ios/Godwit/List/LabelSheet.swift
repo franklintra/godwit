@@ -25,7 +25,7 @@ struct LabelSheet: View {
             .navigationTitle("Étiquettes").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
         .task { await read() }
     }
 

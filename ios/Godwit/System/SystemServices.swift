@@ -12,7 +12,8 @@ final class SystemServices {
     static let shared = SystemServices()
 
     private let model = AppModel.shared
-    private let router = Router.shared
+    /// Of the main window in front.
+    private var router: Router { .shared }
     private var engine: Engine { model.engine }
     private var publishing: Task<Void, Never>?
     /// The accounts whose marks the widgets have.
@@ -22,27 +23,32 @@ final class SystemServices {
 
     func launched() {
         SharedInbox.sweep()
+        MailExport.sweep()
         model.observers.append { Snoozes.shared.take($0) }
-        NewMailIntent.open = { [router] in router.sheet = .compose(.new()) }
-        let (model, router) = (model, router)
+        model.observers.append { MailIndex.shared.take($0) }
+        NewMailIntent.open = {
+            Router.shared.sheet = .compose(.new())
+            Windows.shared.raise(.shared)
+        }
+        let model = model
         watch { model.accounts.map { "\($0.email) \($0.icon)" } } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.state == .ready ? 1 : 0, model.changes, model.unread] } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.settings.notifyPreview, model.settings.unreadOnAppIcon] } then: { [weak self] _ in self?.publishSoon() }
         // What still waits, and its notifications.
         watch { [model.state == .ready, model.settings.notifyPreview] } then: { state in if state[0] { await Snoozes.shared.refresh() } }
         watch { model.state == .ready } then: { ready in if ready { await KeptRange.shared.moveOnce() } }
-        watch { router.thread } then: { thread in if let thread { Snoozes.shared.seen(thread) } }
+        watch { Windows.shared.threads } then: { $0.forEach(Snoozes.shared.seen) }
         watch { model.views.map(\.name) } then: { _ in GodwitShortcuts.updateAppShortcutParameters() }
         watch { PushRegistration.Wish(model) } then: { wish in if wish.isReady { await PushRegistration.shared.refresh(model: model) } }
-        watch { router.pendingMessageID } then: { [weak self] (id: String?) in
+        watch { Router.shared.pendingMessageID } then: { [weak self] (id: String?) in
             guard let id else { return }
-            router.pendingMessageID = nil
+            Router.shared.pendingMessageID = nil
             var mail = PushedMail()
             mail.messageID = id
             Task { await self?.open(mail) }
         }
         // Several shares can wait: the next one comes when the sheet of the last is gone.
-        watch { router.sheet == nil } then: { [weak self] free in if free, model.state == .ready { await self?.takeShare() } }
+        watch { Router.shared.sheet == nil } then: { [weak self] free in if free, model.state == .ready { await self?.takeShare() } }
     }
 
     func phaseChanged(_ phase: ScenePhase) {
@@ -55,6 +61,8 @@ final class SystemServices {
                 await publish()
                 await PushRegistration.shared.refresh(model: model)
                 await MailJobs.shared.resume()
+                // Once the user has what they came for.
+                MailIndex.shared.wake(after: .seconds(4))
             }
         case .background:
             BackgroundRefresh.schedule()
@@ -79,8 +87,12 @@ final class SystemServices {
     func takeShare() async {
         await model.start()
         // Without an account it waits in its box for one.
-        guard model.state == .ready, !model.accounts.isEmpty, let request = SharedInbox.take() else { return }
-        router.sheet = .compose(request)
+        guard model.state == .ready, !model.accounts.isEmpty else { return }
+        // Each has a window of its own where there are windows, else the next waits for the end of this one's sheet.
+        repeat {
+            guard let request = SharedInbox.take() else { return }
+            router.sheet = .compose(request)
+        } while router.sheet == nil
     }
 
     // MARK: Finding a mail
@@ -152,6 +164,7 @@ final class SystemServices {
     /// brings it back as it starts.
     func open(thread id: Int) async {
         opening = UUID()
+        let router = router
         router.show(.inbox)
         await model.start()
         guard model.state == .ready else { return }
@@ -160,10 +173,25 @@ final class SystemServices {
         Snoozes.shared.seen(id)
     }
 
+    /// Opens a message that the engine holds, by its number: a result of Spotlight, a shortcut.
+    func open(message id: Int) async {
+        opening = UUID()
+        let router = router
+        await model.start()
+        guard model.state == .ready else { return }
+        guard let thread = try? await engine.getMessageText(id: id).threadID, thread != 0 else {
+            model.actions.failure = "Ce message n'est plus sur cet \(PairingUI.device)."
+            return
+        }
+        router.show(router.mailbox)
+        router.open(.init(thread: thread, message: id))
+    }
+
     /// Opens a mail, waiting for the sync that brings it.
     func open(_ mail: PushedMail) async {
         let turn = UUID()
         opening = turn
+        let router = router
         router.show(.inbox)
         await model.start()
         guard model.state == .ready else { return }

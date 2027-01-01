@@ -57,7 +57,7 @@ struct WitList: View {
     }
 }
 
-/// The column beside the mail, and Wit's key, ⌥⌘N, as on the Mac.
+/// The column beside the mail.
 struct WitColumn: ViewModifier {
     let isWide: Bool
     @Environment(Router.self) private var router
@@ -68,10 +68,6 @@ struct WitColumn: ViewModifier {
         content
             .inspector(isPresented: Binding { router.showsWit && fits } set: { if !$0, fits { router.showsWit = false } }) {
                 WitPanel(isColumn: true).inspectorColumnWidth(min: 320, ideal: 380, max: 520)
-            }
-            .background {
-                Button("Nouvelle conversation avec Wit") { if !router.isCovered { Wit.shared.startConversation(router) } }
-                    .keyboardShortcut("n", modifiers: [.command, .option]).opacity(0).accessibilityHidden(true)
             }
     }
 }

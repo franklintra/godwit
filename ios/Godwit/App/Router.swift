@@ -66,7 +66,8 @@ enum AppSheet: Identifiable, Hashable {
     }
 }
 
-/// Where the user is. Views read and set it; it holds no mail.
+/// Where the user is in a window. Views read and set it; it holds no mail.
+/// Each window has its own (Windows); `Router.shared` is that of the main window in front.
 @MainActor @Observable
 final class Router {
     enum Answer: Hashable { case reply, replyAll, forward }
@@ -76,10 +77,41 @@ final class Router {
     /// list's row is that message alone (a search's result, sent mail).
     struct Place: Hashable { var thread: Int; var message: Int? }
 
-    /// One per process: notifications and shortcuts lead somewhere without a view.
-    static let shared = Router()
+    /// What the menu bar, the keyboard and a selection ask of the mail chosen.
+    enum Command: Hashable {
+        case archive, trash, junk, inbox, snooze, move, labels
+        /// On or off, as the mail is.
+        case read, star
+        case moveTo(Core.Folder)
+        case save, print, window
+        /// The reader by a page; past the end, the next mail.
+        case page(Bool)
+        case next, previous
+        /// Of the whole list.
+        case readAll, empty
+    }
 
-    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn) = (nil, [], false, .content) } } }
+    /// What the window is for: the mail, a mail alone, or a draft.
+    enum Kind { case main, mail, draft }
+    let kind: Kind
+    /// A mail alone in its window: there is no list beside it.
+    var isAlone: Bool { kind == .mail }
+    var isWriting: Bool { kind == .draft }
+
+    init(_ kind: Kind = .main) { self.kind = kind }
+
+    /// The rows chosen in the list, for the menu's words and what applies.
+    struct Chosen: Equatable {
+        var count = 0
+        var hasUnread = false
+        /// Some are not starred.
+        var hasPlain = false
+        /// The one account of all of them, where they can move.
+        var account: Int?
+        var canSnooze = false
+    }
+
+    var mailbox = Mailbox.inbox { didSet { if mailbox != oldValue { (thread, listed, searching, compactColumn, chosen) = (nil, [], false, .content, .init()) } } }
     /// The open conversation; set alone, it is open as a whole.
     var thread: Int? {
         didSet {
@@ -99,7 +131,15 @@ final class Router {
     }
     /// What the list shows, in its order: the reader's next and previous.
     var listed: [Place] = []
-    var sheet: AppSheet? { didSet { if case .compose = sheet, sheet?.id != oldValue?.id { composeDetent = .large } } }
+    var sheet: AppSheet? {
+        didSet {
+            guard case .compose(let request) = sheet, sheet?.id != oldValue?.id else { return }
+            composeDetent = .large
+            if opensWindow?(request) == true { sheet = oldValue }
+        }
+    }
+    /// Opens a mail to write in a window of its own; false where it stays a sheet. Set by the window.
+    @ObservationIgnored var opensWindow: ((ComposeRequest) -> Bool)?
     /// How much of the compose sheet shows: all, or its title over the mail behind it.
     var composeDetent = PresentationDetent.large
     static let titleOnly = PresentationDetent.height(76)
@@ -119,6 +159,17 @@ final class Router {
     var pendingAnswer: Answer?
     /// Set by a menu; ReaderView does it to what it shows and clears it.
     var pendingFiling: Filing?
+    /// The list does these to the rows chosen in it, the reader to the mail it shows. Each clears its own.
+    var listCommand: Command?
+    var readerCommand: Command?
+    var chosen = Chosen()
+    /// The same for the mail on screen, where no row of a list is chosen: from a notification, or alone in its window.
+    var reading = Chosen()
+    /// The mail that the menu's commands are for.
+    var target: Chosen { chosen.count > 0 ? chosen : reading }
+    enum Column: Hashable { case sidebar, list }
+    /// The column that the arrow keys go to next; it takes the focus and clears this.
+    var focusNext: Column?
     /// A message to open, by its Message-ID header (a notification, a link); resolved by AppModel users in System/.
     var pendingMessageID: String?
 
@@ -132,6 +183,7 @@ final class Router {
         self.mailbox = mailbox
         thread = nil
         compactColumn = .content
+        Windows.shared.raise(self)
     }
 
     /// Leads to a conversation of the inbox.
@@ -139,6 +191,9 @@ final class Router {
         show(.inbox)
         thread = id
     }
+
+    /// The account that a new mail is from: that of the folder on screen, else 0, the default one.
+    var writer: Int { if case .folder(let account, _) = mailbox { account } else { 0 } }
 
     func open(_ place: Place) { (thread, message) = (place.thread, place.message) }
 
@@ -149,8 +204,60 @@ final class Router {
         compactColumn = .detail
     }
 
+    // MARK: Where the user was
+
+    /// A mailbox and what was open in it.
+    private struct Spot: Equatable { var mailbox: Mailbox; var place: Place? }
+    private var past: [Spot] = []
+    private var ahead: [Spot] = []
+    /// The spot on screen, as last written down.
+    @ObservationIgnored private var spot: Spot?
+    @ObservationIgnored private var isReturning = false
+    var canGoBack: Bool { !past.isEmpty }
+    var canGoForward: Bool { !ahead.isEmpty }
+
+    /// The window shows something else: where it was is kept, once what it shows is settled.
+    func moved() {
+        let now = Spot(mailbox: mailbox, place: place)
+        guard now != spot else { return }
+        defer { (spot, isReturning) = (now, false) }
+        // An empty reader between two mails, or a mailbox as it opens, is no place to go back to.
+        guard let last = spot, !isReturning, last.place != nil || last.mailbox != now.mailbox else { return }
+        past.append(last)
+        past.removeFirst(max(0, past.count - 50))
+        ahead = []
+    }
+
+    func goBack() {
+        guard let to = past.popLast() else { return }
+        ahead.append(Spot(mailbox: mailbox, place: place))
+        go(to)
+    }
+
+    func goForward() {
+        guard let to = ahead.popLast() else { return }
+        past.append(Spot(mailbox: mailbox, place: place))
+        go(to)
+    }
+
+    private func go(_ to: Spot) {
+        isReturning = true
+        mailbox = to.mailbox
+        if let place = to.place { open(place) } else { thread = nil }
+    }
+
     func reply(_ how: Answer) { if thread != nil || archived != nil { pendingAnswer = how } }
     func file(_ how: Filing) { if thread != nil { pendingFiling = how } }
+
+    /// Does a command to the rows chosen in the list, else to the mail on screen.
+    func perform(_ command: Command) {
+        switch command {
+        case .save, .print, .page: if reading.count > 0 { readerCommand = command }
+        case .next, .previous, .readAll, .empty: listCommand = command
+        // The mail on screen, not its row: both are the same when one is chosen.
+        default: if chosen.count > 0 { listCommand = command } else if reading.count > 0 { readerCommand = command }
+        }
+    }
 
     /// godwit://setup?…, godwit://compose, godwit://share, godwit://message?id=<Message-ID>, godwit://thread?id=<engine's id>, godwit://inbox, and mailto:.
     func open(_ url: URL) {

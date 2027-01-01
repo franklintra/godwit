@@ -62,7 +62,7 @@ struct ReaderDetails: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK", role: .close) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
     }
 
     private func section(_ title: LocalizedStringKey, _ headers: [String], name: String = "") -> some View {
@@ -146,7 +146,7 @@ struct ReaderSecurity: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK", role: .close) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
     }
 
     private func classify(_ reason: String) {
@@ -211,7 +211,7 @@ struct ReaderMasked: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK", role: .close) { dismiss() } } }
             .task { await load() }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
     }
 
     private func load() async {

@@ -66,6 +66,21 @@ final class ReaderFiles {
 
     func cancel(_ id: Int) { tasks[id]?.cancel() }
 
+    /// An attachment on its way to another app or to a mail being written: it is downloaded when it is dropped.
+    func dragged(_ file: Core.AttachmentInfo) -> NSItemProvider {
+        let provider = NSItemProvider(), name = Self.name(file)
+        // The system adds the type's extension to the name.
+        provider.suggestedName = (name as NSString).deletingPathExtension
+        provider.registerFileRepresentation(for: UTType(filenameExtension: (name as NSString).pathExtension) ?? .data) { @Sendable done in
+            nonisolated(unsafe) let done = done
+            return MailExport.run { url, error in done(url, false, error) } _: {
+                guard let url = try await self.copies(of: [file]).first else { throw CocoaError(.fileNoSuchFile) }
+                return url
+            }
+        }
+        return provider
+    }
+
     private nonisolated static func copy(_ path: String, _ info: Core.AttachmentInfo, in place: String = "mail") throws -> URL {
         let dir = folder.appending(path: "\(place)/\(info.id)")
         let to = dir.appending(path: name(info))
@@ -153,6 +168,8 @@ struct ReaderAttachments: View {
             .background(.fill.tertiary, in: .rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        .contentShape(.hoverEffect, .rect(cornerRadius: 12)).hoverEffect(.highlight)
+        .dragsOut { state.dragged(file) }
         .contextMenu {
             Button("Aperçu", systemImage: "eye") { preview(file) }
             Button("Partager", systemImage: "square.and.arrow.up") { export([file], false) }

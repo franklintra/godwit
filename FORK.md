@@ -70,6 +70,10 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   goes to `Settings.TranslateTo`, and `Target.Again` passes over the cache. After a change of what `mail.Languages`
   answers, raise `languageVersion`. The table `message_languages` is in `store.ForkMigrations`.
 
+- Fork only: the mail that Spotlight shows on an iPhone or iPad (`core/deviceindex.go`, `core/mail/codeshown.go`; docs/ios.md). Its condition
+  (`indexable`) is made of `notPurgedCond`, `notBinnedCond` and `msgInJunk`: when upstream changes what hides a mail from the lists, it
+  follows. The table `device_index` is in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

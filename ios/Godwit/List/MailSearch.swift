@@ -254,6 +254,7 @@ struct SearchResults<Row: View>: View {
                             } icon: { Image(systemName: "person.crop.circle") }
                         }
                         .accessibilityHint("Montre ses messages")
+                        .rowFrame(isMail: false)
                         .selectionDisabled()
                     }
                 }
@@ -283,6 +284,7 @@ struct SearchResults<Row: View>: View {
                             } icon: { Image(systemName: "paperclip") }
                         }
                         .accessibilityHint("Ouvre le message")
+                        .rowFrame(isMail: false)
                         .selectionDisabled()
                     }
                 }

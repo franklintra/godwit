@@ -19,6 +19,7 @@ ContactAvatar
 ContactAvatars
 CountUnrepliedToSummarize
 DevPreviewSignInCode
+DeviceIndexed
 DeviceRoutes
 DeviceTransferStatus
 DownloadRecognitionModelStream
@@ -45,6 +46,7 @@ MCPHTTPToken
 ModelServiceAvatar
 NewProgramDraft
 NewProgramMailtoDraft
+NextDeviceIndex
 OpenPGPMessage
 OpenThread
 PluginReadme
@@ -58,6 +60,7 @@ RecentLog
 RefuseDeviceTransfer
 RemoveAppAndWitDeadlines
 ReplaceUIBackend
+ResetDeviceIndex
 RotateMCPHTTPToken
 SearchArchive
 SendLater

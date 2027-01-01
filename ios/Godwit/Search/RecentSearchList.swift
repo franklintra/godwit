@@ -16,6 +16,7 @@ struct RecentSearchList: View {
                         } icon: { Image(systemName: item.person == nil ? "magnifyingglass" : "person.crop.circle") }
                     }
                     .accessibilityHint("Relance cette recherche")
+                    .rowFrame(isMail: false)
                     .swipeActions { Button("Effacer", systemImage: "trash", role: .destructive) { withAnimation { recents.remove(item) } } }
                 }
             } header: {

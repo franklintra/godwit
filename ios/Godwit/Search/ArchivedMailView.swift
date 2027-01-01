@@ -105,6 +105,7 @@ private struct ArchivedPane: View {
             }
             .padding(.top, 8).padding(.bottom, 24)
         }
+        .safeAreaPadding(.horizontal, width == .regular ? 8 : 0)
         // WebKit draws the part of a page in sight, and learns that an outer scroll view moved only when it lays out.
         .onScrollGeometryChange(for: Int.self) { Int($0.contentOffset.y / 100) } action: { _, _ in reading.web?.setNeedsLayout() }
         .navigationTitle("")
@@ -119,7 +120,7 @@ private struct ArchivedPane: View {
             Group {
                 switch sheet {
                 case .details: details
-                case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save ? [.large] : [.medium, .large])
+                case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save || width == .regular ? [.large] : [.medium, .large])
                 }
             }
             .showsFailures()
@@ -207,7 +208,7 @@ private struct ArchivedPane: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK", role: .close) { sheet = nil } } }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
     }
 
     // MARK: Bar

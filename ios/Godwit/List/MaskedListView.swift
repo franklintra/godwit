@@ -32,7 +32,7 @@ struct MaskedListView: View {
         NavigationStack {
             let shown = shown
             List(shown, id: \.key) { site in
-                NavigationLink(value: site.key) { row(site) }
+                NavigationLink(value: site.key) { row(site) }.rowFrame()
             }
             .listStyle(.plain)
             .overlay {
@@ -82,7 +82,7 @@ struct MaskedListView: View {
 
     private func row(_ site: Core.MaskedSite) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(site.unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear)).frame(width: 10, height: 10)
+            Circle().fill(site.unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear)).frame(width: MailRowView.dot, height: MailRowView.dot)
                 .accessibilityLabel("\(site.unread) non lus").accessibilityHidden(site.unread == 0)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {

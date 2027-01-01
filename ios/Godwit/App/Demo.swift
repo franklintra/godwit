@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 import GodwitKit
-import UIKit
+import SwiftUI
 
 /// The simulator's run on the build machine (Tools/run-simulator.sh). With
 /// GODWIT_DEMO naming the accounts file of core/internal/testmail/demo, it adds
@@ -14,6 +14,13 @@ enum Demo {
 
     /// Opens « Ajouter au calendrier » of the invitation on screen.
     static var invitation: (() -> Void)?
+
+    /// Chooses the first rows of the list on screen, and opens a window.
+    static var choose: ((Int) -> Void)?
+    static var openWindow: OpenWindowAction?
+
+    /// The iPad's own screens are drawn as on its side: no simulator turns when it is asked to (DemoStage).
+    static var isWide: Bool { ProcessInfo.processInfo.environment["GODWIT_SCREEN"]?.hasPrefix("pad-") == true && UIDevice.current.userInterfaceIdiom == .pad }
 
     /// The code that SharingView shows, and what PairingView's camera would read.
     static var code: String?
@@ -75,6 +82,23 @@ enum Demo {
                 try await Task.sleep(for: .seconds(2))
                 router.reply(.reply)
             case "compose": router.sheet = .compose(.new())
+            case "pad-mail": router.thread = trip
+            case "pad-several":
+                try await wait("the list") { choose != nil }
+                choose?(3)
+            case "pad-window":
+                guard let trip else { return say("failed: no conversation") }
+                try await wait("the window") { openWindow != nil }
+                openWindow?(id: WindowID.mail, value: MailWindow(thread: trip))
+            case "pad-compose":
+                try await wait("the window") { openWindow != nil }
+                var request = ComposeRequest.new()
+                (request.to, request.subject) = (["Camille Moreau <camille@example.com>", "Hugo Bernard <hugo@example.com>"], "Week-end en Normandie")
+                request.text = "Bonjour à tous les deux,\n\nLa maison est réservée du vendredi soir au dimanche. Je passe prendre les clés à 18 h, et je m'occupe du dîner.\n\nPensez aux bottes, ils annoncent de la pluie."
+                let session = await OpenDrafts.shared.session(for: request, model)
+                OpenDrafts.shared.move(session)
+                await OpenDrafts.shared.leave(session)
+                openWindow?(id: WindowID.draft, value: DraftWindow(draft: session.draft.id))
             case "settings": router.sheet = .settings(account: nil)
             case "swipes": router.sheet = .settings(account: nil, page: .swipes)
             case "storage": router.sheet = .settings(account: nil, page: .storage)
@@ -163,6 +187,19 @@ enum Demo {
     private static func say(_ what: String) {
         print("GODWIT demo \(what)")
         fflush(stdout)
+    }
+}
+
+/// Draws an upright iPad's window as one on its side, smaller.
+struct DemoStage: ViewModifier {
+    func body(content: Content) -> some View {
+        if Demo.isWide {
+            GeometryReader { space in
+                let scale = space.size.width / 1366
+                content.frame(width: 1366, height: space.size.width < space.size.height ? 1024 : space.size.height / scale)
+                    .scaleEffect(scale, anchor: .topLeading)
+            }
+        } else { content }
     }
 }
 #endif

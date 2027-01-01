@@ -43,6 +43,10 @@ French interface, bundle `org.tranie.godwit`.
   nil, so no action on mail can reach it.
 - A search's filters become queries in `SearchFilters` (GodwitKit), the engine's and the archive's. The archive is
   asked only by `MailSearch.askArchive`, from the user's tap.
+- Each window has its own `Router`, from the environment. `Router.shared` is that of the main window in front: only code
+  without a view uses it (a notification, a shortcut, a link), and `Windows.raise` brings that window forward.
+- A mail is written with `router.sheet = .compose(…)`, always: the window decides whether it is a sheet or a window of its own.
+- A row of the middle column takes `.rowFrame()`, which gives it the iPad's margins and leaves the iPhone's alone.
 - A sheet hides the lists' toast: `.showsFailures()` on its content shows there what goes wrong.
 - A list reloads with `.task(id: model.changes)`, keeps its rows while it does, and never jumps.
 - Errors: a sentence the user understands, and what to do. Never `print` mail, an address or a secret.
@@ -244,6 +248,27 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   which passes over the cache. « Ne plus proposer pour l'allemand » adds `Lang` to `NoTranslate`, with undo. Ask `MailLanguage` again after
   `settings.changed`, and after `LoadFullBody`. A mail that a program opened is not translated by "auto".
 - A mail with a good part in a language he reads (a Swiss company's German and French) has no button.
+
+### The iPad, Spotlight and Siri
+
+- **Margins.** In the list's column, the title, the search field and the shape of the row chosen share the system's margin (16 pt), as
+  in the sidebar. What a row says is 12 pt inside that shape, so the dot is 28 pt from the edge. Every list has one line for its text.
+- **Windows** (`App/Windows.swift`). Three kinds: main, a mail (`MailWindow`), a draft (`DraftWindow`, by its number). iOS keeps the value
+  and opens the window again after a restart. `OpenDrafts` has one `DraftSession` for each draft, whatever shows it, so nothing is
+  saved twice. A mail is written in a window of its own where Godwit does not fill the screen, or always, by a setting.
+- **Keys** are the Mac's (`cmd/godwit/menubar.go`, `app/settings_shortcuts.go`). The menu asks with `Router.perform`: the list does it to the
+  rows chosen (`listCommand`), else the reader to its mail (`readerCommand`).
+- **Drags.** `MailDrag` holds the mail while it is dragged, and `MailDrop` refuses what `canDropOnFolder` refuses on the desktop. Another app
+  gets a `.eml` (several mails: a zip of them) and their text. iOS says nothing of the end of a drag: the item provider's own end tells it.
+  The sidebar's rows use UIKit's drop interaction, which can refuse before the drop.
+- **Spotlight.** The engine keeps what the device's search was given in the table `device_index` and returns the difference in steps
+  (`core/deviceindex.go`): `NextDeviceIndex`, then `DeviceIndexed` once iOS has it. So a pass that is cut short goes on, and mail that left
+  is always taken back. The index is closed while the device is locked (`.complete`), so it waits for the unlock to change. An item
+  has an end date in 30 days unless it is given one. A restored device has the mail and no index: the index's client state tells.
+  The whole text of a mail is read for a sign-in code only when its subject or snippet speaks of one: reading every text took 20 ms a mail.
+- **Siri and Shortcuts** (`System/MailIntents.swift`) ask to unlock, and none sends mail. Apple's mail schemas (`.mail.message`, `.mail.archiveMail`) are not
+  used: an app must take all of them or none, and `sendDraft` sends. An app has 10 shortcuts at most; 9 are taken. iOS ends an
+  intent after about 30 s: a longer answer of Wit goes on in its conversation. `WitLink.open` is the one tie to Wit's interface.
 
 ### Who works where
 
