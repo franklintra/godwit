@@ -32,7 +32,50 @@ struct ReadingSettings: View {
                     Text("Sur demande").tag("ask")
                 }
             } header: { Text("Images distantes") } footer: { Text("Les images des indésirables ne se chargent jamais seules.") }
+            Section {
+                Picker("Mail dans une autre langue", selection: draft.binding(\.translateMode, or: "offer")) {
+                    Text("Proposer de traduire").tag("offer")
+                    Text("Traduire à l'ouverture").tag("auto")
+                    Text("Ne rien faire").tag("off")
+                }
+                Picker("Traduire en", selection: draft.binding(\.translateTo, or: draft.value.readingLanguage.isEmpty ? "fr" : draft.value.readingLanguage)) {
+                    ForEach(WitLanguages.byName, id: \.self) { Text(verbatim: WitLanguages.name($0).localizedCapitalized).tag($0) }
+                }
+                NavigationLink { ReadLanguages() } label: {
+                    LabeledContent("Langues que je lis") { Text(verbatim: draft.value.noTranslate.map { WitLanguages.name($0) }.joined(separator: ", ")).lineLimit(1) }
+                }
+            } header: { Text("Traduction") } footer: {
+                Text(draft.value.translateMode == "auto" ? "Le texte de chaque mail dans une autre langue part vers le modèle de Wit dès que vous l'ouvrez."
+                    : "La langue est reconnue sur l'appareil. Le texte part vers le modèle de Wit seulement quand vous touchez « Traduire ».")
+            }
         }
+    }
+}
+
+/// The languages whose mail is left as it is.
+private struct ReadLanguages: View {
+    @Environment(SettingsDraft.self) private var draft
+
+    var body: some View {
+        List {
+            Section {
+                // One added from a mail can be outside the usual ones.
+                ForEach(WitLanguages.byName + draft.value.noTranslate.filter { !WitLanguages.all.contains($0) }, id: \.self) { tag in
+                    let isOn = draft.value.noTranslate.contains(tag), isTarget = tag == draft.value.translateTo
+                    Button { draft.change { st in if isOn { st.noTranslate.removeAll { $0 == tag } } else { st.noTranslate.append(tag) } } } label: {
+                        HStack {
+                            Text(verbatim: WitLanguages.name(tag).localizedCapitalized).foregroundStyle(Color.primary)
+                            Spacer()
+                            if isOn || isTarget { Image(systemName: "checkmark").foregroundStyle(isTarget ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint)) }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .disabled(isTarget)
+                    .accessibilityAddTraits(isOn || isTarget ? .isSelected : [])
+                }
+            } footer: { Text("Godwit ne propose pas de traduire un mail dans ces langues.") }
+        }
+        .navigationTitle("Langues que je lis").navigationBarTitleDisplayMode(.inline)
     }
 }
 

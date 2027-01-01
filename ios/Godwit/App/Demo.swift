@@ -68,6 +68,7 @@ enum Demo {
                     list.contentOffset.y = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
                 }
             case "thread": router.thread = trip
+            case "foreign": router.thread = threads.first { $0.subject.contains("Edinburgh") }?.id
             case "bill": router.thread = threads.first { $0.subject.contains("facture") }?.id
             case "invitation", "invited", "calendar":
                 guard let id = threads.first(where: { $0.subject.contains("Point maquette") })?.id else { throw EngineError(message: "no invitation") }

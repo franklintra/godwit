@@ -27,6 +27,11 @@ final class WitReading {
 
     private(set) var translations: [Int: Translation] = [:]
 
+    /// The language of each open mail, found on the device, and what the settings say to do about it.
+    private(set) var languages: [Int: Core.MailLanguage] = [:]
+    /// The language the user asked not to hear about any more, by the mail he said it on.
+    private(set) var muted: [Int: String] = [:]
+
     private(set) var replies: [Core.QuickReply] = []
     private(set) var repliesPhase = Phase.none
 
@@ -74,8 +79,29 @@ final class WitReading {
 
     // MARK: Translation
 
-    func translate(_ mail: Int, to language: String) {
-        if var had = translations[mail], had.language == language, had.phase == .done {
+    /// Finds the language of a mail that opened. Nothing leaves the device, unless the user chose « Traduire à l'ouverture ».
+    func identify(_ mail: Int) async {
+        guard let found = try? await engine.mailLanguage(messageID: mail), !Task.isCancelled else { return }
+        languages[mail] = found
+        if found.auto, translations[mail] == nil, Wit.shared.isReady { translate(mail, to: found.to) }
+    }
+
+    /// The mail's language, where its translation is offered.
+    func offer(for mail: Int) -> Core.MailLanguage? { languages[mail].flatMap { $0.offer && translations[mail] == nil ? $0 : nil } }
+
+    /// Adds the mail's language to those the user reads, or takes that back.
+    func mute(_ mail: Int, _ on: Bool) async throws {
+        guard let language = on ? languages[mail]?.lang : muted[mail] else { return }
+        var settings = AppModel.shared.settings
+        settings.noTranslate.removeAll { $0 == language }
+        if on { settings.noTranslate.append(language) }
+        try await AppModel.shared.save(settings)
+        muted[mail] = on ? language : nil
+    }
+
+    /// again asks the model anew in place of showing what it said before.
+    func translate(_ mail: Int, to language: String, again: Bool = false) {
+        if !again, var had = translations[mail], had.language == language, had.phase == .done {
             had.isShown = true
             translations[mail] = had
             return
@@ -83,6 +109,7 @@ final class WitReading {
         translations[mail] = Translation(language: language)
         var target = Core.Target()
         (target.kind, target.id, target.preserveHTML, target.lang) = ("message", mail, true, language)
+        target.again = again
         run("translate \(mail)") { [self] in
             do {
                 var made = Translation(language: language)
@@ -155,10 +182,17 @@ final class WitReading {
 enum WitLanguages {
     static let all = ["de", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "ru", "tr", "vi", "zh-Hans", "zh-Hant"]
     static func name(_ tag: String) -> String { Locale(identifier: "fr_FR").localizedString(forIdentifier: tag) ?? tag }
+    /// As it follows « pour »: « l'allemand », « le suédois ».
+    static func the(_ tag: String) -> String {
+        let name = name(tag), first = name.folding(options: .diacriticInsensitive, locale: nil).lowercased().first ?? " "
+        return "aeiou".contains(first) || tag == "he" ? "l'\(name)" : "le \(name)"
+    }
 
-    /// What the user reads first, then the rest by name.
+    static var byName: [String] { all.sorted { name($0).localizedCompare(name($1)) == .orderedAscending } }
+
+    /// The one that mail is translated into first, then the rest by name.
     @MainActor static var choices: [String] {
-        let st = AppModel.shared.settings, own = st.readingLanguage.isEmpty ? "fr" : st.readingLanguage
+        let st = AppModel.shared.settings, own = [st.translateTo, st.readingLanguage, "fr"].first { !$0.isEmpty } ?? "fr"
         let first = all.first { $0 == own } ?? all.first { own.hasPrefix($0) } ?? "fr"
         return [first] + all.filter { $0 != first }.sorted { name($0).localizedCompare(name($1)) == .orderedAscending }
     }

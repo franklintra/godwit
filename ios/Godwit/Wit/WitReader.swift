@@ -128,12 +128,28 @@ struct WitSummary: View {
     }
 }
 
-/// Above a body that shows in another language, or is about to.
+/// Above a body that shows in another language, is about to, or is in one that the user does not read.
 struct WitTranslationLine: View {
     let mail: ReaderMail
     let wit: WitReading
+    @Environment(AppModel.self) private var model
+    @Environment(Router.self) private var router
+    @Environment(\.windowWidth) private var width
+
+    /// What the language and its offer depend on.
+    private struct Asked: Hashable { var hasText: Bool; var mode, to, reading, ui: String; var read: [String] }
+    private var asked: Asked {
+        let st = model.settings
+        return .init(hasText: mail.message != nil, mode: st.translateMode, to: st.translateTo, reading: st.readingLanguage, ui: st.uiLanguage, read: st.noTranslate)
+    }
 
     var body: some View {
+        // The task stays while the line has nothing to show.
+        VStack(spacing: 0) { line }
+            .task(id: asked) { if asked.hasText { await wit.identify(mail.id) } }
+    }
+
+    @ViewBuilder private var line: some View {
         if let t = wit.translations[mail.id] {
             let name = WitLanguages.name(t.language)
             ReaderNotice(icon: "translate", color: .secondary) {
@@ -153,9 +169,40 @@ struct WitTranslationLine: View {
                     Text(verbatim: t.isShown ? "Traduit en \(name) par Wit" : "Message d'origine").font(.subheadline)
                     Spacer(minLength: 4)
                     Button(t.isShown ? "Original" : "Traduction") { if t.isShown { wit.showOriginal(mail.id) } else { wit.showTranslation(mail.id) } }.font(.subheadline)
+                        .contextMenu { Button("Traduire à nouveau", systemImage: "arrow.clockwise") { wit.translate(mail.id, to: t.language, again: true) } }
                 }
             }
+        } else if let language = wit.muted[mail.id] {
+            ReaderNotice(icon: "translate", color: .secondary) {
+                Text(verbatim: "Godwit ne le proposera plus pour \(WitLanguages.the(language)).").font(.subheadline)
+                Spacer(minLength: 4)
+                Button("Annuler") { mute(false) }.font(.subheadline)
+            }
+        } else if let found = wit.offer(for: mail.id) {
+            ReaderNotice(icon: "translate", color: .accentColor) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: "Ce mail est en \(WitLanguages.name(found.lang)).").font(.subheadline)
+                    Button("Traduire en \(WitLanguages.name(found.to))") { translate(found.to) }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }
+                Spacer(minLength: 4)
+                Menu("Autres choix", systemImage: "ellipsis") {
+                    Menu("Traduire dans une autre langue", systemImage: "translate") {
+                        ForEach(WitLanguages.choices.filter { $0 != found.to && $0 != found.lang }, id: \.self) { tag in Button(WitLanguages.name(tag).localizedCapitalized) { translate(tag) } }
+                    }
+                    Button("Ne plus proposer pour \(WitLanguages.the(found.lang))", systemImage: "bell.slash") { mute(true) }
+                }
+                .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(.rect).padding(-10)
+            }
         }
+    }
+
+    /// Without a model there is nothing to translate with: Wit's panel says how to get one.
+    private func translate(_ language: String) {
+        if Wit.shared.isReady { wit.translate(mail.id, to: language) } else { Wit.shared.openPanel(router, wide: width == .regular) }
+    }
+
+    private func mute(_ on: Bool) {
+        Task { do { try await wit.mute(mail.id, on) } catch { model.actions.failure = EngineMessage.text(error) } }
     }
 }
 
