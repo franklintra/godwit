@@ -53,6 +53,11 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   `claim`, `unclaimable`) or `QueueMove`, keep `movePayload.Asked`, `After`, `follow`, `leftInbox`, `putAway` and `rejoin`.
   The tables are in `store.ForkMigrations`. After such a merge, run the storm (`core/snooze_storm_test.go`) with many seeds.
 
+- Fork only: calendar invitations (ADR 0079; `core/mail/ical.go`, `core/mail/invite.go`, `core/invitations*.go`,
+  `app/reader_invitation.go`). An answer is an outbox item without a draft, known by its row in `invitation_answers`: when
+  upstream changes `takeBack`, `ResolveOutbox`'s discard, `processOutbox` or `inUndoWindow`, keep the `isAnswer` and
+  `answerReplaced` parts. `mail.Outgoing.Reply` adds the calendar part to `Build`. The tables are in `store.ForkMigrations`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

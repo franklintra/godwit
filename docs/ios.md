@@ -194,9 +194,15 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 
 ### Invitations (contract; ADR 0079)
 
-- core: `core/mail/invite.go` reads `text/calendar`; `GetInvitation(messageID) → Invitation{UID, Method, Summary, Start, End, AllDay, Zone, Location, Link,
-  Organizer, Attendees, Mine, Status, Recurrence, Cancelled, Changed}`, `AnswerInvitation(messageID, answer)` with "accepted", "tentative" or "declined",
-  and `InvitationFile(messageID)` for a calendar app. The answer is a mail (iTIP REPLY) that leaves through the outbox, after the user's tap.
+- core: `core/mail/invite.go` reads `text/calendar`; `GetInvitation(messageID, lang) → Invitation?{UID, Method, Summary, Start, End, AllDay, Zone, ZoneOffset,
+  Location, Link, LinkHost, Organizer, Attendees, Mine, Status, Answer, Recurrence, Rule, Cancelled, Changed, Outdated, Others, Warning, CanAnswer, …}`, nil
+  for a mail without one. `AnswerInvitation(messageID, answer, note, organizer) → InvitationAnswer` takes "accepted", "tentative" or "declined". With a
+  `Warning`, `organizer` is the address that the user confirmed, else "". `InvitationFile(messageID)` is a file for a calendar app.
+- The answer is a mail (iTIP REPLY) that leaves through the outbox, after the user's tap. Its `OutboxItem` has `Invitation` and no draft. `CancelOutbox`
+  takes it back, and the card asks again. Read the invitation again on `outbox.changed`.
+- `Invitation` on a `ThreadSummary`, a `ViewRow` and a `MessageSummary` marks a mail with a calendar part: the list shows a calendar for the paperclip.
+- The phone: `ReaderInvitation` is the card, and `InvitationWords` and `CalendarRule` (GodwitKit) its words and the rule that EventKit takes.
+  `EKEventEditViewController` runs outside the app: no usage text and no permission.
 
 ### Who works where
 
