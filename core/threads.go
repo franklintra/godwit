@@ -45,6 +45,8 @@ type ThreadSummary struct {
 	// UnsubscribeMessageID is the newest non-junk, non-archive message in the
 	// thread with a valid stored List-Unsubscribe header (0 for none).
 	UnsubscribeMessageID int64 `json:",omitempty"`
+	// Invitation: one of its messages has a calendar part (GetInvitation).
+	Invitation bool `json:",omitempty"`
 }
 
 // ThreadPage is one page of threads.
@@ -231,8 +233,12 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 		return err
 	}
 	seen := map[string]bool{}
+	files := map[int64]int{} // the messages with attachments, and their rows
 	for _, r := range ms.Values {
 		t := &items[idx[store.Int(r[0])]]
+		if store.Int(r[4]) != 0 {
+			files[store.Int(r[14])] = idx[store.Int(r[0])]
+		}
 		if t.AccountID == 0 {
 			t.AccountID = store.Int(r[9])
 		}
@@ -289,6 +295,13 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 			seen[k] = true
 			t.Participants = append(t.Participants, name)
 		}
+	}
+	calendars, err := s.calendarMail(ctx, slices.Collect(maps.Keys(files)))
+	if err != nil {
+		return err
+	}
+	for id := range calendars {
+		items[files[id]].Invitation = true
 	}
 	return s.markSnoozed(ctx, items)
 }

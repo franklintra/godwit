@@ -326,6 +326,8 @@ type Service struct {
 
 	arch archiveState // the user's mail archive (archiveserver.go)
 
+	inviteMu sync.Mutex // one answer to an invitation at a time (AnswerInvitation)
+
 	closeOnce sync.Once
 	closeErr  error
 }

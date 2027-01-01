@@ -56,6 +56,9 @@ type MessageSummary struct {
 	// HasUnsubscribe is true when the message is not in junk or a local archive
 	// and its stored List-Unsubscribe header holds a valid https, http, or mailto URI.
 	HasUnsubscribe bool `json:",omitempty"`
+	// Invitation: it has a calendar part, known without a download, which
+	// GetInvitation reads.
+	Invitation bool `json:",omitempty"`
 }
 
 // listed is where ListMessages sorts m, in Unix seconds.
@@ -203,6 +206,19 @@ func (s *Service) addressBookNames(ctx context.Context, keys []string) (map[stri
 }
 
 func (s *Service) fillFromNames(ctx context.Context, items []MessageSummary) error {
+	var files []int64
+	for _, m := range items {
+		if m.HasAttachments {
+			files = append(files, m.ID)
+		}
+	}
+	calendars, err := s.calendarMail(ctx, files)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].Invitation = calendars[items[i].ID]
+	}
 	if err := s.clearBlockedUnsubscribe(ctx, items); err != nil {
 		return err
 	}

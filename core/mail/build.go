@@ -42,6 +42,10 @@ type Outgoing struct {
 	// part, format=flowed (RFC 3676), as PlainBody and Flowed write it. No
 	// HTML part and no Related images go.
 	Plain bool
+	// Reply is the calendar part of an answer to an invitation (Invite.Reply):
+	// one more form of the same text, where Google, Exchange and Apple look for
+	// it (RFC 6047). Not with Plain.
+	Reply []byte
 }
 
 // RuleHeader marks mail a Godwit rule forwarded; mail carrying it is never
@@ -151,6 +155,14 @@ func Build(o Outgoing, now time.Time) (raw []byte, messageID string, err error) 
 			ph.Set("Content-Disposition", "inline")
 			ph.Set("Content-Transfer-Encoding", "quoted-printable")
 			if err := leaf(w, ph, []byte(p.s)); err != nil {
+				return err
+			}
+		}
+		if o.Reply != nil {
+			var ch message.Header
+			ch.SetContentType("text/calendar", map[string]string{"charset": "utf-8", "method": "REPLY"})
+			ch.Set("Content-Transfer-Encoding", "base64") // its line endings are its own: nothing on the way may change them
+			if err := leaf(w, ch, o.Reply); err != nil {
 				return err
 			}
 		}

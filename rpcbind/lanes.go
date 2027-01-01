@@ -40,6 +40,8 @@ var interactiveMethods = map[string]bool{
 	// Clicks that change a mail.
 	"SetFlags": true, "Move": true, "MoveFrom": true, "MoveToRole": true, "ArchiveThreads": true,
 	"ArchiveMessages": true, "Snooze": true, "UndoSnooze": true, "Unsnooze": true, "UndoUnsnooze": true, "Delete": true, "DeleteConversation": true, "SetLabel": true,
+	// The card of an invitation, and its answer.
+	"GetInvitation": true, "AnswerInvitation": true,
 }
 
 // laneFor is a call's lane: by the connection's role and the method, then
