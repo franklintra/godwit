@@ -63,7 +63,7 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   - `knownCopy` in `notServerDraft`, and `keepsCopies` in the upload of `core/serverdrafts.go`: one device keeps the copies.
   - a new setting: `deviceSettingNames` is the list of those that travel, `syncSettingNames` leaves out a device's own.
   The tables are in `store.ForkMigrations`. After such a merge, run the storm with many seeds, under -race:
-  `GODWIT_SYNC_STORM=1-1500 go test -race ./core -run TestSyncAccountStorm`.
+  `GODWIT_SYNC_STORM=1-1500 go test -race ./core -run 'TestSyncAccount(Label)?Storm'`.
 
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
