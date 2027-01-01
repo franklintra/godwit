@@ -1098,8 +1098,10 @@ func listSyncServers(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 		if err != nil {
 			return nil, err
 		}
-		if have.Key != "" && !deviceLoopback(hostOnly(urlHost(have.URL))) {
-			out = append(out, syncThing(0, v.name, have))
+		if have.Key != "" {
+			it := syncThing(0, v.name, have)
+			it.unsaid = deviceLoopback(hostOnly(urlHost(have.URL))) // this computer's own: the others keep theirs
+			out = append(out, it)
 		}
 	}
 	return out, nil

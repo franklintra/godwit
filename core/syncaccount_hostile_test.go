@@ -447,3 +447,25 @@ func TestSyncAccountNoWaiting(t *testing.T) {
 	defer d.net.mu.Unlock()
 	require.LessOrEqual(t, d.net.asked-before, 8)
 }
+
+// A computer that reaches the archive by an address of its own takes it from nobody.
+func TestSyncAccountServerOfOneComputer(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	require.NoError(t, mac.s.saveArchiveServer(bg, ArchiveServer{URL: "https://archive.example.org", Key: "archive-key"}))
+	settle(ds...)
+	require.NoError(t, mac.s.saveArchiveServer(bg, ArchiveServer{URL: "http://127.0.0.1:1234", Key: "archive-key"}))
+	settle(ds...)
+	a, err := phone.s.archiveServer(bg)
+	require.NoError(t, err)
+	require.Equal(t, "https://archive.example.org", a.URL)
+	a, err = mac.s.archiveServer(bg)
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:1234", a.URL)
+	for _, d := range ds {
+		acct, err := d.s.GetSyncAccount(bg)
+		require.NoError(t, err)
+		require.Zero(t, acct.Pending)
+	}
+}
