@@ -992,7 +992,8 @@ func listSyncSettings(ctx context.Context, r *syncRound) ([]*syncItem, error) {
 // putSyncSettings saves them together, or one by one when together they are
 // refused: another build may have a value this one does not know.
 func putSyncSettings(ctx context.Context, r *syncRound, changes []*syncChange) error {
-	changes = slices.DeleteFunc(changes, func(ch *syncChange) bool { return ch.row.gone || !slices.Contains(syncSettingNames, ch.row.name) })
+	// Of a copy: the exchange goes on with its own, where a newer build's setting stays.
+	changes = slices.DeleteFunc(slices.Clone(changes), func(ch *syncChange) bool { return ch.row.gone || !slices.Contains(syncSettingNames, ch.row.name) })
 	save := func(changes []*syncChange) (bool, error) {
 		p := devicePayload{Settings: map[string]json.RawMessage{}}
 		for _, ch := range changes {

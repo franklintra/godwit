@@ -31,8 +31,9 @@ func (d *device) forge(kind, name string, data any) {
 	require.NoError(d.t, err)
 	env, err := json.Marshal(syncEnvelope{Kind: kind, Name: name, At: time.Now().UnixMilli(), By: "somebody", Seen: map[string]int64{"somebody": 1}, Data: raw})
 	require.NoError(d.t, err)
-	key := keys[scopeShared]
-	w := wireWrite{wireRecord: wireRecord{Scope: scopeShared, ID: key.id(kind, name), Version: 1}}
+	scope := syncKinds[slices.IndexFunc(syncKinds, func(k *syncKind) bool { return k.name == kind })].scope
+	key := keys[scope]
+	w := wireWrite{wireRecord: wireRecord{Scope: scope, ID: key.id(kind, name), Version: 1}}
 	w.Data = key.seal(env, recordPlace(w.Scope, w.ID, 1)...)
 	res, err := srv.write(bg, time.Minute, []wireWrite{w})
 	require.NoError(d.t, err)
@@ -417,4 +418,16 @@ func TestSyncAccountApprovedSender(t *testing.T) {
 	phone.sync()
 	require.Contains(t, phone.draft("prepared").From, "alice@new.example")
 	require.ErrorIs(t, phone.s.ApproveDraft(bg, shown.ID, shown.Revision), ErrStaleDraft)
+}
+
+// A setting that only a newer Godwit has waits for this one to be updated.
+func TestSyncAccountNewerSetting(t *testing.T) {
+	e := newAccountTest(t)
+	d := e.devices(t, "mac")[0]
+	d.forge(kindSetting, "FromTheFuture", "x")
+	d.forge(kindSender, "trusted\nfriend@example.org", true)
+	d.sync()
+	l, err := d.s.readList(bg, trustedSenders)
+	require.NoError(t, err)
+	require.Equal(t, []string{"friend@example.org"}, l)
 }
