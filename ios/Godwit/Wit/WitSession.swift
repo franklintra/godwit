@@ -17,7 +17,6 @@ final class WitSession {
     /// The question that the next one takes the place of.
     private(set) var editing: WitTurn?
 
-    private(set) var isReading = false
     private(set) var problem: String?
     /// The approvals under way, so that their buttons wait.
     private(set) var deciding: Set<Int> = []
@@ -26,6 +25,8 @@ final class WitSession {
     @ObservationIgnored private var choice: (model: String, effort: String)?
     /// The mail that came by itself, as the reader showed it: the next one takes its place.
     @ObservationIgnored private var attached: Int?
+    /// The reading under way: whoever asks for one meanwhile waits for it.
+    @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var isFollowed = false
     /// Events that came while the conversation was read, or since the last time it was shown.
@@ -57,19 +58,27 @@ final class WitSession {
 
     /// Once its view shows. A conversation already followed is as it should be.
     func open() async {
-        guard id != nil, !isFollowed, !isReading, !isDemo else { return }
+        guard id != nil, !isFollowed, !isDemo else { return }
         await follow()
     }
 
     /// Subscribes, then reads: no event is missed, and the talk drops those told twice.
     private func follow() async {
+        // A task of its own: the view that asked can go away in the middle.
+        let task = reading ?? Task {
+            await followNow()
+            reading = nil
+            if !inbox.isEmpty { flush() }
+        }
+        reading = task
+        await task.value
+    }
+
+    private func followNow() async {
         guard let id else { return }
-        isReading = true
-        defer { isReading = false }
         following?.cancel()
-        problem = nil
+        (problem, inbox) = (nil, [])
         do {
-            inbox = []
             let events = try await engine.witEvents(id: id)
             isFollowed = true
             following = Task { [weak self] in
@@ -78,7 +87,6 @@ final class WitSession {
             }
             load(try await engine.getConversation(id: id))
             failures = 0
-        } catch is CancellationError {
         } catch {
             isFollowed = false
             if (error as? EngineError)?.message.hasSuffix("not found") == true { Wit.shared.forget(id) } else if talk.turns.isEmpty { problem = WitWords.sentence(error) }
@@ -106,6 +114,7 @@ final class WitSession {
 
     /// Reads it again: after a run, and after events were lost.
     func reload() async {
+        await starting?.value
         guard let id, isFollowed, let c = try? await engine.getConversation(id: id) else { return }
         // At work again meanwhile: the read is older than what shows, and the end reads once more.
         guard starting == nil, !talk.isLive else { return }
@@ -114,7 +123,7 @@ final class WitSession {
 
     private func came(_ event: Core.WitEvent) {
         inbox.append(event)
-        guard !isReading, flushing == nil else { return }
+        guard reading == nil, flushing == nil else { return }
         // Words come faster than anyone reads: the view follows 20 times a second.
         flushing = Task {
             if event.kind == "text" || event.kind == "reasoning" { try? await Task.sleep(for: .milliseconds(50)) }
@@ -124,7 +133,8 @@ final class WitSession {
     }
 
     private func flush() {
-        guard !isReading else { return }
+        // What comes while the conversation is read waits for it (load).
+        guard reading == nil else { return }
         var now = talk, signal: WitTalk.Signal?
         for event in inbox { signal = now.take(event) ?? signal }
         inbox = []
