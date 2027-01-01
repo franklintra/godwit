@@ -277,7 +277,12 @@ func masksLess(st, next Settings) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(next.MaskAllow, func(v string) bool { return !slices.Contains(st.MaskAllow, v) })
+	missing := func(all []string) func(string) bool {
+		return func(v string) bool { return !slices.Contains(all, v) }
+	}
+	return slices.ContainsFunc(next.MaskAllow, missing(st.MaskAllow)) || slices.ContainsFunc(st.MaskWords, missing(next.MaskWords)) ||
+		len(st.MaskWords) > 0 && (next.MaskWordsCase && !st.MaskWordsCase || next.MaskWordsWhole && !st.MaskWordsWhole) ||
+		slices.ContainsFunc(st.MaskRules, func(r mask.Rule) bool { return !slices.Contains(next.MaskRules, r) })
 }
 
 // check is what is wrong with sk, which comes from outside: a file it may not

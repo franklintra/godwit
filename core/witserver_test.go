@@ -782,6 +782,33 @@ func TestDeviceTransferWitOfAnotherVersion(t *testing.T) {
 	}
 }
 
+// The words and patterns that the user hides on the phone give way to the
+// other device's: the preview says so, whoever made the code.
+func TestDeviceTransferWitUnmasksNothingUnsaid(t *testing.T) {
+	s := newMailContextService(t)
+	s.phone = true
+	st, err := s.GetSettings(bg)
+	require.NoError(t, err)
+	st.MaskWords, st.MaskRules = []string{"Harbour"}, []MaskRule{{Kind: "CASE", Regex: "C-[0-9]+"}}
+	_, err = s.SetSettings(bg, st)
+	require.NoError(t, err)
+	for settings, want := range map[string][]string{
+		`{}`:                                nil,
+		`{"MaskWords":["Harbour","Plans"]}`: nil,
+		`{"MaskWords":null}`:                {"Masking"},
+		`{"MaskRules":[]}`:                  {"Masking"},
+		`{"MaskWordsCase":true}`:            {"Masking"},
+		`{"MaskWordsWhole":true}`:           {"Masking"},
+		`{"MaskRules":[{"Kind":"CASE","Regex":"C"}]}`: {"Masking"},
+	} {
+		w := &deviceWit{URL: "https://wit.example", Key: witKey, DefaultModel: "a", Models: []string{"a"}}
+		require.NoError(t, json.Unmarshal([]byte(settings), &w.Settings))
+		_, lowered, err := s.fitWit(bg, w)
+		require.NoError(t, err)
+		assert.Equal(t, want, lowered, settings)
+	}
+}
+
 // When its key cannot be saved, the phone's Wit is as it was.
 func TestDeviceTransferWitUndone(t *testing.T) {
 	e := newDeviceEnv(t)
