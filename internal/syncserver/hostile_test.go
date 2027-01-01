@@ -55,6 +55,31 @@ func TestLastVersion(t *testing.T) {
 	e.put(tokenA, write("shared", rec1, 0, 5000, "a server put back gets the version the device has"))
 }
 
+// slow begins a request and sends half of it; end sends the rest.
+func (e *env) slow(token, method, path string, body []byte) (end func() int) {
+	r, w := io.Pipe()
+	req, err := http.NewRequest(method, e.url+path, r)
+	require.NoError(e.t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
+	got := make(chan int, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			got <- 0
+			return
+		}
+		res.Body.Close()
+		got <- res.StatusCode
+	}()
+	_, err = w.Write(body[:len(body)/2])
+	require.NoError(e.t, err)
+	return func() int {
+		_, _ = w.Write(body[len(body)/2:])
+		w.Close()
+		return <-got
+	}
+}
+
 // A request that a device began before it was taken out writes nothing after.
 func TestRemovedWhileWriting(t *testing.T) {
 	e := start(t, t.TempDir(), 1<<30)
@@ -62,31 +87,8 @@ func TestRemovedWhileWriting(t *testing.T) {
 	e.joinAs(tokenB, e.code(), bothKeys)
 	raw, err := json.Marshal(map[string]any{"writes": []Write{write("shared", rec1, 0, 1, "late")}})
 	require.NoError(t, err)
-	slow := func(method, path string, body []byte) (end func() int) {
-		r, w := io.Pipe()
-		req, err := http.NewRequest(method, e.url+path, r)
-		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+tokenB)
-		got := make(chan int, 1)
-		go func() {
-			res, err := http.DefaultClient.Do(req)
-			if err != nil {
-				got <- 0
-				return
-			}
-			res.Body.Close()
-			got <- res.StatusCode
-		}()
-		_, err = w.Write(body[:len(body)/2])
-		require.NoError(t, err)
-		return func() int {
-			_, _ = w.Write(body[len(body)/2:])
-			w.Close()
-			return <-got
-		}
-	}
-	records := slow("POST", "/v1/records", raw)
-	file := slow("PUT", "/v1/blobs/shared/"+rec2, []byte("late file"))
+	records := e.slow(tokenB, "POST", "/v1/records", raw)
+	file := e.slow(tokenB, "PUT", "/v1/blobs/shared/"+rec2, []byte("late file"))
 	time.Sleep(100 * time.Millisecond) // both are past the check of their token
 	st, _ := e.do(tokenA, "DELETE", "/v1/devices/"+deviceID(e, tokenB), nil)
 	require.Equal(t, 204, st)
@@ -137,4 +139,31 @@ func TestReadsOnFullDisk(t *testing.T) {
 	require.NoError(t, err)
 	st, out := e.do(tokenA, "PUT", "/v1/blobs/shared/"+rec2, make([]byte, 1<<20))
 	require.Equal(t, 507, st, string(out))
+}
+
+// One device has a few files in the server's memory, whatever it sends, and
+// its drafts do not wait for them.
+func TestFilesAtOnce(t *testing.T) {
+	e := start(t, t.TempDir(), 1<<30)
+	e.joinAs(tokenA, e.code(), bothKeys)
+	var ends []func() int
+	for i := range maxFiles {
+		ends = append(ends, e.slow(tokenA, "PUT", fmt.Sprintf("/v1/blobs/shared/%s%d", rec1, i), []byte("a file")))
+	}
+	time.Sleep(100 * time.Millisecond)
+	one := make(chan int, 1)
+	go func() {
+		st, _ := e.do(tokenA, "PUT", "/v1/blobs/shared/"+rec2, []byte("one more"))
+		one <- st
+	}()
+	select {
+	case <-one:
+		t.Fatal("it did not wait")
+	case <-time.After(200 * time.Millisecond):
+	}
+	e.put(tokenA, write("shared", rec1, 0, 1, "a draft"))
+	for _, end := range ends {
+		require.Equal(t, 204, end())
+	}
+	require.Equal(t, 204, <-one)
 }

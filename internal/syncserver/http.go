@@ -1,11 +1,11 @@
 package syncserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -27,6 +27,9 @@ const (
 	// maxJump is how far a version may go at once: more than one where the
 	// server lost some, and never to the last there is.
 	maxJump = 1 << 24
+	// How many files and batches of one device are in memory at once: the rest
+	// wait. A device sends one of each, and a mail about to leave another.
+	maxFiles, maxBatches = 3, 2
 )
 
 // Rates: how many requests may come at once, and how many a second after. The
@@ -45,6 +48,7 @@ type Server struct {
 	moved chan struct{} // closed when a record or the devices change
 	polls map[string]int
 	rates map[string]*bucket
+	slots map[string]chan struct{}
 }
 
 type bucket struct {
@@ -54,7 +58,7 @@ type bucket struct {
 
 // NewServer serves store. ctx ends its housekeeping.
 func NewServer(ctx context.Context, store *Store) *Server {
-	s := &Server{store: store, mux: http.NewServeMux(), moved: make(chan struct{}), polls: map[string]int{}, rates: map[string]*bucket{}}
+	s := &Server{store: store, mux: http.NewServeMux(), moved: make(chan struct{}), polls: map[string]int{}, rates: map[string]*bucket{}, slots: map[string]chan struct{}{}}
 	s.mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, http.StatusOK, map[string]any{"ok": true, "service": "godwit-sync"})
 	})
@@ -159,6 +163,23 @@ func (s *Server) allow(who string, burst, rate float64) bool {
 	}
 	b.left--
 	return true
+}
+
+// slot waits until fewer than n requests of who are in hand.
+func (s *Server) slot(ctx context.Context, who string, n int) (release func(), err error) {
+	s.mu.Lock()
+	in := s.slots[who]
+	if in == nil {
+		in = make(chan struct{}, n)
+		s.slots[who] = in
+	}
+	s.mu.Unlock()
+	select {
+	case in <- struct{}{}:
+		return func() { <-in }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func bearer(r *http.Request) string {
@@ -350,6 +371,11 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request, d Device) error
 	var in struct {
 		Writes []Write `json:"writes"`
 	}
+	release, err := s.slot(r.Context(), "batch "+d.ID, maxBatches)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := read(w, r, maxBatch, &in); err != nil {
 		return err
 	}
@@ -386,6 +412,11 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, d Device) error
 	if err != nil {
 		return err
 	}
+	release, err := s.slot(r.Context(), "file "+d.ID, maxFiles)
+	if err != nil {
+		return err
+	}
+	defer release()
 	data, err := s.store.blob(r.Context(), scope, id)
 	if err != nil {
 		return err
@@ -401,11 +432,17 @@ func (s *Server) putBlob(w http.ResponseWriter, r *http.Request, d Device) error
 	if err != nil {
 		return err
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBlob))
+	release, err := s.slot(r.Context(), "file "+d.ID, maxFiles)
 	if err != nil {
 		return err
 	}
-	if err := s.store.putBlob(r.Context(), d, scope, id, data); err != nil {
+	defer release()
+	// Of its size from the start: to grow would take three times as much.
+	data := bytes.NewBuffer(make([]byte, 0, max(0, min(r.ContentLength, maxBlob))+bytes.MinRead))
+	if _, err := data.ReadFrom(http.MaxBytesReader(w, r.Body, maxBlob)); err != nil {
+		return err
+	}
+	if err := s.store.putBlob(r.Context(), d, scope, id, data.Bytes()); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
