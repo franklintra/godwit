@@ -154,7 +154,7 @@ private struct DevicePage: View {
                 LabeledContent("Type", value: GodwitAccountWords.name(kind: device.kind))
                 LabeledContent("Vu", value: device.this ? "Cet \(PairingUI.device)" : ListText.ago(device.lastSeen.date))
             } footer: {
-                if !device.program.isEmpty { Text("« \(device.name) » voit vos brouillons, vos signatures et le nom de vos comptes. Il prépare des brouillons, et seul vous pouvez les envoyer.") }
+                if !device.program.isEmpty { Text("« \(device.name) » voit vos brouillons, vos signatures et le nom de vos comptes. Il prépare des brouillons, que vous seul pouvez envoyer.") }
             }
             if !device.this {
                 Section { Button("Retirer du compte", role: .destructive) { removing = device } }
