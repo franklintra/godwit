@@ -249,23 +249,26 @@ func TestAnswerInvitationRaces(t *testing.T) {
 	assert.Empty(t, left)
 }
 
-// An answer that was being sent when he gave another, and that the server put
-// off, must not leave after it.
+// An answer given as the one before is about to leave takes its place, and one
+// that was being sent then, and that the server put off, never leaves after it.
 func TestAnswerInvitationReplacedWhileSending(t *testing.T) {
 	e, id := invited(t)
 	_, err := e.s.AnswerInvitation(bg, id, "accepted", "", "")
 	require.NoError(t, err)
 	e.smtp.Reply("", testmail.AtData, &smtp.SMTPError{Code: 451, Message: "later"}, true)
+	done := make(chan error, 1)
+	var once sync.Once
 	setFor(t, &beforeOutboxItem, func(int64) {
-		beforeOutboxItem = nil
-		go func() { _, err = e.s.AnswerInvitation(bg, id, "declined", "", "") }() // it waits for nothing the sender holds
-		require.Eventually(t, func() bool {
-			return e.count(t, "SELECT count(*) FROM invitation_answers WHERE status = 'declined'") == 1
-		}, 5*time.Second, 5*time.Millisecond)
+		once.Do(func() {
+			go func() { // it waits for nothing the sender holds
+				_, err := e.s.AnswerInvitation(bg, id, "declined", "", "")
+				done <- err
+			}()
+			require.NoError(t, <-done)
+		})
 	})
 	e.clock.Advance(UndoSendWindow)
 	e.sync(t)
-	require.NoError(t, err)
 	e.clock.Advance(2 * time.Hour)
 	e.sync(t)
 	got := e.smtp.Messages()

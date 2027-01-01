@@ -139,7 +139,7 @@ func unfold(data []byte) []string {
 	var cur []byte
 	flush := func() {
 		if len(cur) > 0 && len(cur) <= maxICalLine {
-			out = append(out, icalUTF8(cur))
+			out = append(out, dropControls(icalUTF8(cur))) // so that what is written again reads the same
 		}
 		cur = nil
 	}
@@ -334,13 +334,17 @@ func (p icalProp) String() string {
 	return b.String() + ":" + p.value
 }
 
-func writeICalLine(b *bytes.Buffer, l string) {
-	l = strings.Map(func(r rune) rune { // a value never starts a line of its own
+func dropControls(l string) string {
+	return strings.Map(func(r rune) rune {
 		if r != '\t' && unicode.IsControl(r) {
 			return -1
 		}
 		return r
 	}, l)
+}
+
+func writeICalLine(b *bytes.Buffer, l string) {
+	l = dropControls(l)                        // a value never starts a line of its own
 	for room := 75; len(l) > room; room = 74 { // the space that folds counts too
 		cut := room
 		for cut > 1 && !utf8.RuneStart(l[cut]) {

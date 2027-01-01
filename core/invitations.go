@@ -134,13 +134,12 @@ type inviteMail struct {
 	id, account, thread         int64
 	from, replyTo, auth, status string
 	reason                      string
-	to                          []string
 	junk, sent                  bool
 }
 
 func (s *Service) inviteMail(ctx context.Context, id int64) (inviteMail, error) {
 	rows, err := s.db.Query(ctx, `SELECT m.account_id, COALESCE(m.thread_id, 0), m.from_addr, COALESCE(m.auth_results, ''), COALESCE(m.security_status, ''),
-		COALESCE(m.security_reason, ''), m.to_addrs, m.cc_addrs, `+msgInJunk+`, EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
+		COALESCE(m.security_reason, ''), `+msgInJunk+`, EXISTS (SELECT 1 FROM message_locations l JOIN folders f ON f.id = l.folder_id
 			WHERE l.message_id = m.id AND l.shown AND COALESCE(NULLIF(f.role_override, ''), f.role) = 'sent')
 		FROM messages m WHERE m.id = ?`, id)
 	if err != nil {
@@ -151,7 +150,7 @@ func (s *Service) inviteMail(ctx context.Context, id int64) (inviteMail, error) 
 	}
 	r := rows.Values[0]
 	return inviteMail{id: id, account: store.Int(r[0]), thread: store.Int(r[1]), from: store.Str(r[2]), auth: store.Str(r[3]), status: store.Str(r[4]),
-		reason: store.Str(r[5]), to: append(jsonList(store.Str(r[6])), jsonList(store.Str(r[7]))...), junk: store.Int(r[8]) != 0, sent: store.Int(r[9]) != 0}, nil
+		reason: store.Str(r[5]), junk: store.Int(r[6]) != 0, sent: store.Int(r[7]) != 0}, nil
 }
 
 // readInvite is the calendar of message id, downloaded if it is not here yet;
@@ -249,8 +248,8 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 	if o.inv.Warning, err = s.inviteWarning(ctx, m, writerOf(cal)); err != nil {
 		return nil, err
 	}
-	if cal.Method == "" || cal.Method == "PUBLISH" { // nothing is answered: a newsletter sends the events of others
-		o.inv.Warning = strings.TrimPrefix(o.inv.Warning, InvitationOrganizer)
+	if (cal.Method == "" || cal.Method == "PUBLISH") && o.inv.Warning == InvitationOrganizer {
+		o.inv.Warning = "" // nothing is answered: a newsletter sends the events of others
 	}
 	if cal.Method == "REPLY" || cal.Method == "COUNTER" {
 		if len(e.Attendees) > 0 {
