@@ -411,6 +411,11 @@ func putSyncIdentities(ctx context.Context, r *syncRound, changes []*syncChange)
 		if err := s.identityWrite(ctx, account, id, clean.IsDefault, stmts); err != nil {
 			return false, err
 		}
+		if twin != nil && !twin.leaves {
+			if o := putBefore(changes, twin.ID); o != nil {
+				o.dropped = true
+			}
+		}
 		ch.row.local = id
 		return true, nil
 	})
@@ -558,10 +563,22 @@ func (r *syncRound) labelAside(ctx context.Context, ch *syncChange, in LabelInpu
 		if err := s.exec(ctx, sqlite.Statement{SQL: "UPDATE labels SET name = ? WHERE id = ?", Args: []any{other.Name, v[0]}}); err != nil {
 			return LabelInput{}, err
 		}
+		if o := putBefore(changes, store.Int(v[0])); o != nil {
+			o.aside = true
+		}
 		return in, nil
 	}
 	ch.aside = true
 	return s.labelBeside(ctx, in, ch.row.local)
+}
+
+// putBefore is the change that put row id in place just now, nil for none.
+func putBefore(changes []*syncChange, id int64) *syncChange {
+	i := slices.IndexFunc(changes, func(o *syncChange) bool { return o.done && o.row.local == id })
+	if i < 0 {
+		return nil
+	}
+	return changes[i]
 }
 
 // labelBeside is in with a number after its name, the first that is free. A
