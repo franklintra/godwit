@@ -246,10 +246,10 @@ struct WitReplies: View {
     }
 
     private func open(_ reply: Core.QuickReply) {
-        guard let target = talk.replyTarget else { return }
+        guard let mail = wit.answered else { return }
         Task {
             do {
-                var request = ComposeRequest(start: .draft(try await model.engine.draftFromQuickReply(messageID: target.id, r: reply).id))
+                var request = ComposeRequest(start: .draft(try await model.engine.draftFromQuickReply(messageID: mail, r: reply).id))
                 request.isFresh = true
                 router.sheet = .compose(request)
             } catch { model.actions.failure = WitWords.sentence(error) }
