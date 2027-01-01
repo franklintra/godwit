@@ -535,6 +535,9 @@ func (s *storm) apart() {
 		m.copies[at].read = false // it was marked as it came back
 	default: // as things crossed
 		for _, where := range []string{"inbox", "away", "archive", "trash"} {
+			if len(m.live(where)) == 0 {
+				continue // perhaps there is no such folder yet
+			}
 			reads := s.reads(where)[m.mid]
 			for _, i := range m.live(where) {
 				if len(reads) > 0 {
