@@ -61,6 +61,7 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   - `mayLeave` before `sendItem` in `processOutbox`, and `failOutbox`'s `granted.Delete`: without them two devices send one draft.
   - `checkWritable` in every write of a draft, which is what keeps a draft read-only while another device sends it.
   - `knownCopy` in `notServerDraft`, and `keepsCopies` in the upload of `core/serverdrafts.go`: one device keeps the copies.
+  - `SetUIForeground` (`core/ui_state.go`) also asks the account again: the request that waits at the server dies while a phone sleeps.
   - a new setting: `deviceSettingNames` is the list of those that travel, `syncSettingNames` leaves out a device's own.
   The tables are in `store.ForkMigrations`. After such a merge, run its three storms with many seeds, under -race:
   `GODWIT_SYNC_STORM=1-1500 go test -race ./core -run 'TestSyncAccount\w*Storm'`.
