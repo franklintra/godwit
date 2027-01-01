@@ -42,15 +42,15 @@ struct MailRowView: View, Equatable {
                     Text(verbatim: row.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if row.isBack {
-                    Label("De retour", systemImage: "clock.arrow.circlepath").font(.caption.weight(.medium)).foregroundStyle(.tint)
+                    Label("De retour", systemImage: "clock.arrow.circlepath").labelStyle(.tight).font(.caption.weight(.medium)).foregroundStyle(.tint)
                 }
                 if let note = row.note {
                     Label { Text(verbatim: note.text) } icon: { Image(systemName: note.symbol) }
-                        .font(.caption).foregroundStyle(note.urgent ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
+                        .labelStyle(.tight).font(.caption).foregroundStyle(note.urgent ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
                 }
                 if !row.place.isEmpty {
                     Label { Text(verbatim: row.place) } icon: { Image(systemName: "folder") }
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .labelStyle(.tight).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if !row.chips.isEmpty {
                     let most = model.settings.labelDisplay == "icon" ? 6 : 3
@@ -140,4 +140,16 @@ extension Mailbox {
         default: "folder"
         }
     }
+}
+
+/// The icon right by its text: a list's own style lines its icons up in a
+/// wide column, which pulls the small marks of a row apart.
+private struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) { configuration.icon; configuration.title }
+    }
+}
+
+private extension LabelStyle where Self == TightLabelStyle {
+    static var tight: TightLabelStyle { TightLabelStyle() }
 }

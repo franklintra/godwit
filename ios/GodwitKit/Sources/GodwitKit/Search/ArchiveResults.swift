@@ -29,7 +29,7 @@ public enum ArchiveTrouble: Hashable, Sendable, CaseIterable {
         case ErrorCode.archiveOff: self = .off
         case ErrorCode.archiveServer: self = .address
         case ErrorCode.archiveUnreachable: self = .offline
-        case "archive_timeout": self = .slow // core.ErrArchiveTimeout: ErrorCode.archiveTimeout once it is generated
+        case ErrorCode.archiveTimeout: self = .slow
         case ErrorCode.archiveKey: self = .refused
         case ErrorCode.archiveUnavailable: self = .unavailable
         case ErrorCode.archiveAnswer: self = .stranger

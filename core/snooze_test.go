@@ -80,6 +80,7 @@ func (d *snoozeDevice) waiting(t *testing.T) []string {
 	out := []string{}
 	for _, x := range ts {
 		assert.Equal(t, x.Until.Unix(), x.Thread.SnoozedUntil.Unix())
+		assert.Equal(t, store.Int(d.rows(t, "SELECT MAX(date) FROM messages WHERE thread_id = ?", x.Thread.ID)[0][0]), x.Thread.LastDate.Unix())
 		out = append(out, x.Thread.Subject)
 	}
 	return out
