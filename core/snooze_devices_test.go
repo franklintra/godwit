@@ -274,7 +274,7 @@ func TestSnoozeSleeperLearnsFirst(t *testing.T) {
 			im, ds := newDevices(t, 2, opts...)
 			mac, phone := ds[0], ds[1]
 			seen := []imap.Flag{imap.FlagSeen}
-			if name == "gmail" {
+			if strings.HasPrefix(name, "gmail") {
 				im.AppendInAllMail()
 				im.AddGmail(eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "x"), seen, "INBOX", testmail.GmailAllMail)
 			} else {
@@ -403,7 +403,7 @@ func TestSnoozeFolderGoneAfterCut(t *testing.T) {
 				a := ds[0]
 				add := func(s string, n int) {
 					raw := eml(s+"@x", "Bob <bob@example.com>", "alice@example.org", s, dayAt(n), "x")
-					if name == "gmail" {
+					if strings.HasPrefix(name, "gmail") {
 						im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
 						return
 					}
@@ -770,13 +770,13 @@ func TestSnoozeUndoOfAnotherCopy(t *testing.T) {
 			a, b := ds[0], ds[1]
 			arrive := func(day int) {
 				raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(day), "body")
-				if name == "gmail" {
+				if strings.HasPrefix(name, "gmail") {
 					im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
 					return
 				}
 				a.put(t, "INBOX", raw)
 			}
-			if name == "gmail" {
+			if strings.HasPrefix(name, "gmail") {
 				im.AppendInAllMail()
 			}
 			arrive(5)
@@ -827,7 +827,7 @@ func TestSnoozeBackOrAnotherTime(t *testing.T) {
 					im, ds := newDevices(t, 2, stormServers[name]...)
 					mac, phone := ds[0], ds[1]
 					raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "x")
-					if name == "gmail" {
+					if strings.HasPrefix(name, "gmail") {
 						im.AppendInAllMail()
 						im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
 					} else {
@@ -893,7 +893,7 @@ func TestSnoozeBackOrAnotherTime(t *testing.T) {
 func TestSnoozeStateTidiedOnEveryServer(t *testing.T) {
 	for name := range stormServers {
 		for _, cut := range []string{"before the move", "after the append"} {
-			if name == "gmail" && cut == "before the move" {
+			if strings.HasPrefix(name, "gmail") && cut == "before the move" {
 				continue // nothing is cut off between its labels
 			}
 			t.Run(name+", cut off "+cut, func(t *testing.T) {
@@ -940,13 +940,13 @@ func TestSnoozeStateTidiedOnEveryServer(t *testing.T) {
 func TestSnoozeNeverSentKeepsRead(t *testing.T) {
 	for name := range stormServers {
 		for _, tried := range []bool{false, true} {
-			if tried && name == "gmail" {
+			if tried && strings.HasPrefix(name, "gmail") {
 				continue // its moves are changes of labels, each read again
 			}
 			t.Run(name+map[bool]string{false: "", true: " cut off"}[tried], func(t *testing.T) {
 				im, ds := newDevices(t, 2, stormServers[name]...)
 				mac, phone := ds[0], ds[1]
-				if name == "gmail" {
+				if strings.HasPrefix(name, "gmail") {
 					im.AppendInAllMail()
 					for i, s := range []string{"old", "mid"} {
 						im.AddGmail(eml(s+"@x", "Bob <bob@example.com>", "alice@example.org", s, dayAt(5+i), "x"), []imap.Flag{imap.FlagSeen}, "INBOX", testmail.GmailAllMail)
