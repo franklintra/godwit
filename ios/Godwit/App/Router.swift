@@ -43,8 +43,8 @@ struct ComposeRequest: Identifiable, Hashable, Sendable {
 
 enum AppSheet: Identifiable, Hashable {
     case compose(ComposeRequest)
-    /// account: opens on its page.
-    case settings(account: Int?)
+    /// account: opens on its page; else on page, when there is one.
+    case settings(account: Int?, page: SettingsPage? = nil)
     /// An account typed in by hand.
     case addAccount
     /// The set-up from another device. link is a godwit://setup link opened from outside the app, which the sheet refuses.

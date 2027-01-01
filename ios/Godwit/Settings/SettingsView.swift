@@ -4,11 +4,12 @@ import SwiftUI
 struct SettingsView: View {
     /// The account whose page opens first.
     var account: Int?
+    var page: SettingsPage?
     @Environment(AppModel.self) private var model
-    var body: some View { SettingsRoot(model: model, account: account) }
+    var body: some View { SettingsRoot(model: model, account: account, page: page) }
 }
 
-private enum SettingsPage: Hashable, CaseIterable {
+enum SettingsPage: String, Hashable {
     case notifications, reading, swipes, compose, views, labels, masked, archive, privacy, storage, about
 
     var title: String {
@@ -53,9 +54,11 @@ private struct SettingsRoot: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel, account: Int?) {
+    init(model: AppModel, account: Int?, page: SettingsPage?) {
         self.model = model
-        _path = State(initialValue: NavigationPath(account.map { [$0] } ?? []))
+        var path = NavigationPath()
+        if let account { path.append(account) } else if let page { path.append(page) }
+        _path = State(initialValue: path)
         _draft = State(initialValue: SettingsDraft(model))
     }
 

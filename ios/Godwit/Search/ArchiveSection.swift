@@ -51,7 +51,7 @@ struct ArchiveSection: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .accessibilityElement(children: .combine)
         case .done:
-            if isEmpty { line(search.archive.hasMore ? "Les premiers résultats de l'archive sont déjà au-dessus." : search.mail.isEmpty ? "Aucun résultat dans l'archive." : "Rien de plus dans l'archive.") }
+            if isEmpty { line(nothing) }
             if search.archive.hasMore {
                 Button("Afficher plus") { search.askArchiveNext(model) }.frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -60,12 +60,18 @@ struct ArchiveSection: View {
                 Text(verbatim: trouble.text).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 HStack(spacing: 12) {
                     Button("Réessayer") { search.askArchiveNext(model) }
-                    if trouble == .refused { Button("Réglages") { router.sheet = .settings(account: nil) } }
+                    if trouble.isInSettings { Button("Réglages") { router.sheet = .settings(account: nil, page: .archive) } }
                 }
                 .buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 6)
         }
+    }
+
+    /// What an archive without a hit to show says: it may have left out all of a page, and have more.
+    private var nothing: String {
+        if search.archive.hasMore { return search.archive.hits.isEmpty ? "Rien pour l'instant. L'archive peut chercher plus loin." : "Les premiers résultats de l'archive sont déjà au-dessus." }
+        return search.mail.isEmpty ? "Aucun résultat dans l'archive." : "Rien de plus dans l'archive."
     }
 
     /// What the archive did not do.
@@ -113,19 +119,18 @@ extension AppModel {
 
 extension ArchiveTrouble {
     /// What happened and what to do.
-    @MainActor var text: String {
+    var text: String {
         switch self {
-        case .offline: "L'archive est injoignable. Activez Tailscale sur cet \(PairingUI.device), puis réessayez."
-        case .refused: "L'archive a refusé la clé. Vérifiez-la dans Réglages › Archive."
-        case .unavailable: "L'archive ne peut pas répondre pour le moment. Réessayez plus tard."
-        case .gone: "Ce message n'est plus dans l'archive."
+        case .off: "Aucune archive n'est indiquée. Ajoutez-la dans Réglages › Archive."
+        case .address: "Indiquez l'adresse https de l'archive et sa clé."
+        case .offline: "L'archive est injoignable. Vérifiez votre connexion et Tailscale, puis réessayez."
+        case .slow: "L'archive met trop de temps à répondre. Réessayez dans un instant."
+        case .refused: "L'archive refuse la clé. Vérifiez-la dans Réglages › Archive."
+        case .unavailable: "L'archive n'est pas disponible pour le moment. Réessayez plus tard."
+        case .stranger: "Ce n'est pas la réponse d'une archive. Vérifiez l'adresse dans Réglages › Archive."
+        case .gone: "L'archive n'a plus cet élément."
+        case .query: "Écrivez un mot (500 caractères au plus) ou choisissez une personne."
         case .other: "L'archive n'a pas répondu comme prévu. Réessayez."
         }
-    }
-
-    /// For what involves the archive and this device: a draft, a file. "" for a cancellation.
-    @MainActor static func text(_ error: any Error) -> String {
-        let trouble = ArchiveTrouble(error)
-        return trouble == .other ? EngineMessage.text(error) : trouble.text
     }
 }

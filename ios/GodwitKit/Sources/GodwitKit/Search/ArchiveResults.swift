@@ -1,28 +1,46 @@
 import Foundation
 
 /// Why the archive gave no answer, as far as the user can do something about it.
-public enum ArchiveTrouble: Hashable, Sendable {
+public enum ArchiveTrouble: Hashable, Sendable, CaseIterable {
+    /// None is set on this device.
+    case off
+    /// The address or the key cannot be one of an archive.
+    case address
     /// It cannot be reached: Tailscale is off, or the device is offline.
     case offline
+    /// It was reached, and took too long.
+    case slow
     /// It refuses the key.
     case refused
     /// It answers, but cannot search now.
     case unavailable
+    /// Something else than an archive answers there.
+    case stranger
     /// The mail or the file is not there any more.
     case gone
+    /// It needs words, not too many, or a sender.
+    case query
+    /// No trouble of the archive's own.
     case other
 
     public init(_ error: any Error) {
         guard let error = error as? EngineError else { self = .other; return }
-        let words = [error.code, error.cause, error.message].joined(separator: " ").lowercased()
-        func says(_ list: String...) -> Bool { list.contains(where: words.contains) }
-        if says("no such host", "connection refused", "connection reset", "timeout", "timed out", "deadline", "no route to host", "unreachable", "offline", "network is down") {
-            self = .offline
-        } else if says("unauthorized") { self = .refused }
-        else if says("unavailable") { self = .unavailable }
-        else if says("not_found", "not found") { self = .gone }
-        else { self = .other }
+        switch error.code {
+        case ErrorCode.archiveOff: self = .off
+        case ErrorCode.archiveServer: self = .address
+        case ErrorCode.archiveUnreachable: self = .offline
+        case "archive_timeout": self = .slow // core.ErrArchiveTimeout: ErrorCode.archiveTimeout once it is generated
+        case ErrorCode.archiveKey: self = .refused
+        case ErrorCode.archiveUnavailable: self = .unavailable
+        case ErrorCode.archiveAnswer: self = .stranger
+        case ErrorCode.archiveGone: self = .gone
+        case ErrorCode.archiveQuery: self = .query
+        default: self = .other
+        }
     }
+
+    /// What to change is in the archive's settings: asking again is no use.
+    public var isInSettings: Bool { [.off, .address, .refused, .stranger].contains(self) }
 }
 
 /// The archive's answers to one search. A search that changed has no more use
@@ -34,7 +52,7 @@ public struct ArchiveResults: Sendable {
     public private(set) var phase = Phase.idle
     /// Best first, each mail once.
     public private(set) var hits: [Core.ArchiveHit] = []
-    /// False when the archive could only search by words.
+    /// False when the archive could only search the words as they are. Without words there is no meaning to search.
     public private(set) var byMeaning = true
     /// The query of the next page; nil when there is none.
     private var next: Core.ArchiveQuery?
@@ -42,7 +60,8 @@ public struct ArchiveResults: Sendable {
 
     public init() {}
 
-    public var hasMore: Bool { next != nil && !hits.isEmpty }
+    /// A page can be empty and not be the last: the archive leaves out what it may not show.
+    public var hasMore: Bool { phase == .done && next != nil }
 
     /// Forgets the search.
     public mutating func clear() {
@@ -76,7 +95,7 @@ public struct ArchiveResults: Sendable {
             if let name = Self.name(hit), !names.insert(name).inserted { continue }
             hits.append(hit)
         }
-        byMeaning = page.meaning
+        byMeaning = page.meaning || query.text.isEmpty
         // An offset that does not advance would ask for the same page for ever.
         if page.next > query.offset { query.offset = page.next; next = query } else { next = nil }
         phase = .done
