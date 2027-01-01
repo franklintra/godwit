@@ -123,7 +123,8 @@ struct BodyEditor: View {
     private var witButton: some View {
         Button("Écrire avec Wit", systemImage: "sparkles") { wit = WitWriter(session, selection: session.isPlain ? nil : selected) }
             .labelStyle(.iconOnly)
-            .disabled(session.isLocked)
+            // A file that joins the draft meanwhile makes a new revision, and Wit's text is for the one before.
+            .disabled(session.isLocked || !session.incoming.isEmpty)
     }
 
     private var hide: some View { button("Masquer le clavier", "keyboard.chevron.compact.down", on: false) { focus.wrappedValue = nil } }
