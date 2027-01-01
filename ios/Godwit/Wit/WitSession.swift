@@ -239,6 +239,19 @@ final class WitSession {
         if let run = talk.run { stop(run) } else { wantsStop = true }
     }
 
+    /// iOS ends the answer while the app is away. The engine keeps no question that
+    /// was stopped, and iOS may end the app next: it is kept as one cut short, to ask again.
+    func cut() async {
+        guard talk.isLive else { return }
+        stop()
+        for _ in 0..<60 where talk.isLive { try? await Task.sleep(for: .milliseconds(50)) }
+        await reload()
+        // One that went on after an approval is saved, and is not stopped any more.
+        guard !isWriting, !isDemo, !talk.isLive, let id, let turn = talk.turns.last, turn.isStopped else { return }
+        try? await engine.failQuestion(conv: id, question: turn.question, quoted: turn.quoted.map(\.messageID), reason: "ai:cut")
+        await reload()
+    }
+
     private func stop(_ run: Int) {
         wantsStop = false
         Task { do { try await engine.cancelRun(runID: run) } catch { AppModel.shared.actions.failure = WitWords.sentence(error) } }

@@ -238,6 +238,23 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     #expect(talk.turns.map(\.question) == ["Quand ?", "Encore ?"])
 }
 
+/// iOS ended the answer: the engine saved nothing of it, until the app keeps the question (WitSession.cut).
+@Test func anAnswerThatIOSEndsCanBeAskedAgain() {
+    let stopped = Step.named("stopped")
+    #expect(!stopped.after.turns.contains { $0.question == "Stop ?" })
+    var talk = WitTalk(Step.named("resumed").after)
+    talk.ask("Stop ?")
+    for e in stopped.events { talk.take(e) }
+    talk.load(stopped.after)
+    #expect(talk.turns.last?.isStopped == true)
+    var kept = stopped.after, turn = Core.Turn()
+    (turn.id, turn.question, turn.failed) = ("failed", "Stop ?", "ai:cut")
+    kept.turns.append(turn)
+    talk.load(kept)
+    #expect(talk.turns.map(\.question) == ["Quand ?", "Écris à Carol", "Stop ?"])
+    #expect(talk.turns.last?.failed == "ai:cut" && talk.turns.last?.isStopped == false)
+}
+
 @Test func anOlderRunSaysNothingNew() {
     var talk = WitTalk(Step.named("resumed").after)
     for e in Step.named("search").events + Step.named("interrupted").events { #expect(talk.take(e) == nil) }
