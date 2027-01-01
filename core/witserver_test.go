@@ -852,6 +852,22 @@ func TestWitServerComesQuiet(t *testing.T) {
 	assert.True(t, seen)
 }
 
+// The app is killed as the user forgets the server: the next start ends it.
+func TestWitServerForgottenHalfway(t *testing.T) {
+	p := newWitPhone(t)
+	_, err := p.s.db.Execute(bg, "DELETE FROM settings WHERE key = 'wit_server'") // forgetWit's first step
+	require.NoError(t, err)
+	p.restart(t)
+	list, err := p.s.ListModelServices(bg)
+	require.NoError(t, err)
+	assert.Empty(t, list, "mail would still go to it")
+	srv, err := p.s.witTools(bg)
+	require.NoError(t, err)
+	assert.Nil(t, srv)
+	_, err = keychainGet(p.s.witUser())
+	assert.ErrorIs(t, err, keyring.ErrNotFound)
+}
+
 // When its key cannot be saved, the phone's Wit is as it was.
 func TestDeviceTransferWitUndone(t *testing.T) {
 	e := newDeviceEnv(t)
