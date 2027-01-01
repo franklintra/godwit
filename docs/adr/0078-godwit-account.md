@@ -128,8 +128,8 @@ as a second draft. The owner removes what an earlier owner left.
 The server forgets its token, and its waiting request ends at once. It stops, forgets the keys and says so. It keeps what it has: nothing can be erased
 from a phone that is in other hands, so the dialog says to change the mail passwords.
 
-The keys do not change. The removed device could read the account only with a copy of the server's database, and it
-had all of it already. To change them: `godwit-sync reset --yes`, then join each device again.
+The keys do not change. So a removed device that also had a copy of the server's database could read what came after it left.
+To change them: `godwit-sync reset --yes`, then join each device again.
 
 A device whose keychain entry is gone (restored from a backup) cannot come back by itself. It says that it is no longer in
 the account, and the user removes its old entry from the list.
