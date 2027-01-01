@@ -163,15 +163,17 @@ private struct TransferPreview: View {
         var out: [(name: String, host: String, note: String)] = []
         if !preview.proxyHost.isEmpty { out.append(("Proxy", preview.proxyHost, "Toutes les connexions passeront par ce serveur.")) }
         if !preview.simpleLoginHost.isEmpty { out.append(("Adresses masquées", preview.simpleLoginHost, "")) }
-        if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replaced)) }
+        if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replacing(preview.pushReplaces, by: preview.pushHost))) }
+        if !preview.archiveHost.isEmpty { out.append(("Archive", preview.archiveHost, replacing(preview.archiveReplaces, by: preview.archiveHost))) }
         return out
     }
 
-    private var replaced: String {
-        switch preview.pushReplaces {
+    /// What becomes of the server of that kind that this device has.
+    private func replacing(_ old: String, by new: String) -> String {
+        switch old {
         case "": ""
-        case preview.pushHost: "La clé enregistrée sera remplacée."
-        default: "Remplace \(preview.pushReplaces)."
+        case new: "La clé enregistrée sera remplacée."
+        default: "Remplace \(old)."
         }
     }
 

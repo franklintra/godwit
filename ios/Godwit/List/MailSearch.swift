@@ -139,7 +139,7 @@ final class MailSearch {
                 let page = try await model.engine.searchArchive(q: query)
                 guard archive.take(page, for: ticket) else { return }
                 let new = archiveHits.count - before
-                AccessibilityNotification.Announcement(new == 0 ? "Rien de plus dans l'archive" : new == 1 ? "1 message de l'archive" : "\(new) messages de l'archive").post()
+                AccessibilityNotification.Announcement(new == 0 ? archive.hasMore ? "Rien pour l'instant dans l'archive" : "Rien de plus dans l'archive" : new == 1 ? "1 message de l'archive" : "\(new) messages de l'archive").post()
             } catch {
                 let trouble = ArchiveTrouble(error)
                 if archive.fail(trouble, for: ticket) { AccessibilityNotification.Announcement(trouble.text).post() }

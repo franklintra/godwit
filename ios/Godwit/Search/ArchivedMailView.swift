@@ -26,9 +26,6 @@ final class ArchivedReading: ReaderBody {
     private(set) var files: ReaderFiles?
     private(set) var body: ReaderHTML.Prepared?
     private(set) var revision = 0
-    private(set) var allowsImages = false
-    private(set) var remoteImages = 0
-    private(set) var failedImages: Set<String> = []
     private(set) var trouble: String?
     /// The keys of the user's own addresses.
     private(set) var own: Set<String> = []
@@ -37,12 +34,14 @@ final class ArchivedReading: ReaderBody {
 
     @ObservationIgnored private(set) lazy var images = ReaderImages(mail: self, engine: model.engine)
     @ObservationIgnored weak var web: WKWebView?
-    @ObservationIgnored private var html = ""
     @ObservationIgnored private let model: AppModel
 
     var text: String { mail?.text ?? "" }
-    /// The engine has no such message: the archive puts the inline images in the HTML.
+    /// The engine has no such message. It took every image out of the HTML: none of the web loads, and those
+    /// inside the mail are among its files.
     var messageID: Int? { nil }
+    var allowsImages: Bool { false }
+    func imageFailed(_ src: String) {}
 
     init(id: Int, model: AppModel) { (self.id, self.model) = (id, model) }
 
@@ -50,37 +49,18 @@ final class ArchivedReading: ReaderBody {
         trouble = nil
         do {
             var read = try await model.engine.getArchivedMail(id: id)
-            html = read.html
+            let html = read.html, key = revision + 1
             read.html = ""
-            remoteImages = ReaderHTML.remoteImages(html).count
-            // The setting's default is to load them. A trusted sender is one that the mail server vouched for: nobody does here.
-            allowsImages = ["", "auto"].contains(model.settings.remoteImages)
             (mail, files) = (read, ReaderFiles(engine: model.engine, archived: read))
-            await prepare()
+            let page = await Task.detached(priority: .userInitiated) { ReaderHTML.prepare(html, key: key) }.value
+            images.reset()
+            (body, revision, lies) = (page, key, [:])
         } catch {
-            if !Task.isCancelled { trouble = ArchiveTrouble.text(error) }
+            if !Task.isCancelled { trouble = EngineMessage.text(error) }
         }
     }
 
     func loadOwn() async { own = await ReaderConversation.ownAddresses(model) }
-
-    /// Shows the remote images, or tries again those that failed.
-    func loadImages() async {
-        let failed = Array(failedImages)
-        if !failed.isEmpty { try? await model.engine.forgetImageFailure(urls: failed) }
-        allowsImages = true
-        await prepare()
-    }
-
-    private func prepare() async {
-        let html = html, key = revision + 1, web = allowsImages
-        let page = await Task.detached(priority: .userInitiated) { ReaderHTML.prepare(html, key: key, web: web) }.value
-        images.reset()
-        (body, revision, failedImages, lies) = (page, key, [], [:])
-    }
-
-    /// An inline image that the archive did not put in the HTML is not to be had.
-    func imageFailed(_ src: String) { if !src.hasPrefix("cid:") { failedImages.insert(src) } }
 }
 
 private struct ArchivedPane: View {
@@ -186,18 +166,9 @@ private struct ArchivedPane: View {
         ReaderNotice(icon: "archivebox", color: .secondary) {
             Text("Ce message vient de votre archive. Il n'est pas sur cet \(PairingUI.device).").font(.subheadline)
         }
-        if reading.body != nil, reading.remoteImages > 0, !reading.allowsImages {
-            images(ReaderWords.count(reading.remoteImages, "image non chargée", "images non chargées"), "photo", "Charger les images")
-        } else if !reading.failedImages.isEmpty {
-            images(ReaderWords.count(reading.failedImages.count, "image n'a pas pu être chargée", "images n'ont pas pu être chargées"), "photo.badge.exclamationmark", "Réessayer")
-        }
-    }
-
-    private func images(_ text: String, _ icon: String, _ button: LocalizedStringKey) -> some View {
-        ReaderNotice(icon: icon, color: .secondary) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: text).font(.subheadline)
-                Button(button) { Task { await reading.loadImages() } }.font(.subheadline).frame(minHeight: 44)
+        if let blocked = reading.mail?.remoteImagesBlocked, blocked > 0 {
+            ReaderNotice(icon: "photo", color: .secondary) {
+                Text("\(ReaderWords.count(blocked, "image non chargée", "images non chargées")). Godwit ne charge pas les images d'un message archivé.").font(.subheadline)
             }
         }
     }
@@ -205,6 +176,9 @@ private struct ArchivedPane: View {
     @ViewBuilder private var page: some View {
         if let body = reading.body {
             ReaderBodyView(mail: reading, content: body, open: open)
+            if reading.mail?.truncated == true {
+                Text("Ce message est très long : seul le début est affiché.").font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
         } else if let trouble = reading.trouble {
             ReaderNotice(icon: "exclamationmark.triangle", color: .orange) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -318,7 +292,7 @@ private struct ArchivedPane: View {
     }
 
     private func fail(_ error: any Error) {
-        let text = ArchiveTrouble.text(error)
+        let text = EngineMessage.text(error)
         if !text.isEmpty { model.actions.failure = text }
     }
 }

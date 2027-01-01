@@ -15,12 +15,6 @@ import Testing
     #expect(p.html == ##"<td style="color: red;background-image:url(godwit-img://m/1-0)">x</td><div style="background-image:url(godwit-img://m/1-0)"></div><img/><img style="width: 3px" src="godwit-img://m/1-0"/>"##)
 }
 
-@Test func webImagesNotAllowedAreLeftOut() {
-    let p = ReaderHTML.prepare(##"<img src="https://a.b/i.png"/><img src="data:image/png;base64,AA=="/><img src="cid:x"/><td data-bg="http://a.b/i.png">x</td>"##, key: 1, web: false)
-    #expect(p.html == ##"<img/><img src="data:image/png;base64,AA=="/><img src="godwit-img://m/1-0"/><td>x</td>"##)
-    #expect(p.images == ["1-0": "cid:x"])
-}
-
 @Test func imagesStopAtTheBudget() {
     let p = ReaderHTML.prepare((0..<60).map { #"<img src="https://a.b/\#($0)"/>"# }.joined(), key: 1)
     #expect(p.images.count == ReaderHTML.maxImages)

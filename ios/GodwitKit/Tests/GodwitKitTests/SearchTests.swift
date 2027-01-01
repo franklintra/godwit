@@ -146,14 +146,47 @@ private func words(_ text: String) -> Core.ArchiveQuery { SearchFilters().archiv
     #expect(r.hits(besideMessages: [0, 10], threads: [0, 6]).map(\.id) == [2, 4])
 }
 
+@Test func anEmptyPageIsNotTheLast() {
+    var r = ArchiveResults()
+    let first = r.ask(words("magasin"))
+    #expect(!r.hasMore)
+    // Its best matches are all in the trash.
+    r.take(page([], next: 100), for: first)
+    #expect(r.hits.isEmpty && r.hasMore)
+    let more = r.askNext()
+    #expect(more?.query.offset == 100)
+    r.take(page([]), for: more!.ticket)
+    #expect(r.phase == .done && !r.hasMore)
+}
+
+@Test func onlyWordsHaveAMeaning() {
+    var byWords = page([hit(1)])
+    byWords.meaning = false
+    var r = ArchiveResults()
+    r.take(byWords, for: r.ask(words("bail")))
+    #expect(!r.byMeaning)
+    var f = SearchFilters()
+    f.sender = SearchPerson(name: "Marie", address: "m@x.fr")
+    r.take(byWords, for: r.ask(f.archiveQuery("", account: "")!))
+    #expect(r.byMeaning)
+}
+
 @Test func archiveTroublesAreToldApart() {
-    func trouble(_ message: String, code: String = "") -> ArchiveTrouble { ArchiveTrouble(EngineError(code: code, message: message)) }
-    #expect(trouble("Get \"https://a.ts.net:18451/v1/search\": dial tcp: lookup a.ts.net: no such host") == .offline)
-    #expect(trouble("context deadline exceeded", code: "deadline_exceeded") == .offline)
-    #expect(trouble("archive: unauthorized") == .refused)
-    #expect(trouble("archive: unavailable") == .unavailable)
-    #expect(trouble("archive: not_found") == .gone)
-    #expect(trouble("not implemented") == .other)
+    func trouble(_ code: String, _ message: String = "") -> ArchiveTrouble { ArchiveTrouble(EngineError(code: code, message: message)) }
+    // As core and rpcbind send them.
+    #expect(trouble("archive_server", "the archive needs an https address and a key") == .address)
+    #expect(trouble("archive_off", "no archive is set") == .off)
+    #expect(trouble("archive_key", "the archive refused the key") == .refused)
+    #expect(trouble("archive_unavailable", "the archive is not available for now") == .unavailable)
+    #expect(trouble("archive_answer", "the archive did not answer as an archive does: HTTP 400") == .stranger)
+    #expect(trouble("archive_gone", "the archive no longer has this") == .gone)
+    #expect(trouble("archive_query", "a search of the archive needs words or a sender") == .query)
+    #expect(trouble("archive_unreachable", "the archive cannot be reached: dial tcp 100.64.1.2:18451: i/o timeout") == .offline)
+    #expect(trouble("archive_timeout", "the archive took too long: context deadline exceeded") == .slow)
+    // Another server's trouble is not the archive's.
+    #expect(trouble("deadline", "context deadline exceeded") == .other)
+    #expect(trouble("", "not implemented") == .other)
+    #expect(ArchiveTrouble(CancellationError()) == .other)
 }
 
 @Test func archiveAddressesAreHTTPS() {

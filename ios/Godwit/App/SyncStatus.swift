@@ -70,9 +70,9 @@ final class SyncStatus {
 
 extension AppModel {
     /// Asks these accounts' servers for new mail, all at once as the desktop
-    /// does. It waits for them, but no more than 15 seconds for one that is
-    /// slow: its sync goes on, and the lists follow the events.
-    func syncNow(_ accounts: [Int]) async {
+    /// does. It waits for them, but not past limit for one that is slow: its
+    /// sync goes on, and the lists follow the events.
+    func syncNow(_ accounts: [Int], for limit: Duration = .seconds(15)) async {
         let engine = engine
         let syncs = Task {
             await withTaskGroup { group in
@@ -82,9 +82,9 @@ extension AppModel {
         // Not a task group, which would wait for the syncs all the same.
         let (ended, end) = AsyncStream<Void>.makeStream()
         let done = Task { await syncs.value; end.finish() }
-        let limit = Task { try? await Task.sleep(for: .seconds(15)); end.finish() }
+        let clock = Task { try? await Task.sleep(for: limit); end.finish() }
         for await _ in ended {}
         done.cancel()
-        limit.cancel()
+        clock.cancel()
     }
 }

@@ -52,7 +52,7 @@ French interface, bundle `org.tranie.godwit`.
 ## Checking
 
 - `ios/Tools/typecheck-remote.sh [Godwit|Widgets|Share|Notify]`: types against the iOS SDK, about 15 s. Run it
-  after each file. It is the only Swift check for the app before GitHub's.
+  after each file. It is the only Swift check for the app before GitHub's. `Godwit:debug` also checks `App/Demo.swift`.
 - GodwitKit: `docker run --rm --memory 1800m --cpus 3 -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD/ios/GodwitKit:/w -w /w swift:6.2 swift test -j 2`.
   Put logic worth a test there (it has no UIKit).
 - `.github/workflows/fork-ios.yml` builds the app and starts it in the simulator.
@@ -117,7 +117,12 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - `Snoozes` follows `snoozed.changed` and plans a local notification for each return. iOS keeps 64 for an app and
   drops the rest in silence, so only the next 48 are planned. iOS wakes nobody when another device changes a snooze:
   a suspended app corrects its notifications at its next refresh.
-- "De retour" marks a conversation that this device saw waiting and that left the list past its time.
+- "De retour" is the engine's `Returned`, on a conversation and on a single message. The times to offer are the
+  engine's too (`SnoozeTimes`).
+- `Snoozes.push` syncs an account after a snooze, its undo or a return, and holds a background task (`Awake`) meanwhile.
+- The push relay announces no Message-ID twice, so a return shows the iPhone's own notification alone.
+- A full swipe does only its own choice. Where the mailbox has no such action, it shows the buttons and does nothing.
+- `ArchiveTrouble` and `EngineMessage` go by the error's code (`ErrorCode`). A new code needs a French sentence there.
 - `KeptRange` moves the accounts with exactly 3 months to 6, once. A shorter range never deletes stored mail
   (`backfill` in `backend/imapbackend/sync.go`), and an Exchange account does not fetch older mail for a longer one.
 

@@ -67,7 +67,7 @@ struct ArchiveSettings: View {
     }
 
     private func load() async {
-        do { saved = try await model.engine.getArchiveServer() } catch { (saved, failure) = (Core.ArchiveServer(), ArchiveTrouble.text(error)) }
+        do { saved = try await model.engine.getArchiveServer() } catch { (saved, failure) = (Core.ArchiveServer(), EngineMessage.text(error)) }
     }
 
     private func add() {
@@ -102,7 +102,7 @@ struct ArchiveSettings: View {
     private func run(_ body: @escaping () async throws -> Void) {
         busy = true
         Task {
-            do { try await body() } catch { failure = ArchiveTrouble.text(error) }
+            do { try await body() } catch { failure = EngineMessage.text(error) }
             busy = false
         }
     }

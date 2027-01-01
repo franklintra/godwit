@@ -17,6 +17,8 @@ struct MailRow: Identifiable, Hashable, Sendable, DatedRow {
     /// How many of its messages have a star.
     var starred = 0
     var hasAttachments = false
+    /// It waited in « En attente » and came back.
+    var isBack = false
     var chips: [Chip] = []
     /// What a view says of it: an answer awaited, a date to answer by.
     var note: Note?
@@ -53,7 +55,7 @@ struct MailRowMaker: Sendable {
             target: MailTarget(threadID: t.id, accountID: t.accountID),
             who: t.participants.joined(separator: ", "), subject: subject(t.subject), snippet: t.snippet,
             date: Int(t.lastDate.seconds), time: text.time(t.lastDate.date),
-            count: t.count, unread: t.unread, starred: t.flagged, hasAttachments: t.hasAttachments, chips: chips(applied))
+            count: t.count, unread: t.unread, starred: t.flagged, hasAttachments: t.hasAttachments, isBack: !t.returned.isZero, chips: chips(applied))
     }
 
     func row(_ v: Core.ViewRow, _ applied: [Core.AppliedLabel]) -> MailRow {
@@ -61,20 +63,22 @@ struct MailRowMaker: Sendable {
             target: MailTarget(threadID: v.id, accountID: v.accountID),
             who: v.participants.joined(separator: ", "), subject: subject(v.subject), snippet: v.snippet,
             date: Int(v.lastDate.seconds), time: text.time(v.lastDate.date),
-            count: v.count, unread: v.unread, starred: v.flagged, hasAttachments: v.hasAttachments, chips: chips(applied), note: note(v))
+            count: v.count, unread: v.unread, starred: v.flagged, hasAttachments: v.hasAttachments, isBack: !v.returned.isZero, chips: chips(applied), note: note(v))
     }
 
     /// One message: sent mail shows who it went to.
     func row(_ m: Core.MessageSummary, _ applied: [Core.AppliedLabel], place: Bool = false) -> MailRow {
         let folder = folders[m.folderID]
+        // The engine sorts one that came back by then (core's listed), and leaves its date as it was.
+        let date = m.returned.isZero ? m.date : max(m.date, m.returned)
         let to = m.to.isEmpty ? "(Aucun destinataire)" : m.to.map(ListText.sender).joined(separator: ", ")
         var row = MailRow(
             target: MailTarget(threadID: m.threadID, accountID: folder?.accountID ?? 0, message: m),
             who: folder?.role == "sent" ? "À : \(to)" : m.fromName.isEmpty ? ListText.sender(m.from) : m.fromName,
             subject: subject(m.subject), snippet: m.snippet,
-            date: Int(m.date.seconds), time: text.time(m.date.date),
+            date: Int(date.seconds), time: text.time(date.date),
             unread: m.flags.contains(#"\Seen"#) || folder?.role == "sent" ? 0 : 1, starred: m.flags.contains(#"\Flagged"#) ? 1 : 0,
-            hasAttachments: m.hasAttachments, chips: chips(applied))
+            hasAttachments: m.hasAttachments, isBack: !m.returned.isZero, chips: chips(applied))
         if place, let folder {
             row.place = [folder.shownName, accounts.count > 1 ? accounts[folder.accountID] : nil].compactMap(\.self).joined(separator: " · ")
         }

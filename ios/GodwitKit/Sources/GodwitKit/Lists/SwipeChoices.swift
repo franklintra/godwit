@@ -6,8 +6,8 @@ public enum SwipeButton: Hashable, Sendable {
     case read, archive, inbox, trash, purge, snooze, star, move, junk
 }
 
-/// The user's four swipes. A short one shows its buttons, a full one does the
-/// first of them at once.
+/// The user's four swipes. A short one shows its buttons, a full one does its
+/// own at once.
 public struct SwipeChoices: Hashable, Sendable {
     public var leftShort = SwipeAction.trash
     public var leftFull = SwipeAction.archive
@@ -17,14 +17,17 @@ public struct SwipeChoices: Hashable, Sendable {
     public init() {}
 
     /// The buttons of the swipe to the left (or right) in a mailbox of this
-    /// role, from the edge inwards, and whether a full swipe does the first.
+    /// role, from the edge inwards, and whether a full swipe does the first:
+    /// never another choice than the full one, when the mailbox has no such action.
     public func buttons(left: Bool, role: String) -> (buttons: [SwipeButton], full: Bool) {
         let full = left ? leftFull : rightFull, short = left ? leftShort : rightShort
+        let first = Self.button(full, role)
         var out: [SwipeButton] = []
-        for b in [Self.button(full, role), Self.button(short, role)] { if let b, !out.contains(b) { out.append(b) } }
-        // In the trash and the junk, the delete is what a full swipe asks for.
+        for b in [first, Self.button(short, role)] { if let b, !out.contains(b) { out.append(b) } }
+        // In the trash and the junk, the delete is what a full swipe asks for: it asks the user too.
         if out == [.inbox, .purge] { out.reverse() }
-        return (out, full != .none && !out.isEmpty)
+        // Sent mail is not archived: as in Mail, the swipe that archives elsewhere deletes it, when the delete is beside it.
+        return (out, first != nil || role == "sent" && full == .archive && out == [.trash])
     }
 
     private static func button(_ action: SwipeAction, _ role: String) -> SwipeButton? {

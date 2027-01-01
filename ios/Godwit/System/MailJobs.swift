@@ -42,7 +42,7 @@ final class MailJobs {
         }
         let job = Job(kind: kind, mail: mail)
         keep(job)
-        await awake { await self.run(job) }
+        await awake { await run(job) }
     }
 
     func reply(_ text: String, to mail: PushedMail?) async {
@@ -51,7 +51,7 @@ final class MailJobs {
         let job = Job(kind: .reply, mail: mail ?? PushedMail(), text: text)
         keep(job)
         await warn(job)
-        await awake { await self.run(job) }
+        await awake { await run(job) }
     }
 
     /// Takes up what an earlier run of the app left.
@@ -264,11 +264,9 @@ final class MailJobs {
     private var timeLeft: TimeInterval { min(UIApplication.shared.backgroundTimeRemaining, 60) }
 
     private func awake(_ work: () async -> Void) async {
-        let app = UIApplication.shared
-        var id = UIBackgroundTaskIdentifier.invalid
-        id = app.beginBackgroundTask { app.endBackgroundTask(id); id = .invalid }
+        let awake = Awake()
         await work()
-        if id != .invalid { app.endBackgroundTask(id) }
+        awake.end()
     }
 
     // MARK: Disk

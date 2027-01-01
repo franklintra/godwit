@@ -200,7 +200,7 @@ private struct ReaderPane: View {
             Group {
                 Button("Supprimer", systemImage: "trash") { trash() }
                 // Out of the archive, the junk and the trash, as the rows of these lists.
-                if waits != nil {
+                if isAway {
                     Button("Remettre dans la boîte de réception", systemImage: "tray.and.arrow.down") { bringBack() }
                 } else if ["archive", "junk", "trash"].contains(role) || role.isEmpty && !talk.isInInbox && !talk.isOwn {
                     Button("Déplacer dans la boîte de réception", systemImage: "tray.and.arrow.down") { act(.inbox) }
@@ -237,10 +237,11 @@ private struct ReaderPane: View {
             }
             Button("Étiquettes", systemImage: "tag") { sheet = .labels }
         }
-        if waits != nil {
+        if isAway {
             Button("Changer l'heure…", systemImage: "clock") { sheet = .snooze }
         } else if talk.isInInbox {
             Button("Mettre en attente…", systemImage: "clock") { sheet = .snooze }
+            if waits != nil { Button("Faire revenir les messages en attente", systemImage: "tray.and.arrow.down") { bringBack() } }
         }
         if role == "junk" || role.isEmpty && talk.isInJunk {
             Button("Ce n'est pas indésirable", systemImage: "tray.and.arrow.down") { act(.inbox) }
@@ -257,6 +258,8 @@ private struct ReaderPane: View {
 
     /// Until when the conversation waits, when it does.
     private var waits: Date? { Snoozes.shared.until(talk.id) }
+    /// What shows is the mail that waits. In the inbox, a newer mail of the same conversation is filed as any other.
+    private var isAway: Bool { waits != nil && (router.mailbox == .snoozed || !talk.isInInbox) }
     private func bringBack() { Task { await model.actions.unsnooze([talk.id]) } }
 
     /// The role of the mailbox on screen, when it shows this mail: "" from a
@@ -390,7 +393,7 @@ private struct ReaderPane: View {
         case .whole(let mail): ReaderWhole(mail: mail)
         case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save ? [.large] : [.medium, .large])
         case .move: MoveSheet(targets: talk.targets, from: router.mailbox) { move = $0 }
-        case .snooze: SnoozeSheet(until: waits) { move = .snooze($0) }
+        case .snooze: SnoozeSheet(until: isAway ? waits : nil) { move = .snooze($0) }
         case .labels:
             let targets = talk.targets
             LabelSheet(targets: targets) { await model.actions.perform($0, on: targets, in: router.mailbox) }
