@@ -89,10 +89,10 @@ var table = []Error{
 	{Code: "sync_account_address", Err: core.ErrSyncAccountAddress},
 	{Code: "sync_account_key", Err: core.ErrSyncAccountKey},
 	{Code: "sync_account_keys", Err: core.ErrSyncAccountKeys},
-	{Code: "sync_account_revoked", Err: core.ErrSyncAccountRevoked},
-	{Code: "sync_account_unreachable", Err: core.ErrSyncAccountUnreachable}, // before "deadline", which it can be as well
-	{Code: "sync_account_server", Err: core.ErrSyncAccountServer},
-	{Code: "sync_account_full", Err: core.ErrSyncAccountFull},
+	{Code: "sync_account_revoked", Err: core.ErrSyncAccountRevoked, Key: "settings.sync.problem.revoked"},
+	{Code: "sync_account_unreachable", Err: core.ErrSyncAccountUnreachable, Key: "settings.sync.problem.unreachable"}, // before "deadline", which it can be as well
+	{Code: "sync_account_server", Err: core.ErrSyncAccountServer, Key: "settings.sync.problem.server"},
+	{Code: "sync_account_full", Err: core.ErrSyncAccountFull, Key: "settings.sync.problem.full"},
 	{Code: "draft_elsewhere", Err: core.ErrDraftElsewhere},
 	{Code: "peer", Err: core.ErrPeer},
 	{Code: "peer_only", Err: core.ErrPeerOnly},

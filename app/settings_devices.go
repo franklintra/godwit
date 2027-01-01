@@ -45,6 +45,7 @@ type deviceDialog struct {
 	form    deviceRouteForm
 	relay   string // the push relay's address, "" for none
 	archive bool   // an archive is set, which goes along (ADR 0075)
+	synced  bool   // this device has a Godwit account, which the code joins (ADR 0078)
 	push    pushRelayForm
 }
 
@@ -93,6 +94,7 @@ func (d *deviceDialog) start() {
 	var routes []core.DeviceRoute
 	var relay core.PushRelay
 	var archive core.ArchiveServer
+	var account core.SyncAccount
 	var code qr.Code
 	svc := d.a.svc
 	d.a.writes.Chain(deviceWrites, func(ctx context.Context) (err error) {
@@ -109,6 +111,9 @@ func (d *deviceDialog) start() {
 			return err
 		}
 		if archive, err = svc.GetArchiveServer(ctx); err != nil {
+			return err
+		}
+		if account, err = svc.GetSyncAccount(ctx); err != nil {
 			return err
 		}
 		state, err = svc.DeviceTransferStatus(ctx)
@@ -129,7 +134,7 @@ func (d *deviceDialog) start() {
 		for _, r := range routes {
 			d.routes[r.AccountID] = r
 		}
-		d.archive = archive.KeySet
+		d.archive, d.synced = archive.KeySet, account.On
 		modules := code.Size + 2*qr.QuietZone
 		px := max(3, deviceCodeMax/modules) // whole DIPs a module: its edges stay sharp
 		d.code, d.side = ui.NewBitmap(code.Image(4*px)), float32(px*modules)
@@ -388,6 +393,11 @@ func (d *deviceDialog) accounts() {
 		kit.Text(i18n.T("settings.device.also"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		if d.archive {
 			kit.Text(i18n.T("settings.device.archive"), t.Text.Xs).Style(style.TextColor(t.Muted))
+		}
+		if d.offer.SyncProblem != "" {
+			kit.Text(i18n.T("settings.device.sync.problem"), t.Text.Xs).Style(style.TextColor(t.Muted))
+		} else if d.synced {
+			kit.Text(i18n.T("settings.device.sync"), t.Text.Xs).Style(style.TextColor(t.Muted))
 		}
 	})
 }

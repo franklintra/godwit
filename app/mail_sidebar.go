@@ -160,6 +160,9 @@ func (p *mailPage) sidebar() {
 		if n := p.draftCount; n > 0 {
 			p.navItem(folderIcons["drafts"], i18n.T("mail.folder.drafts"), allDrafts, n)
 		}
+		for _, by := range p.byProgram { // what the user's agents prepared, for him to read and send
+			p.navItem("quill-pen", i18n.Tf("mail.draft.by_program", by.Program), draftsBy(by.Program), by.Count)
+		}
 		if n := len(p.outbox); n > 0 {
 			p.navItem("outbox", i18n.T("mail.outbox"), core.View{Unified: "outbox"}, n)
 		}

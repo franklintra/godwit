@@ -28,6 +28,17 @@ type Service interface {
 	GetArchivedMail(ctx context.Context, id int64) (core.ArchivedMail, error)
 	SearchArchive(ctx context.Context, q core.ArchiveQuery) (core.ArchivePage, error)
 	SetArchiveServer(ctx context.Context, a core.ArchiveServer) error
+	// The Godwit account (ADR 0078).
+	ForgetSyncMailAccount(ctx context.Context, email string) error
+	GetSyncAccount(ctx context.Context) (core.SyncAccount, error)
+	InviteSyncDevice(ctx context.Context, program bool) (core.SyncInvite, error)
+	JoinSyncAccount(ctx context.Context, url, key, deviceName string) (core.SyncAccount, error)
+	LeaveSyncAccount(ctx context.Context) error
+	ListSyncDevices(ctx context.Context) ([]core.SyncDevice, error)
+	ProgramDraftCounts(ctx context.Context) ([]core.ProgramDrafts, error)
+	RemoveSyncDevice(ctx context.Context, id string) error
+	SyncAccountNow(ctx context.Context) error
+	TakeDraftBack(ctx context.Context, draftID int64) error
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
 	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)

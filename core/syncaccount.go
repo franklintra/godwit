@@ -372,6 +372,7 @@ func (s *Service) readRoster(ctx context.Context, srv *syncServer, keys map[stri
 	if err := srv.json(ctx, syncCallTimeout, http.MethodGet, "/v1/devices", nil, &out); err != nil {
 		return err
 	}
+	was := cfg.Roster
 	cfg.Roster = nil
 	for _, d := range out.Devices {
 		name := "Godwit"
@@ -382,7 +383,10 @@ func (s *Service) readRoster(ctx context.Context, srv *syncServer, keys map[stri
 		}
 		cfg.Roster = append(cfg.Roster, syncPeer{ID: d.ID, Name: name, Kind: d.Kind, Program: d.Program, Seen: d.LastSeen})
 	}
-	s.bus.Publish(events.Event{Type: events.SyncAccountChanged})
+	// Not for when each was seen: whoever lists them on this event would list for ever.
+	if !slices.EqualFunc(was, cfg.Roster, func(a, b syncPeer) bool { a.Seen, b.Seen = 0, 0; return a == b }) {
+		s.bus.Publish(events.Event{Type: events.SyncAccountChanged})
+	}
 	return nil
 }
 

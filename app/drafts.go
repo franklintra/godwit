@@ -37,54 +37,35 @@ func (p *mailPage) draftsView() {
 		return title
 	}
 	kit.Text(live.F(title), t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Padding(th.Space(3), th.Space(4), th.Space(2), th.Space(4)))
-	drafts := ui.NewMemoFunc(live.F(func() []core.Draft { return slices.Clone(p.drafts) }), sameKeys(func(d core.Draft) int64 { return d.ID }))
 	// The empty state goes over the list, not in it, as the mail list's: in an
 	// empty list it collapses to nothing once the list's items change (#1160).
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-		live.On(func() bool { return len(p.serverDrafts) > 0 }, func(hasServer bool) {
-			if !hasServer {
-				kit.List(drafts, func(d core.Draft) int64 { return d.ID }, func(d core.Draft, r ui.ListRow) {
-					// made anew as the draft or what is worked out of it changes
-					live.On(func() string { return fmt.Sprint(p.draftByID(d.ID), p.draftView[d.ID]) }, func(string) {
-						d := p.draftByID(d.ID)
-						p.draftRow(d)
-						r.Element().ContextMenu(func(m *ui.Menu) {
-							m.Item(i18n.T("mail.draft.delete")).OnClick(func() {
-								defer live.Bump()
-								p.deleteDraft(d.ID)
-							})
-						})
-					})
-				}).Select(live.Sig(&p.draftSel)).OnActivate(func(d core.Draft) { defer live.Bump(); p.a.OpenDraft(d.ID) }).
-					RowStyle(style.Padding(th.Space(2.5), th.Space(2))).
-					Style(style.Grow(1), style.Padding(0, th.Space(2)))
+		live.On(func() string { return fmt.Sprint(len(p.serverDrafts) > 0, p.draftPrograms()) }, func(string) {
+			hasServer, programs := len(p.serverDrafts) > 0, p.draftPrograms()
+			if !hasServer && len(programs) == 0 {
+				p.draftList(func(core.Draft) bool { return true }, false).Style(style.Grow(1), style.Padding(0, th.Space(2)))
 				return
+			}
+			heading := func(text string) {
+				kit.Text(text, t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Padding(th.Space(3), th.Space(2), th.Space(1.5), th.Space(2)))
 			}
 			ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(0, th.Space(2))).Children(func() {
-					live.Show(func() bool { return len(p.drafts) > 0 }, func() {
-						kit.List(drafts, func(d core.Draft) int64 { return d.ID }, func(d core.Draft, r ui.ListRow) {
-							live.On(func() string { return fmt.Sprint(p.draftByID(d.ID), p.draftView[d.ID]) }, func(string) {
-								d := p.draftByID(d.ID)
-								p.draftRow(d)
-								r.Element().OnClick(func() {
-									if p.serverDraftSel != 0 {
-										p.serverDraftSel = 0
-										p.a.route.ThreadID, p.a.route.MessageID = 0, 0
-										p.reader.sync(false)
-										live.Bump()
-									}
-								}).ContextMenu(func(m *ui.Menu) {
-									m.Item(i18n.T("mail.draft.delete")).OnClick(func() {
-										defer live.Bump()
-										p.deleteDraft(d.ID)
-									})
-								})
-							})
-						}).Select(live.Sig(&p.draftSel)).OnActivate(func(d core.Draft) { defer live.Bump(); p.a.OpenDraft(d.ID) }).
-							RowStyle(style.Padding(th.Space(2.5), th.Space(2)))
+					for _, program := range programs { // what the user's agents prepared comes first (ADR 0078)
+						heading(i18n.Tf("mail.draft.by_program", program))
+						p.draftList(func(d core.Draft) bool { return d.FromProgram && d.Program == program }, true)
+					}
+					own := func(d core.Draft) bool { return !d.FromProgram || !slices.Contains(programs, d.Program) }
+					live.Show(func() bool { return slices.ContainsFunc(p.drafts, own) }, func() {
+						if len(programs) > 0 {
+							heading(i18n.T("mail.draft.others"))
+						}
+						p.draftList(own, true)
 					})
-					kit.Text(i18n.T("mail.draft.on_server"), t.Text.Xs).Style(style.FontWeight(500), style.TextColor(t.Muted), style.Padding(th.Space(3), th.Space(2), th.Space(1.5), th.Space(2)))
+					if !hasServer {
+						return
+					}
+					heading(i18n.T("mail.draft.on_server"))
 					live.On(func() string { return fmt.Sprint(p.serverDrafts, p.serverDraftSel) }, func(string) {
 						for _, m := range p.serverDrafts {
 							m := m
@@ -113,6 +94,53 @@ func (p *mailPage) draftsView() {
 			listEmpty(kit.EmptyOpts{Icon: "file-pen", Title: i18n.T("mail.empty")})
 		})
 	})
+}
+
+// draftPrograms are the programs whose drafts the list shows under a heading
+// of their own, the newest draft's first. Alone in their own view they need none.
+func (p *mailPage) draftPrograms() (out []string) {
+	if _, by := draftsByOf(p.view); by {
+		return nil
+	}
+	for _, d := range p.drafts {
+		if d.FromProgram && d.Program != "" && !slices.Contains(out, d.Program) {
+			out = append(out, d.Program)
+		}
+	}
+	return out
+}
+
+// draftList lists the drafts that keep takes. beside: other lists are in the
+// same scroll, one of them of mail on the server.
+func (p *mailPage) draftList(keep func(core.Draft) bool, beside bool) *ui.ListElement[core.Draft, int64] {
+	th := ui.Untrack(ui.Current().Theme)
+	drafts := ui.NewMemoFunc(live.F(func() []core.Draft {
+		return slices.DeleteFunc(slices.Clone(p.drafts), func(d core.Draft) bool { return !keep(d) })
+	}), sameKeys(func(d core.Draft) int64 { return d.ID }))
+	return kit.List(drafts, func(d core.Draft) int64 { return d.ID }, func(d core.Draft, r ui.ListRow) {
+		// made anew as the draft or what is worked out of it changes
+		live.On(func() string { return fmt.Sprint(p.draftByID(d.ID), p.draftView[d.ID]) }, func(string) {
+			d := p.draftByID(d.ID)
+			p.draftRow(d)
+			if beside {
+				r.Element().OnClick(func() {
+					if p.serverDraftSel != 0 {
+						p.serverDraftSel = 0
+						p.a.route.ThreadID, p.a.route.MessageID = 0, 0
+						p.reader.sync(false)
+						live.Bump()
+					}
+				})
+			}
+			r.Element().ContextMenu(func(m *ui.Menu) {
+				m.Item(i18n.T("mail.draft.delete")).Disabled(d.SendingFrom != "").OnClick(func() {
+					defer live.Bump()
+					p.deleteDraft(d.ID)
+				})
+			})
+		})
+	}).Select(live.Sig(&p.draftSel)).OnActivate(func(d core.Draft) { defer live.Bump(); p.a.OpenDraft(d.ID) }).
+		RowStyle(style.Padding(th.Space(2.5), th.Space(2)))
 }
 
 // draftByID is the loaded draft id, or a zero one.
@@ -221,16 +249,58 @@ func (p *mailPage) draftRow(d core.Draft) {
 		if text := p.draftView[d.ID].preview; text != "" {
 			kit.Text(text, t.Text.Xs).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true))
 		}
-		if editing := p.draftView[d.ID].editing; editing || d.FromProgram {
+		if editing := p.draftView[d.ID].editing; editing || d.FromProgram || d.SendingFrom != "" {
 			ui.Row().Style(style.Gap(th.Space(1)), style.Margin(th.Space(0.5), 0, 0, 0)).Children(func() {
 				if editing {
 					draftChip(i18n.T("mail.draft.chip"))
 				}
+				if d.SendingFrom != "" {
+					draftChip(p.sendingFrom(d))
+				}
 				if d.FromProgram {
-					draftChip(i18n.T("mail.draft.from_program"))
+					draftChip(byProgram(d))
 				}
 			})
 		}
+	})
+}
+
+// byProgram says which program wrote d.
+func byProgram(d core.Draft) string {
+	if d.Program == "" {
+		return i18n.T("mail.draft.from_program")
+	}
+	return i18n.Tf("mail.draft.written_by", d.Program)
+}
+
+// sendingFrom says which device of the user's sends d, and when if later (ADR 0078).
+func (p *mailPage) sendingFrom(d core.Draft) string {
+	if d.SendingAt.IsZero() {
+		return i18n.Tf("mail.draft.sending_from", d.SendingFrom)
+	}
+	return i18n.Tf("mail.draft.sending_at", d.SendingFrom, i18n.FormatTime(d.SendingAt.In(p.a.clock.Now().Location())))
+}
+
+// takeDraftBack stops the device that sends d, so that the user can go on here.
+func (p *mailPage) takeDraftBack(d core.Draft) {
+	p.takeBack = false
+	a := p.a
+	a.do(func(ctx context.Context) error { return a.svc.TakeDraftBack(ctx, d.ID) }, func(err error) {
+		if err != nil {
+			a.toastErr(err)
+		}
+		a.refresh(nil)
+	})
+}
+
+// takeBackDialog asks first when the mail may have left already.
+func (p *mailPage) takeBackDialog(d core.Draft) {
+	if !p.takeBack {
+		return
+	}
+	kit.Dialog(live.Sig(&p.takeBack), i18n.T("mail.draft.take_back"), kit.DialogOpts{Size: kit.DialogSm, Alert: true, Desc: i18n.Tf("mail.draft.take_back.help", d.SendingFrom), Close: i18n.T("common.close")}, nil, func() {
+		kit.Button(i18n.T("common.cancel"), kit.ButtonOpts{Variant: kit.Outline}).OnClick(func() { defer live.Bump(); p.takeBack = false })
+		kit.Button(i18n.T("mail.draft.take_back"), kit.ButtonOpts{Variant: kit.Ghost, Tone: kit.ToneDanger}).OnClick(func() { defer live.Bump(); p.takeDraftBack(d) })
 	})
 }
 
@@ -307,13 +377,17 @@ func (p *mailPage) draftBar(d core.Draft, info draftInfo) {
 	if editing {
 		status = i18n.Tf("mail.draft.saved_editing", saved)
 	}
+	held := d.SendingFrom != "" // by another device, so it is read-only here
+	if held {
+		status = p.sendingFrom(d)
+	}
 	ui.Row().Style(style.Align(style.Center), style.Gap(th.Space(3)), style.Padding(th.Space(2.5), th.Space(4)), style.Background(t.Sidebar), style.BorderColor(t.Border), style.BorderWidth(0, 0, theme.Hairline, 0)).Children(func() {
 		if d.FromProgram {
 			ui.Icon(icons.Get("info")).Style(style.Width(theme.Icon), style.Height(theme.Icon)).Style(style.NoShrink(true), style.TextColor(t.Muted))
 		}
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(th.Space(0.5))).Children(func() {
 			if d.FromProgram {
-				ui.Text(i18n.T("mail.draft.from_program")).Style(style.FontWeight(500))
+				ui.Text(byProgram(d)).Style(style.FontWeight(500))
 				status = i18n.T("mail.draft.from_program_help") + " · " + status
 			}
 			kit.Text(status, t.Text.Xs).Style(style.TextColor(t.Muted))
@@ -324,6 +398,16 @@ func (p *mailPage) draftBar(d core.Draft, info draftInfo) {
 				kit.Text(i18n.T("mail.draft.too_long"), t.Text.Xs).Style(style.FontWeight(500))
 			}
 		})
+		if held {
+			kit.Button(i18n.T("mail.draft.take_back"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm}).Style(style.NoShrink(true)).OnClick(func() {
+				defer live.Bump()
+				if p.takeBack = d.SendingStarted; !p.takeBack {
+					p.takeDraftBack(d)
+				}
+			})
+			live.Show(func() bool { return p.takeBack }, func() { p.takeBackDialog(d) })
+			return
+		}
 		kit.Button(i18n.T("mail.draft.edit"), kit.ButtonOpts{Variant: kit.Outline, Size: kit.SizeSm, Icon: "square-pen"}).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.a.OpenDraft(d.ID) })
 		sendBtn := kit.Button(send, kit.ButtonOpts{Size: kit.SizeSm, Icon: "send", Disabled: editing || cut || p.sending.busy}).Label(sendTip).Style(style.NoShrink(true)).OnClick(func() { defer live.Bump(); p.sendDraft(d) })
 		kit.TooltipLabelled(sendBtn, sendTip)

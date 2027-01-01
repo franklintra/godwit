@@ -385,6 +385,10 @@ func (cl *Client) ForgetImageFailure(urls []string) {
 	callVoid(cl, context.Background(), "ForgetImageFailure", urls)
 }
 
+func (cl *Client) ForgetSyncMailAccount(ctx context.Context, email string) error {
+	return callErr(cl, ctx, "ForgetSyncMailAccount", email)
+}
+
 func (cl *Client) FullBodyFile(ctx context.Context, messageID int64) (string, error) {
 	return call[string](cl, ctx, "FullBodyFile", messageID)
 }
@@ -425,6 +429,10 @@ func (cl *Client) GetSettings(ctx context.Context) (core.Settings, error) {
 	return call[core.Settings](cl, ctx, "GetSettings")
 }
 
+func (cl *Client) GetSyncAccount(ctx context.Context) (core.SyncAccount, error) {
+	return call[core.SyncAccount](cl, ctx, "GetSyncAccount")
+}
+
 func (cl *Client) GetThread(ctx context.Context, id int64) (core.Thread, error) {
 	return call[core.Thread](cl, ctx, "GetThread", id)
 }
@@ -461,12 +469,24 @@ func (cl *Client) InstallPlugin(ctx context.Context, srcDir string) (core.Plugin
 	return call[core.PluginInfo](cl, ctx, "InstallPlugin", srcDir)
 }
 
+func (cl *Client) InviteSyncDevice(ctx context.Context, program bool) (core.SyncInvite, error) {
+	return call[core.SyncInvite](cl, ctx, "InviteSyncDevice", program)
+}
+
+func (cl *Client) JoinSyncAccount(ctx context.Context, url string, key string, deviceName string) (core.SyncAccount, error) {
+	return call[core.SyncAccount](cl, ctx, "JoinSyncAccount", url, key, deviceName)
+}
+
 func (cl *Client) KeychainStatus(ctx context.Context) error {
 	return callErr(cl, ctx, "KeychainStatus")
 }
 
 func (cl *Client) LabelModelReady(ctx context.Context) bool {
 	return callVal[bool](cl, ctx, "LabelModelReady")
+}
+
+func (cl *Client) LeaveSyncAccount(ctx context.Context) error {
+	return callErr(cl, ctx, "LeaveSyncAccount")
 }
 
 func (cl *Client) ListAccounts(ctx context.Context) ([]core.Account, error) {
@@ -551,6 +571,10 @@ func (cl *Client) ListSimpleLoginAliases(ctx context.Context, accountID int64) (
 
 func (cl *Client) ListSkills(ctx context.Context) ([]core.SkillInfo, error) {
 	return call[[]core.SkillInfo](cl, ctx, "ListSkills")
+}
+
+func (cl *Client) ListSyncDevices(ctx context.Context) ([]core.SyncDevice, error) {
+	return call[[]core.SyncDevice](cl, ctx, "ListSyncDevices")
 }
 
 func (cl *Client) ListThreads(ctx context.Context, v core.View, cursor string, limit int) (core.ThreadPage, error) {
@@ -729,6 +753,10 @@ func (cl *Client) PreviewView(ctx context.Context, d core.SavedViewDoc, viewID i
 	return call[core.ViewContents](cl, ctx, "PreviewView", d, viewID, limit)
 }
 
+func (cl *Client) ProgramDraftCounts(ctx context.Context) ([]core.ProgramDrafts, error) {
+	return call[[]core.ProgramDrafts](cl, ctx, "ProgramDraftCounts")
+}
+
 func (cl *Client) ProposedRuleSaved(ctx context.Context, id int64, r core.Rule) error {
 	return callErr(cl, ctx, "ProposedRuleSaved", id, r)
 }
@@ -831,6 +859,10 @@ func (cl *Client) RemoveModelFiles(ctx context.Context, ref string) error {
 
 func (cl *Client) RemoveModelService(ctx context.Context, id int64) error {
 	return callErr(cl, ctx, "RemoveModelService", id)
+}
+
+func (cl *Client) RemoveSyncDevice(ctx context.Context, id string) error {
+	return callErr(cl, ctx, "RemoveSyncDevice", id)
 }
 
 func (cl *Client) RenameAddressBook(ctx context.Context, id int64, name string) error {
@@ -1201,6 +1233,10 @@ func (cl *Client) SwitchToGraph(ctx context.Context, id int64) (core.Account, er
 	return call[core.Account](cl, ctx, "SwitchToGraph", id)
 }
 
+func (cl *Client) SyncAccountNow(ctx context.Context) error {
+	return callErr(cl, ctx, "SyncAccountNow")
+}
+
 func (cl *Client) SyncAddressBook(ctx context.Context, id int64) error {
 	return callErr(cl, ctx, "SyncAddressBook", id)
 }
@@ -1215,6 +1251,10 @@ func (cl *Client) SystemLanguage() string {
 
 func (cl *Client) SystemTranslatorLanguages() []string {
 	return callVal[[]string](cl, context.Background(), "SystemTranslatorLanguages")
+}
+
+func (cl *Client) TakeDraftBack(ctx context.Context, draftID int64) error {
+	return callErr(cl, ctx, "TakeDraftBack", draftID)
 }
 
 func (cl *Client) TaskModel(ctx context.Context, skill string) (string, error) {
