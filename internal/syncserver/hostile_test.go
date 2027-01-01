@@ -1,10 +1,14 @@
 package syncserver
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -48,4 +52,72 @@ func TestLastVersion(t *testing.T) {
 	st, _ := e.do(tokenA, "POST", "/v1/records", map[string]any{"writes": []Write{write("shared", rec1, 0, math.MaxInt64, "x")}})
 	require.Equal(t, 400, st)
 	e.put(tokenA, write("shared", rec1, 0, 5000, "a server put back gets the version the device has"))
+}
+
+// A request that a device began before it was taken out writes nothing after.
+func TestRemovedWhileWriting(t *testing.T) {
+	e := start(t, t.TempDir(), 1<<30)
+	e.joinAs(tokenA, e.code(), bothKeys)
+	e.joinAs(tokenB, e.code(), bothKeys)
+	raw, err := json.Marshal(map[string]any{"writes": []Write{write("shared", rec1, 0, 1, "late")}})
+	require.NoError(t, err)
+	slow := func(method, path string, body []byte) (end func() int) {
+		r, w := io.Pipe()
+		req, err := http.NewRequest(method, e.url+path, r)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+tokenB)
+		got := make(chan int, 1)
+		go func() {
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				got <- 0
+				return
+			}
+			res.Body.Close()
+			got <- res.StatusCode
+		}()
+		_, err = w.Write(body[:len(body)/2])
+		require.NoError(t, err)
+		return func() int {
+			_, _ = w.Write(body[len(body)/2:])
+			w.Close()
+			return <-got
+		}
+	}
+	records := slow("POST", "/v1/records", raw)
+	file := slow("PUT", "/v1/blobs/shared/"+rec2, []byte("late file"))
+	time.Sleep(100 * time.Millisecond) // both are past the check of their token
+	st, _ := e.do(tokenA, "DELETE", "/v1/devices/"+deviceID(e, tokenB), nil)
+	require.Equal(t, 204, st)
+	require.Equal(t, 401, records())
+	require.Equal(t, 401, file())
+	require.Empty(t, e.feed(tokenA, "since=0").Records)
+}
+
+// A device that was taken out does not come back with a key it made before.
+func TestRemovedWithInvite(t *testing.T) {
+	e := start(t, t.TempDir(), 1<<30)
+	e.joinAs(tokenA, e.code(), bothKeys)
+	e.joinAs(tokenB, e.code(), bothKeys)
+	invite := func(token string) string {
+		st, out := e.do(token, "POST", "/v1/invites", map[string]any{"scopes": Scopes})
+		require.Equal(t, 200, st)
+		var in struct{ Code string }
+		require.NoError(t, json.Unmarshal(out, &in))
+		return in.Code
+	}
+	code := invite(tokenB)
+	st, _ := e.do(tokenA, "DELETE", "/v1/devices/"+deviceID(e, tokenB), nil)
+	require.Equal(t, 204, st)
+	st, _ = e.joinAs(tokenC, code, bothKeys)
+	require.Equal(t, 403, st)
+
+	// One that leaves by itself may come back with the key it was given: a
+	// set-up code has it do that.
+	e.joinAs(tokenB, e.code(), bothKeys)
+	code = invite(tokenA)
+	st, _ = e.do(tokenB, "DELETE", "/v1/devices/self", nil)
+	require.Equal(t, 204, st)
+	st, _ = e.joinAs(tokenC, code, bothKeys)
+	require.Equal(t, 200, st)
 }

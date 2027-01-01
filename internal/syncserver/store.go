@@ -151,6 +151,15 @@ func (s *Store) device(ctx context.Context, bearer string) (Device, error) {
 	return d, err
 }
 
+// still is errUnknown for a device that was taken out since its request began.
+func (d Device) still(tx *tx) error {
+	rows, err := tx.Query("SELECT 1 FROM devices WHERE id = ?", d.ID)
+	if err == nil && len(rows.Values) == 0 {
+		err = errUnknown
+	}
+	return err
+}
+
 // Enrol makes a key to join with, once, within EnrolTTL.
 func (s *Store) Enrol(ctx context.Context, scopes []string, program bool) (code string, expires time.Time, err error) {
 	code, expires = token(), s.now().Add(EnrolTTL)
@@ -266,9 +275,14 @@ func (s *Store) Devices(ctx context.Context) ([]DeviceInfo, error) {
 	return out, nil
 }
 
-// Remove takes a device out: its token is worth nothing from here.
+// Remove takes a device out: its token is worth nothing from here, nor is a key
+// to join with that nobody used yet, which it may have made to come back.
 func (s *Store) Remove(ctx context.Context, id string) error {
-	rs, err := s.db.Transaction(ctx, []statement{{SQL: "DELETE FROM devices WHERE id = ?", Args: []any{id}}, {SQL: devicesMoved}})
+	return s.leave(ctx, id, statement{SQL: "DELETE FROM enrolments WHERE device = ''"})
+}
+
+func (s *Store) leave(ctx context.Context, id string, also ...statement) error {
+	rs, err := s.db.Transaction(ctx, append([]statement{{SQL: "DELETE FROM devices WHERE id = ?", Args: []any{id}}, {SQL: devicesMoved}}, also...))
 	if err == nil && rs[0] == 0 {
 		return errMissing
 	}
@@ -421,6 +435,9 @@ type Result struct {
 func (s *Store) write(ctx context.Context, d Device, ws []Write) (out []Result, seq int64, err error) {
 	out = make([]Result, len(ws))
 	err = s.db.TransactionFunc(ctx, func(tx *tx) error {
+		if err := d.still(tx); err != nil {
+			return err
+		}
 		if err := s.room(tx, ws); err != nil {
 			return err
 		}
@@ -524,8 +541,11 @@ func (s *Store) fits(tx *tx, more, limit int64) error {
 }
 
 // putBlob keeps a file; one that is here already waits for its record anew.
-func (s *Store) putBlob(ctx context.Context, scope, id string, data []byte) error {
+func (s *Store) putBlob(ctx context.Context, d Device, scope, id string, data []byte) error {
 	return s.db.TransactionFunc(ctx, func(tx *tx) error {
+		if err := d.still(tx); err != nil {
+			return err
+		}
 		n, err := tx.Execute("UPDATE blobs SET created_at = ? WHERE scope = ? AND id = ?", s.now().Unix(), scope, id)
 		if err != nil || n > 0 {
 			return err

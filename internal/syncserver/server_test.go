@@ -248,9 +248,10 @@ func deviceID(e *env, token string) string {
 func TestPages(t *testing.T) {
 	e := start(t, t.TempDir(), 1<<30)
 	e.joinAs(tokenA, e.code(), bothKeys)
+	d := Device{ID: deviceID(e, tokenA), Scopes: Scopes}
 	for i := range 6 {
 		for j := range 100 {
-			_, _, err := e.store.write(context.Background(), Device{ID: "x", Scopes: Scopes}, []Write{write("shared", fmt.Sprintf("rrrrrrrrrrrrrrrr%d", i*100+j), 0, 1, "x")})
+			_, _, err := e.store.write(context.Background(), d, []Write{write("shared", fmt.Sprintf("rrrrrrrrrrrrrrrr%d", i*100+j), 0, 1, "x")})
 			require.NoError(t, err)
 		}
 	}

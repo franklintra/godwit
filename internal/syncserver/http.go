@@ -246,7 +246,11 @@ func (s *Server) remove(w http.ResponseWriter, r *http.Request, d Device) error 
 	if id != d.ID && d.Program {
 		return errMissing
 	}
-	err := s.store.Remove(r.Context(), id)
+	out := s.store.Remove
+	if id == d.ID {
+		out = func(ctx context.Context, id string) error { return s.store.leave(ctx, id) }
+	}
+	err := out(r.Context(), id)
 	if err == nil {
 		s.move() // it hears at once that it is out
 		w.WriteHeader(http.StatusNoContent)
@@ -401,7 +405,7 @@ func (s *Server) putBlob(w http.ResponseWriter, r *http.Request, d Device) error
 	if err != nil {
 		return err
 	}
-	if err := s.store.putBlob(r.Context(), scope, id, data); err != nil {
+	if err := s.store.putBlob(r.Context(), d, scope, id, data); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
