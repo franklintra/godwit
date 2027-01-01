@@ -136,17 +136,17 @@ struct WitTranslationLine: View {
     @Environment(Router.self) private var router
     @Environment(\.windowWidth) private var width
 
-    /// What the language and its offer depend on.
-    private struct Asked: Hashable { var hasText: Bool; var mode, to, reading, ui: String; var read: [String] }
+    /// What the language and its offer depend on. The rest of a long mail can tell what its start did not.
+    private struct Asked: Hashable { var body: Int; var mode, to, reading, ui: String; var read: [String] }
     private var asked: Asked {
         let st = model.settings
-        return .init(hasText: mail.message != nil, mode: st.translateMode, to: st.translateTo, reading: st.readingLanguage, ui: st.uiLanguage, read: st.noTranslate)
+        return .init(body: mail.revision, mode: st.translateMode, to: st.translateTo, reading: st.readingLanguage, ui: st.uiLanguage, read: st.noTranslate)
     }
 
     var body: some View {
         // The task stays while the line has nothing to show.
         VStack(spacing: 0) { line }
-            .task(id: asked) { if asked.hasText { await wit.identify(mail.id) } }
+            .task(id: asked) { if asked.body > 0 { await wit.identify(mail.id) } }
     }
 
     @ViewBuilder private var line: some View {
