@@ -237,10 +237,10 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 	s := r.s
 	rows, err := s.db.Query(ctx, `SELECT a.email, d.mode, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to, d.subject, d.body_html, d.headers, d.read_receipt, d.format,
 		d.openpgp_sign, d.openpgp_encrypt, d.group_cc, d.from_program, d.program, d.updated_at, d.revision,
-		i.name, i.email, m.message_id, m.refs, x.message_id, x.refs, sl.alias, ap.alias, mk.recipient, ma.email, mi.name, mi.email,
+		i.name, i.email, d.source_message_id, x.message_id, x.refs, sl.alias, ap.alias, mk.recipient, ma.email, mi.name, mi.email,
 		IFNULL(o.id, 0), IFNULL(o.send_at, 0), IFNULL(sr.outbox_id, 0), IFNULL(sr.nonce, ''), IFNULL(sr.leave, ''), IFNULL(sr.version, 0), sr.id, mk.draft_id, IFNULL(sr.pushes, 0), IFNULL(o.state, '')
 		FROM drafts d JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
-		LEFT JOIN messages m ON m.id = d.source_message_id LEFT JOIN archived_drafts x ON x.draft_id = d.id
+		LEFT JOIN archived_drafts x ON x.draft_id = d.id
 		LEFT JOIN simplelogin_drafts sl ON sl.draft_id = d.id LEFT JOIN apple_relay_drafts ap ON ap.draft_id = d.id
 		LEFT JOIN masked_drafts mk ON mk.draft_id = d.id LEFT JOIN accounts ma ON ma.id = mk.account_id LEFT JOIN identities mi ON mi.id = mk.identity_id
 		LEFT JOIN outbox o ON o.draft_id = d.id LEFT JOIN sync_records sr ON sr.kind = 'draft' AND sr.local_id = d.id
@@ -255,7 +255,7 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 	}
 	d := syncDraft{Account: emailKey(store.Str(v[0])), Mode: store.Str(v[1]), To: jsonList(store.Str(v[2])), Cc: jsonList(store.Str(v[3])), Bcc: jsonList(store.Str(v[4])),
 		ReplyTo: store.Str(v[5]), Subject: store.Str(v[6]), HTML: store.Str(v[7]), Headers: decodeHeaders(store.Str(v[8])), Receipt: store.Int(v[9]) != 0, Format: cmp.Or(store.Str(v[10]), FormatHTML),
-		GroupCc: store.Str(v[13]), ByProgram: store.Int(v[14]) != 0, Program: store.Str(v[15]), Alias: store.Str(v[24])}
+		GroupCc: store.Str(v[13]), ByProgram: store.Int(v[14]) != 0, Program: store.Str(v[15]), Alias: store.Str(v[23])}
 	if v[11] != nil {
 		d.Sign = new(store.Int(v[11]))
 	}
@@ -269,16 +269,23 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 		return &syncSender{store.Str(name), store.Str(email)}
 	}
 	d.Identity = sender(v[18], v[19])
-	if src := store.Str(v[20]); src != "" {
-		d.Source = &syncSource{src, store.Str(v[21])}
-	} else if src := store.Str(v[22]); src != "" {
-		d.Source = &syncSource{src, store.Str(v[23])}
+	if src := store.Str(v[21]); src != "" {
+		d.Source = &syncSource{src, store.Str(v[22])}
 	}
-	if v[25] != nil {
-		d.AppleAlias = new(store.Str(v[25]))
+	if v[20] != nil {
+		rows, err := s.db.Query(ctx, "SELECT message_id, refs FROM messages WHERE id = ? AND message_id != ''", v[20])
+		if err != nil {
+			return nil, err
+		}
+		if len(rows.Values) > 0 {
+			d.Source = &syncSource{store.Str(rows.Values[0][0]), store.Str(rows.Values[0][1])}
+		}
 	}
-	if v[37] != nil {
-		d.Mask = &syncMask{Recipient: store.Str(v[26]), Account: emailKey(store.Str(v[27])), Identity: sender(v[28], v[29])}
+	if v[24] != nil {
+		d.AppleAlias = new(store.Str(v[24]))
+	}
+	if v[36] != nil {
+		d.Mask = &syncMask{Recipient: store.Str(v[25]), Account: emailKey(store.Str(v[26])), Identity: sender(v[27], v[28])}
 	}
 	// As it would be sent: what stands for a masked value or a link here means
 	// nothing on another device (serverDraftRaw).
@@ -286,23 +293,23 @@ func (r *syncRound) draftNow(ctx context.Context, id int64, uid string) (*syncIt
 	if s.expandDraft(ctx, &x) == nil {
 		d.Subject, d.HTML, d.ReplyTo, d.To, d.Cc, d.Bcc, d.Headers = x.Subject, x.HTML, x.ReplyTo, x.To, x.Cc, x.Bcc, x.Headers
 	}
-	di := &draftItem{rev: store.Int(v[17]), outbox: store.Int(v[30]), failed: store.Str(v[39]) == "failed"}
+	di := &draftItem{rev: store.Int(v[17]), outbox: store.Int(v[29]), failed: store.Str(v[38]) == "failed"}
 	whole := true
 	if d.Files, di.files, whole, err = r.draftFiles(ctx, id, d.HTML); err != nil {
 		return nil, err
 	}
-	if v[36] == nil && di.rev == 1 && !d.ByProgram && untouched(d) && di.outbox == 0 {
+	if v[35] == nil && di.rev == 1 && !d.ByProgram && untouched(d) && di.outbox == 0 {
 		return nil, nil
 	}
 	di.text = d.textHash()
 	var hold *syncHold
 	if di.outbox != 0 {
-		di.nonce = store.Str(v[33])
-		if store.Int(v[32]) != di.outbox || di.nonce == "" {
-			di.nonce = strings.ToLower(randText()) + "." + strconv.FormatInt(store.Int(v[38])+1, 10)
+		di.nonce = store.Str(v[32])
+		if store.Int(v[31]) != di.outbox || di.nonce == "" {
+			di.nonce = strings.ToLower(randText()) + "." + strconv.FormatInt(store.Int(v[37])+1, 10)
 		}
-		leave := store.Str(v[34])
-		hold = &syncHold{By: r.me(), Nonce: di.nonce, Started: !di.failed && (leave == leaveAsked || leave == leaveGranted || leave == leaveForced), At: store.Int(v[31])}
+		leave := store.Str(v[33])
+		hold = &syncHold{By: r.me(), Nonce: di.nonce, Started: !di.failed && (leave == leaveAsked || leave == leaveGranted || leave == leaveForced), At: store.Int(v[30])}
 	}
 	it := syncThing(id, uid, d)
 	if d.Hold = hold; hold != nil { // apart, so that being sent is no change of the draft (written)
@@ -737,23 +744,18 @@ func (r *syncRound) putDraft(ctx context.Context, ch *syncChange) error {
 	if err != nil || !now {
 		return err
 	}
-	cols := []struct {
-		name string
-		v    any
-	}{{"account_id", account}, {"mode", d.Mode}, {"source_message_id", source}, {"to_addrs", encodeList(d.To)}, {"cc_addrs", encodeList(d.Cc)}, {"bcc_addrs", encodeList(d.Bcc)},
-		{"reply_to", d.ReplyTo}, {"subject", d.Subject}, {"body_html", mail.SanitizeDraft(d.HTML, cids)}, {"headers", cmp.Or(encodeHeaders(headers), any("[]"))}, {"read_receipt", b2i(d.Receipt)},
-		{"format", d.Format}, {"openpgp_sign", anyOf(d.Sign)}, {"openpgp_encrypt", anyOf(d.Encrypt)}, {"identity_id", from}, {"group_cc", d.GroupCc},
-		{"from_program", b2i(d.ByProgram)}, {"program", cleanProgram(d.Program)}, {"updated_at", cmp.Or(d.Updated, s.clk().Now().Unix())}}
-	names, args := []string{}, []any{}
-	for _, c := range cols {
-		names, args = append(names, c.name), append(args, c.v)
-	}
+	args := []any{account, d.Mode, source, encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc), d.ReplyTo, d.Subject, mail.SanitizeDraft(d.HTML, cids),
+		cmp.Or(encodeHeaders(headers), any("[]")), b2i(d.Receipt), d.Format, anyOf(d.Sign), anyOf(d.Encrypt), from, d.GroupCc, b2i(d.ByProgram), cleanProgram(d.Program),
+		cmp.Or(d.Updated, s.clk().Now().Unix()), row.name, id}
 	var stmts []sqlite.Statement
 	if row.local == 0 {
-		stmts = append(stmts, sqlite.Statement{SQL: "INSERT INTO drafts(" + strings.Join(names, ", ") + ", uid, id) VALUES (" + placeholders(len(names)+2) + ")", Args: append(args, row.name, id)})
+		stmts = append(stmts, sqlite.Statement{SQL: `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs, reply_to, subject, body_html,
+			headers, read_receipt, format, openpgp_sign, openpgp_encrypt, identity_id, group_cc, from_program, program, updated_at, uid, id) VALUES (` + placeholders(len(args)) + ")", Args: args})
 	} else {
 		stmts = append(stmts, unlessAt(row, id, ch.item.draft.rev),
-			sqlite.Statement{SQL: "UPDATE drafts SET " + strings.Join(names, " = ?, ") + " = ?, uid = ?, revision = revision + 1 WHERE id = ?", Args: append(args, row.name, id)})
+			sqlite.Statement{SQL: `UPDATE drafts SET account_id = ?, mode = ?, source_message_id = ?, to_addrs = ?, cc_addrs = ?, bcc_addrs = ?, reply_to = ?, subject = ?, body_html = ?,
+				headers = ?, read_receipt = ?, format = ?, openpgp_sign = ?, openpgp_encrypt = ?, identity_id = ?, group_cc = ?, from_program = ?, program = ?, updated_at = ?,
+				uid = ?, revision = revision + 1 WHERE id = ?`, Args: args})
 	}
 	for _, t := range []string{"archived_drafts", "simplelogin_drafts", "apple_relay_drafts", "masked_drafts"} {
 		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM " + t + " WHERE draft_id = ?", Args: []any{id}})
