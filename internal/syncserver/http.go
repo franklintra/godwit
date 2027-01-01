@@ -355,14 +355,14 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request, d Device) error
 			return errBad
 		}
 	}
-	out, err := s.store.write(r.Context(), d, in.Writes)
+	out, seq, err := s.store.write(r.Context(), d, in.Writes)
 	if err != nil {
 		return err
 	}
 	if slices.ContainsFunc(out, func(x Result) bool { return !x.Conflict && len(x.Missing) == 0 }) {
 		s.move()
 	}
-	answer(w, http.StatusOK, map[string]any{"now": s.store.now().UnixMilli(), "results": out})
+	answer(w, http.StatusOK, map[string]any{"now": s.store.now().UnixMilli(), "seq": seq, "results": out})
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/godwit-email/godwit/internal/syncserver"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
@@ -30,9 +31,9 @@ func (d *device) forge(kind, name string, data any) {
 	key := keys[scopeShared]
 	w := wireWrite{wireRecord: wireRecord{Scope: scopeShared, ID: key.id(kind, name), Version: 1}}
 	w.Data = key.seal(env, recordPlace(w.Scope, w.ID, 1)...)
-	res, _, err := srv.write(bg, time.Minute, []wireWrite{w})
+	res, err := srv.write(bg, time.Minute, []wireWrite{w})
 	require.NoError(d.t, err)
-	require.False(d.t, res[0].Conflict)
+	require.False(d.t, res.Results[0].Conflict)
 }
 
 // A draft's file is named by what the account's server calls it, never by a
@@ -159,6 +160,41 @@ func TestSyncAccountServerRestoredFiles(t *testing.T) {
 	pad.join(inv.URL, inv.Key)
 	settle(pad)
 	require.Len(t, pad.draft("with a file").Attachments, 1)
+}
+
+// A server put back by a copy of its files has the epoch it had: the devices
+// see that it is behind them, and put back what is newer all the same.
+func TestSyncAccountServerRolledBack(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	sent := mac.write("sent", "x")
+	settle(ds...)
+	epoch := mac.s.acct.cfg.Epoch
+	copied := filepath.Join(t.TempDir(), "sync.db")
+	require.NoError(t, e.server.store.Backup(bg, copied))
+	db, err := sqlite.Open(bg, copied, sqlite.OpenOptions{})
+	require.NoError(t, err)
+	_, err = db.Execute(bg, "INSERT INTO meta(key, value) VALUES ('epoch', ?)", epoch)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	require.NoError(t, mac.s.DeleteDraft(bg, sent.ID))
+	mac.write("new", "x")
+	mac.sync()
+
+	st, err := syncserver.Open(bg, filepath.Dir(copied), 1<<30)
+	require.NoError(t, err)
+	defer st.Close()
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	h := syncserver.NewServer(ctx, st)
+	mac.other(h)
+	phone.other(h)
+	settle(ds...)
+	for _, d := range ds {
+		require.Len(t, d.drafts(), 1, d.name)
+		d.draft("new")
+	}
 }
 
 // A Wit server that does not answer is not asked again and again.

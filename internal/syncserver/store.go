@@ -416,10 +416,11 @@ type Result struct {
 	Missing  []string `json:"missing,omitempty"`
 }
 
-// write applies each of ws on its own, all in one transaction.
-func (s *Store) write(ctx context.Context, d Device, ws []Write) ([]Result, error) {
-	out := make([]Result, len(ws))
-	err := s.db.TransactionFunc(ctx, func(tx *tx) error {
+// write applies each of ws on its own, all in one transaction. seq is the last
+// change there is then.
+func (s *Store) write(ctx context.Context, d Device, ws []Write) (out []Result, seq int64, err error) {
+	out = make([]Result, len(ws))
+	err = s.db.TransactionFunc(ctx, func(tx *tx) error {
 		if err := s.room(tx, ws); err != nil {
 			return err
 		}
@@ -467,9 +468,13 @@ func (s *Store) write(ctx context.Context, d Device, ws []Write) ([]Result, erro
 				}
 			}
 		}
-		return nil
+		head, err := tx.Query("SELECT IFNULL(max(seq), 0) FROM records")
+		if err == nil {
+			seq = num(head.Values[0][0])
+		}
+		return err
 	})
-	return out, err
+	return out, seq, err
 }
 
 // room is errFull when what ws bring does not fit. Deleting always does.

@@ -342,14 +342,17 @@ func (v *syncServer) wait(ctx context.Context, cfg *syncConfig) (bool, error) {
 	return c.Fresh || c.Epoch != cfg.Epoch, err
 }
 
-func (v *syncServer) write(ctx context.Context, timeout time.Duration, ws []wireWrite) ([]wireResult, int64, error) {
-	var out struct {
-		Now     int64        `json:"now"`
-		Results []wireResult `json:"results"`
-	}
-	err := v.json(ctx, timeout, http.MethodPost, "/v1/records", map[string]any{"writes": ws}, &out)
+// wireWritten is what became of writes, and the last change the server has then.
+type wireWritten struct {
+	Now     int64        `json:"now"`
+	Seq     int64        `json:"seq"`
+	Results []wireResult `json:"results"`
+}
+
+func (v *syncServer) write(ctx context.Context, timeout time.Duration, ws []wireWrite) (out wireWritten, err error) {
+	err = v.json(ctx, timeout, http.MethodPost, "/v1/records", map[string]any{"writes": ws}, &out)
 	if err == nil && len(out.Results) != len(ws) {
 		err = ErrSyncAccountServer
 	}
-	return out.Results, out.Now, err
+	return out, err
 }

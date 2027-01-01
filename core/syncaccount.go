@@ -108,6 +108,7 @@ type syncConfig struct {
 	URL, Device, Name string
 	Epoch             string // the server's database, and how far this device read it
 	Cursor, Devices   int64
+	Head              int64 // the last change this device knows it has
 	Offset            int64 // the server's clock less this one's, in milliseconds
 	LastSync          int64 // Unix seconds
 	Fresh             bool  // the first exchange is not over

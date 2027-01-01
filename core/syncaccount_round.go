@@ -428,9 +428,9 @@ func (r *syncRound) pull(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if r.cfg.Epoch != c.Epoch {
-			// Another database than last time, or none yet: a copy put back. All
-			// that this device knows is compared with it.
+		if r.cfg.Epoch != c.Epoch || !c.More && c.Seq < max(r.cfg.Cursor, r.cfg.Head) {
+			// Another database than last time, or none yet, or one behind what this
+			// device read or wrote there: a copy put back. All that it knows is compared with it.
 			if err := r.s.exec(ctx, sqlite.Statement{SQL: "UPDATE sync_records SET base = 0"}); err != nil {
 				return err
 			}
@@ -441,7 +441,7 @@ func (r *syncRound) pull(ctx context.Context) error {
 				}
 			}
 			again := r.cfg.Cursor != 0
-			r.cfg.Epoch, r.cfg.Cursor = c.Epoch, 0
+			r.cfg.Epoch, r.cfg.Cursor, r.cfg.Head = c.Epoch, 0, 0
 			if again {
 				continue
 			}
@@ -787,13 +787,19 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 		if len(ws) == 0 {
 			continue
 		}
-		results, now, err := r.srv.write(ctx, timeout, ws)
+		got, err := r.srv.write(ctx, timeout, ws)
 		if err != nil {
 			return false, err
 		}
-		r.cfg.Offset = now - r.now()
+		r.cfg.Offset = got.Now - r.now()
+		if got.Seq > r.cfg.Head {
+			r.cfg.Head = got.Seq
+			if err := r.s.saveSyncConfig(ctx, r.cfg); err != nil {
+				return false, err
+			}
+		}
 		var save []sqlite.Statement
-		for i, a := range results {
+		for i, a := range got.Results {
 			row := sent[i]
 			switch {
 			case len(a.Missing) > 0: // swept there since this device sent them

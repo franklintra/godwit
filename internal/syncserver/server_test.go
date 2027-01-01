@@ -250,7 +250,7 @@ func TestPages(t *testing.T) {
 	e.joinAs(tokenA, e.code(), bothKeys)
 	for i := range 6 {
 		for j := range 100 {
-			_, err := e.store.write(context.Background(), Device{ID: "x", Scopes: Scopes}, []Write{write("shared", fmt.Sprintf("rrrrrrrrrrrrrrrr%d", i*100+j), 0, 1, "x")})
+			_, _, err := e.store.write(context.Background(), Device{ID: "x", Scopes: Scopes}, []Write{write("shared", fmt.Sprintf("rrrrrrrrrrrrrrrr%d", i*100+j), 0, 1, "x")})
 			require.NoError(t, err)
 		}
 	}
