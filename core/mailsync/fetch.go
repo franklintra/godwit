@@ -38,8 +38,9 @@ var BackfillPages = 2
 
 // headerFields are the header fields a sync stores of each message. The
 // X-SimpleLogin ones tell mail SimpleLogin forwarded from an alias
-// (mail.SimpleLoginAlias).
-var headerFields = []string{"MESSAGE-ID", "DATE", "SUBJECT", "FROM", "TO", "CC", "REFERENCES", "IN-REPLY-TO", "REPLY-TO", "LIST-UNSUBSCRIBE", "LIST-UNSUBSCRIBE-POST", "LIST-ID", "AUTO-SUBMITTED", "PRECEDENCE", "AUTHENTICATION-RESULTS", "DKIM-SIGNATURE", "RECEIVED", "MIME-VERSION", "CONTENT-TYPE", "X-GODWIT-RULE",
+// (mail.SimpleLoginAlias). All of mail.DeliveryHeaders are here: without them
+// a stranger's mail could pass for a state of mail put away (ADR 0076).
+var headerFields = []string{"MESSAGE-ID", "DATE", "SUBJECT", "FROM", "TO", "CC", "REFERENCES", "IN-REPLY-TO", "REPLY-TO", "LIST-UNSUBSCRIBE", "LIST-UNSUBSCRIBE-POST", "LIST-ID", "AUTO-SUBMITTED", "PRECEDENCE", "AUTHENTICATION-RESULTS", "DKIM-SIGNATURE", "RECEIVED", "RETURN-PATH", "DELIVERED-TO", "MIME-VERSION", "CONTENT-TYPE", "X-GODWIT-RULE",
 	"X-SIMPLELOGIN-TYPE", "X-SIMPLELOGIN-ENVELOPE-TO", "X-SIMPLELOGIN-ORIGINAL-FROM", "X-GODWIT-SNOOZE"}
 
 // account is a sync's view of the account: limit > 0 keeps the newest limit
@@ -1105,7 +1106,7 @@ func toParsed(c *backend.Content) *mail.Parsed {
 		p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID = h.ListUnsubscribe, h.ListUnsubscribePost, h.ListID
 		p.AutoSubmitted, p.Precedence = h.AutoSubmitted, h.Precedence
 		p.AuthenticationResults, p.AuthenticationTrace, p.DKIMSigned = h.AuthenticationResults, h.AuthenticationTrace, h.DKIMSigned
-		p.RuleSent, p.Snooze = h.RuleSent, h.Snooze
+		p.RuleSent, p.Snooze, p.Delivered = h.RuleSent, h.Snooze, h.Delivered
 		p.SimpleLoginAlias, p.SimpleLoginOriginalFrom = h.SimpleLoginAlias, h.SimpleLoginOriginalFrom
 	}
 	dated(p, c)
