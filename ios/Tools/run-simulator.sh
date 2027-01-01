@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 app=$1
 bundle=org.tranie.godwit
-# The names are App/Demo.swift's, which has more: thread bill reply compose masked search sidebar accounts filters archive swipes storage.
+# The names are App/Demo.swift's, which has more: thread bill reply compose masked search sidebar accounts filters archive swipes storage account prepared hermes connect.
 # Each costs about 7 s of a paid machine: at most 14 here and 8 for the iPad, each new screen in light and in dark on one of them.
 screens="inbox share allow allowed snoozed"
 pad_screens="inbox allow"
