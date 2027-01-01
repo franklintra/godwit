@@ -310,6 +310,8 @@ func TestWireCodesPinned(t *testing.T) {
 		"device_transfer_network": core.ErrDeviceTransferNetwork, "device_route": core.ErrDeviceRoute, "push_relay": core.ErrPushRelay,
 		"archive_server": core.ErrArchiveServer, "archive_off": core.ErrArchiveOff, "archive_key": core.ErrArchiveKey, "archive_unreachable": core.ErrArchiveUnreachable, "archive_timeout": core.ErrArchiveTimeout,
 		"archive_unavailable": core.ErrArchiveUnavailable, "archive_answer": core.ErrArchiveAnswer, "archive_gone": core.ErrArchiveGone, "archive_query": core.ErrArchiveQuery,
+		"wit_server": core.ErrWitServer, "wit_off": core.ErrWitOff, "wit_key": core.ErrWitKey, "wit_model": core.ErrWitModel, "wit_unreachable": core.ErrWitUnreachable,
+		"wit_timeout": core.ErrWitTimeout, "wit_busy": core.ErrWitBusy, "wit_unavailable": core.ErrWitUnavailable, "wit_answer": core.ErrWitAnswer,
 		"folder_name_empty": core.ErrFolderNameEmpty, "folder_exists": core.ErrFolderExists,
 		"provider_mismatch": core.ErrProviderMismatch, "needs_grant": core.ErrNeedsGrant,
 		"plugin_not_found": core.ErrPluginNotFound, "mcp_not_found": core.ErrMCPNotFound,

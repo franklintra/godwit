@@ -147,9 +147,10 @@ func witTurns(c core.Conversation) []WitTurn {
 }
 
 // failedKey is the i18n key of a failed question's reason: a run's failure
-// is "ai:" and its code (core), a refusal its key already (WitPage.Ask).
+// is "ai:", its code and maybe a detail (core), a refusal its key already (WitPage.Ask).
 func failedKey(reason string) string {
 	if code, ok := strings.CutPrefix(reason, "ai:"); ok {
+		code, _, _ = strings.Cut(code, ":")
 		return errorKey(&ai.Error{Code: ai.Code(code)})
 	}
 	return reason

@@ -1,8 +1,8 @@
-// Command demo serves two made-up French mailboxes and an archive of older
-// mail on 127.0.0.1 for the iOS app's run in the simulator
-// (ios/Tools/run-simulator.sh): it writes
-// {"accounts": [core.AccountInput], "archive": core.ArchiveServer} to the file
-// it is given, and serves until it is killed. What the app sends lands in the Sent folder, nowhere else.
+// Command demo serves two made-up French mailboxes, an archive of older mail
+// and a Wit that knows its answers (wit.go) on 127.0.0.1 for the iOS app's run
+// in the simulator (ios/Tools/run-simulator.sh): it writes
+// {"accounts": [core.AccountInput], "archive": core.ArchiveServer, "wit": core.WitServer}
+// to the file it is given, and serves until it is killed. What the app sends lands in the Sent folder, nowhere else.
 package main
 
 import (
@@ -23,6 +23,7 @@ import (
 
 	"github.com/godwit-email/godwit/core/archivetest"
 	"github.com/godwit-email/godwit/core/internal/testmail"
+	"github.com/godwit-email/godwit/core/wittest"
 )
 
 // tb lets the test servers run outside a test: a failure ends the program.
@@ -113,7 +114,8 @@ func mails(me string) []mail {
 		}
 		out = append(out, m)
 	}
-	return out
+	return append(out, mail{folder: "INBOX", id: "stay-1", from: "The Harbour Guest House <stay@harbour.example>", to: me, subject: "Your stay in Edinburgh", ago: 30 * time.Hour, flags: seen,
+		html: "<p>Dear Alice,</p><p>Your room is booked from 14 to 16 March.</p><p>Breakfast is included, and the door opens at 3 pm.</p><p>You can cancel for free until 7 March.</p><p>See you soon,</p><p>The Harbour Guest House</p>"})
 }
 
 type server struct {
@@ -137,10 +139,28 @@ func main() {
 	if len(os.Args) != 2 {
 		log.Fatal("usage: demo FILE")
 	}
+	b, _ := json.Marshal(serve(tb{}))
+	if err := os.WriteFile(os.Args[1]+".tmp", b, 0o600); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.Rename(os.Args[1]+".tmp", os.Args[1]); err != nil {
+		log.Fatal(err)
+	}
+	select {}
+}
+
+// where is what the app reads to find the servers.
+type where struct {
+	Accounts []account         `json:"accounts"`
+	Archive  map[string]string `json:"archive"`
+	Wit      map[string]string `json:"wit"`
+}
+
+func serve(t testing.TB) where {
 	now := time.Now()
 	var out []account
 	for _, a := range [][2]string{{"alice@demo.example", "Perso"}, {"alice@travail.example", "Travail"}} {
-		im := testmail.StartIMAP(tb{})
+		im := testmail.StartIMAP(t)
 		for _, f := range []string{"Drafts", "Junk", "Projets"} {
 			if err := im.User.Create(f, nil); err != nil {
 				log.Fatal(err)
@@ -156,18 +176,12 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		smtp, _ := testmail.StartSMTP(tb{}, testmail.SaveToSent(im))
+		smtp, _ := testmail.StartSMTP(t, testmail.SaveToSent(im))
 		out = append(out, account{Email: a[0], Name: "Alice Martin", Alias: a[1], Username: "alice", Password: "secret", Receiving: at("imap", im.Addr), Sending: at("smtp", smtp)})
 	}
-	archive := archivetest.Start(tb{}, archiveKey, archived(now)...)
-	b, _ := json.Marshal(map[string]any{"accounts": out, "archive": map[string]string{"URL": archive.URL, "Key": archive.Key}})
-	if err := os.WriteFile(os.Args[1]+".tmp", b, 0o600); err != nil {
-		log.Fatal(err)
-	}
-	if err := os.Rename(os.Args[1]+".tmp", os.Args[1]); err != nil {
-		log.Fatal(err)
-	}
-	select {}
+	archive, wit := archivetest.Start(t, archiveKey, archived(now)...), startWit(t)
+	return where{out, map[string]string{"URL": archive.URL, "Key": archive.Key},
+		map[string]string{"URL": wit.URL, "Key": wit.Key, "DefaultModel": wittest.Models[0], "SmallModel": wittest.Models[1]}}
 }
 
 type literal struct{ *bytes.Reader }

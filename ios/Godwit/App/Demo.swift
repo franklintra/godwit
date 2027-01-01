@@ -21,10 +21,11 @@ enum Demo {
         guard let path = env["GODWIT_DEMO"] else { return }
         do {
             guard model.state == .ready else { return say("failed: \(model.state)") }
-            struct Servers: Decodable { var accounts: [Core.AccountInput]; var archive: Core.ArchiveServer }
+            struct Servers: Decodable { var accounts: [Core.AccountInput]; var archive: Core.ArchiveServer; var wit: Core.WitServer }
             let servers = try JSONDecoder().decode(Servers.self, from: Data(contentsOf: URL(filePath: path)))
             let inputs = servers.accounts
             try await model.engine.setArchiveServer(a: servers.archive)
+            try await model.engine.setWitServer(w: servers.wit) // its questions and answers: core/internal/testmail/demo/wit.go
             let have = Set(try await model.engine.listAccounts().map(\.email))
             for input in inputs where !have.contains(input.email) { _ = try await model.engine.addAccount(in: input) }
             var inbox = Core.View()

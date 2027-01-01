@@ -1526,6 +1526,49 @@ extension Core {
 }
 
 extension Core {
+    /// WitServer is where Wit's models and context tools answer.
+    public struct WitServer: Codable, Hashable, Sendable {
+        public var url: String = ""
+        public var key: String = ""
+        public var keySet: Bool = false
+        public var defaultModel: String = ""
+        public var smallModel: String = ""
+        public var models: [String] = []
+        public var tools: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case url = "URL"
+            case key = "Key"
+            case keySet = "KeySet"
+            case defaultModel = "DefaultModel"
+            case smallModel = "SmallModel"
+            case models = "Models"
+            case tools = "Tools"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(String.self, forKey: .url) { url = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .key) { key = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .keySet) { keySet = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .defaultModel) { defaultModel = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .smallModel) { smallModel = v }
+            if let v = try c.decodeIfPresent([String].self, forKey: .models) { models = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .tools) { tools = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(url, forKey: .url)
+            try c.encode(key, forKey: .key)
+            try c.encode(keySet, forKey: .keySet)
+            try c.encode(defaultModel, forKey: .defaultModel)
+            try c.encode(smallModel, forKey: .smallModel)
+            if !models.isEmpty { try c.encode(models, forKey: .models) }
+            try c.encode(tools, forKey: .tools)
+        }
+    }
+}
+
+extension Core {
     /// CleanupBatch is a cleanup record: what one delete or triage change did.
     public struct CleanupBatch: Codable, Hashable, Sendable {
         public var id: Int = 0
@@ -2630,6 +2673,30 @@ extension Core {
             try c.encode(hasUnsubscribe, forKey: .hasUnsubscribe)
             try c.encode(accountID, forKey: .accountID)
             try c.encode(messageID, forKey: .messageID)
+        }
+    }
+}
+
+extension Core {
+    /// WitFollow is an item of FollowConversationStream: the conversation as it is
+    /// when the stream starts, or an event of its runs since.
+    public struct WitFollow: Codable, Hashable, Sendable {
+        public var conversation: Core.Conversation? = nil
+        public var event: Core.WitEvent? = nil
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case conversation = "Conversation"
+            case event = "Event"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            conversation = try c.decodeIfPresent(Core.Conversation.self, forKey: .conversation)
+            event = try c.decodeIfPresent(Core.WitEvent.self, forKey: .event)
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(conversation, forKey: .conversation)
+            try c.encodeIfPresent(event, forKey: .event)
         }
     }
 }
@@ -4649,6 +4716,10 @@ extension Core {
         public var pushReplaces: String = ""
         public var archiveHost: String = ""
         public var archiveReplaces: String = ""
+        public var witHost: String = ""
+        public var witReplaces: String = ""
+        public var witInstructions: Bool = false
+        public var witSkills: Int = 0
         public var lowered: [String] = []
         public init() {}
         enum CodingKeys: String, CodingKey {
@@ -4664,6 +4735,10 @@ extension Core {
             case pushReplaces = "PushReplaces"
             case archiveHost = "ArchiveHost"
             case archiveReplaces = "ArchiveReplaces"
+            case witHost = "WitHost"
+            case witReplaces = "WitReplaces"
+            case witInstructions = "WitInstructions"
+            case witSkills = "WitSkills"
             case lowered = "Lowered"
         }
         public init(from decoder: any Decoder) throws {
@@ -4680,6 +4755,10 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .pushReplaces) { pushReplaces = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .archiveHost) { archiveHost = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .archiveReplaces) { archiveReplaces = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .witHost) { witHost = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .witReplaces) { witReplaces = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .witInstructions) { witInstructions = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .witSkills) { witSkills = v }
             if let v = try c.decodeIfPresent([String].self, forKey: .lowered) { lowered = v }
         }
         public func encode(to encoder: any Encoder) throws {
@@ -4696,6 +4775,10 @@ extension Core {
             try c.encode(pushReplaces, forKey: .pushReplaces)
             try c.encode(archiveHost, forKey: .archiveHost)
             try c.encode(archiveReplaces, forKey: .archiveReplaces)
+            try c.encode(witHost, forKey: .witHost)
+            try c.encode(witReplaces, forKey: .witReplaces)
+            try c.encode(witInstructions, forKey: .witInstructions)
+            try c.encode(witSkills, forKey: .witSkills)
             if !lowered.isEmpty { try c.encode(lowered, forKey: .lowered) }
         }
     }
@@ -8665,6 +8748,10 @@ extension Core {
         /// categories Detail lists (mask's names, comma-separated) the user set
         /// to 拦截.
         public static let blocked = Code(rawValue: "blocked")
+        /// CodeCut: the answer stopped before its end: the connection broke, or
+        /// the app was suspended or quit. Nothing of it is kept, and asking again
+        /// is worth it.
+        public static let cut = Code(rawValue: "cut")
     }
 }
 

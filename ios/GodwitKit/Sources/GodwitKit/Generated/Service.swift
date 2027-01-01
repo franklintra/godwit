@@ -82,7 +82,8 @@ extension Engine {
     /// has already is skipped. A device with no account yet takes over the other
     /// one's labels, views and settings; one that has accounts keeps its own and
     /// only gets the labels, views and SimpleLogin it does not have. The other
-    /// one's push relay and mail archive replace this one's. When any of what accounts share
+    /// one's push relay, mail archive and Wit server replace this one's, and what
+    /// Wit follows there (deviceWit) comes with its server. When any of what accounts share
     /// cannot be saved, no account is added and the settings are as they were.
     /// An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
     /// everything asked for was added) is ErrDeviceTransferCode.
@@ -258,6 +259,11 @@ extension Engine {
     /// without saving: the key action decides the key, and a kept key never goes
     /// to a changed address or protocol (ErrKeyNeedsConfirm, no request).
     public nonisolated func checkModelService(id: Int, `in`: Core.ModelServiceInput) async throws -> Core.ServiceCheck { try await call("CheckModelService", [id, `in`], zero: Core.ServiceCheck()) }
+
+    /// CheckWitServer asks the saved Wit server now, keeps what it lists, and
+    /// returns it: its errors are SetWitServer's, or ErrWitOff. On a phone it also
+    /// connects to its tools again.
+    public nonisolated func checkWitServer() async throws -> Core.WitServer { try await call("CheckWitServer", [], zero: Core.WitServer()) }
 
     /// CleanupBatches is the cleanup record, newest first: batches of the last
     /// 30 days after their mail is gone. For the mcp role only the mail in its
@@ -504,6 +510,11 @@ extension Engine {
     /// the server already has this revision.
     public nonisolated func flushServerDraft(draftID: Int) async throws { try await send("FlushServerDraft", [draftID]) }
 
+    /// FollowConversationStream is FollowConversation as one stream, for an
+    /// interface in another language: the conversation first, then each event of
+    /// its runs, none missed and none twice. It ends with the Service, or as ctx does.
+    public nonisolated func followConversationStream(id: Int) -> AsyncThrowingStream<Core.WitFollow, any Error> { stream("FollowConversationStream", [id]) }
+
     /// ForgetImageFailure clears cached download failures for urls so the next
     /// CachedImage call retries them at once.
     public nonisolated func forgetImageFailure(urls: [String]) async throws { try await send("ForgetImageFailure", [urls]) }
@@ -578,6 +589,9 @@ extension Engine {
 
     /// GetThread returns the thread's messages by date ascending.
     public nonisolated func getThread(id: Int) async throws -> Core.Thread { try await call("GetThread", [id], zero: Core.Thread()) }
+
+    /// GetWitServer is the Wit server this device knows, zero for none.
+    public nonisolated func getWitServer() async throws -> Core.WitServer { try await call("GetWitServer", [], zero: Core.WitServer()) }
 
     /// GrantMCPServer grants the server's current version: it may then be started.
     public nonisolated func grantMCPServer(id: Int) async throws { try await send("GrantMCPServer", [id]) }
@@ -1138,6 +1152,17 @@ extension Engine {
     /// many messages it ran on. A message the rule already ran on is skipped.
     public nonisolated func runRuleOnExisting(ruleID: Int) async throws -> Int { try await call("RunRuleOnExisting", [ruleID], zero: 0) }
 
+    /// RunSkill runs an enabled skill on t with no tools. The first event is
+    /// "context": Text is a JSON list of {message_id, suspect} for the mail the
+    /// model sees, so the UI can flag suspected prompt injection, and Model is the
+    /// "slug/model" the run uses (skill godwit-model, else SmallModel for the small
+    /// tier, else DefaultModel). message and
+    /// thread runs are cached by everything that changes their output; a hit
+    /// replays context, one text event and done without asking the model. The
+    /// channel ends with exactly one of done or error and is closed after it;
+    /// cancel ctx to stop early.
+    public nonisolated func runSkill(name: String, t: Core.Target) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("RunSkill", [name, t]) }
+
     /// SaveAttachmentCopy writes a copy of an attachment for a program over the
     /// Local API to work with, and returns its path. The caller chooses neither
     /// folder nor name: the file goes into Godwit's own folder under a safe name,
@@ -1435,6 +1460,19 @@ extension Engine {
     /// hand; kind "" takes that back.
     public nonisolated func setViewException(id: Int, threadID: Int, kind: String) async throws { try await send("SetViewException", [id, threadID, kind]) }
 
+    /// SetWitServer checks and saves the Wit server; one with no URL forgets it.
+    /// Without a Key it keeps the saved one, for the saved address only. Models
+    /// and Tools are what the server answers, whatever w says. DefaultModel "" is
+    /// the model this device uses by default when the server has it, else its
+    /// first; SmallModel "" likewise, else DefaultModel does the short tasks too.
+    /// The server is asked first, unless only the choice of models changes, and
+    /// nothing is saved when it does not answer or refuses: ErrWitServer (the
+    /// address or the key as typed), ErrWitUnreachable, ErrWitTimeout, ErrWitKey,
+    /// ErrWitBusy, ErrWitUnavailable, ErrWitAnswer (something else answers there)
+    /// or ErrModelNotFound (it has no such model). On a phone Wit uses it from
+    /// then on; models.changed, mcp.changed and settings.changed announce it.
+    public nonisolated func setWitServer(w: Core.WitServer) async throws { try await send("SetWitServer", [w]) }
+
     /// SignatureCode is signature id as stored, for the editor's HTML mode:
     /// sanitized, its images as cid:, one block per line.
     public nonisolated func signatureCode(id: Int) async throws -> String { try await call("SignatureCode", [id], zero: "") }
@@ -1531,6 +1569,11 @@ extension Engine {
     /// A slow reader loses the oldest text but never an event that ends a run.
     /// After Close the channel is closed.
     public nonisolated func subscribeConversation(id: Int) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("SubscribeConversation", [id]) }
+
+    /// SuggestReplies is QuickReplies as the user asks for them, whatever
+    /// Settings.QuickReplies says and under any label: both are about replies that
+    /// come by themselves as mail opens (ADR 0010).
+    public nonisolated func suggestReplies(messageID: Int) async throws -> [Core.QuickReply] { try await call("SuggestReplies", [messageID], zero: []) }
 
     /// SummarizeUnreplied queues the conversations CountUnrepliedToSummarize
     /// counts for 收到就总结, which summarizes them as it does new mail, and

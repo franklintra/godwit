@@ -429,6 +429,11 @@ func (s *Service) decideAs(ctx context.Context, id int64, accept bool, args json
 	}
 	var ex *executor
 	if accept {
+		if a.source == gateway.SourceMCP && a.State == "pending" {
+			if err := s.reachMCP(ctx, a); err != nil {
+				return err
+			}
+		}
 		d, ok := s.desc(a.Tool)
 		switch {
 		case ok && d.Mode == modeExternal && d.Run != nil && args == nil:

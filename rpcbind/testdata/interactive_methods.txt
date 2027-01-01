@@ -15,6 +15,7 @@ DeleteConversation
 DeleteDraftIfEmpty
 DraftAttachmentFiles
 Find
+FollowConversationStream
 GetConversation
 GetDraft
 GetMessage

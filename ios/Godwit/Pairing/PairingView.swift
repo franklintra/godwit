@@ -175,6 +175,8 @@ private struct TransferPreview: View {
         if preview.signatures > 0 { out.append(("signature", PairingUI.count(preview.signatures, "signature"))) }
         if preview.views > 0 { out.append(("rectangle.stack", PairingUI.count(preview.views, "vue"))) }
         if preview.labels > 0 { out.append(("tag", PairingUI.count(preview.labels, "étiquette"))) }
+        if preview.witInstructions { out.append(("text.quote", "Vos instructions pour Wit")) }
+        if preview.witSkills > 0 { out.append(("sparkles", PairingUI.count(preview.witSkills, "compétence") + " de Wit")) }
         return out
     }
 
@@ -184,6 +186,7 @@ private struct TransferPreview: View {
         if !preview.simpleLoginHost.isEmpty { out.append(("Adresses masquées", preview.simpleLoginHost, "")) }
         if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replacing(preview.pushReplaces, by: preview.pushHost))) }
         if !preview.archiveHost.isEmpty { out.append(("Archive", preview.archiveHost, replacing(preview.archiveReplaces, by: preview.archiveHost))) }
+        if !preview.witHost.isEmpty { out.append(("Wit", preview.witHost, ["Reçoit vos questions et les mails qu'elles concernent, seulement à votre demande.", replacing(preview.witReplaces, by: preview.witHost)].filter { !$0.isEmpty }.joined(separator: " "))) }
         return out
     }
 
@@ -200,6 +203,8 @@ private struct TransferPreview: View {
         switch setting {
         case "SecurityWarnings": "Godwit n'avertira plus des expéditeurs suspects."
         case "RemoteImages": "Les images des messages se chargeront plus souvent sans demander."
+        case "Masking": "Wit cachera moins de données personnelles à son modèle."
+        case "AIDelete": "Wit pourra supprimer des mails plus facilement."
         default: "Un réglage de sécurité sera moins strict."
         }
     }

@@ -507,7 +507,7 @@ func (l *runLedger) externalOf(runID int64) <-chan struct{} {
 // (its writes commit with done), so it failed; an external one may have run,
 // so it failed with an uncertain result (audited "uncertain") and is never
 // run again. A run cut off while running failed and keeps its last saved
-// state; one cut off while resuming failed with its calls answered. An
+// state, and its question as one to ask again (failQuestion); one cut off while resuming failed with its calls answered. An
 // interrupted run with nothing left open resumes. A run that cannot be
 // recovered fails (fail) so the app still starts; only a database error
 // while recording that is returned.
@@ -542,7 +542,7 @@ func (l *runLedger) recover(ctx context.Context) error {
 			slog.Default().Warn("could not remove a cut-off draft's files", "draft", draftID, "err", err)
 		}
 	}
-	rows, err := l.db.Query(ctx, "SELECT id, state FROM runs WHERE state IN ("+notOver+") ORDER BY id")
+	rows, err := l.db.Query(ctx, "SELECT id, state, conversation_id, snapshot FROM runs WHERE state IN ("+notOver+") ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -552,7 +552,12 @@ func (l *runLedger) recover(ctx context.Context) error {
 		id := store.Int(r[0])
 		switch store.Str(r[1]) {
 		case "running":
-			err = l.exec(ctx, moveRun(id, "failed", inFlight))
+			stmts := []sqlite.Statement{moveRun(id, "failed", inFlight)}
+			var snap snapshot
+			if json.Unmarshal([]byte(store.Str(r[3])), &snap) == nil && snap.Question != "" {
+				stmts = append(stmts, failQuestion(store.Int(r[2]), snap.Question, snap.Quoted, failReason(&ai.Error{Code: ai.CodeCut})))
+			}
+			err = l.exec(ctx, stmts...)
 		case "resuming":
 			_, err = l.close(ctx, id, "failed", msgRecovery)
 		default:

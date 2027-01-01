@@ -328,3 +328,34 @@ func Builtins() []Skill {
 	ok, _ := Load(root, true)
 	return ok
 }
+
+// Prompts are the files of a user skill that a model may read: SKILL.md as it
+// is stored and what is under references/, by path. Its scripts and assets
+// stay out.
+func (s Skill) Prompts() (map[string][]byte, error) {
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	raw, err := root.ReadFile("SKILL.md")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{"SKILL.md": raw}
+	refs, err := s.References()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range refs {
+		if out[p], err = s.ReadFile(p); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// PromptPath reports whether p is a path Prompts gives.
+func PromptPath(p string) bool {
+	return p == "SKILL.md" || strings.HasPrefix(p, "references/") && path.Clean(p) == p && fs.ValidPath(p)
+}
