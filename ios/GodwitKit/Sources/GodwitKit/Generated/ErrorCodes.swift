@@ -122,7 +122,7 @@ public enum ErrorCode {
     public static let syncAccountAddress = "sync_account_address"
     /// the key of the Godwit account is wrong, used or expired
     public static let syncAccountKey = "sync_account_key"
-    /// this account has devices: the key must come from one of them
+    /// the key must be made on a device that is in the account
     public static let syncAccountKeys = "sync_account_keys"
     /// this device was removed from the Godwit account
     public static let syncAccountRevoked = "sync_account_revoked"
