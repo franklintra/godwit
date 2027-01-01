@@ -589,14 +589,36 @@ func (s *Service) Snoozed(ctx context.Context) ([]SnoozedThread, error) {
 	if err := s.fillThreads(ctx, items, sc.messages("m")); err != nil {
 		return nil, err
 	}
+	dates, err := s.threadDates(ctx, items, sc.messages("m"))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]SnoozedThread, len(items))
 	for i, it := range items {
-		it.Subject = subjects[it.ID]
+		it.Subject, it.LastDate = subjects[it.ID], dates[it.ID]
 		out[i] = SnoozedThread{Thread: it, Until: time.Unix(until[it.ID], 0)}
 	}
 	slices.SortFunc(out, func(a, b SnoozedThread) int {
 		return cmp.Or(a.Until.Compare(b.Until), cmp.Compare(a.Thread.ID, b.Thread.ID))
 	})
+	return out, nil
+}
+
+// threadDates is the date of each conversation's newest message that only
+// allows.
+func (s *Service) threadDates(ctx context.Context, items []ThreadSummary, only string) (map[int64]time.Time, error) {
+	ids := make([]any, len(items))
+	for i, t := range items {
+		ids[i] = t.ID
+	}
+	rows, err := s.db.Query(ctx, "SELECT m.thread_id, MAX(m.date) FROM messages m WHERE m.thread_id IN ("+placeholders(len(ids))+") AND "+notPurgedCond+" AND "+only+" GROUP BY m.thread_id", ids...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]time.Time, len(rows.Values))
+	for _, r := range rows.Values {
+		out[store.Int(r[0])] = time.Unix(store.Int(r[1]), 0)
+	}
 	return out, nil
 }
 
