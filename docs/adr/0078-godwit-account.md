@@ -63,7 +63,8 @@ hashes, so a change made by any code, before any crash, is found. Events only ma
 - A change leaves 1.5 s after the last one, and 4 s after the first at most. It reaches the others through a request that waits at
   the server (50 s). With nothing new, a background round is one small request.
 - Offline, all that changes waits. `Pending` says how much.
-- A restored server has another epoch: the devices compare everything again and put back what is newer.
+- A restored server has another epoch, or is behind what a device wrote there: the devices compare everything again and put back what is newer.
+- A device that was put back from its own backup finds more writes of its own than it knows of, and takes them as another's.
 - Deleted records stay as tombstones, without their text. Files that no record names go after a day.
 
 ## Two devices changed the same thing
@@ -86,6 +87,7 @@ A mail that leaves twice cannot be taken back, so this rule comes first: **a dra
    it to one device. The other one stops, and its item leaves the outbox.
 3. No answer: the mail waits 30 s, then it fails as `unconfirmed`, and the user says whether to send it all the same.
    Nothing leaves before he does.
+   A large file that is not on the server yet holds up nothing: the record first says who sends, and the file follows if the mail does not leave.
 4. A draft that no other device ever had asks nobody. So a mail written offline and sent on a bad network goes as before.
 5. The leave is for one minute. A device that slept or stopped asks again.
 
@@ -125,7 +127,7 @@ as a second draft. The owner removes what an earlier owner left.
 
 ## Removing a device
 
-The server forgets its token, and its waiting request ends at once. It stops, forgets the keys and says so. It keeps what it has: nothing can be erased
+The server forgets its token and every key to join with that is not used yet, and its waiting request ends at once. It stops, forgets the keys and says so. It keeps what it has: nothing can be erased
 from a phone that is in other hands, so the dialog says to change the mail passwords.
 
 The keys do not change. So a removed device that also had a copy of the server's database could read what came after it left.
