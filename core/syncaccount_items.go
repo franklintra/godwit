@@ -1051,13 +1051,13 @@ var syncServers = []struct {
 	}, func(ctx context.Context, s *Service, v syncOwnServer) error {
 		return s.saveArchiveServer(ctx, ArchiveServer{URL: v.URL, Key: v.Key})
 	}, func(ctx context.Context, s *Service) error { return s.forgetArchive(ctx) }},
-	// Its models are each device's choice. Setting it asks the server: one out of reach is tried again.
+	// Its models are each device's choice.
 	{"wit", func(ctx context.Context, s *Service) (syncOwnServer, error) {
 		w, _, err := s.witServer(ctx)
 		return syncOwnServer{w.URL, w.Key}, err
 	}, func(ctx context.Context, s *Service, v syncOwnServer) error {
-		return s.SetWitServer(ctx, WitServer{URL: v.URL, Key: v.Key})
-	}, func(ctx context.Context, s *Service) error { return s.SetWitServer(ctx, WitServer{}) }},
+		return s.takeWitServer(ctx, v)
+	}, func(ctx context.Context, s *Service) error { return s.setWitServer(ctx, WitServer{}) }},
 }
 
 func listSyncServers(ctx context.Context, r *syncRound) ([]*syncItem, error) {

@@ -146,12 +146,19 @@ func (s *Service) GetWitServer(ctx context.Context) (WitServer, error) {
 // or ErrModelNotFound (it has no such model). On a phone Wit uses it from
 // then on; models.changed, mcp.changed and settings.changed announce it.
 func (s *Service) SetWitServer(ctx context.Context, w WitServer) error {
+	err := s.setWitServer(ctx, w)
+	if err == nil {
+		s.hearAccount() // the user's other devices get it too (ADR 0078)
+	}
+	return err
+}
+
+func (s *Service) setWitServer(ctx context.Context, w WitServer) error {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return err
 	}
 	defer end()
-	defer s.hearAccount() // the user's other devices get it too (ADR 0078)
 	s.wit.mu.Lock()
 	defer s.wit.mu.Unlock()
 	if strings.TrimSpace(w.URL) == "" && strings.TrimSpace(w.Key) == "" {
@@ -188,6 +195,31 @@ func (s *Service) SetWitServer(ctx context.Context, w WitServer) error {
 	}
 	row.Handover = ""
 	return s.saveWit(ctx, w, row)
+}
+
+// takeWitServer is setWitServer for the one of the user's other devices, in an
+// exchange. One that does not answer is asked again with a later look, not
+// with each exchange: they all wait for it, and so does a mail about to leave.
+func (s *Service) takeWitServer(ctx context.Context, v syncOwnServer) error {
+	a, now := &s.acct, s.clk().Now().Round(0)
+	if v == a.witAsked && now.Sub(a.witAt).Abs() < syncLookEvery {
+		return ErrWitUnreachable
+	}
+	a.witAsked, a.witAt = v, now
+	url, key, err := cleanWitServer(v.URL, v.Key)
+	if err != nil {
+		return err
+	}
+	ask, cancel := context.WithTimeout(ctx, syncClaimTimeout)
+	_, _, err = s.askWit(ask, WitServer{URL: url, Key: key})
+	cancel()
+	if err == nil {
+		err = s.setWitServer(ctx, WitServer{URL: url, Key: key})
+	}
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return ErrWitTimeout // not the exchange's own end
+	}
+	return err
 }
 
 // CheckWitServer asks the saved Wit server now, keeps what it lists, and

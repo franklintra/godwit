@@ -2,6 +2,9 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 )
 
 // forge writes a record as whoever has the account's key can, a program's
@@ -46,4 +50,78 @@ func TestSyncAccountFileNames(t *testing.T) {
 	for _, dr := range d.drafts() {
 		require.Empty(t, dr.Attachments, "a file of this device was put in a draft")
 	}
+}
+
+// A Wit server that does not answer is not asked again and again.
+func TestSyncAccountWitServerDown(t *testing.T) {
+	setFor(t, &syncSettle, 10*time.Millisecond)
+	setFor(t, &syncSettled, 30*time.Millisecond)
+	setFor(t, &deviceLoopback, func(string) bool { return false })
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	require.NoError(t, phone.s.Close())
+	phone.opts.AutoSync = true
+	phone.start()
+	require.NoError(t, mac.s.saveWit(bg, WitServer{URL: "http://127.0.0.1:1", Key: "a-key-of-wits", Models: []string{"m"}, DefaultModel: "m"}, witRow{}))
+	mac.sync()
+	require.Eventually(t, func() bool {
+		rows, err := phone.s.db.Query(bg, "SELECT 1 FROM sync_records WHERE kind = 'server' AND name = 'wit'")
+		return err == nil && len(rows.Values) == 1
+	}, 10*time.Second, 5*time.Millisecond)
+	time.Sleep(time.Second)
+	phone.net.mu.Lock()
+	before := phone.net.asked
+	phone.net.mu.Unlock()
+	time.Sleep(2 * time.Second)
+	phone.net.mu.Lock()
+	defer phone.net.mu.Unlock()
+	require.LessOrEqual(t, phone.net.asked-before, 2)
+}
+
+// Nor does one that never ends its answer keep the drafts from coming.
+func TestSyncAccountWitServerHangs(t *testing.T) {
+	setFor(t, &syncClaimTimeout, 50*time.Millisecond)
+	setFor(t, &deviceLoopback, func(string) bool { return false })
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-hang }))
+	defer srv.Close()
+	defer close(hang)
+	require.NoError(t, mac.s.saveWit(bg, WitServer{URL: srv.URL, Key: "a-key-of-wits", Models: []string{"m"}, DefaultModel: "m"}, witRow{}))
+	mac.write("hello", "x")
+	mac.sync()
+	phone.sync()
+	phone.draft("hello")
+}
+
+// A keychain that takes nothing does not have the device ask without end.
+func TestSyncAccountServerNotKept(t *testing.T) {
+	setFor(t, &syncSettle, 10*time.Millisecond)
+	setFor(t, &syncSettled, 30*time.Millisecond)
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	require.NoError(t, phone.s.Close())
+	phone.opts.AutoSync = true
+	phone.start()
+	phone.net.cut(true)
+	require.NoError(t, mac.s.savePushRelay(bg, PushRelay{URL: "https://push.example.org", Key: "relay-key"}))
+	mac.sync()
+	keyring.MockInitWithError(errors.New("locked"))
+	phone.net.cut(false)
+	phone.s.hearAccount()
+	require.Eventually(t, func() bool {
+		rows, err := phone.s.db.Query(bg, "SELECT 1 FROM sync_records WHERE kind = 'server' AND applied = 0")
+		return err == nil && len(rows.Values) == 1
+	}, 10*time.Second, 5*time.Millisecond)
+	phone.net.mu.Lock()
+	before := phone.net.asked
+	phone.net.mu.Unlock()
+	time.Sleep(time.Second)
+	phone.net.mu.Lock()
+	defer phone.net.mu.Unlock()
+	require.LessOrEqual(t, phone.net.asked-before, 3)
 }

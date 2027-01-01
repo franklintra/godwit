@@ -138,6 +138,9 @@ type syncAccountState struct {
 	turn chan struct{} // 1-slot: one exchange at a time. Before sigMu and editMu, after an account's outbox lock
 	// Under the turn: each draft as the last look had it.
 	looked map[int64]lookedDraft
+	// Likewise: the Wit server that an exchange asked last, and when.
+	witAsked syncOwnServer
+	witAt    time.Time
 
 	mu      sync.Mutex // guards what follows
 	cfg     *syncConfig
