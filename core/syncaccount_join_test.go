@@ -620,12 +620,20 @@ func TestSyncAccountLive(t *testing.T) {
 		return err == nil && len(rows.Values) == 1
 	})
 	time.Sleep(500 * time.Millisecond)
-	before := mac.net.asked + phone.net.asked
+	asked := func() (n int) {
+		for _, d := range ds {
+			d.net.mu.Lock()
+			n += d.net.asked
+			d.net.mu.Unlock()
+		}
+		return n
+	}
+	before := asked()
 	for len(ch) > 0 {
 		<-ch
 	}
 	time.Sleep(700 * time.Millisecond)
-	require.Equal(t, before, mac.net.asked+phone.net.asked, "a device that has nothing to say is quiet")
+	require.Equal(t, before, asked(), "a device that has nothing to say is quiet")
 	for len(ch) > 0 {
 		ev := <-ch
 		require.NotContains(t, []string{events.LabelsChanged, events.DraftsChanged, events.SignaturesChanged, events.SettingsChanged, events.AccountsChanged}, ev.Type)
