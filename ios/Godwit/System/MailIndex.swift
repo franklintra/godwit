@@ -102,15 +102,19 @@ final class MailIndex {
                 wake(after: .seconds(20))
                 if changed.isEmpty { return }
                 let some = changed
-                try await compare(Array(some), token)
-                changed.subtract(some)
+                if try await compare(Array(some), token) { changed.subtract(some) }
                 return
             }
             guard all || !changed.isEmpty else { return }
             let (wasAll, some) = (all, changed)
             if wasAll { lastFull = .now }
             (all, changed) = (false, [])
-            do { if try await !compare(wasAll ? [] : Array(some), token) { all = all || wasAll } } catch {
+            do {
+                if try await !compare(wasAll ? [] : Array(some), token) { // locked, or a low battery
+                    all = all || wasAll
+                    changed.formUnion(some)
+                }
+            } catch {
                 // Nothing is forgotten: the next pass compares again.
                 all = all || wasAll
                 changed.formUnion(some)
@@ -122,7 +126,6 @@ final class MailIndex {
     }
 
     /// Steps through the difference; false when it stopped before the end.
-    @discardableResult
     private func compare(_ threads: [Int], _ token: Data) async throws -> Bool {
         var before = 0
         while true {
