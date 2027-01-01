@@ -34,7 +34,7 @@ final class OpenDrafts {
         entries[id]?.isMoving = true
         Task {
             // iOS can refuse a window. Nothing of what was written is lost then.
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(for: .seconds(10))
             if entries[id]?.isMoving == true { await end(id) }
         }
     }

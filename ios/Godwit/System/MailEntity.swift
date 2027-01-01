@@ -84,6 +84,11 @@ struct IntentTrouble: Error, CustomLocalizedStringResourceConvertible {
 
     init(_ text: String) { self.text = text }
     init(_ error: any Error) {
+        if let error = error as? IntentTrouble { self = error; return }
+        if (error as? EngineError)?.is(ErrorCode.aiNotConfigured) == true {
+            text = "Choisissez d'abord un modèle pour Wit, dans les réglages de Godwit."
+            return
+        }
         let words = EngineMessage.text(error)
         text = words.isEmpty ? "Cela a été annulé." : words
     }

@@ -175,7 +175,6 @@ struct MailListView: View {
         .onChange(of: visible.compactMap(\.opens), initial: true) { _, now in router.listed = now }
         .onChange(of: selection) { _, now in if !editing.isEditing { open(now) } }
         .onChange(of: told, initial: true) { _, now in router.chosen = now }
-        .onDisappear { router.chosen = .init() }
         .onChange(of: editing.isEditing) { selection = []; follow(router.place) }
         .onChange(of: router.place) { _, now in follow(now) }
         .onChange(of: model.actions.leaving) { _, leaving in
@@ -278,13 +277,16 @@ struct MailListView: View {
         // A hidden sidebar comes out for mail that is held against its edge.
         .overlay(alignment: .leading) {
             if MailDrag.shared.load != nil, router.columns != .all, width == .regular {
-                Color.clear.frame(width: 28).takesMail(nil, spring: ("sidebar", Binding { router.columns == .all } set: { router.columns = $0 ? .all : .doubleColumn }))
+                Color.clear.takesMail(nil, spring: ("sidebar", Binding { router.columns == .all } set: { router.columns = $0 ? .all : .doubleColumn }))
+                    .onTapGesture { MailDrag.shared.end() }
+                    .frame(width: 28)
             }
         }
         .onAppear {
             if width == .regular { focused = true }
             #if DEBUG
             Demo.list = (search, { sheet = .snooze(Array(visible.prefix(1))) })
+            Demo.choose = { selection = Set(visible.prefix($0).map(\.id)) }
             #endif
         }
     }
@@ -292,7 +294,7 @@ struct MailListView: View {
     private func row(_ row: MailRow) -> some View {
         let right = swipes.buttons(left: false, role: role), left = swipes.buttons(left: true, role: role)
         return asking(row, MailRowView(row: row).equatable())
-            .rowFrame(isSelected: selection.contains(row.id) && !editing.isEditing)
+            .rowFrame(isSelected: selection.contains(row.id))
             .dragsMail({ acted(row) }, from: place) { act($0, $1) }
             .tag(row.id)
             .onAppear { if row.id == list.pagingRow { Task { await list.loadMore() } } }
@@ -545,6 +547,10 @@ struct MailListView: View {
 
     /// The Mac's single keys (app/mail_list.go): a menu cannot show them.
     private func key(_ press: KeyPress) -> KeyPress.Result {
+        if press.key == "a", press.modifiers == .command, width == .regular {
+            selection = Set(visible.map(\.id))
+            return .handled
+        }
         guard press.modifiers.isSubset(of: [.shift, .numericPad]), !editing.isEditing else { return .ignored }
         switch press.key {
         case .space: router.perform(.page(!press.modifiers.contains(.shift)))
@@ -624,7 +630,10 @@ struct MailListView: View {
         guard !rows.isEmpty else { return }
         let leaves = model.actions.leaves(op, place)
         // Of several, those that stay are no longer chosen with those that leave.
-        if leaves, hasSeveral, !editing.isEditing { selection.subtract(rows.map(\.id)) }
+        if leaves, hasSeveral, !editing.isEditing {
+            selection.subtract(rows.map(\.id))
+            if selection.isEmpty, !rows.contains(where: { $0.opens == router.place }) { follow(router.place) }
+        }
         advance(past: rows, op)
         Task { await perform(op, rows) }
         if editing.isEditing { withAnimation { editing = .inactive } }

@@ -64,12 +64,14 @@ private struct ReaderPane: View {
     @State private var onScreen = false
     /// Where the conversation is scrolled to, for Space.
     @State private var scroll = ScrollPosition()
-    @State private var sight = Sight()
+    @State private var seen = Seen()
     @FocusState private var hasKeys: Bool
     @Environment(\.supportsMultipleWindows) private var hasWindows
     @Environment(\.openWindow) private var openWindow
 
     private struct Sight: Equatable { var top: CGFloat = 0, height: CGFloat = 0, content: CGFloat = 0 }
+    /// Not observed: it moves with each frame of a scroll, and nothing is drawn from it.
+    private final class Seen { var now = Sight() }
 
     private var actions: ReaderActions {
         ReaderActions(answer: answer, openLink: openLink, show: { sheet = $0 }, preview: show, export: export, unsubscribe: { leaving = $0 })
@@ -135,7 +137,7 @@ private struct ReaderPane: View {
                 .scrollPosition($scroll)
                 .onScrollGeometryChange(for: Sight.self) {
                     .init(top: $0.contentOffset.y + $0.contentInsets.top, height: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom, content: $0.contentSize.height)
-                } action: { _, now in sight = now }
+                } action: { _, now in seen.now = now }
                 // Alone in its window, the mail has the keyboard; beside a list, the list has it.
                 .focusable(router.isAlone).focused($hasKeys).focusEffectDisabled()
                 .onAppear { if router.isAlone { hasKeys = true } }
@@ -362,7 +364,7 @@ private struct ReaderPane: View {
 
     /// Scrolls by a page, a little less so that the eye finds its line; past the end, the next mail opens.
     private func page(_ down: Bool) {
-        let most = max(0, sight.content - sight.height)
+        let sight = seen.now, most = max(0, sight.content - sight.height)
         if down, sight.top >= most - 2 {
             if !router.isAlone { router.perform(.next) }
             return

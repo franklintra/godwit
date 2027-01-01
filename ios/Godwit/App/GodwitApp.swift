@@ -11,6 +11,9 @@ struct GodwitApp: App {
         WindowGroup(id: WindowID.main) {
             WindowRoot(kind: .main) { MailView() }
                 .environment(model)
+                #if DEBUG
+                .modifier(DemoStage())
+                #endif
         }
         .defaultSize(width: 1180, height: 820)
         // One that is active makes the app active, whichever it is.
@@ -74,19 +77,23 @@ struct RootView<Content: View>: View {
 /// side, or asked for it. On a full screen a sheet keeps the mail behind it in
 /// reach, as in Mail, and its button makes it a window.
 private struct DraftWindowOpener: ViewModifier {
-    /// Réglages › Rédaction et signatures.
-    @AppStorage(DraftWindow.always) private var always = false
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(\.supportsMultipleWindows) private var hasWindows
     @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
-        content.onAppear { router.opensWindow = opens }
+        content.onAppear {
+            router.opensWindow = opens
+            #if DEBUG
+            Demo.openWindow = openWindow
+            #endif
+        }
     }
 
     private func opens(_ request: ComposeRequest) -> Bool {
-        guard hasWindows, model.state == .ready, !model.accounts.isEmpty, always || Windows.shared.floats(router) else { return false }
+        guard hasWindows, model.state == .ready, !model.accounts.isEmpty,
+              UserDefaults.standard.bool(forKey: DraftWindow.always) || Windows.shared.floats(router) else { return false }
         if case .draft(let id) = request.start, !request.isFresh, request.files.isEmpty {
             openWindow(id: WindowID.draft, value: DraftWindow(draft: id))
             return true
@@ -107,7 +114,10 @@ private struct DraftWindowOpener: ViewModifier {
     }
 }
 
-extension DraftWindow { static let always = "draftWindows.always" }
+extension DraftWindow {
+    /// Réglages › Rédaction et signatures.
+    static let always = "draftWindows.always"
+}
 
 /// Three columns on the iPad, a stack on the iPhone: NavigationSplitView is both.
 struct MailView: View {

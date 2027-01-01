@@ -62,7 +62,7 @@ final class MailDrag {
     }
 
     private func end(_ id: UUID) { if load?.id == id { end() } }
-    private func end() {
+    func end() {
         load = nil
         let close = sprung.values
         sprung = [:]
@@ -296,11 +296,16 @@ private struct DropRow: ViewModifier {
 
 extension View {
     /// Mail can be dropped on this row of the sidebar. spring opens when the mail stays over it.
-    func takesMail(_ mailbox: Mailbox?, _ name: String = "", spring: (key: String, isOpen: Binding<Bool>)? = nil) -> some View {
-        modifier(DropRow(mailbox: mailbox, name: name, spring: spring))
+    @ViewBuilder func takesMail(_ mailbox: Mailbox?, _ name: String = "", spring: (key: String, isOpen: Binding<Bool>)? = nil) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad { modifier(DropRow(mailbox: mailbox, name: name, spring: spring)) } else { self }
     }
 
-    /// A row that can be dragged: alone, or with the others chosen. On the iPad alone, where there is somewhere to drop it.
+    /// Something that can be dragged out, on the iPad: there is somewhere to drop it.
+    @ViewBuilder func dragsOut(_ provider: @escaping () -> NSItemProvider) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad { onDrag(provider) } else { self }
+    }
+
+    /// A row that can be dragged: alone, or with the others chosen.
     @ViewBuilder func dragsMail(_ rows: @escaping () -> [MailRow], from mailbox: Mailbox?, act: @escaping (MailOperation, [MailRow]) -> Void) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             onDrag {

@@ -54,8 +54,9 @@ struct ComposeView: View {
         .onChange(of: session?.hasEnded) { _, now in
             guard now == true, session?.phase == .ready else { return }
             Task {
+                // The view that ended it closes by itself first, and another sheet can have taken the place since.
                 try? await Task.sleep(for: .milliseconds(400))
-                close()
+                if isCurrent { close() }
             }
         }
         .onChange(of: detent.wrappedValue) { _, now in if now == Router.titleOnly { focus = nil } }

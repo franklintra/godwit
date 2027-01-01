@@ -169,7 +169,7 @@ struct ReaderAttachments: View {
         }
         .buttonStyle(.plain)
         .contentShape(.hoverEffect, .rect(cornerRadius: 12)).hoverEffect(.highlight)
-        .onDrag { state.dragged(file) }
+        .dragsOut { state.dragged(file) }
         .contextMenu {
             Button("Aperçu", systemImage: "eye") { preview(file) }
             Button("Partager", systemImage: "square.and.arrow.up") { export([file], false) }

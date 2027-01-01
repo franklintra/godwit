@@ -39,7 +39,7 @@ struct FindMailIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<[MailEntity]> & ProvidesDialog {
         let found: [MailEntity]
-        do { found = try await MailQuery.find(words, from: sender ?? "", unread: unread) } catch let trouble as IntentTrouble { throw trouble } catch { throw IntentTrouble(error) }
+        do { found = try await MailQuery.find(words, from: sender ?? "", unread: unread) } catch { throw IntentTrouble(error) }
         let text = switch found.count {
         case 0: "Aucun mail ne correspond."
         case 1: "J'ai trouvé un mail : « \(found[0].subject) », de \(found[0].sender)."
@@ -64,7 +64,8 @@ struct ArchiveMailIntent: AppIntent {
         do {
             // An account without an archive refuses the whole call: each has its own.
             for account in accounts {
-                moved += try await AppModel.shared.engine.archiveThreads(threadIDs: threads.filter { $0.account == account }.map(\.thread)).moved.count
+                let undo = try await AppModel.shared.engine.archiveThreads(threadIDs: threads.filter { $0.account == account }.map(\.thread))
+                moved += undo.moved.count + undo.marks.count
             }
         } catch { throw IntentTrouble(error) }
         guard moved > 0 else { return .result(dialog: "C'est déjà hors de la boîte de réception.") }
@@ -152,8 +153,11 @@ enum WitLink {
         let conversation: Int
         do { conversation = try await engine.newConversation(kind: "ask", draftID: 0).id } catch { throw IntentTrouble(error) }
         let heard = Heard()
-        let reading = Task {
-            for try await event in engine.ask(conversationID: conversation, input: question) { if await heard.take(event) { return } }
+        Task {
+            do {
+                for try await event in engine.ask(conversationID: conversation, input: question) { if await heard.take(event) { return } }
+                await heard.stop()
+            } catch { await heard.fail(error) }
         }
         // The run is the engine's: it goes on when nobody listens any more.
         let clock = Task {
@@ -162,8 +166,6 @@ enum WitLink {
         }
         await heard.end()
         clock.cancel()
-        if await heard.state == nil { return Answer(state: .goesOn, text: await heard.words, conversation: conversation) }
-        do { try await reading.value } catch { throw IntentTrouble(error) }
         if let trouble = await heard.trouble { throw IntentTrouble(trouble) }
         return Answer(state: await heard.state ?? .goesOn, text: await heard.words, conversation: conversation)
     }
@@ -186,7 +188,7 @@ enum WitLink {
         private var text = ""
         private var cites: [Int: String] = [:]
         private(set) var state: Answer.State?
-        private(set) var trouble: EngineError?
+        private(set) var trouble: (any Error)?
         private var waiting: CheckedContinuation<Void, Never>?
         private var isOver = false
 
@@ -207,6 +209,11 @@ enum WitLink {
             guard state != nil else { return false }
             stop()
             return true
+        }
+
+        func fail(_ error: any Error) {
+            trouble = error
+            stop()
         }
 
         func stop() {
