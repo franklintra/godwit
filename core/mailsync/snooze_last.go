@@ -172,22 +172,25 @@ func (p *pusher) putAway(ctx context.Context, o *op) error {
 }
 
 // there reports whether the folder that o moves its message to has it, or the
-// same mail: then another device did the same.
+// same mail since o was queued: then another device did the same. A copy that was
+// there before says nothing.
 func there(ctx context.Context, db *store.DB, o op) (bool, error) {
 	r, err := db.Query(ctx, `SELECT 1 FROM messages m JOIN messages w ON w.id = m.id OR `+sameMail+`
-		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = ? AND l.server_ref IS NOT NULL WHERE m.id = ? LIMIT 1`, o.dst, o.msg)
+		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = ? AND l.server_ref IS NOT NULL
+		WHERE m.id = ? AND (w.id = m.id OR l.entered_at >= (SELECT created_at FROM ops WHERE id = ?)) LIMIT 1`, o.dst, o.msg, o.id)
 	return err == nil && len(r.Values) > 0, err
 }
 
 // rejoin gives the messages that still wait, after a complete fetch, to be found
 // where another device moved them, and that have changes waiting, the row of the
-// same mail there: the fetch stored it before this device knew of the move.
+// same mail there, when that came after the changes: the fetch stored it before
+// this device knew of the move. An older copy is a mail the user did not mean.
 func rejoin(ctx context.Context, db *store.DB, accountID int64, r *result) error {
 	rows, err := db.Query(ctx, `SELECT o.id, m.id, max(w.id) FROM (SELECT * FROM ops WHERE `+opSnoozed+`) o JOIN messages m ON m.id = o.message_id
 		JOIN messages w ON w.id != m.id AND `+sameMail+`
 		JOIN message_locations l ON l.message_id = w.id AND l.folder_id = o.dst_folder_id AND l.server_ref IS NOT NULL
 		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND m.message_id != ''
-			AND EXISTS (SELECT 1 FROM ops WHERE message_id = m.id AND state = 'pending')
+			AND l.entered_at >= (SELECT min(created_at) FROM ops WHERE message_id = m.id AND state = 'pending')
 			AND NOT EXISTS (SELECT 1 FROM ops WHERE message_id = w.id AND state IN `+unfinished+`) GROUP BY o.id`, accountID)
 	if err != nil {
 		return err
@@ -225,4 +228,4 @@ const strayed = `((SELECT max(asked) FROM (SELECT message_id, state, ` + opAsked
 	AND NOT EXISTS (SELECT 1 FROM ops e LEFT JOIN messages w ON w.id = m.id OR ` + sameMail + `
 		LEFT JOIN message_locations l ON l.message_id = w.id AND l.folder_id = e.dst_folder_id AND l.server_ref IS NOT NULL
 		WHERE e.id = (SELECT id FROM ops WHERE message_id = o.message_id AND kind = 'move' AND state IN ` + unfinished + ` ORDER BY state = 'pending' DESC, id DESC LIMIT 1)
-			AND (e.dst_folder_id IS NULL OR l.folder_id IS NOT NULL)))`
+			AND (e.dst_folder_id IS NULL OR l.folder_id IS NOT NULL AND (w.id = m.id OR l.entered_at >= e.created_at))))`
