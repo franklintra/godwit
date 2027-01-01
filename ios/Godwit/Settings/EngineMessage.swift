@@ -72,6 +72,9 @@ enum EngineMessage {
         ErrorCode.snoozeRefused: "Le serveur a refusé de mettre ce message en attente. Il n'a pas bougé.",
         ErrorCode.snoozeOffline: "La première mise en attente d'un compte demande une connexion à son serveur. Réessayez une fois en ligne.",
         ErrorCode.snoozeNoId: "Ce message n'a pas d'identifiant : vos autres appareils ne le retrouveraient pas. Il ne peut pas être mis en attente.",
+        ErrorCode.invitationNone: "Ce message ne contient pas d'invitation lisible.",
+        ErrorCode.invitationClosed: "Il n'est plus possible de répondre à cette invitation.",
+        ErrorCode.invitationUnconfirmed: "Vérifiez à quelle adresse part votre réponse, puis confirmez.",
         ErrorCode.simpleloginBaseUrl: "L'adresse doit commencer par https:// et ne contenir aucun chemin.",
     ]
 

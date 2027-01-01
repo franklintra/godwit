@@ -69,7 +69,7 @@ struct OutboxListView: View {
         switch item.state {
         case "queued":
             if item.nextAttempt.date > now { Button("Réessayer") { resolve(entry, "retry_now") } }
-            if item.draftID != 0 {
+            if item.draftID != 0 || item.invitation {
                 if Self.isScheduled(item) { Button("Modifier") { cancel(entry, edit: true) } }
                 Button("Annuler l'envoi") { cancel(entry, edit: false) }
             }
@@ -96,7 +96,7 @@ struct OutboxListView: View {
         var said = switch item.state {
         case "queued" where item.nextAttempt.date > now: "Nouvel essai à \(text.time(item.nextAttempt.date))"
         case "queued" where Self.isScheduled(item) && item.sendAt.date > now: "Envoi prévu le \(text.moment(item.sendAt.date))"
-        case "queued" where item.draftID != 0 && item.attempts == 0 && item.sendAfter.date > now: "Envoi imminent, encore annulable"
+        case "queued" where (item.draftID != 0 || item.invitation) && item.attempts == 0 && item.sendAfter.date > now: "Envoi imminent, encore annulable"
         case "queued": "En attente d'envoi"
         case "sending": "Envoi en cours"
         case "sent", "archiving": "Envoyé, classement dans Envoyés"
@@ -128,7 +128,7 @@ struct OutboxListView: View {
     private func cancel(_ entry: Entry, edit: Bool) {
         change { try await model.engine.cancelOutbox(id: entry.id) } then: {
             if edit { router.sheet = .compose(.init(start: .draft(entry.item.draftID))) }
-            else { model.actions.show(.init(text: "Envoi annulé : le message est dans les brouillons")) }
+            else { model.actions.show(.init(text: entry.item.invitation ? "Réponse annulée" : "Envoi annulé : le message est dans les brouillons")) }
         }
     }
 

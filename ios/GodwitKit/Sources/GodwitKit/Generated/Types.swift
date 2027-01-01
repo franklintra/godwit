@@ -926,6 +926,7 @@ extension Core {
         public var note: String = ""
         public var at: GoTime = GoTime()
         public var outboxID: Int = 0
+        public var accountID: Int = 0
         public var state: String = ""
         public var sendAfter: GoTime = GoTime()
         public init() {}
@@ -934,6 +935,7 @@ extension Core {
             case note = "Note"
             case at = "At"
             case outboxID = "OutboxID"
+            case accountID = "AccountID"
             case state = "State"
             case sendAfter = "SendAfter"
         }
@@ -943,6 +945,7 @@ extension Core {
             if let v = try c.decodeIfPresent(String.self, forKey: .note) { note = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .at) { at = v }
             if let v = try c.decodeIfPresent(Int.self, forKey: .outboxID) { outboxID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .state) { state = v }
             if let v = try c.decodeIfPresent(GoTime.self, forKey: .sendAfter) { sendAfter = v }
         }
@@ -952,6 +955,7 @@ extension Core {
             try c.encode(note, forKey: .note)
             try c.encode(at, forKey: .at)
             try c.encode(outboxID, forKey: .outboxID)
+            try c.encode(accountID, forKey: .accountID)
             try c.encode(state, forKey: .state)
             try c.encode(sendAfter, forKey: .sendAfter)
         }

@@ -151,6 +151,8 @@ func TestAnswerInvitation(t *testing.T) {
 	v := e.invitation(t, id)
 	assert.Equal(t, "accepted", v.Status)
 	assert.Equal(t, a.OutboxID, v.Answer.OutboxID)
+	assert.Equal(t, e.acc.ID, a.AccountID)
+	assert.Equal(t, a.AccountID, v.Answer.AccountID)
 
 	p, cal := e.sent(t, 1)
 	got := e.smtp.Messages()[0]

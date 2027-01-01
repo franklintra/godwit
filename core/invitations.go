@@ -118,9 +118,10 @@ type InvitationAnswer struct {
 	Status, Note string
 	At           time.Time
 	// OutboxID is the outbox item that carries it, for CancelOutbox until
-	// SendAfter; 0 for one that another Godwit sent. State is queued, sent,
-	// failed or uncertain.
+	// SendAfter, in the outbox of AccountID; both 0 for one that another Godwit
+	// sent. State is queued, sent, failed or uncertain.
 	OutboxID  int64
+	AccountID int64
 	State     string
 	SendAfter time.Time
 }
@@ -396,7 +397,7 @@ func (a givenAnswer) before(e gomail.InviteEvent) bool {
 // one of another Godwit whose copy in Sent was read. nil for none.
 func (s *Service) lastAnswer(ctx context.Context, e gomail.InviteEvent, attendee string) (*givenAnswer, error) {
 	key := []any{e.UID, e.Recurrence, strings.ToLower(e.Organizer.Email), strings.ToLower(attendee)}
-	rows, err := s.db.Query(ctx, `SELECT a.status, a.note, a.stamp, a.outbox_id, COALESCE(o.state, 'done'), o.send_after, a.sequence, a.starts, a.ends
+	rows, err := s.db.Query(ctx, `SELECT a.status, a.note, a.stamp, a.outbox_id, COALESCE(o.state, 'done'), o.send_after, a.sequence, a.starts, a.ends, a.account_id
 		FROM invitation_answers a LEFT JOIN outbox o ON o.id = a.outbox_id
 		WHERE a.uid = ? AND a.recurrence = ? AND a.organizer = ? AND a.attendee = ? ORDER BY a.id DESC LIMIT 1`, key...)
 	if err != nil {
@@ -405,7 +406,7 @@ func (s *Service) lastAnswer(ctx context.Context, e gomail.InviteEvent, attendee
 	var last *givenAnswer
 	for _, r := range rows.Values {
 		last = &givenAnswer{InvitationAnswer: InvitationAnswer{Status: store.Str(r[0]), Note: store.Str(r[1]), At: time.Unix(store.Int(r[2]), 0),
-			OutboxID: store.Int(r[3]), State: answerState(store.Str(r[4])), SendAfter: unixMilli(r[5])},
+			OutboxID: store.Int(r[3]), AccountID: store.Int(r[9]), State: answerState(store.Str(r[4])), SendAfter: unixMilli(r[5])},
 			sequence: int(store.Int(r[6])), starts: store.Int(r[7]), ends: store.Int(r[8]), stamp: store.Int(r[2])}
 	}
 	rows, err = s.db.Query(ctx, `SELECT status, stamp, sequence, starts, ends FROM invitation_mail WHERE uid = ? AND recurrence = ? AND organizer = ? AND attendee = ?
@@ -803,7 +804,7 @@ func (s *Service) queueAnswer(ctx context.Context, o *openInvite, d Draft, answe
 	s.bus.Publish(events.Event{Type: events.OutboxChanged, AccountID: d.AccountID})
 	s.wakeSender(d.AccountID)
 	s.wakeWorker(d.AccountID)
-	return InvitationAnswer{Status: answer, Note: note, At: stamp, OutboxID: rs[3].LastInsertID, State: "queued", SendAfter: sendAfter}, nil
+	return InvitationAnswer{Status: answer, Note: note, At: stamp, OutboxID: rs[3].LastInsertID, AccountID: d.AccountID, State: "queued", SendAfter: sendAfter}, nil
 }
 
 // rowIDs is column i of rows as a JSON list.
