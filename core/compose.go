@@ -158,8 +158,8 @@ var afterDraftLoad func()
 // (CancelOutbox), or gone once the message may have gone out.
 var ErrStaleDraft = errors.New("draft changed since it was loaded")
 
-// checkWritable is ErrStaleDraft while an outbox item holds the draft. The
-// caller holds editMu, so no Send queues the draft until it unlocks.
+// checkWritable is ErrStaleDraft while an outbox item holds the draft, and
+// ErrDraftElsewhere while another device's does (ADR 0078). The caller holds editMu, so no Send queues the draft until it unlocks.
 func (s *Service) checkWritable(ctx context.Context, draftID int64) error {
 	rows, err := s.db.Query(ctx, "SELECT 1 FROM outbox WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts d WHERE d.id = outbox.draft_id AND "+
 		s.accessScope(ctx).drafts("d")+") LIMIT 1", draftID)
@@ -168,6 +168,9 @@ func (s *Service) checkWritable(ctx context.Context, draftID int64) error {
 	}
 	if len(rows.Values) > 0 {
 		return ErrStaleDraft
+	}
+	if h, err := s.heldDraft(ctx, draftID); err != nil || h != nil {
+		return cmp.Or(err, ErrDraftElsewhere)
 	}
 	return nil
 }
@@ -875,7 +878,7 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	rows, err := s.db.Query(ctx, `SELECT d.account_id, d.mode, d.source_message_id, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to,
 		d.subject, d.body_html, d.updated_at, d.revision, d.from_program, d.scheduled_for, COALESCE(i.id, 0),
 		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, ''), d.headers, d.read_receipt,
-		d.openpgp_sign, d.openpgp_encrypt, d.format
+		d.openpgp_sign, d.openpgp_encrypt, d.format, d.program
 		FROM drafts d LEFT JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
 		WHERE d.id = ? AND `+s.accessScope(ctx).drafts("d"), id)
 	if err != nil {
@@ -888,7 +891,7 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	d := Draft{ID: id, AccountID: store.Int(r[0]), Mode: store.Str(r[1]), SourceMessageID: store.Int(r[2]),
 		To: jsonList(store.Str(r[3])), Cc: jsonList(store.Str(r[4])), Bcc: jsonList(store.Str(r[5])),
 		ReplyTo: store.Str(r[6]), Subject: store.Str(r[7]), UpdatedAt: time.Unix(store.Int(r[9]), 0), Revision: store.Int(r[10]),
-		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
+		FromProgram: store.Int(r[11]) != 0, Program: store.Str(r[23]), ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
 		From:    fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17])),
 		Headers: decodeHeaders(store.Str(r[18])), ReadReceipt: store.Int(r[19]) != 0, Format: cmp.Or(store.Str(r[22]), FormatHTML)}
 	if d.HTML, err = s.sanitizeDraft(ctx, id, store.Str(r[8])); err != nil {
@@ -902,6 +905,14 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	}
 	if err := s.appleRelayDraft(ctx, &d); err != nil {
 		return Draft{}, err
+	}
+	if h, err := s.heldDraft(ctx, id); err != nil {
+		return Draft{}, err
+	} else if h != nil {
+		d.SendingFrom, d.SendingAt, d.SendingStarted = h.Name, time.Time{}, h.Started
+		if h.At != 0 {
+			d.SendingAt = time.UnixMilli(h.At)
+		}
 	}
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, cid FROM draft_attachments WHERE draft_id = ? ORDER BY id", id)
 	if err != nil {

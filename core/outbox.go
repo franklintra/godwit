@@ -169,20 +169,34 @@ func (s *Service) CancelOutbox(ctx context.Context, id int64) error {
 	return s.takeBack(ctx, id, "queued")
 }
 
-// takeBack deletes the item if it is in state with a draft, which it leaves
-// to the user again.
+// takeBack is takeBackItem for a call on the item, which its account's removal ends.
 func (s *Service) takeBack(ctx context.Context, id int64, state string) error {
+	rows, err := s.db.Query(ctx, "SELECT account_id FROM outbox WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	if len(rows.Values) > 0 {
+		if err := s.bind(ctx, store.Int(rows.Values[0][0])); err != nil {
+			return err
+		}
+	}
+	return s.takeBackItem(ctx, id, state)
+}
+
+// errOutboxGone: there is no such outbox item (any more).
+var errOutboxGone = errors.New("not found")
+
+// takeBackItem deletes the item if it is in state with a draft, which it
+// leaves to the user again.
+func (s *Service) takeBackItem(ctx context.Context, id int64, state string) error {
 	rows, err := s.db.Query(ctx, "SELECT account_id, raw_path, state, draft_id FROM outbox WHERE id = ?", id)
 	if err != nil {
 		return err
 	}
 	if len(rows.Values) == 0 {
-		return fmt.Errorf("outbox item %d not found", id)
+		return fmt.Errorf("outbox item %d %w", id, errOutboxGone)
 	}
 	r := rows.Values[0]
-	if err := s.bind(ctx, store.Int(r[0])); err != nil {
-		return err
-	}
 	rs, err := s.db.DurableTransaction(ctx, []sqlite.Statement{
 		{SQL: `UPDATE drafts SET scheduled_for = outbox.send_at FROM outbox
 			WHERE outbox.id = ? AND outbox.state = ? AND drafts.id = outbox.draft_id`, Args: []any{id, state}},
@@ -266,6 +280,9 @@ func (s *Service) ResolveOutbox(ctx context.Context, id int64, action string) er
 		// Queued, it leaves unattended (ADR 0003): audited in the transaction
 		// that queues it, which moveOutbox's would not take.
 		stmts := []sqlite.Statement{
+			// The user was told that another device may have sent it (mayLeave).
+			{SQL: `UPDATE sync_records SET leave = 'forced' WHERE kind = 'draft' AND local_id = (SELECT draft_id FROM outbox
+				WHERE id = ? AND state = 'failed' AND json_extract(failure, '$.reason') = ?)`, Args: []any{id, OutboxUnconfirmed}},
 			{SQL: `UPDATE outbox SET state = 'queued', attempts = 0, last_error = NULL, failure = NULL, send_after = ?, next_attempt_at = NULL
 				WHERE id = ? AND state IN ('send_uncertain', 'failed')`, Args: []any{s.clk().Now().UnixMilli(), id}},
 		}
@@ -273,7 +290,7 @@ func (s *Service) ResolveOutbox(ctx context.Context, id int64, action string) er
 			stmts = append(stmts, gateway.AuditChange(e, s.secrets.Redact, false))
 		}
 		rs, terr := s.db.DurableTransaction(ctx, stmts)
-		ok, err = terr == nil && rs[0].Changes == 1, terr
+		ok, err = terr == nil && rs[1].Changes == 1, terr
 	case "retry_now":
 		// Only while still queued: a stale button must not resend what has
 		// since become send_uncertain (#857), so anything else is a no-op.
@@ -447,7 +464,13 @@ func (s *Service) processOutbox(ctx context.Context, recv backend.Receiver, acco
 				}
 				continue
 			}
-			var ok bool
+			ok, err := s.mayLeave(ctx, o) // no other device sends it
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
 			for retry := true; retry; retry = err != nil && sa.retry(ctx, err) {
 				if _, err := sa.credentials(ctx); err != nil {
 					return err

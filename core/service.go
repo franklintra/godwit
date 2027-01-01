@@ -136,10 +136,21 @@ type Options struct {
 	// services, MCP servers, skills and instructions Godwit mirrors (ADR 0041);
 	// "" turns that off. The apps set ~/.godwit/external.
 	ExternalDir string
+	// Peer makes this the Godwit of a program (ADR 0078): its mail accounts
+	// come from the Godwit account, with no servers and no passwords, so it
+	// fetches and sends nothing. nil: a Godwit of the user's.
+	Peer *PeerOptions
 	// StopWithUI runs StopUIBackend once the last interface's connection
 	// ends, however it ended and whatever 后台收信 says: the backend of a
 	// mygo dev session goes with its interface (ADR 0038).
 	StopWithUI bool
+}
+
+// PeerOptions is what a program's Godwit is told at its start.
+type PeerOptions struct {
+	// Program is what the drafts it writes say wrote them (Draft.Program),
+	// whatever an MCP client calls itself.
+	Program string
 }
 
 // Service owns the database and event bus of one Godwit data directory.
@@ -326,6 +337,8 @@ type Service struct {
 
 	arch archiveState // the user's mail archive (archiveserver.go)
 
+	acct syncAccountState // the Godwit account (syncaccount.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -370,6 +383,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		clock: testClock, hookClock: testHookClock, pluginClock: testPluginClock, labelWake: make(chan struct{}, 1), summaryWake: make(chan struct{}, 1), securityWake: make(chan struct{}, 1), reclaimWake: make(chan struct{}, 1), abWake: make(chan struct{}, 1)}
 	perftrace.Mark("core.install_id")
 	s.extWake = make(chan struct{}, 1)
+	s.initSyncAccount()
 	s.journal = newServiceJournal()
 	s.bus.Tap(s.journal.record)
 	s.ledger = &runLedger{db: db, host: s}
@@ -547,6 +561,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
 	perftrace.Mark("core.address_books")
+	s.startSyncAccount(ctx)
 	s.startSimpleLogin()
 	s.startAppleRelay()
 	if err := s.ledger.recover(ctx); err != nil {
@@ -566,6 +581,7 @@ func (s *Service) Close() error {
 		s.callsClosed = true
 		s.callsMu.Unlock()
 		s.stopCalls(func(int64) bool { return true })
+		s.stopSyncAccount()
 		s.stopPlugins()
 		s.localHoldMu.Lock()
 		if s.localHoldStop != nil {

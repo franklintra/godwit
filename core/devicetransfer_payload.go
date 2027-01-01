@@ -1169,16 +1169,12 @@ func (m *deviceMap) link(ctx context.Context, p devicePayload, added []int64) er
 		if !ok {
 			continue
 		}
-		where, arg := "server_ref = ?", f.Ref
-		if f.Ref == "" {
-			where, arg = "server_ref IS NULL AND name = ?", f.Name
-		}
-		rows, err := s.db.Query(ctx, "SELECT id FROM folders WHERE account_id = ? AND "+where, aid, arg)
+		id, err := s.deviceFolderHere(ctx, aid, f)
 		if err != nil {
 			return err
 		}
-		if len(rows.Values) > 0 {
-			m.folders[f.ID] = store.Int(rows.Values[0][0])
+		if id != 0 {
+			m.folders[f.ID] = id
 		}
 	}
 	return m.addViews(ctx, p.Views)
