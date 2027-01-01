@@ -441,8 +441,9 @@ func (s *Service) ownSnoozes(ctx context.Context, accountID int64, cond string) 
 // pushSnoozes stores this device's new states in the account's snooze folder,
 // then lets the mail they name move there. A state cut off in its APPEND is
 // looked for first, and one that another device removed while its mail had yet
-// to move is stored again. A refusal undoes that one, whose mail has not moved
-// on the server, and is returned as ErrSnoozeRefused once the others went.
+// to move is stored again, under a new token. A refusal undoes that one, whose
+// mail has not moved on the server, and is returned as ErrSnoozeRefused once the
+// others went.
 func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accountID int64) error {
 	s.snoozeMu.Lock()
 	defer s.snoozeMu.Unlock()
@@ -495,15 +496,21 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 			if err != nil {
 				return err
 			}
+			if refs, err = s.undeleted(ctx, folderID, refs); err != nil {
+				return err
+			}
 			if len(refs) > 0 {
 				if err := s.snoozeStored(ctx, accountID, folderID, o, refs[0]); err != nil {
 					return err
 				}
 				continue
 			}
-			if _, err := s.db.Transaction(ctx, []sqlite.Statement{mailsync.HoldSnooze(o.token),
-				{SQL: "UPDATE snoozes SET status = 'queued' WHERE id = ? AND status != 'dropped'", Args: []any{o.id}}}); err != nil {
+			var renewed bool
+			if o, renewed, err = s.renewSnooze(ctx, accountID, o); err != nil {
 				return err
+			}
+			if !renewed { // undone meanwhile
+				continue
 			}
 		}
 		err := s.storeSnooze(ctx, recv, acc, folderID, folder, o)
@@ -524,6 +531,41 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 		}
 	}
 	return refused
+}
+
+// undeleted is refs without the state messages of the snooze folder that are
+// flagged \Deleted: removed, on a server that cannot expunge one alone.
+func (s *Service) undeleted(ctx context.Context, folderID int64, refs []backend.MessageRef) ([]backend.MessageRef, error) {
+	rows, err := s.db.Query(ctx, "SELECT server_ref FROM snooze_locations WHERE folder_id = ? AND deleted != 0", folderID)
+	if err != nil {
+		return nil, err
+	}
+	gone := map[backend.MessageRef]bool{}
+	for _, r := range rows.Values {
+		gone[backend.MessageRef(store.Str(r[0]))] = true
+	}
+	return slices.DeleteFunc(refs, func(ref backend.MessageRef) bool { return gone[ref] }), nil
+}
+
+// renewSnooze readies o, which the server does not have or no longer, to be
+// stored again: under a new token, which the mail it has yet to move waits for.
+// The device that removed it may remember the old one as removed, and would
+// remove that again. ok is false when the user took o back.
+func (s *Service) renewSnooze(ctx context.Context, accountID int64, o ownSnooze) (_ ownSnooze, ok bool, err error) {
+	token := mail.SnoozeToken()
+	res, err := s.db.Transaction(ctx, append([]sqlite.Statement{
+		{SQL: `INSERT INTO snoozes(account_id, token, kind, seq, until, created_at, status, noticed_at)
+			SELECT account_id, ?, kind, seq, until, created_at, 'queued', noticed_at FROM snoozes WHERE id = ? AND status != 'dropped'`, Args: []any{token, o.id}},
+		{SQL: `INSERT INTO snooze_mail(snooze_id, message_id_hdr) SELECT n.id, k.message_id_hdr FROM snoozes n JOIN snooze_mail k ON k.snooze_id = ?
+			WHERE n.account_id = ? AND n.token = ?`, Args: []any{o.id, accountID, token}},
+		mailsync.HoldSnooze(o.token),
+		mailsync.RenameSnooze(o.token, token),
+	}, dropSnooze(o.id)...))
+	if err != nil || res[0].Changes == 0 {
+		return o, false, err
+	}
+	o.id, o.token, o.status = res[0].LastInsertID, token, "queued"
+	return o, true, nil
 }
 
 // storeSnooze APPENDs o. The row says so first, so that after a crash the next

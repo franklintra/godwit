@@ -347,6 +347,12 @@ func HoldSnooze(token string) sqlite.Statement {
 	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.due_at', ?) WHERE attempts = 0 AND " + snoozeOps, Args: []any{heldAt, token}}
 }
 
+// RenameSnooze has the state's moves that have not been sent wait for the
+// state to, which says the same in its place.
+func RenameSnooze(token, to string) sqlite.Statement {
+	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.snooze', ?) WHERE " + snoozeOps, Args: []any{to, token}}
+}
+
 // UnsentSnoozes are the tokens of the account's states whose moves wait to be
 // pushed.
 func UnsentSnoozes(ctx context.Context, db *store.DB, accountID int64) (map[string]bool, error) {
