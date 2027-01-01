@@ -129,7 +129,7 @@ struct ComposeView: View {
                 BodyEditor(session: session, focus: $focus)
                     .padding(.horizontal, 11) // the text view's own margin makes it 16
                     .padding(.top, 8)
-                    .disabled(session.isSending)
+                    .disabled(session.isSending || session.isWithWit)
                     .modifier(ImagePaste { images in Task { for image in images { await session.attach(image.file) } } })
                 AttachmentRows(session: session)
                 QuoteSection(session: session)
@@ -229,7 +229,8 @@ struct ComposeView: View {
             }
         }
         if !request.warning.isEmpty { banner("Il manque des fichiers", request.warning) {} }
-        if session.draft.fromProgram {
+        WitUndoLine(session: session)
+        if session.draft.fromProgram, !session.isWitsOnly {
             banner("Brouillon d'un programme", "Vérifiez les destinataires et le texte avant de l'envoyer.") {}
         }
     }
