@@ -52,7 +52,8 @@ type palette struct {
 	typed     string      // query as the last frame had it, to tell a / typed
 
 	sel    int       // into rows
-	hover  int       // the row the pointer was over last frame, -1 for none
+	picked bool      // the arrows put sel on its row, which asks the archive (palItem.asks)
+	hover  int       // the row the pointer is over, -1 for none
 	scroll bool      // the arrows moved sel: bring it into view
 	rows   []palItem // as last built, which the keys act on
 
@@ -76,6 +77,7 @@ type palItem struct {
 	unread           bool
 	open             func()
 	stay             bool                 // choosing it leaves the palette open
+	asks             bool                 // choosing it sends the search to the archive: ↵ does only once the arrows chose it
 	hit              *core.ArchiveHit     // an archived mail's, for its preview card
 	msg              *core.MessageSummary // a mail's, for its preview card
 	acts             func() []palAct      // its ⌥↵ menu; nil for none
@@ -109,12 +111,18 @@ func (p *palette) view() {
 		if p.open && !p.asking && (!p.started || p.query != p.asked || p.kind != p.askedKind) {
 			p.find()
 		}
+		p.leaveArchive()
 		groups = p.groups()
 		p.rows = p.rows[:0]
 		for _, g := range groups {
 			p.rows = append(p.rows, g.items...)
 		}
 		p.sel = min(max(p.sel, 0), max(len(p.rows)-1, 0))
+		if p.sel < len(p.rows) && !p.chosen(p.sel) { // no one chose to ask the archive: the first other row is the choice
+			if i := slices.IndexFunc(p.rows, func(it palItem) bool { return !it.asks }); i >= 0 {
+				p.sel = i
+			}
+		}
 		p.m.acts = p.menuActs()
 	})
 	// The panel is made anew as it opens to ask Wit or to search, its
@@ -227,6 +235,7 @@ func (p *palette) panel(groups *[]palGroup) {
 			case p.found() == 0 && p.hf:
 				kit.Text(i18n.T("mail.search.empty_filtered"), t.Text.Xs).Style(s.TextColor(t.Muted), s.Padding(th.Space(6), th.Space(4)), s.AlignSelf(s.Center))
 			}
+			p.hover = -1 // the rows are new: the pointer says again which one it is over
 			i := 0
 			for _, g := range *groups {
 				head := g.title
@@ -237,10 +246,18 @@ func (p *palette) panel(groups *[]palGroup) {
 				for _, it := range g.items {
 					row := i
 					p.row(i, it).OnHover(func(in bool) {
-						if in && row != p.sel && !p.m.open { // the menu stays on its row
-							p.sel = row // the pointer moved onto a row; keys move it from there
-							live.Bump()
+						switch {
+						case in:
+							p.hover = row
+							if row != p.sel && !p.m.open { // the menu stays on its row
+								p.sel, p.picked = row, false // the pointer moved onto a row; keys move it from there
+							}
+						case p.hover == row:
+							p.hover = -1
+						default:
+							return
 						}
+						live.Bump()
 					})
 					i++
 				}
@@ -277,12 +294,24 @@ func palHead(title string) {
 	kit.Text(title, t.Text.Xs).Style(s.FontWeight(500)).Style(s.TextColor(t.Muted)).Style(s.Padding(th.Space(2), th.Space(2.5), th.Space(1), th.Space(2.5)))
 }
 
+// chosen reports whether rows[i] shows as the choice. A row that asks the
+// archive is none by being first, only under the pointer or the arrows.
+func (p *palette) chosen(i int) bool {
+	return i == p.sel && (p.runs(i) || i == p.hover)
+}
+
+// runs reports whether ↵ may run rows[i]. The pointer on a row that asks the
+// archive is not enough: a row can come under one that rests.
+func (p *palette) runs(i int) bool {
+	return i < len(p.rows) && (!p.rows[i].asks || p.picked)
+}
+
 // row is rows[i], one line: its icon, title, the muted line after it, an
 // unread dot and the time; selected, the menu's button and ↵ in its place.
 func (p *palette) row(i int, it palItem) ui.Element {
 	c := ui.Current()
 	t, th := theme.Of(), ui.Untrack(c.Theme)
-	chosen := live.F(func() bool { return i == p.sel })
+	chosen := live.F(func() bool { return p.chosen(i) })
 	r := kit.PaletteRow(chosen).Label(it.title).Style(s.Gap(th.Space(2.5))).OnClick(func() { defer live.Bump(); p.choose(i) })
 	// The keys moved the choice here: bring it into sight.
 	ui.Watch(live.F(func() bool { return i == p.sel && p.scroll }), func(scroll, _ bool) {
@@ -322,7 +351,7 @@ func (p *palette) row(i int, it palItem) ui.Element {
 			if it.acts != nil {
 				kit.IconButton("ellipsis", i18n.T("palette.more"), kit.ButtonOpts{Variant: kit.Ghost, Size: kit.SizeSm}).OnClick(live.H(p.openMenu))
 			}
-			kit.Kbd("↵").Style(s.NoShrink(true))
+			live.Show(func() bool { return p.runs(i) }, func() { kit.Kbd("↵").Style(s.NoShrink(true)) })
 		}, func() {
 			meta := it.meta
 			if meta == "" && !it.when.IsZero() {
@@ -356,10 +385,15 @@ func (p *palette) key(k ui.TextKey) bool {
 		p.removeFilter(len(p.filters) - 1)
 	case k.Mods == 0 && (k.Key == ui.KeyDown || k.Key == ui.KeyUp):
 		if n > 0 {
-			p.sel, p.scroll = wrapStep(p.sel, n, k.Key == ui.KeyUp), true
+			if k.Key == ui.KeyUp || p.chosen(p.sel) { // else ↓ goes to the row no one chose yet, where sel is
+				p.sel = wrapStep(p.sel, n, k.Key == ui.KeyUp)
+			}
+			p.picked, p.scroll = p.rows[p.sel].asks, true
 		}
 	case k.Mods == 0 && k.Key == ui.KeyEnter:
-		p.choose(p.sel)
+		if p.runs(p.sel) {
+			p.choose(p.sel)
+		}
 	case k.Mods == ui.Alt && k.Key == ui.KeyEnter:
 		p.openMenu()
 	case k.Mods == 0 && (k.Key == ui.KeyLeft || k.Key == ui.KeyRight) && k.Text() == "":
@@ -406,7 +440,7 @@ func (p *palette) choose(i int) {
 // each kind's first page in its own tab.
 func (p *palette) find() {
 	a := p.a
-	p.asked, p.askedKind, p.started, p.sel = p.query, p.kind, true, 0
+	p.asked, p.askedKind, p.started, p.sel, p.picked = p.query, p.kind, true, 0, false
 	p.m.open = false
 	sf := p.sf()
 	q := core.FindQuery{SearchQuery: sf.query(a.clock.Now(), sf.acc, p.query), Kind: paletteKinds[p.kind]}

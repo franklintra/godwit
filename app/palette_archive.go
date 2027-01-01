@@ -2,7 +2,7 @@ package app
 
 // ⌘K's search of the user's mail archive (docs/adr/0075-mail-archive.md): a
 // row under the results, and what it finds as a group of its own. Only that
-// row asks the archive.
+// row asks the archive, on a click or on ↵ after the arrows chose it.
 
 import (
 	"cmp"
@@ -27,7 +27,7 @@ type archiveFind struct {
 	run   latest
 	hits  []core.ArchiveHit
 	next  int
-	words bool // the archive could only search by words
+	words bool // the archive could search the words but not their meaning
 	err   error
 }
 
@@ -98,8 +98,21 @@ func (p *palette) searchArchive(more bool) {
 		if f.err = err; err != nil {
 			return
 		}
-		f.hits, f.next, f.words = append(f.hits, page.Hits...), page.Next, !page.Meaning
+		f.hits, f.next, f.words = append(f.hits, page.Hits...), page.Next, !page.Meaning && q.Text != "" // a sender alone has no meaning to search
 	})
+}
+
+// leaveArchive ends an archive search that nobody waits for any more, as the
+// palette closed or other words were typed: the server runs only two at once.
+func (p *palette) leaveArchive() {
+	f := &p.arch
+	if !f.run.loading || p.open && f.key == p.archiveKey() {
+		return
+	}
+	f.run.Stop()
+	if len(f.hits) == 0 { // else what it found stays, and the next page is offered again
+		f.key = ""
+	}
 }
 
 // archiveGroup is the archive's part of the results: the row that searches
@@ -111,7 +124,7 @@ func (p *palette) archiveGroup() palGroup {
 		return palGroup{}
 	}
 	f := &p.arch
-	search := palItem{icon: "archive", title: i18n.T("palette.archive"), stay: true, open: func() { p.searchArchive(false) }}
+	search := palItem{icon: "archive", title: i18n.T("palette.archive"), stay: true, asks: true, open: func() { p.searchArchive(false) }}
 	if len(without) > 0 {
 		search.sub = i18n.Tf("palette.archive.without", strings.Join(without, ", "))
 	}
@@ -137,9 +150,9 @@ func (p *palette) archiveGroup() palGroup {
 		g.items = append(g.items, palItem{icon: "archive", title: i18n.T("palette.archive.searching"), stay: true, open: func() {}})
 	case f.err != nil:
 		again := f.next > 0
-		g.items = append(g.items, palItem{icon: "triangle-alert", title: humanize(f.err), sub: i18n.T("common.retry"), stay: true, open: func() { p.searchArchive(again) }})
+		g.items = append(g.items, palItem{icon: "triangle-alert", title: humanize(f.err), sub: i18n.T("common.retry"), stay: true, asks: true, open: func() { p.searchArchive(again) }})
 	case f.next > 0:
-		g.items = append(g.items, palItem{icon: "archive", title: i18n.T("palette.archive.more"), stay: true, open: func() { p.searchArchive(true) }})
+		g.items = append(g.items, palItem{icon: "archive", title: i18n.T("palette.archive.more"), stay: true, asks: true, open: func() { p.searchArchive(true) }})
 	case none:
 		g.items = append(g.items, palItem{icon: "archive", title: i18n.T("palette.archive.none"), stay: true, open: func() {}})
 	}
