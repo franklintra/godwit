@@ -368,7 +368,8 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 	if op.Before != nil {
 		tok = op.Before.Token
 	}
-	if tok != "" {
+	retry := tok != ""
+	if retry {
 		// A copy flagged as deleted may be gone any time: that one proves nothing.
 		sr, err := c.UIDSearch(&imap.SearchCriteria{Flag: []imap.Flag{imap.Flag(tok)}, NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
 		if err != nil {
@@ -403,10 +404,12 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 	if _, err := selectAt(c, op.At); err != nil {
 		return backend.Result{}, err
 	}
-	if slices.Contains(srcFlags, imap.FlagDeleted) {
+	marked := slices.ContainsFunc(srcFlags, func(f imap.Flag) bool { return strings.HasPrefix(strings.ToLower(string(f)), copyTokenPrefix) })
+	if slices.Contains(srcFlags, imap.FlagDeleted) && (retry || marked) {
 		// The last attempt flagged it once it had its copy, which another device
 		// has taken on since. Or another device's move was cut off there. The new
-		// copy must not carry the flag, or any client may remove it.
+		// copy must not carry the flag, or any client may remove it. One that a
+		// client set for the user is his.
 		if err := storeFlags(c, uid, imap.StoreFlagsDel, []imap.Flag{imap.FlagDeleted}); err != nil {
 			return backend.Result{}, err
 		}
