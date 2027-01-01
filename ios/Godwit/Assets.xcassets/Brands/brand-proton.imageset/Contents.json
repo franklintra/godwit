@@ -1,0 +1,15 @@
+{
+  "images": [
+    {
+      "filename": "proton.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "brand-icons.py",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true
+  }
+}

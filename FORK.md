@@ -39,6 +39,20 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   set-up shares: when upstream changes the `INSERT INTO accounts` of `AddAccount`, change it there. The table
   `device_routes` is in `store.ForkMigrations`.
 
+- Fork only: the search of the user's mail archive (ADR 0075; `core/archivesearch.go`, `core/archiveserver.go`,
+  `app/palette_archive.go`, `app/archived.go`, `app/settings_archive.go`). `NewDraft` goes through `newDraft`, which also
+  answers a mail that is not stored: when upstream changes `NewDraft` or `buildDraft`, change it there. `threadHeaders`
+  reads the table `archived_drafts`, which is in `store.ForkMigrations`.
+
+- Fork only: snooze (ADR 0076; `core/snooze*.go`, `core/mail/snooze.go`, `core/mailsync/snooze*.go`,
+  `backend/imapbackend/claim.go`, `app/snooze.go`). The mail waits in the folder `Godwit En attente` with a state message.
+  The sync keeps state messages out of `messages`: when upstream changes what a sync stores or counts of a folder
+  (`Held`, `HeldRefs`, `HeldCount`, `KnownIDs`, `applyFlags`, `resetFolder`, `locate`), keep the `snooze_locations` part.
+  `mail.DeliveryHeaders` must stay in the `headerFields` of a sync: they tell a state message from a stranger's mail.
+  A change of mail follows it between the inbox and the snooze folder: when upstream changes how a move ends (`lostSource`,
+  `claim`, `unclaimable`) or `QueueMove`, keep `movePayload.Asked`, `After`, `follow`, `leftInbox`, `putAway` and `rejoin`.
+  The tables are in `store.ForkMigrations`. After such a merge, run the storm (`core/snooze_storm_test.go`) with many seeds.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

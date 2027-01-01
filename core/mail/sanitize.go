@@ -605,6 +605,32 @@ func ReplaceImages(src string, f func(s string) string) string {
 	return render(root)
 }
 
+// WithoutCIDImages is received HTML without the images of its own parts
+// (cid:), for a reader that cannot get those parts: an <img> left without a
+// source keeps an empty box on the page.
+func WithoutCIDImages(src string) string {
+	if !strings.Contains(strings.ToLower(src), "cid:") {
+		return src
+	}
+	doc, err := html.Parse(strings.NewReader(src))
+	if err != nil {
+		return src
+	}
+	var gone []*html.Node
+	walkNodes(doc, func(n *html.Node) {
+		if n.Type != html.ElementNode || n.DataAtom != atom.Img {
+			return
+		}
+		if s, _ := attr(n, "src"); strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "cid:") {
+			gone = append(gone, n)
+		}
+	})
+	for _, n := range gone {
+		n.Parent.RemoveChild(n)
+	}
+	return render(doc)
+}
+
 // RemoteImages are the http(s) image sources of a sanitized body (kept by
 // Sanitize with loadRemote): its <img> sources and CSS background images, in
 // order, each once.

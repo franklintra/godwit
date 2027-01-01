@@ -31,6 +31,7 @@ type folder struct {
 	filled         time.Time
 	snapshotNeeded bool
 	exists         uint32 // the message count this round's SELECT reported
+	whole          bool   // SyncRequest.Whole picked it
 }
 
 func newFolder(name string, role backend.Role, st backend.FolderState) *folder {
@@ -121,7 +122,8 @@ func (l heldLocal) Lost(ctx context.Context) ([]string, error) {
 }
 
 // Sync runs one sync round: the folder list, then each folder's new mail,
-// backfill and flags, the inbox first and the others in LIST order. With
+// backfill and flags: the folders SyncRequest.Whole picks, the inbox, then the
+// others in LIST order. With
 // CONDSTORE, flags go by increments (ADR 0061) unless
 // FolderState.SnapshotNeeded asks for a whole FolderSnapshot. A folder the
 // server refuses is skipped, so it cannot hold back the others' arrivals
@@ -171,7 +173,9 @@ func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit fun
 			if strings.EqualFold(string(ref), "INBOX") {
 				role = backend.RoleInbox
 			}
-			folders = append(folders, newFolder(string(ref), role, req.Folders[ref]))
+			f := newFolder(string(ref), role, req.Folders[ref])
+			f.whole = req.Whole != nil && req.Whole(backend.Folder{Ref: ref, Name: string(ref), Role: role})
+			folders = append(folders, f)
 		}
 	} else {
 		folders, err = s.folders(ctx)
@@ -238,12 +242,25 @@ func (r *Receiver) Sync(ctx context.Context, req backend.SyncRequest, commit fun
 	return s.more, nil
 }
 
-// rank orders a round's folders: the inbox, where new mail lands, first.
+// rank orders a round's folders: those SyncRequest.Whole picks, which tell a
+// mail that comes back from a new one, then the inbox, where new mail lands.
 func rank(f *folder) int {
-	if f.role == backend.RoleInbox {
+	switch {
+	case f.whole:
 		return 0
+	case f.role == backend.RoleInbox:
+		return 1
 	}
-	return 1
+	return 2
+}
+
+// window is how much of f's mail the round keeps: SyncRequest.Window, or
+// everything for one SyncRequest.Whole picked.
+func (s *syncer) window(f *folder) backend.Window {
+	if f.whole {
+		return backend.Window{}
+	}
+	return s.req.Window
 }
 
 // saveMod commits the account cursor when a flags pass advanced it. On a
@@ -317,7 +334,9 @@ func (s *syncer) folders(ctx context.Context) ([]*folder, error) {
 		f := folderOf(d, rs[i])
 		listed[f.Ref] = true
 		page.Changes = append(page.Changes, backend.FolderUpdated{Folder: f})
-		out = append(out, newFolder(d.Mailbox, rs[i], s.req.Folders[f.Ref]))
+		nf := newFolder(d.Mailbox, rs[i], s.req.Folders[f.Ref])
+		nf.whole = s.req.Whole != nil && s.req.Whole(f)
+		out = append(out, nf)
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -384,7 +403,7 @@ func (s *syncer) put(f *folder, changes []backend.Change, state bool) error {
 // reported, 0 when none: at or below the last UID plus one, nothing is new,
 // and the UID SEARCH is skipped.
 func (s *syncer) fetchNew(ctx context.Context, f *folder, n, next uint32) error {
-	limit := s.req.Window.Newest
+	limit := s.window(f).Newest
 	if n == 0 {
 		return s.advance(f, f.last, nil)
 	}
@@ -518,6 +537,9 @@ func (s *syncer) fetchImport(ctx context.Context, f *folder, set imap.NumSet, ba
 	if msgs, err = s.c.Fetch(set, opts).Collect(); err != nil {
 		return nil, 0, nil, err
 	}
+	if !s.gmail { // Gmail's are asked for one by one below
+		msgs = slices.DeleteFunc(msgs, flagsOnly)
+	}
 	for _, m := range msgs {
 		top = max(top, uint32(m.UID))
 	}
@@ -563,6 +585,13 @@ func (s *syncer) fetchImport(ctx context.Context, f *folder, set imap.NumSet, ba
 	}
 	msgs, err = s.c.Fetch(imap.UIDSetNum(rest...), s.importItems()).Collect()
 	return msgs, top, located, err
+}
+
+// flagsOnly reports whether m is no answer to a FETCH of importItems: a server
+// tells of a change of flags in a FETCH of its own, also of a message that came
+// meanwhile, and "1:*" has that one too. The next round fetches it whole.
+func flagsOnly(m *imapclient.FetchMessageBuffer) bool {
+	return m.RFC822Size == 0 && m.BodyStructure == nil && len(m.BodySection) == 0
 }
 
 // gmailID is m's X-GM-MSGID as a ServerID: decimal text, "" when not fetched.
@@ -633,7 +662,7 @@ func byUID(x, y *imapclient.FetchMessageBuffer) int { return cmp.Compare(x.UID, 
 // window never deletes mail. A count pages only below the oldest held UID:
 // the snapshot checks for holes above that UID, including omitted imports.
 func (s *syncer) backfill(ctx context.Context, f *folder, n uint32) error {
-	limit := s.req.Window.Newest
+	limit := s.window(f).Newest
 	if f.last == 0 {
 		return nil
 	}
@@ -689,7 +718,7 @@ func (s *syncer) backfill(ctx context.Context, f *folder, n uint32) error {
 // it diffs the whole window rather than paging below the oldest held UID. A
 // window filled once is not searched again until it grows (Filled).
 func (s *syncer) backfillRange(ctx context.Context, f *folder) error {
-	since := s.req.Window.Since
+	since := s.window(f).Since
 	mark := time.Unix(0, 0)
 	if !since.IsZero() {
 		mark = since
@@ -752,6 +781,9 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 			// A FETCH that omitted the entire first page is not an empty folder.
 			return s.retrySnapshot(f)
 		}
+		if err := s.emptied(ctx, f); err != nil {
+			return err
+		}
 		return s.snapshotDone(f)
 	}
 	var set imap.UIDSet
@@ -807,6 +839,20 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 		return s.retrySnapshot(f)
 	}
 	return s.snapshotDone(f)
+}
+
+// emptied drops what local storage holds of f, a folder that no message was
+// ever fetched from and that is empty: a message moved there from here, which
+// another client has moved on since.
+func (s *syncer) emptied(ctx context.Context, f *folder) error {
+	if f.exists != 0 {
+		return nil
+	}
+	held, err := s.held(ctx, f)
+	if err != nil || len(held) == 0 {
+		return err
+	}
+	return s.put(f, []backend.Change{backend.FolderSnapshot{Folder: f.fref()}}, false)
 }
 
 // confirmGone asks the server again about the held locations of f that a

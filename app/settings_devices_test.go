@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -65,17 +66,36 @@ func TestSettingsDeviceTransfer(t *testing.T) {
 		t.Error("the account is still left out")
 	}
 
-	p, err := phone.ReceiveDeviceTransfer(context.Background(), h.device().offer.URL, "iPhone de test")
-	if err != nil {
+	// The device that scans it waits for the user, who compares the numbers.
+	p, done := core.DeviceTransferPreview{}, make(chan error, 1)
+	go func() {
+		var err error
+		p, err = phone.ReceiveDeviceTransfer(context.Background(), h.device().offer.URL, "iPhone de test")
+		done <- err
+	}()
+	h.see(i18n.Tf("settings.device.asks", "iPhone de test (127.0.0.1)"))
+	check := h.deviceState().Check
+	h.see(check[:3] + " " + check[3:])
+	if h.tt.HasText(i18n.T("settings.device.warning")) {
+		t.Error("the code still shows")
+	}
+
+	// Who cannot unlock the computer cannot allow it.
+	h.plat.stranger.Store(true)
+	h.click(i18n.T("settings.device.allow"))
+	h.until("the system asked", func() bool { return h.callArg("Authenticate") != "" && !h.device().asked })
+	if st := h.deviceState(); st.Phase != core.DevicePhaseAsking {
+		t.Errorf("allowed without the user: %+v", st)
+	}
+	h.plat.stranger.Store(false)
+	h.click(i18n.T("settings.device.allow"))
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	if len(p.Accounts) != 1 || p.Accounts[0].Host != "mail.tail.example" || p.Accounts[0].Problem != "" {
 		t.Errorf("the phone got %+v", p.Accounts)
 	}
 	h.see(i18n.Tf("settings.device.taken", "iPhone de test (127.0.0.1)"))
-	if h.tt.HasText(i18n.T("settings.device.warning")) {
-		t.Error("the code still shows")
-	}
 	h.click(i18n.T("common.done"))
 	h.until("the dialog closed", func() bool { return !h.device().open && h.deviceState() == core.DeviceTransferState{} })
 	if d := h.device(); d.offer.URL != "" || d.code != nil {
@@ -111,6 +131,53 @@ func TestSettingsDeviceTransferEnds(t *testing.T) {
 	h.see(i18n.T("settings.device.expired"))
 	h.click(i18n.T("settings.device.new"))
 	h.see(i18n.T("settings.device.waiting"))
+}
+
+func TestSettingsDeviceTransferRefused(t *testing.T) {
+	h, _, phone := deviceHarness(t)
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.waiting"))
+	done := make(chan error, 1)
+	url := h.device().offer.URL
+	go func() {
+		_, err := phone.ReceiveDeviceTransfer(context.Background(), url, "iPhone de test")
+		done <- err
+	}()
+	h.see(i18n.Tf("settings.device.asks", "iPhone de test (127.0.0.1)"))
+	h.click(i18n.T("settings.device.refuse"))
+	if err := <-done; !errors.Is(err, core.ErrDeviceTransferRefused) {
+		t.Errorf("the phone got %v", err)
+	}
+	h.see(i18n.Tf("settings.device.refused", "iPhone de test (127.0.0.1)"))
+	h.click(i18n.T("settings.device.new"))
+	h.see(i18n.T("settings.device.waiting"))
+}
+
+// The device goes away while the user is at the system's prompt: nothing is
+// handed over, and no other device takes its place on screen.
+func TestSettingsDeviceTransferGone(t *testing.T) {
+	h, _, phone := deviceHarness(t)
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.waiting"))
+	url := h.device().offer.URL
+	ctx, leave := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	go func() {
+		_, err := phone.ReceiveDeviceTransfer(ctx, url, "iPhone de test")
+		done <- err
+	}()
+	h.see(i18n.Tf("settings.device.asks", "iPhone de test (127.0.0.1)"))
+	h.plat.onAuthenticate = func() {
+		leave()
+		if err := <-done; err == nil {
+			t.Error("the phone did not leave")
+		}
+	}
+	h.click(i18n.T("settings.device.allow"))
+	h.see(i18n.Tf("settings.device.gone", "iPhone de test (127.0.0.1)"))
+	if h.tt.HasText(i18n.T("settings.device.allow")) {
+		t.Error("it still asks")
+	}
 }
 
 // A device that took everything and did not say so: the user reads which one.

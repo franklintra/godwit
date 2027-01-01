@@ -355,3 +355,19 @@ func TestGmailArrivalRecoveredAfterInterruptedRound(t *testing.T) {
 	e.rulesIdle(t)
 	assert.Equal(t, 1, e.count(t, "SELECT count(*) FROM events_log WHERE type = 'message.received' AND message_id = ?", id))
 }
+
+// Another device archives a mail while this one has a change of its flags to
+// send: the mail leaves the inbox here too.
+func TestGmailArchivedElsewhereBeforeFlags(t *testing.T) {
+	im, ds := newDevices(t, 2, testmail.Gmail())
+	a, b := ds[0], ds[1]
+	im.AddGmail(eml("m@x", "Bob <bob@example.com>", "alice@example.org", "m", dayAt(5), "x"), nil, "INBOX", testmail.GmailAllMail)
+	a.sync(t)
+	b.sync(t)
+	require.NoError(t, b.s.SetFlags(bg, []int64{b.idOf(t, "m@x")}, []string{`\Seen`}, nil))
+	require.NoError(t, a.s.MoveToRole(bg, []int64{a.idOf(t, "m@x")}, "archive"))
+	a.sync(t)
+	b.sync(t)
+	require.Empty(t, b.inbox(t))
+	require.Contains(t, serverFolder(t, a, testmail.GmailAllMail)[0].flags, imap.FlagSeen)
+}

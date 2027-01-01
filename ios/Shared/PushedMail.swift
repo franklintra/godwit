@@ -12,6 +12,15 @@ struct PushedMail: Codable, Hashable, Sendable {
     /// Its Message-ID header; "" when the relay had no room for it.
     var messageID = ""
     var date = ""
+    /// The sign-in code the relay found in the whole mail.
+    var code: String?
+
+    /// What the notification says of the text. iOS reads a code there and offers
+    /// it above the keyboard, so it comes first, even when the preview lacks it.
+    var preview: String {
+        guard let code, !code.isEmpty else { return snippet }
+        return "Code : \(code)" + (snippet.isEmpty ? "" : "\n" + snippet)
+    }
 
     var sender: String { fromName.isEmpty ? from : fromName }
     var received: Date { (try? Date(date, strategy: .iso8601)) ?? (try? Date(date, strategy: .iso8601WithFractions)) ?? .now }
@@ -58,4 +67,6 @@ enum MailNotification {
     static let sealed = "e"
     /// userInfo: the reply a local notification is about (MailJobs).
     static let job = "job"
+    /// userInfo: the engine's conversation that comes back (Snoozes).
+    static let thread = "thread"
 }

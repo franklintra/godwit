@@ -24,7 +24,16 @@ struct PairingView: View {
         }
         .interactiveDismissDisabled(flow.isApplying)
         .task(id: link) { takeLink() }
-        .onDisappear { flow.stop() }
+        .task(id: model.transfers) { await flow.follow(model) }
+        #if DEBUG
+        .onAppear { Demo.scan = { flow.open($0, model: model) } }
+        #endif
+        // The other device's user may take two minutes: this one must not lock meanwhile.
+        .onChange(of: flow.isReceiving) { _, now in UIApplication.shared.isIdleTimerDisabled = now }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            flow.stop()
+        }
     }
 
     private var isDone: Bool { if case .done = flow.step { true } else { false } }
@@ -34,6 +43,15 @@ struct PairingView: View {
         case .scan where link != nil: Color.clear // about to be refused: no camera for it
         case .scan:
             CodeScanner { flow.open($0, model: model) }
+        case .receiving where !flow.check.isEmpty:
+            VStack(spacing: 20) {
+                Text("Autorisez cet \(PairingUI.device) sur l'autre appareil").font(.title2.bold())
+                CheckNumber(digits: flow.check)
+                Text("L'autre appareil doit afficher le même numéro. S'il est différent, refusez.").foregroundStyle(.secondary)
+                ProgressView().padding(.top, 8)
+            }
+            .multilineTextAlignment(.center).frame(maxWidth: 440).padding(32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .receiving:
             VStack(spacing: 16) {
                 ProgressView().controlSize(.large)
@@ -72,12 +90,13 @@ struct PairingView: View {
         return switch why {
         case .unreachable:
             """
-            Connectez cet \(device) au même réseau Wi-Fi que le Mac.
+            Connectez cet \(device) au même réseau Wi-Fi que l'autre appareil.
             Dans Réglages › Apps › Godwit, autorisez l'accès au réseau local.
             Le code ne sert que trois minutes : s'il n'est plus affiché, affichez-en un nouveau.
             """
-        case .fromOutside: "Pour votre sécurité, Godwit n'ouvre pas un code venu d'une autre app ou d'une page web. Affichez le code sur votre Mac, puis scannez-le ici."
+        case .fromOutside: "Pour votre sécurité, Godwit n'ouvre pas un code venu d'une autre app ou d'une page web. Affichez le code sur votre autre appareil, puis scannez-le ici."
         case .wrongCode: "Il a peut-être expiré, ou déjà servi. Affichez un nouveau code sur l'autre appareil, puis scannez-le."
+        case .refused: "Rien n'a été envoyé. Pour réessayer, affichez-y un nouveau code, puis autorisez cet \(device)."
         case .version: "Mettez Godwit à jour sur les deux appareils, puis affichez un nouveau code."
         case .other(let text): text
         }
@@ -106,7 +125,7 @@ private struct TransferPreview: View {
         List {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
+                    Image(systemName: "macbook.and.iphone").font(.system(size: 44)).foregroundStyle(.tint).accessibilityHidden(true)
                     Text(verbatim: preview.from.isEmpty ? "Appareil sans nom" : preview.from).font(.title2.bold())
                     Text("propose de configurer cet \(PairingUI.device).").foregroundStyle(.secondary)
                 }
@@ -163,15 +182,17 @@ private struct TransferPreview: View {
         var out: [(name: String, host: String, note: String)] = []
         if !preview.proxyHost.isEmpty { out.append(("Proxy", preview.proxyHost, "Toutes les connexions passeront par ce serveur.")) }
         if !preview.simpleLoginHost.isEmpty { out.append(("Adresses masquées", preview.simpleLoginHost, "")) }
-        if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replaced)) }
+        if !preview.pushHost.isEmpty { out.append(("Notifications", preview.pushHost, replacing(preview.pushReplaces, by: preview.pushHost))) }
+        if !preview.archiveHost.isEmpty { out.append(("Archive", preview.archiveHost, replacing(preview.archiveReplaces, by: preview.archiveHost))) }
         return out
     }
 
-    private var replaced: String {
-        switch preview.pushReplaces {
+    /// What becomes of the server of that kind that this device has.
+    private func replacing(_ old: String, by new: String) -> String {
+        switch old {
         case "": ""
-        case preview.pushHost: "La clé enregistrée sera remplacée."
-        default: "Remplace \(preview.pushReplaces)."
+        case new: "La clé enregistrée sera remplacée."
+        default: "Remplace \(old)."
         }
     }
 
@@ -208,7 +229,7 @@ private struct TransferAccountRow: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 12) {
-                AccountMark(name: account.name, email: account.email)
+                AccountMark(name: account.name, email: account.email, host: account.host)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: account.email).foregroundStyle(.primary)
                     if account.canBeAdded { Text(verbatim: hosts).font(.footnote).foregroundStyle(.secondary) }
@@ -235,9 +256,9 @@ private struct TransferAccountRow: View {
         if account.exists { return "Déjà sur cet \(PairingUI.device)" }
         return switch account.problem {
         case "": nil
-        case "loopback": "Ce compte passe par un programme du Mac. Dans Godwit sur le Mac, indiquez l'adresse que vos autres appareils doivent utiliser, puis affichez un nouveau code."
-        case "credentials": "Le Mac ne peut pas lire son mot de passe. Reconnectez ce compte sur le Mac, ou ajoutez-le ici à la main."
-        default: "Ce compte ne peut pas être ajouté depuis le Mac. Ajoutez-le ici à la main."
+        case "loopback": "Ce compte passe par un programme de l'ordinateur. Dans Godwit sur le Mac, indiquez l'adresse que vos autres appareils doivent utiliser, puis affichez un nouveau code."
+        case "credentials": "L'autre appareil ne peut pas lire son mot de passe. Reconnectez-y ce compte, ou ajoutez-le ici à la main."
+        default: "Ce compte ne peut pas être ajouté depuis l'autre appareil. Ajoutez-le ici à la main."
         }
     }
 }

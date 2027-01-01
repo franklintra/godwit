@@ -54,12 +54,17 @@ final class ReaderConversation {
 
     /// Who the user is and whom they blocked: neither changes what shows first.
     func loadPeople() async {
+        own = await Self.ownAddresses(model)
+        await loadBlocked()
+    }
+
+    /// The keys of the user's own addresses, identities included.
+    static func ownAddresses(_ model: AppModel) async -> Set<String> {
         var keys = Set(model.accounts.map { $0.email.lowercased() })
         for account in model.accounts {
-            for identity in (try? await engine.listIdentities(accountID: account.id)) ?? [] { keys.insert(identity.email.lowercased()) }
+            for identity in (try? await model.engine.listIdentities(accountID: account.id)) ?? [] { keys.insert(identity.email.lowercased()) }
         }
-        own = keys
-        await loadBlocked()
+        return keys
     }
 
     func loadBlocked() async {
@@ -194,7 +199,7 @@ final class ReaderConversation {
 
 /// A mail and what was read of it.
 @MainActor @Observable
-final class ReaderMail: Identifiable {
+final class ReaderMail: Identifiable, ReaderBody {
     enum Rest { case none, loading, failed, tooLong }
 
     nonisolated let id: Int
@@ -249,6 +254,8 @@ final class ReaderMail: Identifiable {
         guard let read = message?.security, ReaderVerdict.rank(read.status) >= ReaderVerdict.rank(summary.security.status) else { return summary.security }
         return read
     }
+    var text: String { message?.text ?? "" }
+    var messageID: Int? { id }
     var hasBlockedImages: Bool { (message?.remoteImagesBlocked ?? 0) > 0 && !showsImages }
 
     func update(_ new: Core.MessageSummary, reads: Bool) {

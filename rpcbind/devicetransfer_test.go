@@ -26,7 +26,7 @@ func TestDeviceTransferAudited(t *testing.T) {
 	require.NoError(t, ui.Call(ctx, "SetDeviceRoute", nil, route))
 	require.NoError(t, ui.Call(ctx, "SetPushRelay", nil, core.PushRelay{URL: "https://push.example/a", Key: "relay-key-0123456789"}))
 	var tr core.DeviceTransfer
-	require.NoError(t, ui.Call(ctx, "StartDeviceTransfer", &tr))
+	require.NoError(t, ui.Call(ctx, "StartDeviceTransfer", &tr, ""))
 	assert.Equal(t, [][]any{
 		{"ui", "SetDeviceRoute", acc.ID, "mail.tail.example,smtp.tail.example"},
 		{"ui", "SetPushRelay", nil, "push.example"},
@@ -36,7 +36,7 @@ func TestDeviceTransferAudited(t *testing.T) {
 
 	for _, role := range []string{rpc.RoleFull, rpc.RoleMCP} {
 		c := dial(t, dir, role)
-		for _, m := range []string{"StartDeviceTransfer", "DeviceTransferStatus", "DeviceRoutes", "PushRelay"} {
+		for _, m := range []string{"StartDeviceTransfer", "ApproveDeviceTransfer", "RefuseDeviceTransfer", "DeviceTransferStatus", "DeviceRoutes", "PushRelay"} {
 			assert.Error(t, c.Call(ctx, m, nil), role+" "+m)
 		}
 	}

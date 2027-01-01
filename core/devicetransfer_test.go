@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,8 +53,9 @@ func newDevice(t *testing.T) *syncEnv {
 
 type deviceEnv struct {
 	*syncEnv
-	clock *testclock.Clock
-	phone *syncEnv
+	clock  *testclock.Clock
+	phone  *syncEnv
+	byHand atomic.Bool // the user's answer is the test's: else every device is allowed
 }
 
 // newDeviceEnv is a computer with alice@example.com and a phone with nothing.
@@ -61,12 +64,32 @@ func newDeviceEnv(t *testing.T) *deviceEnv {
 	deviceLoopbackNet(t)
 	clock := useTestClock(t)
 	e := newSyncEnvWith(t, Options{SystemLanguage: "fr"})
-	return &deviceEnv{syncEnv: e, clock: clock, phone: newDevice(t)}
+	d := &deviceEnv{syncEnv: e, clock: clock, phone: newDevice(t)}
+	d.allow(t)
+	return d
+}
+
+// allow answers for the user: every device that asks is allowed.
+func (d *deviceEnv) allow(t *testing.T) {
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+			if st, _ := d.s.DeviceTransferStatus(bg); st.Phase == DevicePhaseAsking && !d.byHand.Load() {
+				_ = d.s.ApproveDeviceTransfer(bg, st.Check) // it may have gone away meanwhile
+			}
+		}
+	}()
 }
 
 func (e *deviceEnv) start(t *testing.T) DeviceTransfer {
 	t.Helper()
-	tr, err := e.s.StartDeviceTransfer(bg)
+	tr, err := e.s.StartDeviceTransfer(bg, "")
 	require.NoError(t, err)
 	return tr
 }
@@ -238,8 +261,8 @@ func TestDeviceTransfer(t *testing.T) {
 	assert.Equal(t, gotFirst.ID, gotChild.ParentID)
 	assert.Equal(t, "label:briefcase-4", gotChild.Icon)
 	assert.Equal(t, SyncRange{Months: 1}, gotChild.Sync, "less than a phone's most stays")
-	assert.Equal(t, SyncRange{Months: 3}, alice.Sync, "all mail is too much for a phone")
-	assert.Equal(t, SyncRange{Months: 3}, gotFirst.Sync)
+	assert.Equal(t, SyncRange{Months: 6}, alice.Sync, "all mail is too much for a phone")
+	assert.Equal(t, SyncRange{Months: 6}, gotFirst.Sync)
 	assert.True(t, alice.IsDefault)
 	assert.True(t, alice.ServerDrafts && alice.LabelKeywords)
 	assert.Equal(t, []any{"Work", "Short.", FormatPlain, 5, "alice"}, []any{alice.Alias, alice.AIInstructions, alice.ComposeFormat, alice.IMAPPollMinutes, alice.Username})
@@ -318,6 +341,7 @@ func TestDeviceTransferOAuth(t *testing.T) {
 	acc, err := src.s.AddAccount(bg, src.input(t, "alice@example.com", src.signInWith(t, "alice@example.com", ownClient)))
 	require.NoError(t, err)
 	e := &deviceEnv{syncEnv: &syncEnv{s: src.s, im: src.im, acc: acc}, phone: newDevice(t)}
+	e.allow(t)
 	_, res := e.setUp(t, acc.Email)
 	require.Len(t, res.Added, 1)
 	got := res.Added[0]
@@ -426,8 +450,18 @@ func TestDeviceTransferLooksAreNoAttempts(t *testing.T) {
 }
 
 // proveCode connects to l as a receiver called iPhone and proves the code.
-// The payload is next on the connection.
+// Once the user allowed it, the payload is next on the connection.
 func proveCode(t *testing.T, l deviceLink) (c net.Conn, own *ecdh.PrivateKey, sender []byte, keys deviceKeys) {
+	t.Helper()
+	c, own, sender, keys, _ = askWith(t, l)
+	m, err := readMessage(c)
+	require.NoError(t, err)
+	require.Equal(t, keys.mac(deviceAllow, ""), m.MAC)
+	return c, own, sender, keys
+}
+
+// askWith is proveCode up to the user's answer, with the number to compare.
+func askWith(t *testing.T, l deviceLink) (c net.Conn, own *ecdh.PrivateKey, sender []byte, keys deviceKeys, check string) {
 	t.Helper()
 	c, hello, err := reachDevice(bg, l)
 	require.NoError(t, err)
@@ -441,8 +475,14 @@ func proveCode(t *testing.T, l deviceLink) (c net.Conn, own *ecdh.PrivateKey, se
 	m, err := readMessage(c)
 	require.NoError(t, err)
 	require.Empty(t, m.Error)
-	require.Equal(t, keys.mac(deviceSender, ""), m.MAC)
-	return c, own, hello.Key, keys
+	require.Equal(t, keys.mac(deviceSender, string(m.Nonce)), m.MAC)
+	commit, nonce := m.Nonce, bytes.Repeat([]byte{5}, deviceNonceSize)
+	require.NoError(t, writeMessage(c, deviceMessage{Nonce: nonce, MAC: keys.mac(deviceNonce, string(nonce))}))
+	m, err = readMessage(c)
+	require.NoError(t, err)
+	require.Equal(t, commit, commitDevice(m.Nonce), "the sender is bound to its number before it knows ours")
+	require.Equal(t, keys.mac(deviceReveal, string(m.Nonce)), m.MAC)
+	return c, own, hello.Key, keys, keys.check(m.Nonce, nonce)
 }
 
 // Whoever has the code and takes everything has used it up, even without a
@@ -472,7 +512,8 @@ func TestDeviceTransferTakenInSilence(t *testing.T) {
 	assert.Equal(t, taken, e.phase(t))
 }
 
-// A connection that broke before the end leaves the code usable.
+// A connection that broke before the end took nothing it can read, and the code
+// is over: whoever broke it may wait with the same one.
 func TestDeviceTransferBroken(t *testing.T) {
 	e := newDeviceEnv(t)
 	big := SignatureHTMLPrefix + strings.Repeat("<p>x</p>", 1<<20) // more than the network buffers
@@ -485,9 +526,9 @@ func TestDeviceTransferBroken(t *testing.T) {
 	_, err = io.ReadFull(c, make([]byte, 1<<10))
 	require.NoError(t, err)
 	c.Close()
-	assert.Equal(t, DevicePhaseWaiting, e.phase(t).Phase)
+	require.Eventually(t, func() bool { return e.phase(t).Error == DeviceFailedGone }, 5*time.Second, 2*time.Millisecond)
 	_, err = e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
-	require.NoError(t, err)
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
 }
 
 // Closing does not wait for a device that has everything and says nothing.
@@ -503,6 +544,208 @@ func TestDeviceTransferSilentDeviceDoesNotHoldUp(t *testing.T) {
 		require.NoError(t, end())
 		assert.Less(t, time.Since(start), deviceHelloTime/2)
 	}
+}
+
+// asking waits for a device that asks, and returns the state.
+func (e *deviceEnv) asking(t *testing.T) DeviceTransferState {
+	t.Helper()
+	require.Eventually(t, func() bool { return e.phase(t).Phase == DevicePhaseAsking }, 5*time.Second, 2*time.Millisecond)
+	return e.phase(t)
+}
+
+// receiving has the phone take url, and waits for the number it shows.
+func (e *deviceEnv) receiving(t *testing.T, ctx context.Context, url string) (check string, done chan error) {
+	t.Helper()
+	done = make(chan error, 1)
+	go func() {
+		_, err := e.phone.s.ReceiveDeviceTransfer(ctx, url, "iPhone")
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		st, err := e.phone.s.DeviceTransferStatus(bg)
+		check = st.ReceivingCheck
+		return err == nil && check != ""
+	}, 5*time.Second, 2*time.Millisecond)
+	return check, done
+}
+
+func (e *deviceEnv) handOvers(t *testing.T) int {
+	t.Helper()
+	return int(e.count(t, "SELECT count(*) FROM audit_log WHERE tool = 'HandOverDevice'"))
+}
+
+// Nothing leaves before the user allows the device whose number he read.
+func TestDeviceTransferAsksTheUser(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, ""), ErrDeviceTransferCode, "nothing is offered")
+	tr := e.start(t)
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, ""), ErrDeviceTransferCode, "nobody asks")
+	check, done := e.receiving(t, bg, tr.URL)
+	st := e.asking(t)
+	assert.Equal(t, DeviceTransferState{Phase: DevicePhaseAsking, Device: "iPhone", Address: "127.0.0.1", Check: check}, st)
+	assert.Regexp(t, `^[0-9]{6}$`, check)
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, "x"+check), ErrDeviceTransferCode, "another number is another device")
+	assert.Zero(t, e.handOvers(t))
+	select {
+	case err := <-done:
+		t.Fatalf("the phone did not wait: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	require.NoError(t, e.s.ApproveDeviceTransfer(bg, check))
+	require.NoError(t, <-done)
+	assert.Equal(t, 1, e.handOvers(t))
+	require.Eventually(t, func() bool { return e.phase(t).Confirmed }, 5*time.Second, 2*time.Millisecond)
+	got, err := e.phone.s.DeviceTransferStatus(bg)
+	require.NoError(t, err)
+	assert.Empty(t, got.ReceivingCheck)
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, check), ErrDeviceTransferCode)
+}
+
+// A refused device gets nothing, and neither does the next one with the code.
+func TestDeviceTransferRefused(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	tr := e.start(t)
+	require.NoError(t, e.s.RefuseDeviceTransfer(bg), "nobody asks")
+	assert.Equal(t, DevicePhaseWaiting, e.phase(t).Phase)
+	_, done := e.receiving(t, bg, tr.URL)
+	e.asking(t)
+	require.NoError(t, e.s.RefuseDeviceTransfer(bg))
+	assert.ErrorIs(t, <-done, ErrDeviceTransferRefused)
+	assert.Equal(t, DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedRefused, Device: "iPhone", Address: "127.0.0.1"}, e.phase(t))
+	_, err := e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
+	assert.Zero(t, e.handOvers(t))
+}
+
+// Without an answer the offer ends, and nothing left.
+func TestDeviceTransferNoAnswer(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	_, done := e.receiving(t, bg, e.start(t).URL)
+	check := e.asking(t).Check
+	e.clock.Advance(deviceApproveTTL)
+	assert.Equal(t, DevicePhaseExpired, e.phase(t).Phase)
+	assert.ErrorIs(t, <-done, ErrDeviceTransferCode)
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, check), ErrDeviceTransferCode)
+
+	// Taking the code back ends it too.
+	_, done = e.receiving(t, bg, e.start(t).URL)
+	e.asking(t)
+	require.NoError(t, e.s.StopDeviceTransfer(bg))
+	assert.ErrorIs(t, <-done, ErrDeviceTransferCode)
+	assert.Equal(t, DeviceTransferState{}, e.phase(t))
+	assert.Zero(t, e.handOvers(t))
+}
+
+// When the device that the user was asked about goes away, its code goes with
+// it. Another one that waits with the same code must never take its place: the
+// user has just read the first one's number.
+func TestDeviceTransferAskerGoesAway(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	tr := e.start(t)
+	ctx, cancel := context.WithCancel(bg)
+	check, done := e.receiving(t, ctx, tr.URL)
+	e.asking(t)
+	second := make(chan error, 1)
+	go func() {
+		_, err := newDevice(t).s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
+		second <- err
+	}()
+	require.Eventually(t, func() bool { // it has proved the code, and waits
+		e.s.devices.mu.Lock()
+		defer e.s.devices.mu.Unlock()
+		return len(e.s.devices.offer.conns) == 2
+	}, 5*time.Second, 2*time.Millisecond)
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
+	assert.ErrorIs(t, <-second, ErrDeviceTransferCode)
+	assert.Equal(t, DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedGone, Device: "iPhone", Address: "127.0.0.1"}, e.phase(t))
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, check), ErrDeviceTransferCode)
+	assert.Zero(t, e.handOvers(t))
+}
+
+// One that proves the code and goes no further holds up the others only for a
+// moment, and a few times.
+func TestDeviceTransferStopsHalfway(t *testing.T) {
+	e := newDeviceEnv(t)
+	setFor(t, &deviceNumberTime, 50*time.Millisecond)
+	l := link(t, e.start(t).URL)
+	half := func() {
+		c, hello, err := reachDevice(bg, l)
+		require.NoError(t, err)
+		t.Cleanup(func() { c.Close() })
+		own, err := ecdh.X25519().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		pub := own.PublicKey().Bytes()
+		keys, err := newDeviceKeys(l.key, own, hello.Key, slices.Concat(hello.Key, pub))
+		require.NoError(t, err)
+		require.NoError(t, writeMessage(c, deviceMessage{Key: pub, Name: "iPhone", MAC: keys.mac(deviceProof, "iPhone")}))
+	}
+	for range deviceTransferTries - 1 {
+		half()
+	}
+	_, err := e.phone.s.ReceiveDeviceTransfer(bg, l.String(), "iPhone")
+	require.NoError(t, err, "the user's device gets its turn")
+	l = link(t, e.start(t).URL)
+	for range deviceTransferTries {
+		half()
+	}
+	require.Eventually(t, func() bool { return e.phase(t).Error == DeviceFailedAttempts }, 5*time.Second, 2*time.Millisecond)
+}
+
+// A computer that slept past the end hands nothing over when it wakes, though
+// its timers did not run.
+func TestDeviceTransferAfterSleep(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	slept := func() {
+		e.s.devices.mu.Lock()
+		defer e.s.devices.mu.Unlock()
+		e.s.devices.offer.until = e.clock.Now().Add(-time.Second)
+	}
+	tr := e.start(t)
+	slept()
+	_, err := e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
+	assert.Equal(t, DevicePhaseExpired, e.phase(t).Phase)
+
+	check, done := e.receiving(t, bg, e.start(t).URL)
+	e.asking(t)
+	slept()
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, check), ErrDeviceTransferCode)
+	assert.Zero(t, e.handOvers(t))
+	require.NoError(t, e.s.StopDeviceTransfer(bg))
+	assert.Error(t, <-done)
+}
+
+// A device that says its last word before the answer is not handed anything.
+func TestDeviceTransferAskerSpeaksEarly(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	c, _, _, keys, _ := askWith(t, link(t, e.start(t).URL))
+	require.NoError(t, writeMessage(c, deviceMessage{MAC: keys.mac(deviceDone, "")}))
+	require.Eventually(t, func() bool { return e.phase(t).Error == DeviceFailedGone }, 5*time.Second, 2*time.Millisecond)
+	_, err := readMessage(c)
+	assert.Error(t, err)
+	assert.Zero(t, e.handOvers(t))
+}
+
+// Someone between the two devices, who has the code, cannot have both show
+// the same number: each connection has its own.
+func TestDeviceTransferNumberIsTheConnections(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	seen := map[string]bool{}
+	for range 4 { // the receiver's number is the same each time
+		l := link(t, e.start(t).URL)
+		_, _, _, _, check := askWith(t, l)
+		assert.Equal(t, check, e.asking(t).Check)
+		seen[check] = true
+	}
+	assert.Greater(t, len(seen), 1)
 }
 
 // What a connection carried opens nothing and proves nothing elsewhere, even
@@ -575,7 +818,7 @@ func TestDeviceTransferFalseSender(t *testing.T) {
 		own, _ := ecdh.X25519().GenerateKey(rand.Reader)
 		writeMessage(c, deviceMessage{Key: own.PublicKey().Bytes()})
 		readMessage(c)
-		writeMessage(c, deviceMessage{MAC: make([]byte, 32)})
+		writeMessage(c, deviceMessage{Nonce: make([]byte, 32), MAC: make([]byte, 32)})
 		readMessage(c) // until it hangs up
 	}()
 	l := deviceLink{hosts: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, port: ln.Addr().(*net.TCPAddr).Port, key: make([]byte, 32)}
@@ -813,7 +1056,7 @@ func TestPushRelay(t *testing.T) {
 
 func TestDeviceLink(t *testing.T) {
 	k := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xfb}, 32))
-	good := "godwit://setup?v=1&h=192.168.1.20,100.100.1.2&p=50123&k=" + k
+	good := "godwit://setup?v=2&h=192.168.1.20,100.100.1.2&p=50123&k=" + k
 	l := link(t, good)
 	assert.Equal(t, good, l.String())
 	assert.Equal(t, 50123, l.port)
@@ -823,7 +1066,7 @@ func TestDeviceLink(t *testing.T) {
 		"past tailscale": strings.Replace(good, "100.100.1.2", "100.128.0.1", 1), "ipv6": strings.Replace(good, "192.168.1.20", "fd00::1", 1),
 		"name": strings.Replace(good, "192.168.1.20", "mac.local", 1), "no host": strings.Replace(good, "192.168.1.20,100.100.1.2", "", 1),
 		"port": strings.Replace(good, "50123", "70000", 1), "short key": good[:len(good)-2], "padded key": good + "=", "more": good + "&x=1", "twice": good + "&p=1",
-		"no version": strings.Replace(good, "v=1&", "", 1), "fragment": good + "#a", "path": strings.Replace(good, "setup?", "setup/a?", 1),
+		"no version": strings.Replace(good, "v=2&", "", 1), "fragment": good + "#a", "path": strings.Replace(good, "setup?", "setup/a?", 1),
 		"nine hosts": strings.Replace(good, "100.100.1.2", strings.Repeat("10.0.0.1,", 7)+"10.0.0.2", 1),
 	} {
 		_, err := parseDeviceLink(raw)
@@ -832,7 +1075,7 @@ func TestDeviceLink(t *testing.T) {
 			assert.NotContains(t, err.Error(), k, name)
 		}
 	}
-	_, err := parseDeviceLink(strings.Replace(good, "v=1", "v=2", 1) + "&new=1")
+	_, err := parseDeviceLink(strings.Replace(good, "v=2", "v=3", 1) + "&new=1")
 	assert.ErrorIs(t, err, ErrDeviceTransferVersion)
 
 	s := newDevice(t).s

@@ -11,6 +11,8 @@ final class ReaderFiles {
     private(set) var loading: Set<Int> = []
     @ObservationIgnored private var tasks: [Int: Task<[URL], any Error>] = [:]
     @ObservationIgnored private let engine: Engine
+    /// Set for a mail of the archive: its number and its files, which have their place in it as id.
+    @ObservationIgnored private let archived: (mail: Int, files: [Core.ArchivedFile])?
 
     // The engine's cache names files by their content; a copy has the mail's name.
     private nonisolated static let folder: URL = {
@@ -19,15 +21,33 @@ final class ReaderFiles {
         return dir
     }()
 
-    init(engine: Engine) { self.engine = engine }
+    init(engine: Engine) { (self.engine, archived) = (engine, nil) }
+    init(engine: Engine, archived mail: Core.ArchivedMail) { (self.engine, archived) = (engine, (mail.id, mail.attachments)) }
+
+    /// The archive's files as the views below take them.
+    static func infos(_ files: [Core.ArchivedFile]) -> [Core.AttachmentInfo] {
+        files.enumerated().map { i, file in
+            var info = Core.AttachmentInfo()
+            (info.id, info.filename, info.contentType, info.size) = (i, file.name, file.contentType, file.size)
+            return info
+        }
+    }
 
     /// Copies of the attachments under their own names, downloaded first if
     /// needed over one connection. The engine tells when each file is there, not
     /// how far it is.
     func copies(of files: [Core.AttachmentInfo]) async throws -> [URL] {
         let ids = files.map(\.id)
-        let task = Task { [engine] in
+        let task = Task { [engine, archived] in
             var out: [URL] = []
+            if let archived {
+                for info in files {
+                    let path = try await engine.archivedAttachment(id: archived.mail, file: archived.files[info.id].id)
+                    out.append(try await Task.detached { try Self.copy(path, info, in: "archive/\(archived.mail)") }.value)
+                    loading.remove(info.id)
+                }
+                return out
+            }
             for try await file in engine.fetchAttachmentsStream(attachmentIDs: ids) {
                 let info = file.info, path = file.path
                 out.append(try await Task.detached { try Self.copy(path, info) }.value)
@@ -46,8 +66,8 @@ final class ReaderFiles {
 
     func cancel(_ id: Int) { tasks[id]?.cancel() }
 
-    private nonisolated static func copy(_ path: String, _ info: Core.AttachmentInfo) throws -> URL {
-        let dir = folder.appending(path: String(info.id))
+    private nonisolated static func copy(_ path: String, _ info: Core.AttachmentInfo, in place: String = "mail") throws -> URL {
+        let dir = folder.appending(path: "\(place)/\(info.id)")
         let to = dir.appending(path: name(info))
         if FileManager.default.fileExists(atPath: to.path) { return to }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

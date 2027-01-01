@@ -44,6 +44,18 @@ function readerShortcuts(binding: number, win: Window) {
   );
 }
 
+/** Escape leaves a mail of the user's archive, which has a negative id and a screen of its own. */
+function archiveEscape(message: number, binding: number, win: Window | null) {
+  if (message >= 0 || !win) return ignore;
+  const back = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.repeat || e.isComposing) return;
+    e.preventDefault();
+    void api.navigate(binding, -1).catch(ignore);
+  };
+  win.addEventListener("keydown", back);
+  return () => win.removeEventListener("keydown", back);
+}
+
 /** The trusted page stays loaded; each assignment owns a fresh mail document. */
 export function ReaderApp() {
   const [page, setPage] = useState<{ view?: ReaderBody | LoadFailure; theme?: Theme }>({});
@@ -384,9 +396,17 @@ export function Body({
   const dark = isDark(theme, systemDark) && !engineDarkens(body, theme, systemDark);
   const fold = body.collapseQuotes && body.html !== ""; // plain text folds in its srcdoc
   const wire = useCallback(
-    (f: HTMLIFrameElement) => attach(f, body.binding, current, theme, dark, labels, setTip, fold),
-    [body.binding, current, theme, dark, labels, fold],
+    (f: HTMLIFrameElement) => {
+      const off = attach(f, body.binding, current, theme, dark, labels, setTip, fold);
+      const keys = archiveEscape(body.message, body.binding, f.contentWindow);
+      return () => {
+        keys();
+        off();
+      };
+    },
+    [body.message, body.binding, current, theme, dark, labels, fold],
   );
+  useEffect(() => archiveEscape(body.message, body.binding, window), [body.message, body.binding]);
   useLayoutEffect(() => {
     const f = frame.current;
     if (!f) return;

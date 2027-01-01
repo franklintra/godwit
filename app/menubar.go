@@ -23,6 +23,7 @@ const (
 	MenuDelete      MenuCommand = "delete"
 	MenuJunk        MenuCommand = "junk"
 	MenuInbox       MenuCommand = "inbox"
+	MenuSnooze      MenuCommand = "snooze"
 	MenuToggleRead  MenuCommand = "toggle_read"
 	MenuToggleStar  MenuCommand = "toggle_star"
 	MenuSave        MenuCommand = "save"
@@ -60,7 +61,7 @@ type MenuState struct {
 	Reply    bool // a message is open that can be answered: reply, reply all, forward
 	Document bool // a message is open: save, print
 	Chosen   int  // mail chosen in the list, or the open one
-	// Can holds the list actions (archive, delete, junk, inbox,
+	// Can holds the list actions (archive, delete, junk, inbox, snooze,
 	// toggle_read, toggle_star) that apply to the mail chosen.
 	Can map[MenuCommand]bool
 	// Read is true when Mark as Read applies (some of the mail chosen is
@@ -147,6 +148,9 @@ func (a *App) menuState() MenuState {
 		Forward:       len(a.ahead) > 0,
 		SidebarHidden: a.sidebarHidden,
 	}
+	if ready && !a.palette.open && a.route.Page == PageArchived {
+		s.Reply = a.archived().mail != nil
+	}
 	if !s.Mail || a.palette.open { // the menu's commands act on the window, not under the palette
 		return s
 	}
@@ -232,6 +236,12 @@ func (a *App) RunMenuCommand(cmd MenuCommand) {
 			a.openPalette()
 		}
 	case MenuReply, MenuReplyAll, MenuForward, MenuSave, MenuPrint:
+		if p := a.archived(); p.mail != nil && s.Reply {
+			if cmd != MenuSave && cmd != MenuPrint {
+				p.answer(string(cmd))
+			}
+			return
+		}
 		r, ok := a.mail.menuReader()
 		if !s.Reply || !ok {
 			return
@@ -268,6 +278,7 @@ func (p *mailPage) menuListState(s *MenuState, on []mailItem) {
 			s.Can[cmd] = p.cannot(on, string(cmd)) == ""
 		}
 	}
+	s.Can[MenuSnooze] = p.cannotSnooze(on) == ""
 	read, star := "unread", "unstar"
 	if s.Read {
 		read = "read"

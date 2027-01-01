@@ -43,6 +43,13 @@ extension Engine {
     /// AllAccountLabels returns labels with their counts and unread counts grouped by account ID.
     public nonisolated func allAccountLabels() async throws -> [Int: [Core.Label]] { try await call("AllAccountLabels", [], zero: [:]) }
 
+    /// AnswerArchived makes a draft that answers an archived mail: mode is
+    /// "reply", "reply_all" or "forward", as NewDraft's. It is NewDraft's own
+    /// draft, from the address the mail was sent to, else the default account's.
+    /// A forward takes the attachments along. When this device holds the mail,
+    /// it is that one that is answered.
+    public nonisolated func answerArchived(id: Int, mode: String) async throws -> Core.Draft { try await call("AnswerArchived", [id, mode], zero: Core.Draft()) }
+
     /// AppleRelay is how Godwit shows the mail Apple's relay forwarded.
     public nonisolated func appleRelay() async throws -> Core.AppleRelayState { try await call("AppleRelay", [], zero: Core.AppleRelayState()) }
 
@@ -59,11 +66,16 @@ extension Engine {
     /// has already is skipped. A device with no account yet takes over the other
     /// one's labels, views and settings; one that has accounts keeps its own and
     /// only gets the labels, views and SimpleLogin it does not have. The other
-    /// one's push relay replaces this one's. When any of what accounts share
+    /// one's push relay and mail archive replace this one's. When any of what accounts share
     /// cannot be saved, no account is added and the settings are as they were.
     /// An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
     /// everything asked for was added) is ErrDeviceTransferCode.
     public nonisolated func applyDeviceTransfer(id: String, emails: [String]) async throws -> Core.DeviceTransferResult { try await call("ApplyDeviceTransfer", [id, emails], zero: Core.DeviceTransferResult()) }
+
+    /// ApproveDeviceTransfer hands everything to the device that asks for it, whose
+    /// Check the user read on both. ErrDeviceTransferCode: that device went away,
+    /// which ended the offer.
+    public nonisolated func approveDeviceTransfer(check: String) async throws { try await send("ApproveDeviceTransfer", [check]) }
 
     /// ArchiveMessages moves the messages to folderID, the archive folder of their
     /// account, and marks the conversations whose newest message is among them, so
@@ -83,6 +95,11 @@ extension Engine {
     /// with mail to move and no archive folder is ErrNoRoleFolder, and nothing of it
     /// is recorded.
     public nonisolated func archiveThreads(threadIDs: [Int]) async throws -> Core.ArchiveUndo { try await call("ArchiveThreads", [threadIDs], zero: Core.ArchiveUndo()) }
+
+    /// ArchivedAttachment downloads an attachment into the cache and returns its
+    /// path, where the file has its own name. ErrTooLarge: it is over
+    /// MaxDownloadBytes; the other errors are GetArchivedMail's.
+    public nonisolated func archivedAttachment(id: Int, file: String) async throws -> String { try await call("ArchivedAttachment", [id, file], zero: "") }
 
     /// AttachmentCacheUsage is the bytes the account's downloaded attachments take
     /// on disk, with the copies programs made of them (SaveAttachmentCopy).
@@ -380,6 +397,16 @@ extension Engine {
     /// data.
     public nonisolated func getAppleRelayForward(messageID: Int) async throws -> Core.AppleRelayForward { try await call("GetAppleRelayForward", [messageID], zero: Core.AppleRelayForward()) }
 
+    /// GetArchiveServer is the archive this device knows, zero for none.
+    public nonisolated func getArchiveServer() async throws -> Core.ArchiveServer { try await call("GetArchiveServer", [], zero: Core.ArchiveServer()) }
+
+    /// GetArchivedMail reads one mail of the archive. Nothing of it is stored
+    /// here. Its HTML is sanitized as a synced mail's, with every remote image
+    /// left out. An image inside the mail is left out too: the archive has it
+    /// only as an attachment. ErrArchiveGone: the archive no longer has the mail;
+    /// the other errors are SearchArchive's.
+    public nonisolated func getArchivedMail(id: Int) async throws -> Core.ArchivedMail { try await call("GetArchivedMail", [id], zero: Core.ArchivedMail()) }
+
     /// GetAttachment returns the attachment's cached file, downloading it first if needed.
     public nonisolated func getAttachment(attachmentID: Int) async throws -> (String, Core.AttachmentInfo) {
         let r = try await results("GetAttachment", [attachmentID])
@@ -503,9 +530,12 @@ extension Engine {
     /// it to the front.
     public nonisolated func listDraftsPage(accountID: Int, cursor: String, limit: Int) async throws -> Core.DraftPage { try await call("ListDraftsPage", [accountID, cursor, limit], zero: Core.DraftPage()) }
 
-    /// ListFolders returns the account's folders with their unread counts. Each role
-    /// is on one folder at most, the one mailsync.RoleFolder resolves; inbox and
-    /// Gmail's Starred (flagged) are detected only.
+    /// ListFolders returns the account's folders with their unread counts. The one
+    /// of role snoozed is where mail put away waits (ADR 0076): it tells the
+    /// account of a message there, and an interface shows Snoozed, not a row of
+    /// it, nor offers it as a place to move mail to. Each role
+    /// is on one folder at most, the one mailsync.RoleFolder resolves; inbox,
+    /// snoozed and Gmail's Starred (flagged) are detected only.
     public nonisolated func listFolders(accountID: Int) async throws -> [Core.Folder] { try await call("ListFolders", [accountID], zero: []) }
 
     /// ListIdentities returns the account's identities, or every account's for
@@ -698,7 +728,11 @@ extension Engine {
 
     /// ReceiveDeviceTransfer fetches and decrypts what url offers. Nothing is saved
     /// until ApplyDeviceTransfer, which has ten minutes. deviceName is what the
-    /// other device calls this one. It looks for the other device for ten seconds:
+    /// other device calls this one. It returns once the other device's user has
+    /// allowed this one, which may take two minutes; meanwhile
+    /// DeviceTransferStatus has the ReceivingCheck to show, and
+    /// device_transfer.changed announces it. ErrDeviceTransferRefused: they did
+    /// not. It looks for the other device for ten seconds:
     /// iOS asks the user to allow the local network at the first call, which may
     /// take longer, so an ErrDeviceTransferUnreachable is worth another call with
     /// the same url. ErrDeviceTransferCode is a code that is wrong, used or
@@ -731,6 +765,10 @@ extension Engine {
     /// RefreshSimpleLogin reads the mailboxes and aliases from SimpleLogin now.
     /// Over the Local API it is audited with the instance's host.
     public nonisolated func refreshSimpleLogin() async throws -> Core.SimpleLoginState { try await call("RefreshSimpleLogin", [], zero: Core.SimpleLoginState()) }
+
+    /// RefuseDeviceTransfer refuses the device that asks, and ends the offer: who
+    /// has its code is not who should. Without one it does nothing.
+    public nonisolated func refuseDeviceTransfer() async throws { try await send("RefuseDeviceTransfer", []) }
 
     /// RemoveAccount deletes the account, its keychain entry, its cache directory,
     /// the copies programs made of its attachments and, for a local archive, its
@@ -875,6 +913,13 @@ extension Engine {
     /// Search finds synced messages; accountID 0 searches every account.
     public nonisolated func search(accountID: Int, query: String, limit: Int) async throws -> [Core.MessageSummary] { try await call("Search", [accountID, query, limit], zero: []) }
 
+    /// SearchArchive asks the archive. Only the user's own request may call it:
+    /// what they search leaves this device, for their server. An error says why
+    /// it did not answer: ErrArchiveOff, ErrArchiveQuery (neither words nor a
+    /// sender, or too long), ErrArchiveUnreachable, ErrArchiveTimeout (reached, but
+    /// too slow), ErrArchiveKey, ErrArchiveUnavailable or ErrArchiveAnswer.
+    public nonisolated func searchArchive(q: Core.ArchiveQuery) async throws -> Core.ArchivePage { try await call("SearchArchive", [q], zero: Core.ArchivePage()) }
+
     /// SearchContacts searches local mail-derived and cached address-book contacts
     /// without touching the network or returning binary avatars.
     public nonisolated func searchContacts(query: String, limit: Int) async throws -> [Core.ContactMatch] { try await call("SearchContacts", [query, limit], zero: []) }
@@ -937,6 +982,14 @@ extension Engine {
     /// (the default, "" too), MailboxOnly (as for an identity's mailbox) or
     /// MailboxOff. It reaches no server.
     public nonisolated func setAppleRelayMailbox(mode: String) async throws -> Core.AppleRelayState { try await call("SetAppleRelayMailbox", [mode], zero: Core.AppleRelayState()) }
+
+    /// SetArchiveServer checks and saves the archive; one with no URL forgets it.
+    /// Without a Key it keeps the saved one, for the saved address only: a key
+    /// never goes to another. The archive is asked first, and nothing is saved
+    /// when it does not answer or refuses: ErrArchiveServer (the address or the
+    /// key as typed), ErrArchiveUnreachable, ErrArchiveTimeout, ErrArchiveKey,
+    /// ErrArchiveUnavailable or ErrArchiveAnswer (something else answers there).
+    public nonisolated func setArchiveServer(a: Core.ArchiveServer) async throws { try await send("SetArchiveServer", [a]) }
 
     /// SetComposeOpen records the draft IDs with open compose windows in the calling
     /// UI session, replacing that session's previous list. Called without a UI
@@ -1119,6 +1172,23 @@ extension Engine {
     /// believed forward in their inbox have rows; none while the mailbox is off.
     public nonisolated func simpleLoginMailboxes() async throws -> [Core.SimpleLoginBox] { try await call("SimpleLoginMailboxes", [], zero: []) }
 
+    /// Snooze puts the inbox mail of the conversations away until a time. A
+    /// conversation that waits already gets the new time. New mail in one arrives
+    /// in the inbox as usual. An account's first time asks its server, and fails
+    /// before anything moves when that cannot do it; later ones need no
+    /// connection, and a refusal then comes as a SnoozedChanged with Error, the
+    /// mail back in the inbox it never left on the server. An app that may be
+    /// suspended soon calls SyncSnoozed next.
+    public nonisolated func snooze(threadIDs: [Int], until: GoTime) async throws -> Core.SnoozeUndo { try await call("Snooze", [threadIDs, until], zero: Core.SnoozeUndo()) }
+
+    /// SnoozeTimes are the times to offer now, soonest first, the same on every
+    /// device: worded in lang and in the time zone zone (an IANA name, "" for this
+    /// computer's).
+    public nonisolated func snoozeTimes(zone: String, lang: String) async throws -> [Core.SnoozeTime] { try await call("SnoozeTimes", [zone, lang], zero: []) }
+
+    /// Snoozed are the conversations that wait, the next to return first.
+    public nonisolated func snoozed() async throws -> [Core.SnoozedThread] { try await call("Snoozed", [], zero: []) }
+
     /// StarredCounts returns the unread count of starred messages by account ID, and total unread across all accounts.
     public nonisolated func starredCounts() async throws -> ([Int: Int], Int) {
         let r = try await results("StarredCounts", [])
@@ -1126,10 +1196,12 @@ extension Engine {
     }
 
     /// StartDeviceTransfer offers this device's configuration, once and for a few
-    /// minutes, to the device that scans URL. A second call replaces the first.
+    /// minutes, to the device that scans URL and that ApproveDeviceTransfer then
+    /// allows. deviceName is what the other device calls this one, "" the
+    /// computer's own name. A second call replaces the first.
     /// The offer is what the accounts are now: a change (a new DeviceRoute) needs
     /// another call. ErrDeviceTransferNetwork: no local network to offer it on.
-    public nonisolated func startDeviceTransfer() async throws -> Core.DeviceTransfer { try await call("StartDeviceTransfer", [], zero: Core.DeviceTransfer()) }
+    public nonisolated func startDeviceTransfer(deviceName: String) async throws -> Core.DeviceTransfer { try await call("StartDeviceTransfer", [deviceName], zero: Core.DeviceTransfer()) }
 
     /// StartStorageAnalysis imports, in the background, all of the account's mail
     /// that the sync range left out, folder by folder as LoadOlder does, so the
@@ -1183,6 +1255,15 @@ extension Engine {
     /// sends and files the outbox, and fetches new mail. Calls for the same account
     /// run one at a time.
     public nonisolated func syncNow(accountID: Int) async throws { try await send("SyncNow", [accountID]) }
+
+    /// SyncSnoozed has the mail servers take what was put away, brought back or
+    /// undone here, and returns once they have. An interface calls it after Snooze,
+    /// UndoSnooze, Unsnooze and UndoUnsnooze, and on a snoozed.changed of the kind
+    /// returned, when iOS may suspend the app seconds later. It is much less than a
+    /// sync: of each account concerned it reads the snooze folder and pushes the
+    /// waiting changes, and of the others nothing, without a connection. A sync that
+    /// runs already may do it in its place.
+    public nonisolated func syncSnoozed() async throws { try await send("SyncSnoozed", []) }
 
     /// SystemLanguage is the operating system language tag passed in Options.
     public nonisolated func systemLanguage() async throws -> String { try await call("SystemLanguage", [], zero: "") }
@@ -1255,6 +1336,19 @@ extension Engine {
     /// was (Source "": none), over whatever is there now: 撤销 on the toast after
     /// the user sets, changes or removes a 回复日期.
     public nonisolated func undoSetThreadDeadline(before: Core.RemovedDeadline) async throws { try await send("UndoSetThreadDeadline", [before]) }
+
+    /// UndoSnooze takes a Snooze back: the mail is where and as it was.
+    public nonisolated func undoSnooze(u: Core.SnoozeUndo) async throws { try await send("UndoSnooze", [u]) }
+
+    /// UndoUnsnooze takes an Unsnooze back: its messages, and no other mail of
+    /// their conversations, wait again until the time they had, read if they were.
+    /// One whose time has come since stays in the inbox, and so does one that the
+    /// user has moved.
+    public nonisolated func undoUnsnooze(u: Core.UnsnoozeUndo) async throws { try await send("UndoUnsnooze", [u]) }
+
+    /// Unsnooze brings conversations back now, unread. What it returns is for
+    /// UndoUnsnooze.
+    public nonisolated func unsnooze(threadIDs: [Int]) async throws -> Core.UnsnoozeUndo { try await call("Unsnooze", [threadIDs], zero: Core.UnsnoozeUndo()) }
 
     /// Unsubscribe unsubscribes from message by its headers, read again (no
     /// address is taken from the caller): a one-click one is audited (its host

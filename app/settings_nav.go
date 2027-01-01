@@ -20,7 +20,7 @@ var settingsNav = []struct {
 	title string
 	pages []string
 }{
-	{"settings.app", []string{"general", "devices", "signatures", "labels", "rules", "storage", "shortcuts"}},
+	{"settings.app", []string{"general", "devices", "archive", "signatures", "labels", "rules", "storage", "shortcuts"}},
 	{"settings.group.ai", []string{"models", "features", "skills", "mcp", "plugins", "clients"}},
 	{"settings.privacy", privacyPages},
 	{"", []string{"labs", "about"}},
@@ -36,6 +36,7 @@ func isPrivacyPage(sec string) bool { return slices.Contains(privacyPages, sec) 
 var settingsPages = map[string]struct{ title, icon string }{
 	"general":     {"settings.general", "settings"},
 	"devices":     {"settings.device", "smartphone"},
+	"archive":     {"archive.title", "archive"},
 	"signatures":  {"settings.signatures", "quill-pen"},
 	"labels":      {"settings.labels", "tag"},
 	"rules":       {"settings.rules", "filter"},

@@ -1,22 +1,21 @@
 import GodwitKit
 import SwiftUI
 
-/// Someone whose mail alone a search shows, as a token in the search field.
-struct SearchPerson: Identifiable, Hashable, Sendable {
-    var name: String
-    var address: String
-    var id: String { address }
-}
-
-/// A search of the mail on this device: people, mail and attachments.
+/// A search of the mail on this device: people, mail and attachments. The
+/// archive is asked apart, when the user wants it.
 @MainActor @Observable
 final class MailSearch {
     enum Scope: Hashable { case mailbox, everywhere }
-    struct Request: Hashable { var text: String; var people: [SearchPerson]; var scope: Scope; var changes: Int }
+    struct Request: Hashable { var text: String; var filters: SearchFilters; var scope: Scope; var changes: Int }
 
-    var text = ""
-    var people: [SearchPerson] = []
+    var text = "" { didSet { if Self.trimmed(oldValue) != words { forgetArchive() } } }
+    var filters = SearchFilters() { didSet { if filters != oldValue { forgetArchive() } } }
     var scope = Scope.mailbox
+    /// The filter on a person, as the search field's token.
+    var people: [SearchPerson] {
+        get { filters.sender.map { [$0] } ?? [] }
+        set { filters.sender = newValue.last }
+    }
 
     private(set) var contacts: [SearchPerson] = []
     private(set) var mail: [MailRow] = []
@@ -27,13 +26,32 @@ final class MailSearch {
     /// What the results answer: an empty list says so only once it knows.
     private(set) var answered: Request?
 
-    var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var isOn: Bool { !words.isEmpty || !people.isEmpty }
-    func request(_ changes: Int) -> Request { Request(text: words, people: people, scope: scope, changes: changes) }
+    /// The user's archive is set up on this device.
+    private(set) var hasArchive = false
+    private(set) var archive = ArchiveResults()
+    @ObservationIgnored private var asking: Task<Void, Never>?
+
+    var words: String { Self.trimmed(text) }
+    var isOn: Bool { !words.isEmpty || filters.isOn }
+    func request(_ changes: Int) -> Request { Request(text: words, filters: filters, scope: scope, changes: changes) }
+    private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func clear() {
-        (text, people, contacts, mail, files) = ("", [], [], [], [])
+        (text, filters, contacts, mail, files) = ("", SearchFilters(), [], [], [])
         (isSearching, hasMore, problem, answered) = (false, false, nil, nil)
+    }
+
+    /// Searches again for something: a shortcut's words, a recent search.
+    func start(_ words: String, _ person: SearchPerson? = nil, scope: Scope) {
+        var new = SearchFilters()
+        new.sender = person
+        (text, filters, self.scope) = (words, new, scope)
+    }
+
+    /// The mail of an account; of another one than the mailbox's, it is everywhere.
+    func choose(account id: Int, in mailbox: Mailbox) {
+        filters.account = id
+        if let own = mailbox.account, id != 0, id != own { scope = .everywhere }
     }
 
     /// Answers request, unless the task is cancelled by the next one: the
@@ -41,17 +59,20 @@ final class MailSearch {
     func run(_ request: Request, in mailbox: Mailbox, _ model: AppModel) async {
         guard isOn else { return clear() }
         // The mail changed under the same search: no wait, and no spinner.
-        let same = answered.map { ($0.text, $0.people, $0.scope) == (request.text, request.people, request.scope) } ?? false
+        let same = answered.map { ($0.text, $0.filters, $0.scope) == (request.text, request.filters, request.scope) } ?? false
         if !same {
             isSearching = true
             try? await Task.sleep(for: .milliseconds(250))
             if Task.isCancelled { return }
         }
-        let engine = model.engine, everywhere = request.scope == .everywhere
+        let engine = model.engine
+        // Attachments are found by their names: without words, only when they are asked for.
+        let wantsFiles = request.scope == .everywhere && (!request.text.isEmpty || request.filters.attachments)
+        let query = Core.FindQuery(attachments: request.filters.query(request.text), limit: 20)
         do {
-            async let people = request.people.isEmpty ? engine.completeContacts(query: request.text, limit: 4) : []
+            async let people = request.filters.sender == nil ? engine.completeContacts(query: request.text, limit: 4) : []
             async let found = pages(request, mailbox, model, before: nil, want: same ? max(50, mail.count) : 50)
-            async let files = everywhere ? engine.find(q: Self.files(request)).attachments.items : []
+            async let files = wantsFiles ? engine.find(q: query).attachments.items : []
             let (p, m, f) = try await (people, found, files)
             if Task.isCancelled { return }
             contacts = p.map { SearchPerson(name: $0.name, address: $0.address) }
@@ -79,23 +100,79 @@ final class MailSearch {
         } catch { model.actions.fail(error) }
     }
 
-    /// Mail that matches and is in the mailbox, newest first. The engine
-    /// filters by account, label, star and sender: of a folder or a view, its
-    /// answers are kept here, a page after the other by date.
+    // MARK: The archive
+
+    /// Whether there is an archive to ask: this asks the engine alone.
+    func findArchive(_ model: AppModel) async {
+        // An engine that cannot say knows no archive.
+        let known = try? await model.engine.getArchiveServer()
+        if !Task.isCancelled { hasArchive = known.map { $0.keySet && !$0.url.isEmpty } ?? false }
+    }
+
+    func archiveQuery(_ model: AppModel) -> Core.ArchiveQuery? {
+        filters.archiveQuery(words, account: model.account(filters.account)?.email ?? "")
+    }
+
+    /// The archive's mail that the results above do not show.
+    var archiveHits: [Core.ArchiveHit] {
+        var messages: Set<Int> = [], threads: Set<Int> = []
+        for row in mail { if let m = row.target.message { messages.insert(m.id) } else { threads.insert(row.target.threadID) } }
+        return archive.hits(besideMessages: messages, threads: threads)
+    }
+
+    /// Asks the archive for this search: only ever on the user's tap.
+    func askArchive(_ model: AppModel) {
+        guard let query = archiveQuery(model) else { return }
+        ask(query, archive.ask(query), model)
+    }
+
+    /// Its next page, or the one that failed.
+    func askArchiveNext(_ model: AppModel) {
+        if let (query, ticket) = archive.askNext() { ask(query, ticket, model) }
+    }
+
+    private func ask(_ query: Core.ArchiveQuery, _ ticket: ArchiveResults.Ticket, _ model: AppModel) {
+        asking?.cancel()
+        asking = Task {
+            let before = archiveHits.count
+            do {
+                let page = try await model.engine.searchArchive(q: query)
+                guard archive.take(page, for: ticket) else { return }
+                let new = archiveHits.count - before
+                AccessibilityNotification.Announcement(new == 0 ? archive.hasMore ? "Rien pour l'instant dans l'archive" : "Rien de plus dans l'archive" : new == 1 ? "1 message de l'archive" : "\(new) messages de l'archive").post()
+            } catch {
+                let trouble = ArchiveTrouble(error)
+                if archive.fail(trouble, for: ticket) { AccessibilityNotification.Announcement(trouble.text).post() }
+            }
+        }
+    }
+
+    private func forgetArchive() {
+        asking?.cancel()
+        asking = nil
+        archive.clear()
+    }
+
+    // MARK: Pages
+
+    /// Mail that matches and is in the mailbox, newest first. The engine takes
+    /// one account and one label: a folder, a view and a second label are told
+    /// apart here, a page after the other by date.
     private func pages(_ request: Request, _ mailbox: Mailbox, _ model: AppModel, before: Int?, want: Int) async throws -> (rows: [MailRow], more: Bool) {
         let engine = model.engine
-        var q = Core.SearchQuery()
-        q.text = request.text
-        q.fromAddr = request.people.first?.address ?? ""
-        var folders: Set<Int>?, threads: Set<Int>?
+        var q = request.filters.query(request.text)
+        var folders: Set<Int>?, threads: Set<Int>?, alsoLabel: Int?
         if request.scope == .mailbox {
+            if let own = mailbox.account {
+                // No mail of another account is in this mailbox.
+                guard q.accountID == 0 || q.accountID == own else { return ([], false) }
+                q.accountID = own
+            }
             switch mailbox {
-            case .unified(let role) where role.hasPrefix("starred"):
-                q.starred = true
-                q.accountID = role.split(separator: ":").dropFirst().first.flatMap { Int($0) } ?? 0
+            case .unified(let role) where role.hasPrefix("starred"): q.starred = true
             case .unified(let role): folders = Set(model.folders.values.joined().filter { $0.role == role }.map(\.id))
-            case .folder(let account, let id): (q.accountID, folders) = (account, [id])
-            case .label(let id): q.labelID = id
+            case .folder(_, let id): folders = [id]
+            case .label(let id): if q.labelID == 0 || q.labelID == id { q.labelID = id } else { alsoLabel = id }
             case .view(let id): threads = try await Self.threads(ofView: id, engine)
             case .masked: break
             }
@@ -107,19 +184,19 @@ final class MailSearch {
             // Until is exclusive and counts whole seconds: one more, and what came before is dropped.
             if let end { q.until = GoTime(Date(timeIntervalSince1970: Double(end + 1))) }
             let found = try await engine.searchWith(q: q, limit: page)
-            let new = found.filter { seen.insert($0.id).inserted }
+            let last = found.last
+            var new = found.filter { seen.insert($0.id).inserted }
+            let isOver = found.count < page || new.isEmpty
+            if let alsoLabel, !new.isEmpty {
+                let labels = try await engine.messageLabels(ids: new.map(\.id))
+                new = new.filter { labels[$0.id]?.contains { $0.labelID == alsoLabel } == true }
+            }
             out += new.filter { m in (folders.map { !$0.isDisjoint(with: m.folderIDs) } ?? true) && (threads?.contains(m.threadID) ?? true) }
-            if found.count < page || new.isEmpty { return (try await MailReader(model).rows(out, place: true), false) }
+            if isOver { return (try await MailReader(model).rows(out, place: true), false) }
             if out.count >= want { break }
-            end = found.last.map { Int($0.date.seconds) }
+            end = last.map { Int($0.date.seconds) }
         }
         return (try await MailReader(model).rows(Array(out.prefix(max(want, 1))), place: true), true)
-    }
-
-    private static func files(_ request: Request) -> Core.FindQuery {
-        var q = Core.FindQuery()
-        (q.kind, q.text, q.fromAddr, q.limit) = ("attachment", request.text, request.people.first?.address ?? "", 20)
-        return q
     }
 
     private nonisolated static func threads(ofView id: Int, _ engine: Engine) async throws -> Set<Int> {
@@ -137,21 +214,38 @@ final class MailSearch {
     }
 }
 
+extension Mailbox {
+    /// The one account whose mail it holds; nil for several.
+    var account: Int? {
+        switch self {
+        case .folder(let account, _): account
+        case .unified(let role): role.split(separator: ":").dropFirst().first.flatMap { Int($0) }
+        default: nil
+        }
+    }
+}
+
 /// The results, by group. Mail rows act as those of a list.
 struct SearchResults<Row: View>: View {
     let search: MailSearch
     let mailbox: Mailbox
     @Binding var selection: Set<MailRowID>
     let openFile: (Core.FoundAttachment) -> Void
+    /// The user found or looks further: the search is one to keep.
+    let remember: () -> Void
     @ViewBuilder let row: (MailRow) -> Row
     @Environment(AppModel.self) private var model
+
+    private var isEmpty: Bool { search.contacts.isEmpty && search.mail.isEmpty && search.files.isEmpty }
+    /// Once this device has answered: a tap must not land on what moves.
+    private var showsArchive: Bool { search.hasArchive && search.answered != nil }
 
     var body: some View {
         List(selection: $selection) {
             if !search.contacts.isEmpty {
                 Section("Contacts") {
                     ForEach(search.contacts) { person in
-                        Button { (search.people, search.text) = ([person], "") } label: {
+                        Button { (search.filters.sender, search.text) = (person, "") } label: {
                             Label {
                                 VStack(alignment: .leading) {
                                     Text(verbatim: person.name.isEmpty ? person.address : person.name).foregroundStyle(Color.primary)
@@ -167,9 +261,13 @@ struct SearchResults<Row: View>: View {
             if !search.mail.isEmpty {
                 Section("Messages") {
                     ForEach(search.mail) { row($0) }
-                    if search.hasMore {
+                    if search.hasMore, search.hasArchive, !search.isSearching {
+                        // Not by itself: the archive's button would move away for ever.
+                        Button("Afficher plus") { Task { await search.more(in: mailbox, model) } }
+                            .frame(maxWidth: .infinity, minHeight: 44).selectionDisabled()
+                    } else if search.hasMore {
                         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden).selectionDisabled()
-                            .task(id: search.mail.count) { Task { await search.more(in: mailbox, model) } }
+                            .task(id: search.mail.count) { if !search.hasArchive { Task { await search.more(in: mailbox, model) } } }
                     }
                 }
             }
@@ -190,11 +288,14 @@ struct SearchResults<Row: View>: View {
                 }
             }
             // Mail of last year may be on the server alone: a short answer must not pass for the whole one.
-            if search.answered != nil, !search.hasMore, !search.mail.isEmpty || !search.files.isEmpty { OnlyHere() }
+            if showsArchive {
+                if isEmpty { nothing }
+                ArchiveSection(search: search, remember: remember)
+            } else if search.answered != nil, !search.hasMore, !search.mail.isEmpty || !search.files.isEmpty { OnlyHere() }
         }
         .listStyle(.plain)
         .overlay {
-            if search.contacts.isEmpty, search.mail.isEmpty, search.files.isEmpty {
+            if isEmpty, !showsArchive {
                 if let problem = search.problem {
                     ContentUnavailableView("Recherche impossible", systemImage: "exclamationmark.magnifyingglass", description: Text(verbatim: problem))
                 } else if search.answered == nil || search.isSearching {
@@ -204,5 +305,14 @@ struct SearchResults<Row: View>: View {
                 }
             }
         }
+    }
+
+    /// The same in a row, over the archive's.
+    private var nothing: some View {
+        Group {
+            if search.isSearching { ProgressView() } else { Text(verbatim: search.problem ?? "Aucun résultat sur cet \(PairingUI.device)") }
+        }
+        .foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 88).listRowSeparator(.hidden).selectionDisabled()
     }
 }

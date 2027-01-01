@@ -227,7 +227,7 @@ func (s idSet) list() []int64 {
 // makes it get a case here.
 func classify(e events.Event) (ent journalEntry, ok bool) {
 	switch e.Type {
-	case events.MessageReceived, events.MessagesChanged:
+	case events.MessageReceived, events.MessagesChanged, events.SnoozedChanged: // a new time moves a conversation in the lists
 		mailEntry(&ent, e)
 	case events.SyncFinished:
 		// A round can add, rename or remove folders, which no other event
@@ -355,6 +355,7 @@ func (s *Service) Changes(ctx context.Context, since uint64) (Delta, error) {
 // accountsChanged announces that account id's row changed, or that the
 // account was added or removed (0: some accounts), after the write committed.
 func (s *Service) accountsChanged(id int64) {
+	s.loadTailnetHosts(context.Background()) // before a worker connects
 	s.bus.Publish(events.Event{Type: events.AccountsChanged, AccountID: id})
 }
 

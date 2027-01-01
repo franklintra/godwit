@@ -86,6 +86,8 @@ public enum ErrorCode {
     public static let deviceTransferCode = "device_transfer_code"
     /// the other device cannot be reached on this network
     public static let deviceTransferUnreachable = "device_transfer_unreachable"
+    /// the other device refused this one
+    public static let deviceTransferRefused = "device_transfer_refused"
     /// the other device has another version of Godwit
     public static let deviceTransferVersion = "device_transfer_version"
     /// this computer is on no local network
@@ -94,6 +96,24 @@ public enum ErrorCode {
     public static let deviceRoute = "device_route"
     /// the push relay needs an https address and a key
     public static let pushRelay = "push_relay"
+    /// the archive needs an https address and a key
+    public static let archiveServer = "archive_server"
+    /// no archive is set
+    public static let archiveOff = "archive_off"
+    /// the archive refused the key
+    public static let archiveKey = "archive_key"
+    /// the archive cannot be reached
+    public static let archiveUnreachable = "archive_unreachable"
+    /// the archive took too long
+    public static let archiveTimeout = "archive_timeout"
+    /// the archive is not available for now
+    public static let archiveUnavailable = "archive_unavailable"
+    /// the archive did not answer as an archive does
+    public static let archiveAnswer = "archive_answer"
+    /// the archive no longer has this
+    public static let archiveGone = "archive_gone"
+    /// a search of the archive needs words or a sender
+    public static let archiveQuery = "archive_query"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server
@@ -268,6 +288,18 @@ public enum ErrorCode {
     public static let unsubscribing = "unsubscribing"
     /// cannot undo: messages already permanently deleted
     public static let purgeTooLate = "purge_too_late"
+    /// the time to bring the mail back has passed
+    public static let snoozePast = "snooze_past"
+    /// no mail in the inbox to put away
+    public static let snoozeNothing = "snooze_nothing"
+    /// the account cannot put mail away
+    public static let snoozeUnsupported = "snooze_unsupported"
+    /// the server refused to put the mail away
+    public static let snoozeRefused = "snooze_refused"
+    /// the first mail put away needs a connection
+    public static let snoozeOffline = "snooze_offline"
+    /// the mail has no Message-ID
+    public static let snoozeNoId = "snooze_no_id"
     /// deleting mail with AI is off; the user can turn it on in Godwit under Settings › 空间占用 › AI 删除邮件
     public static let aiDeleteOff = "ai_delete_off"
     /// cleanup not found

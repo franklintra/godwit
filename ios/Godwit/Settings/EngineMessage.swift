@@ -14,6 +14,8 @@ enum EngineMessage {
         if error.code == "simplelogin_error", case .object(let detail) = error.detail, case .string(let words)? = detail["Message"], !words.isEmpty {
             return "SimpleLogin a répondu : \(words)"
         }
+        let archive = ArchiveTrouble(error)
+        if archive != .other { return archive.text }
         for code in [error.code, error.cause] { if let text = texts[code] { return text } }
         return plain(error.message)
     }
@@ -64,6 +66,12 @@ enum EngineMessage {
         ErrorCode.simpleloginMailbox: "SimpleLogin ne connaît pas cette boîte. Actualisez la liste, puis réessayez.",
         ErrorCode.simpleloginOff: "Il faut une clé d'API pour activer SimpleLogin.",
         ErrorCode.simpleloginAuth: "SimpleLogin a refusé la clé d'API. Vérifiez-la, ou créez-en une autre.",
+        ErrorCode.snoozePast: "Cette heure est déjà passée. Choisissez-en une autre.",
+        ErrorCode.snoozeNothing: "Seul un message de la boîte de réception peut être mis en attente.",
+        ErrorCode.snoozeUnsupported: "Ce compte ne permet pas de mettre un message en attente.",
+        ErrorCode.snoozeRefused: "Le serveur a refusé de mettre ce message en attente. Il n'a pas bougé.",
+        ErrorCode.snoozeOffline: "La première mise en attente d'un compte demande une connexion à son serveur. Réessayez une fois en ligne.",
+        ErrorCode.snoozeNoId: "Ce message n'a pas d'identifiant : vos autres appareils ne le retrouveraient pas. Il ne peut pas être mis en attente.",
         ErrorCode.simpleloginBaseUrl: "L'adresse doit commencer par https:// et ne contenir aucun chemin.",
     ]
 

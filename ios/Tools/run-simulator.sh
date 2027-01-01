@@ -8,8 +8,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 app=$1
 bundle=org.tranie.godwit
-screens="inbox sidebar thread bill reply compose settings masked search inbox:dark thread:dark"
-pad_screens="inbox thread bill reply settings thread:wide masked:wide thread:dark"
+# The names are App/Demo.swift's, which has more: thread bill reply compose masked search sidebar accounts filters archive swipes storage.
+# Each costs about 7 s of a paid machine: at most 14 here and 8 for the iPad, each new screen in light and in dark on one of them.
+screens="inbox share allow allowed snoozed"
+pad_screens="inbox allow"
 mkdir -p build/shots
 rm -f build/shots/*
 # A debug app also looks for its frameworks where it was built, and would load

@@ -21,7 +21,7 @@ French interface, bundle `org.tranie.godwit`.
 | `ios/gen` | `go run ./ios/gen` writes `GodwitKit/Sources/GodwitKit/Generated` from core. Never edit those files. |
 | `ios/GodwitKit` | Types (`Core.*`), calls (`Engine`), JSON-RPC client. No UIKit. |
 | `ios/Godwit/App` | `AppModel` (engine, shared state, events), `Router` (where the user is), `MailActions` (actions with undo), root views. |
-| `ios/Godwit/{Sidebar,List,Reader,Compose,Settings,Pairing,System}` | One folder per area. |
+| `ios/Godwit/{Sidebar,List,Search,Reader,Compose,Settings,Pairing,System}` | One folder per area. |
 | `ios/Shared` | Compiled into the app and its extensions. |
 | `ios/Widgets`, `ios/Share`, `ios/Notify` | The extensions. |
 | `ios/project.yml` | The Xcode project (XcodeGen). |
@@ -39,6 +39,10 @@ French interface, bundle `org.tranie.godwit`.
 - The width is `\.windowWidth`: inside a split view, `horizontalSizeClass` is the column's, compact on an iPad too.
 - A row that is one message (a search, sent mail, no grouping) opens with `Router.open(_:)` and its message: the
   reader then acts on that message alone. `Router.thread` alone opens the whole conversation.
+- A mail of the archive opens with `Router.open(archived:)`. It shows in the reader's place while `Router.place` is
+  nil, so no action on mail can reach it.
+- A search's filters become queries in `SearchFilters` (GodwitKit), the engine's and the archive's. The archive is
+  asked only by `MailSearch.askArchive`, from the user's tap.
 - A sheet hides the lists' toast: `.showsFailures()` on its content shows there what goes wrong.
 - A list reloads with `.task(id: model.changes)`, keeps its rows while it does, and never jumps.
 - Errors: a sentence the user understands, and what to do. Never `print` mail, an address or a secret.
@@ -48,14 +52,14 @@ French interface, bundle `org.tranie.godwit`.
 ## Checking
 
 - `ios/Tools/typecheck-remote.sh [Godwit|Widgets|Share|Notify]`: types against the iOS SDK, about 15 s. Run it
-  after each file. It is the only Swift check for the app before GitHub's.
+  after each file. It is the only Swift check for the app before GitHub's. `Godwit:debug` also checks `App/Demo.swift`.
 - GodwitKit: `docker run --rm --memory 1800m --cpus 3 -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD/ios/GodwitKit:/w -w /w swift:6.2 swift test -j 2`.
   Put logic worth a test there (it has no UIKit).
 - `.github/workflows/fork-ios.yml` builds the app and starts it in the simulator.
 
 ## Set-up from another device (contract; ADR 0074)
 
-`core/devicetransfer.go` holds the API. The QR code holds `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key>`:
+`core/devicetransfer.go` holds the API. The QR code holds `godwit://setup?v=2&h=<host,host>&p=<port>&k=<key>`:
 32 random bytes in base64url. The sender listens on the computer's private addresses for 3 minutes, serves
 one transfer to a device that proves it has the key, and stops as the last byte leaves. Each connection adds an
 ephemeral X25519 secret, and the payload is AES-256-GCM. It carries accounts with their credentials, signatures,
@@ -73,7 +77,8 @@ The relay (`vps/godwit-push` in the user's chezmoi repo) sees new mail on the se
   `DELETE` the same path → 204. `GET <url>/v1/health` → `{"ok":true}`. All with `Authorization: Bearer <key>`.
 - Push: `{"aps":{"alert":{"title":"Nouveau message"},"mutable-content":1,"sound":"default","category":"MAIL"},"e":"<base64>"}`.
   `e` is AES-256-GCM in CryptoKit's combined form (12-byte nonce, ciphertext, 16-byte tag) under the device's key, of
-  `{"from":"","fromName":"","subject":"","snippet":"","account":"a@b.c","messageID":"<id@host>","date":"RFC 3339"}`.
+  `{"from":"","fromName":"","subject":"","snippet":"","account":"a@b.c","messageID":"<id@host>","date":"RFC 3339"}`,
+  with `"code":"482913"` when the mail holds one sign-in code: iOS reads it in the notification and offers it above the keyboard.
   At most 4096 bytes in all: the relay cuts the snippet. Apple sees only "Nouveau message".
 - The app finds the mail by `messageID` and `from` together: a sender chooses the Message-ID, so another
   person's mail can carry the same one. A reply that would go to any other address than `from` stays a draft.
@@ -85,3 +90,62 @@ The relay (`vps/godwit-push` in the user's chezmoi repo) sees new mail on the se
 No App Group: only the account holder can create one. The app and its extensions share a keychain access group,
 `$(AppIdentifierPrefix)org.tranie.godwit.shared`, for small values (unread count, the newest mail for the widget,
 the push key), and a named pasteboard of the team for shared files. The engine's secrets stay in the app's own group.
+
+## Second round (the user's choices, 2026-12-31, after a first use on his iPhone)
+
+- **Archive.** Only mail, only on demand: a button « Chercher dans l'archive » under the results, on the Mac and the phone.
+  Nothing goes to the server without that tap. `core/archivesearch.go` holds the API, ADR 0075 the reasons.
+- **Snooze** (« Mettre en attente »), on the Mac and the phone. `core/snooze.go`, ADR 0076.
+  `SnoozeTimes(zone, "fr")` gives the times to offer with their labels. `Snoozed` is the list « En attente ». The folder
+  of role `snoozed` gets no row. In a list, `Returned` marks a conversation that came back, and `LastDate` already
+  sorts it. After `Snooze`, `UndoSnooze`, `Unsnooze` and `UndoUnsnooze`, and on a `snoozed.changed` of the kind `returned`,
+  call `SyncSnoozed()` inside a background task: until then the mail is still where it was on the other devices. It
+  costs no connection when there is nothing to tell. Keep what `Unsnooze` returns for `UndoUnsnooze`. A `snoozed.changed`
+  with an error is for the user: of the kind `moved`, he had moved the mail on another device before, and it stays there;
+  else the server refused, and the mail is back.
+- **Mailboxes screen.** He loves the top. The accounts below stay sections that open in place, but well made: a real
+  logo that shows on black and on white, a clear name (not a grey header that looks off), the unread count, and an
+  account's trouble in plain words.
+- **Swipes** he can choose, as in Mail's settings.
+- **6 months of mail** on the phone, not 3, with one setting for all accounts. 3 months took 240 MB for his 8 accounts.
+- **Search filters** on the phone: person, account, date, unread, starred, attachment, label.
+
+### How the phone does it
+
+- `AccountMark` draws an account everywhere, and `MarkStore` reads each uploaded image once. `LogoTone` measures
+  its pixels and picks a white or a dark tile. The widgets get the marks as PNG through `SharedStore`.
+- Swipes (`SwipeChoices`) stay on the device. The mailbox's role can change what a choice does: "Archiver" in the
+  trash puts the mail back.
+- `Snoozes` follows `snoozed.changed` and plans a local notification for each return. iOS keeps 64 for an app and
+  drops the rest in silence, so only the next 48 are planned. iOS wakes nobody when another device changes a snooze:
+  a suspended app corrects its notifications at its next refresh.
+- "De retour" is the engine's `Returned`, on a conversation and on a single message. The times to offer are the
+  engine's too (`SnoozeTimes`).
+- `Snoozes.push` syncs an account after a snooze, its undo or a return, and holds a background task (`Awake`) meanwhile.
+- The push relay announces no Message-ID twice, so a return shows the iPhone's own notification alone.
+- A full swipe does only its own choice. Where the mailbox has no such action, it shows the buttons and does nothing.
+- `ArchiveTrouble` and `EngineMessage` go by the error's code (`ErrorCode`). A new code needs a French sentence there.
+- `KeptRange` moves the accounts with exactly 3 months to 6, once. A shorter range never deletes stored mail
+  (`backfill` in `backend/imapbackend/sync.go`), and an Exchange account does not fetch older mail for a longer one.
+
+### godwit-archive (contract)
+
+`vps/godwit-archive` in the user's chezmoi repo: a read-only door to msgvault, mail sources only, on the tailnet at
+`https://personal-vps.tail2293cd.ts.net:18451`. All calls are GET with `Authorization: Bearer <key>`, answers are JSON.
+
+- `/v1/health` → `{"ok":true}`
+- `/v1/search?q=&from=&account=&after=&before=&attachments=1&offset=` → `{"hits":[{"id":1,"messageID":"<id@host>","account":"a@b.c",
+  "subject":"","from":"a@b.c","fromName":"","snippet":"","date":"RFC 3339","attachments":true}],"next":25,"meaning":true}`.
+  25 hits a page; `next` 0 for no more, else any larger number, to send back as it is; `after` (included) and `before` (not) are `YYYY-MM-DD`, in UTC.
+  `meaning` is false when the search was by words alone. That is no fault when `q` is empty: a sender has no meaning
+  to search, so show no warning then.
+- `/v1/mail/<id>` → the hit's fields, and `"to":[],"cc":[],"html":"","text":"","files":[{"id":"","name":"","type":"","size":0}]`.
+  Two optional fields serve an answer: `"replyTo":["a@b.c"]`, who asks to be answered in place of `from`, and
+  `"references":["<id@host>"]`, the thread's earlier Message-IDs, the oldest first.
+- `/v1/mail/<id>/files/<file id>` → the bytes. A file of another mail is 404.
+- Errors: `{"error":"<code>"}` with 400 `bad_request`, 401 `unauthorized`, 404 `not_found`, 503 `unavailable`.
+- Time: an answer (a file: its start) comes within 25 s. A search that has no meaning after 12 s is done by words.
+  The engine waits 35 s (`archiveTimeout`). An archive that it reached and that took longer is `archive_timeout`. One
+  that it cannot connect to within 10 s is `archive_unreachable`: only that one is about the network or Tailscale.
+  Cancel the call when the user leaves the search: the server then stops its work, and only two searches run at once.
+- Messages whose Message-ID starts with `godwit-snooze.` (ADR 0076) never come out of a search or a read.

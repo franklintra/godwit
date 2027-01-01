@@ -67,11 +67,15 @@ SetLabel
 SetUIForeground
 SignatureShown
 SimpleLogin
+Snooze
 SummaryArrivalState
 TaskModel
 ThreadDeadline
 ThreadLabels
 TrustedImageSenders
+UndoSnooze
+UndoUnsnooze
+Unsnooze
 UnsubscribeMethod
 ViewContents
 ViewGroupPage

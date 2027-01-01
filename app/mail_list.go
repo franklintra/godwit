@@ -56,17 +56,25 @@ type mailItem struct {
 	WaitingDays int
 	Manual      bool
 	Deadline    *core.Deadline
+
+	// When it came back after it was put away, and when what is still away
+	// does (ADR 0076); zero for none.
+	Returned, SnoozedUntil time.Time
 }
 
 func threadItem(t core.ThreadSummary) mailItem {
 	return mailItem{ID: t.ID, AccountID: t.AccountID, Thread: true, Who: strings.Join(t.Participants, ", "), Subject: t.Subject, Snippet: t.Snippet,
 		Date: t.LastDate, Count: t.Count, Unread: t.Unread, Flagged: t.Flagged, Attach: t.HasAttachments,
+		Returned: t.Returned, SnoozedUntil: t.SnoozedUntil,
 		Security: t.Security, UnsubMsgID: t.UnsubscribeMessageID, Msg: core.MessageSummary{From: t.From}}
 }
 
 func messageItem(m core.MessageSummary) mailItem {
 	it := mailItem{ID: m.ID, Who: cmp.Or(m.FromName, displayName(m.From)), Subject: m.Subject, Snippet: m.Snippet, Date: m.Date,
-		Count: 1, Attach: m.HasAttachments, Msg: m, Security: m.Security}
+		Count: 1, Attach: m.HasAttachments, Msg: m, Security: m.Security, Returned: m.Returned}
+	if m.Returned.After(m.Date) {
+		it.Date = m.Returned // where the list sorts it
+	}
 	if m.HasUnsubscribe {
 		it.UnsubMsgID = m.ID
 	}
@@ -167,6 +175,8 @@ type mailPage struct {
 	unsubDlg  bool
 	unsubbing map[int64]bool // messages whose list-menu unsubscribe is under way
 
+	snoozed            int                   // conversations put away, every account's
+	snoozing           snoozeAsk             // the choice of a time to put mail away until
 	starredUnread      map[int64]int         // unread starred count by account
 	starredUnreadTotal int                   // total unread starred across all accounts
 	mailboxUnread      map[int64]int         // unread of each identity shown as a mailbox, by identity (ADR 0052)
@@ -525,7 +535,7 @@ func (p *mailPage) reloadList(cached bool) {
 	}
 	// A thread list of mail (not a saved view, the drafts or the outbox)
 	// can take the changed rows alone.
-	plain := shownThreads && !viewList && v.Unified != "outbox" && v.Unified != "scheduled" && v != (core.View{})
+	plain := shownThreads && !viewList && v != core.SnoozedView && v.Unified != "outbox" && v.Unified != "scheduled" && v != (core.View{})
 	// What a run without the counts reads with.
 	cachedFolders, st := maps.Clone(p.folders), a.settings
 	var sendable []int64 // the accounts whose drafts count: archives send nothing
@@ -568,6 +578,7 @@ func (p *mailPage) reloadList(cached bool) {
 		folders      = map[int64][]core.Folder{}
 		starredByAcc = map[int64]int{}
 		starredTotal int
+		snoozed      = p.snoozed
 		mailboxes    map[int64]int
 		slBoxes      []core.SimpleLoginBox
 		arBoxes      []core.AppleRelayBox
@@ -648,6 +659,11 @@ func (p *mailPage) reloadList(cached bool) {
 					return err
 				}
 				starredRead = true
+				waiting, err := a.svc.Snoozed(ctx)
+				if err != nil {
+					return err
+				}
+				snoozed = len(waiting)
 			}
 			byAcc, err := a.svc.DraftCounts(ctx)
 			if err != nil {
@@ -678,7 +694,7 @@ func (p *mailPage) reloadList(cached bool) {
 				return err
 			}
 		}
-		threads = st.ThreadView
+		threads = st.ThreadView || v == core.SnoozedView // conversations are what waits
 		if readViews {
 			if saved, err = a.svc.SavedViews(ctx); err != nil {
 				return err
@@ -782,6 +798,7 @@ func (p *mailPage) reloadList(cached bool) {
 			if starredRead || !p.countsKnown {
 				p.starredUnread, p.starredUnreadTotal = starredByAcc, starredTotal
 			}
+			p.snoozed = snoozed
 			p.mailboxUnread = mailboxes
 			p.simpleLogin = slBoxes
 			p.appleRelay = arBoxes
@@ -936,7 +953,11 @@ func fetchItems(ctx context.Context, svc Service, v core.View, threads bool, cur
 				return nil, "", err
 			}
 			for _, t := range tp.Items {
-				page = append(page, threadItem(t))
+				it := threadItem(t)
+				if v == core.SnoozedView {
+					it.Date = t.SnoozedUntil
+				}
+				page = append(page, it)
 			}
 			cursor = tp.NextCursor
 		} else {
@@ -1067,6 +1088,15 @@ func (p *mailPage) leavesView(op string) bool {
 	}
 	if p.searched {
 		return false
+	}
+	if p.view == core.SnoozedView {
+		return removes(op) // but another time: it only sorts elsewhere
+	}
+	if op == "snooze" {
+		_, identity := identityOf(p.view)
+		_, _, sl := simpleLoginOf(p.view)
+		_, _, ar := appleRelayOf(p.view)
+		return p.currentFolderRole() == "inbox" || identity || sl || ar // an inbox, or a mailbox in one
 	}
 	if p.view.FolderID != 0 {
 		role := p.currentFolderRole()
@@ -1286,6 +1316,14 @@ func (p *mailPage) currentFolderRole() string {
 
 // doAct does a row action to target, as a menu item or a key asks.
 func (p *mailPage) doAct(act string, target []mailItem) {
+	switch {
+	case act == "snooze":
+		p.askSnooze(target)
+		return
+	case act == "inbox" && p.snoozedShown():
+		p.unsnooze(target)
+		return
+	}
 	p.batch(act, target)
 	if removes(act) && !p.purgeAsk {
 		p.advance(target)
@@ -1778,6 +1816,8 @@ func (p *mailPage) Title() (string, string) {
 		return i18n.T("mail.unified.inbox"), withSelected("", sel)
 	case v.Unified == "starred" || strings.HasPrefix(v.Unified, "starred:"):
 		return i18n.T("mail.unified.starred"), withSelected("", sel)
+	case v == core.SnoozedView:
+		return i18n.T("mail.unified.snoozed"), withSelected(i18n.Tf("view.count", p.snoozed), sel)
 	case v.Unified == "outbox":
 		return i18n.T("mail.outbox"), ""
 	case v.Unified == "scheduled":
@@ -2190,7 +2230,7 @@ func (p *mailPage) mailList(ls *listSel) {
 	head := func() string {
 		scroll.Y()
 		d := data.Get()
-		if len(d.rows) == 0 || p.searched || p.viewGrouped() || l == nil {
+		if len(d.rows) == 0 || p.searched || p.viewGrouped() || p.snoozedShown() || l == nil {
 			return ""
 		}
 		first, _ := l.Visible()
@@ -2377,7 +2417,7 @@ func (p *mailPage) mailList(ls *listSel) {
 		mods ui.Modifiers
 		key  ui.Key
 		act  string
-	}{{0, ui.KeyE, "archive"}, {ui.Shift, ui.Key3, "delete"}, {0, ui.KeyBackspace, "delete"}, {0, ui.KeyDelete, "delete"}, {0, ui.KeyU, "toggle_read"}, {0, ui.KeyS, "toggle_star"}} {
+	}{{0, ui.KeyE, "archive"}, {ui.Shift, ui.Key3, "delete"}, {0, ui.KeyBackspace, "delete"}, {0, ui.KeyDelete, "delete"}, {0, ui.KeyU, "toggle_read"}, {0, ui.KeyS, "toggle_star"}, {0, ui.KeyB, "snooze"}} {
 		l.OnShortcut(k.mods, k.key, func() {
 			defer live.Bump()
 			on := p.chosen(data.Peek().rows)
@@ -2534,8 +2574,12 @@ func (p *mailPage) rowMenu(m *ui.Menu, ls *listSel, it mailItem, rows []mailItem
 		}
 	}
 	m.Separator()
+	p.snoozeMenu(m, on)
 	role := p.currentFolderRole()
 	for _, k := range []string{"inbox", "archive", "junk", "delete"} {
+		if k == "inbox" && p.snoozedShown() {
+			continue // snoozeMenu has it
+		}
 		if k == "delete" && len(on) == 1 {
 			if id := p.unsubscribeMsgID(on[0]); id != 0 {
 				item(m.Item(i18n.T("reader.unsubscribe")).Icon(menuIcon("mail-forbid")).Disabled(p.isUnsubscribing(id)), func() { p.unsubscribe(id) })
@@ -2681,7 +2725,7 @@ func (p *mailPage) entries(rows []mailItem) []listEntry {
 	var out []listEntry
 	now, last := p.a.clock.Now(), ""
 	for i, it := range rows {
-		if !p.searched {
+		if !p.searched && !p.snoozedShown() { // what waits is in the order it comes back
 			if g := dateGroup(now, it.Date); g != last {
 				if i > 0 {
 					out = append(out, listEntry{head: g})
@@ -2815,6 +2859,9 @@ func (p *mailPage) viewIcon() string {
 	}
 	if strings.HasPrefix(v.Unified, "starred") {
 		return "star"
+	}
+	if v == core.SnoozedView {
+		return "snooze"
 	}
 	if f, ok := p.folder(v.FolderID); ok {
 		return cmp.Or(folderIcons[f.Role], "folder")
@@ -3077,7 +3124,12 @@ func (p *mailPage) row(it mailItem, toggleStar func()) ui.Element {
 				if it.Attach {
 					ui.Icon(icons.Get("paperclip")).Style(style.Width(theme.IconXs), style.Height(theme.IconXs)).Style(style.NoShrink(true), style.TextColor(t.Muted)).Label(i18n.T("mail.attachment"))
 				}
-				kit.Text(listTime(p.a.clock.Now(), it.Date), small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true)) // the sender gives way first
+				p.snoozeMark(it)
+				when := listTime(p.a.clock.Now(), it.Date)
+				if p.snoozedShown() {
+					when = waitTime(p.a.clock.Now(), it.Date)
+				}
+				kit.Text(when, small).Style(style.TextColor(t.Muted)).Style(style.SingleLine(true)).Style(style.NoShrink(true)) // the sender gives way first
 			})
 			if subjectFirst {
 				ui.Row().Style(style.Gap(th.Space(1.5)), style.Align(style.Center)).Children(func() { who(400) })
@@ -3446,6 +3498,8 @@ func (p *mailPage) batchView(v core.View, act string, rows []mailItem, anywhere,
 			return slices.ContainsFunc(labeled[m.ID], func(l core.AppliedLabel) bool { return l.LabelID == v.LabelID })
 		case v.Unified == "inbox":
 			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "inbox" })
+		case v == core.SnoozedView:
+			return slices.ContainsFunc(m.FolderIDs, func(f int64) bool { return role[f] == "snoozed" })
 		case v.Unified == "starred":
 			return slices.Contains(m.Flags, `\Flagged`)
 		case strings.HasPrefix(v.Unified, "starred:"):

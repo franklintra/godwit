@@ -57,7 +57,7 @@ func (s *syncer) fillGapsHeld(ctx context.Context, f *folder, on []imap.UID, hel
 	on = slices.Compact(on)
 	// Not the oldest UID held: a location far below the window (Gmail's All
 	// Mail copy of old mail, kept) would widen it to everything above.
-	if n := s.req.Window.Newest; n > 0 && len(on) > n {
+	if n := s.window(f).Newest; n > 0 && len(on) > n {
 		on = on[len(on)-n:]
 	}
 	if held == nil {
@@ -75,8 +75,8 @@ func (s *syncer) fillGapsHeld(ctx context.Context, f *folder, on []imap.UID, hel
 	if len(gaps) == 0 {
 		return false, nil
 	}
-	since := s.req.Window.Since
-	if s.req.Window.Newest > 0 {
+	since := s.window(f).Since
+	if s.window(f).Newest > 0 {
 		since = time.Time{}
 	}
 	if !since.IsZero() || !undeleted {
@@ -140,12 +140,12 @@ func (s *syncer) fillGapsHeld(ctx context.Context, f *folder, on []imap.UID, hel
 // windowFilled says whether f's range backfill is done (always, for a count
 // window): until then the backfill, in pages, is what imports the window.
 func (s *syncer) windowFilled(f *folder) bool {
-	if s.req.Window.Newest > 0 {
+	if s.window(f).Newest > 0 {
 		return true
 	}
 	mark := time.Unix(0, 0)
-	if !s.req.Window.Since.IsZero() {
-		mark = s.req.Window.Since
+	if !s.window(f).Since.IsZero() {
+		mark = s.window(f).Since
 	}
 	return !f.filled.IsZero() && !f.filled.After(mark)
 }

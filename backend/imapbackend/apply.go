@@ -29,7 +29,8 @@ func (r *Receiver) Find(ctx context.Context, folder backend.FolderRef, messageID
 		return nil, err
 	}
 	defer wd.stop(&err)
-	return find(c, folder, messageID, size)
+	refs, err := find(c, folder, messageID, size)
+	return refs, uncertain(folder, err)
 }
 
 func find(c *imapclient.Client, folder backend.FolderRef, messageID string, size int64) ([]backend.MessageRef, error) {
@@ -367,8 +368,10 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 	if op.Before != nil {
 		tok = op.Before.Token
 	}
-	if tok != "" {
-		sr, err := c.UIDSearch(&imap.SearchCriteria{Flag: []imap.Flag{imap.Flag(tok)}}, nil).Wait()
+	retry := tok != ""
+	if retry {
+		// A copy flagged as deleted may be gone any time: that one proves nothing.
+		sr, err := c.UIDSearch(&imap.SearchCriteria{Flag: []imap.Flag{imap.Flag(tok)}, NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
 		if err != nil {
 			return backend.Result{}, err
 		}
@@ -400,6 +403,16 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 	}
 	if _, err := selectAt(c, op.At); err != nil {
 		return backend.Result{}, err
+	}
+	marked := slices.ContainsFunc(srcFlags, func(f imap.Flag) bool { return strings.HasPrefix(strings.ToLower(string(f)), copyTokenPrefix) })
+	if slices.Contains(srcFlags, imap.FlagDeleted) && (retry || marked) {
+		// The last attempt flagged it once it had its copy, which another device
+		// has taken on since. Or another device's move was cut off there. The new
+		// copy must not carry the flag, or any client may remove it. One that a
+		// client set for the user is his.
+		if err := storeFlags(c, uid, imap.StoreFlagsDel, []imap.Flag{imap.FlagDeleted}); err != nil {
+			return backend.Result{}, err
+		}
 	}
 	for _, f := range srcFlags {
 		if strings.HasPrefix(strings.ToLower(string(f)), copyTokenPrefix) && !strings.EqualFold(string(f), tok) {
@@ -532,9 +545,9 @@ func purge(c *imapclient.Client, op backend.Purge) (backend.Result, error) {
 	return done, nil
 }
 
-// uncertain is a server's NO to a read of folder before any label write as
-// a backend.FolderError, not Failed: the read proves nothing about the move,
-// which a later attempt reads again.
+// uncertain is a server's NO to a read of folder as a backend.FolderError. In
+// an Apply that has written no label yet it is not Failed: the read proves
+// nothing about the move, which a later attempt reads again.
 func uncertain(folder backend.FolderRef, err error) error {
 	var refused *imap.Error
 	if errors.As(err, &refused) {

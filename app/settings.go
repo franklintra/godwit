@@ -86,6 +86,8 @@ type settingsPage struct {
 
 	device deviceDialog // the set-up of an iPhone or iPad (ADR 0074)
 
+	archive archiveForm // the user's mail archive (ADR 0075)
+
 	clients   map[string]mcpclients.State // 接入 AI 应用: how each AI app stands, as last read
 	logFilter maskLogFilter               // what 脱敏记录 lists
 
@@ -252,6 +254,8 @@ func (p *settingsPage) refresh(hints []events.Event) {
 				p.ext.refreshRegistry()
 			}
 		}
+	case sec == "archive" && hints == nil:
+		p.loadArchive()
 	case sec == "about" && hints == nil:
 		a.readLatest()
 		var starred, ok bool
@@ -400,6 +404,8 @@ func (p *settingsPage) content(th *ui.Theme) {
 						p.generalView()
 					case sec == "devices":
 						p.device.page()
+					case sec == "archive":
+						p.archivePage()
 					case sec == "signatures" || strings.HasPrefix(sec, "signature:"):
 						if sig, ok := p.shownSignature(sec); ok {
 							p.signatureView(sig)

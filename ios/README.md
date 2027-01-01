@@ -52,3 +52,7 @@ tokens of Apple's sandbox. Change them together.
 ## Icon
 
 `Tools/make-icon.py` draws the light, dark and tinted icons from `assets/logo.svg`.
+
+`Tools/brand-icons.py` fills `Assets.xcassets/Brands`, the mail providers' marks. They are the desktop's
+(`internal/icons/brands`, redrawn for Godwit, Apache-2.0). Proton's comes from simple-icons (CC0-1.0). The logos
+are their owners' trademarks. Run it again after a change to the desktop's marks, with `AccountBrand.swift`.

@@ -42,6 +42,11 @@ public struct GoTime: Codable, Hashable, Sendable, Comparable {
     /// The engine's zero time: no time.
     public init() { text = "0001-01-01T00:00:00Z" }
     public init(_ date: Date) { text = date.formatted(.iso8601.year().month().day().timeZone(separator: .omitted).time(includingFractionalSeconds: true)) }
+    /// The start of a day as the user has it: with its zone, so that the engine reads the same day in it.
+    public init(day: Date, _ calendar: Calendar) {
+        let style = Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day().timeZone(separator: .colon).time(includingFractionalSeconds: false)
+        text = calendar.startOfDay(for: day).formatted(style)
+    }
 
     public init(from decoder: any Decoder) throws { text = try decoder.singleValueContainer().decode(String.self) }
     public func encode(to encoder: any Encoder) throws {

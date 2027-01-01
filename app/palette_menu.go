@@ -199,6 +199,7 @@ func (p *palette) mailActs(m core.MessageSummary, unread bool) func() []palAct {
 			{title: i18n.T("reader.reply_all"), run: reply("reply_all"), mods: ui.Shift, key: ui.KeyR, icon: mailActionIcons["reply_all"]},
 			{title: i18n.T("mail.action.archive"), run: batch("archive"), key: ui.KeyE, icon: mailActionIcons["archive"]},
 			{title: read, run: batch("toggle_read"), key: ui.KeyU, icon: readIcon},
+			{title: i18n.T("mail.action.snooze"), run: func() { p.open = false; a.mail.askSnoozeMessage(m) }, key: ui.KeyB, icon: mailActionIcons["snooze"]},
 		}
 		if len(a.labels) > 0 {
 			acts = append(acts, palAct{title: i18n.T("reader.labels.add_label"), run: func() { p.m.open, p.m.labeling, p.m.sel = true, true, 0 }, key: ui.KeyL, icon: "tag"})

@@ -281,6 +281,9 @@ SignatureShown
 SimpleLogin
 SimpleLoginAliasOptions
 SimpleLoginMailboxes
+Snooze
+SnoozeTimes
+Snoozed
 StarredCounts
 StartStorageAnalysis
 StopRescan
@@ -293,6 +296,7 @@ SubscribeConversation
 SwitchToGraph
 SyncAddressBook
 SyncNow
+SyncSnoozed
 SystemLanguage
 SystemTranslator
 TaskModel
@@ -310,7 +314,10 @@ UndoCleanup
 UndoLastAssist
 UndoPurge
 UndoRuleRun
+UndoSnooze
+UndoUnsnooze
 UninstallPlugin
+Unsnooze
 Unsubscribe
 UnsubscribeMethod
 UntrustImageSender

@@ -24,6 +24,8 @@ enum MailOperation: Hashable, Sendable {
     case purge
     case read(Bool), star(Bool)
     case label(Int, Bool)
+    /// Out of the inbox until a time; what waits already gets the new one.
+    case snooze(Date)
 
     /// The engine's feature it needs (core.ActionFeatures).
     fileprivate var feature: String? {
@@ -32,7 +34,7 @@ enum MailOperation: Hashable, Sendable {
         case .purge: "purge"
         case .read: "seen"
         case .star: "flagged"
-        case .label: nil
+        case .label, .snooze: nil
         }
     }
     /// Whether it takes only the mail that the mailbox shows: the rest of the conversation stays where it is.
@@ -109,6 +111,7 @@ final class MailActions {
         case .archive: role != "archive" && (role == "inbox" || account != 0 && !keepsAllMail(account))
         case .inbox: role != "inbox"
         case .move(let to): to.id != folder
+        case .snooze: role == "inbox"
         default: false
         }
     }
@@ -169,6 +172,9 @@ final class MailActions {
         /// The other labels that Gmail's trash took off, put on again after that.
         var labels = Core.ArchiveUndo()
         var purged: [Int] = []
+        var snoozes: [Core.SnoozeUndo] = []
+        /// The accounts of those.
+        var snoozed: Set<Int> = []
         /// All of it was already where op puts mail.
         var wasThere = false
         struct Return: Hashable { var from: Int; var to: Int }
@@ -178,7 +184,9 @@ final class MailActions {
         var out = Outcome()
         var conversations = op == .archive && archivesConversations(targets, mailbox)
         if conversations, wherever, mailbox?.role(model) == "inbox" { conversations = await isInInbox(targets) }
-        if conversations {
+        if case .snooze(let until) = op {
+            await snooze(targets, until, &out)
+        } else if conversations {
             await archiveConversations(targets, &out)
         } else {
             await change(op, targets, mailbox, wherever, &out)
@@ -228,6 +236,43 @@ final class MailActions {
                 note(error, account, &out)
             }
         }
+    }
+
+    /// The engine puts whole conversations away, of one account at a time so
+    /// that one that refuses leaves the others. Only their mail in the inbox goes.
+    private func snooze(_ targets: [MailTarget], _ until: Date, _ out: inout Outcome) async {
+        let awake = Awake() // the first time of an account asks its server
+        defer { awake.end() }
+        for (account, targets) in Dictionary(grouping: targets, by: \.accountID).sorted(by: { $0.key < $1.key }) {
+            let known = targets.filter { $0.threadID != 0 }
+            do {
+                let undo = try await engine.snooze(threadIDs: Array(Set(known.map(\.threadID))), until: GoTime(until))
+                out.changed.formUnion(known.map(\.id))
+                out.snoozes.append(undo)
+                out.snoozed.insert(account)
+            } catch {
+                out.failed.formUnion(targets.map(\.id))
+                note(error, account, &out)
+            }
+        }
+        Snoozes.shared.push(out.snoozed)
+        await Snoozes.shared.refresh()
+        if !out.changed.isEmpty { Task { await Snoozes.shared.allow() } }
+    }
+
+    /// Brings conversations back to the inbox now. The undo puts only that mail away again, until its time.
+    func unsnooze(_ threads: [Int]) async {
+        let accounts = Set(Snoozes.shared.waiting.filter { threads.contains($0.thread.id) }.map(\.thread.accountID))
+        do {
+            let undo = try await engine.unsnooze(threadIDs: threads)
+            Snoozes.shared.push(accounts)
+            show(Done(text: threads.count > 1 ? "\(threads.count) de retour dans la boîte de réception" : "De retour dans la boîte de réception") {
+                do { try await self.engine.undoUnsnooze(u: undo) } catch { self.fail(error) }
+                Snoozes.shared.push(accounts)
+                await Snoozes.shared.refresh()
+            })
+        } catch { fail(error) }
+        await Snoozes.shared.refresh()
     }
 
     private struct Piece { var row: MailRowID; var message: Core.MessageSummary; var whole: Bool }
@@ -325,7 +370,7 @@ final class MailActions {
         // Sent mail reads as read whatever its flags (core.Thread): there is nothing to mark.
         case .read(let on): try await flag(#"\Seen"#, on, pieces.filter { role(of: $0.message.folderID, in: account) != "sent" })
         case .star(let on): try await flag(#"\Flagged"#, on, pieces)
-        case .label: break
+        case .label, .snooze: break
         }
     }
 
@@ -414,6 +459,7 @@ final class MailActions {
         let rows = Set(targets.map(\.id))
         switch op {
         case .read, .star, .label: return nil
+        case .snooze(let until): return Done(text: "\(SnoozeWords.returns(until))", undo: back(rows, out))
         case .purge: return Done(text: n > 1 ? "\(n) supprimés définitivement" : "Supprimé définitivement", undo: out.purged.isEmpty ? nil : back(rows, out))
         case .archive:
             // The engine moves nothing that is out of the inbox already.
@@ -434,6 +480,13 @@ final class MailActions {
             // One that fails leaves the others to come back.
             for undo in out.archives {
                 do { try await engine.undoArchiveThreads(u: undo) } catch { fail(error) }
+            }
+            for undo in out.snoozes {
+                do { try await engine.undoSnooze(u: undo) } catch { fail(error) }
+            }
+            if !out.snoozes.isEmpty {
+                Snoozes.shared.push(out.snoozed)
+                await Snoozes.shared.refresh()
             }
             for (way, ids) in out.returns {
                 do { try await engine.moveFrom(ids: ids, from: way.from, folderID: way.to) } catch { fail(error) }

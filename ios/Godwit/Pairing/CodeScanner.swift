@@ -16,7 +16,7 @@ struct CodeScanner: View {
         ScrollView {
             VStack(spacing: 20) {
                 viewfinder
-                Text("Sur votre Mac, ouvrez Godwit, puis Réglages › iPhone et iPad, et affichez le code.")
+                Text("Affichez le code dans Godwit sur l'autre appareil : Réglages › iPhone et iPad sur un Mac, Réglages › Configurer un autre appareil sur un iPhone ou un iPad.")
                     .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 if wrongCode {
                     Label("Ce code n'est pas un code de Godwit.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)

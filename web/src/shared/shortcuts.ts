@@ -11,6 +11,7 @@ const ACTS: Record<string, string> = {
   delete: "delete",
   u: "toggle_read",
   s: "toggle_star",
+  b: "snooze",
 };
 
 /** The key pressed, in lower case: on a layout of another script (Cyrillic), the Latin letter there. */

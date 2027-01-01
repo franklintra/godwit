@@ -514,25 +514,27 @@ func (c *fakeClock) advance(d time.Duration) {
 
 // fakePlatform records every call; dialogs return the preset answers.
 type fakePlatform struct {
-	mu           sync.Mutex
-	calls        []string
-	notes        []Notification
-	noCodeBanner bool   // the mail notifier's sink has no sign-in code banner
-	latest       string // LatestVersion's answer
-	autoUpdates  bool   // UpdatesInstallThemselves' answer
-	gh           bool   // the GitHub CLI is signed in
-	starred      bool
-	login        bool     // SetOpenAtLogin's last request
-	loginOff     bool     // the user turned the login item off in the system
-	loginErr     error    // SetOpenAtLogin's error
-	files        []string // OpenFiles
-	dir          string   // OpenDirectory
-	savePath     string   // SaveFile
-	supported    bool     // NotificationsSupported
-	notifyErr    error    // Notify
-	onNotify     func(Notification)
-	tempDir      string
-	openErr      error // OpenURL's
+	mu             sync.Mutex
+	calls          []string
+	notes          []Notification
+	noCodeBanner   bool   // the mail notifier's sink has no sign-in code banner
+	latest         string // LatestVersion's answer
+	autoUpdates    bool   // UpdatesInstallThemselves' answer
+	gh             bool   // the GitHub CLI is signed in
+	starred        bool
+	stranger       atomic.Bool // Authenticate's user is not the computer's
+	onAuthenticate func()      // what happens during Authenticate
+	login          bool        // SetOpenAtLogin's last request
+	loginOff       bool        // the user turned the login item off in the system
+	loginErr       error       // SetOpenAtLogin's error
+	files          []string    // OpenFiles
+	dir            string      // OpenDirectory
+	savePath       string      // SaveFile
+	supported      bool        // NotificationsSupported
+	notifyErr      error       // Notify
+	onNotify       func(Notification)
+	tempDir        string
+	openErr        error // OpenURL's
 
 	dataDir   string // DataDir
 	customDir bool
@@ -761,6 +763,13 @@ func (p *fakePlatform) OpenURL(url string) error {
 }
 func (p *fakePlatform) OpenPath(path string) error  { p.record("OpenPath", path); return nil }
 func (p *fakePlatform) QuickLook(path string) error { p.record("QuickLook", path); return nil }
+func (p *fakePlatform) Authenticate(reason string) (bool, error) {
+	p.record("Authenticate", reason)
+	if p.onAuthenticate != nil {
+		p.onAuthenticate()
+	}
+	return !p.stranger.Load(), nil
+}
 func (p *fakePlatform) TypeIcon(string, int) ([]byte, error) {
 	return nil, errors.New("no type icons")
 }

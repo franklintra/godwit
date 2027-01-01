@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -37,6 +38,12 @@ func (s *Service) ThreadRows(ctx context.Context, v View, ids []int64) ([]Thread
 	}
 	if err := s.fillThreads(ctx, out, s.accessScope(ctx).messages("m")); err != nil {
 		return nil, err
+	}
+	if v == SnoozedView {
+		slices.SortFunc(out, func(a, b ThreadSummary) int {
+			return cmp.Or(a.SnoozedUntil.Compare(b.SnoozedUntil), cmp.Compare(a.ID, b.ID))
+		})
+		return out, nil
 	}
 	sortThreadRows(out)
 	return out, nil

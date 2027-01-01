@@ -9,12 +9,22 @@ import UIKit
 /// the script. Debug builds only.
 @MainActor
 enum Demo {
+    /// What the list on screen hands over: its search, and the times of « Mettre en attente » for its first row.
+    static var list: (search: MailSearch, snooze: () -> Void)?
+
+    /// The code that SharingView shows, and what PairingView's camera would read.
+    static var code: String?
+    static var scan: ((SetupLink) -> Void)?
+
     static func run(_ model: AppModel, _ router: Router) async {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["GODWIT_DEMO"] else { return }
         do {
             guard model.state == .ready else { return say("failed: \(model.state)") }
-            let inputs = try JSONDecoder().decode([Core.AccountInput].self, from: Data(contentsOf: URL(filePath: path)))
+            struct Servers: Decodable { var accounts: [Core.AccountInput]; var archive: Core.ArchiveServer }
+            let servers = try JSONDecoder().decode(Servers.self, from: Data(contentsOf: URL(filePath: path)))
+            let inputs = servers.accounts
+            try await model.engine.setArchiveServer(a: servers.archive)
             let have = Set(try await model.engine.listAccounts().map(\.email))
             for input in inputs where !have.contains(input.email) { _ = try await model.engine.addAccount(in: input) }
             var inbox = Core.View()
@@ -29,9 +39,23 @@ enum Demo {
             if env["GODWIT_LOOK"] == "wide", let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
             }
+            let engine = model.engine
             let trip = threads.first { $0.subject.contains("Normandie") }?.id
             switch env["GODWIT_SCREEN"] ?? "inbox" {
+            case "inbox":
+                // One that comes back at once shows its mark. The picture is good without it too.
+                if let id = threads.first(where: { $0.subject.contains("ralentir") })?.id, (try? await engine.snooze(threadIDs: [id], until: GoTime(.now + 2))) != nil {
+                    try? await wait("the return") { try await engine.listThreads(v: inbox, cursor: "", limit: 1).items.first?.returned.isZero == false }
+                }
             case "sidebar": router.compactColumn = .sidebar
+            case "accounts":
+                (router.columns, router.compactColumn) = (.all, .sidebar)
+                try await Task.sleep(for: .seconds(2))
+                // The cards are under the mailboxes of all accounts.
+                if let list = lists().min(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) {
+                    let inset = list.adjustedContentInset
+                    list.contentOffset.y = max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height)
+                }
             case "thread": router.thread = trip
             case "bill": router.thread = threads.first { $0.subject.contains("facture") }?.id
             case "reply":
@@ -40,13 +64,80 @@ enum Demo {
                 router.reply(.reply)
             case "compose": router.sheet = .compose(.new())
             case "settings": router.sheet = .settings(account: nil)
+            case "swipes": router.sheet = .settings(account: nil, page: .swipes)
+            case "storage": router.sheet = .settings(account: nil, page: .storage)
+            case "share": router.sheet = .sharing
+            case "allow": // this engine asks itself, by the machine's own network
+                router.sheet = .sharing
+                try await wait("the code") { code != nil }
+                let url = code ?? ""
+                Task { _ = try? await engine.receiveDeviceTransfer(url: url, deviceName: "iPad") }
+                try await wait("the question") { try await engine.deviceTransferStatus().phase == "asking" }
+            case "allowed":
+                let offer = try await engine.startDeviceTransfer(deviceName: "iPhone")
+                router.sheet = .pairing(link: nil)
+                try await wait("the scanner") { scan != nil }
+                if let link = SetupLink(offer.url) { scan?(link) }
+                try await wait("the number") { try await !engine.deviceTransferStatus().receivingCheck.isEmpty }
             case "masked": router.mailbox = .masked
+            case "snooze":
+                try await wait("the list") { list != nil }
+                list?.snooze()
+            case "snoozed":
+                if try await engine.snoozed().isEmpty, let id = threads.first(where: { $0.subject.contains("Compte rendu") })?.id,
+                   let morning = try await engine.snoozeTimes(zone: TimeZone.current.identifier, lang: "fr").first(where: { $0.kind == "tomorrow" }) {
+                    _ = try await engine.snooze(threadIDs: [id], until: morning.at)
+                }
+                router.mailbox = .snoozed
+                try await wait("the mail that waits") { !Snoozes.shared.waiting.isEmpty }
             case "search": router.searching = true
+            case "filters":
+                let search = try await search(router) {
+                    $0.scope = .everywhere
+                    $0.filters.unread = true
+                    $0.filters.sender = SearchPerson(name: "Service Exemple", address: "info@service.example")
+                }
+                try await wait("the filtered mail") { !search.mail.isEmpty && !search.isSearching }
+                // Rows under the chips: they must not show through.
+                try await Task.sleep(for: .seconds(1))
+                lists().last?.contentOffset.y += 60
+            case "archive", "archived":
+                let search = try await search(router) { $0.start("toiture", scope: .everywhere) }
+                try await wait("the archive's button") { search.hasArchive && search.answered != nil && !search.isSearching }
+                search.askArchive(model)
+                try await wait("the archive's hits") { search.archive.phase == .done && !search.archive.hits.isEmpty }
+                if env["GODWIT_SCREEN"] == "archived" { router.open(archived: search.archive.hits.first { $0.hasAttachments } ?? search.archive.hits[0]) }
             default: break
             }
             try await Task.sleep(for: .seconds(3))
             say("ready threads=\(threads.count) accounts=\(model.accounts.count)")
         } catch { say("failed: \(error)") }
+    }
+
+    /// Starts a search, and puts the keyboard away from what it found.
+    private static func search(_ router: Router, _ set: (MailSearch) -> Void) async throws -> MailSearch {
+        try await wait("the list") { list != nil }
+        guard let search = list?.search else { throw EngineError(message: "no list") }
+        router.searching = true
+        try await Task.sleep(for: .seconds(1))
+        set(search)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        return search
+    }
+
+    /// Waits up to 10 seconds.
+    private static func wait(_ what: String, _ ready: () async throws -> Bool) async throws {
+        for _ in 0..<40 {
+            if try await ready() { return }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        throw EngineError(message: "\(what) did not come")
+    }
+
+    /// The lists on screen, the one on top last.
+    private static func lists() -> [UICollectionView] {
+        func all(_ view: UIView) -> [UICollectionView] { view.subviews.flatMap { v in (v as? UICollectionView).map { [$0] } ?? all(v) } }
+        return UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.flatMap(all)
     }
 
     private static func say(_ what: String) {

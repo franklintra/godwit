@@ -15,15 +15,23 @@ final class SystemServices {
     private let router = Router.shared
     private var engine: Engine { model.engine }
     private var publishing: Task<Void, Never>?
+    /// The accounts whose marks the widgets have.
+    private var marked: [String]?
     /// The last tap on a notification: an older one that still waits gives way.
     private var opening = UUID()
 
     func launched() {
         SharedInbox.sweep()
+        model.observers.append { Snoozes.shared.take($0) }
         NewMailIntent.open = { [router] in router.sheet = .compose(.new()) }
         let (model, router) = (model, router)
+        watch { model.accounts.map { "\($0.email) \($0.icon)" } } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.state == .ready ? 1 : 0, model.changes, model.unread] } then: { [weak self] _ in self?.publishSoon() }
         watch { [model.settings.notifyPreview, model.settings.unreadOnAppIcon] } then: { [weak self] _ in self?.publishSoon() }
+        // What still waits, and its notifications.
+        watch { [model.state == .ready, model.settings.notifyPreview] } then: { state in if state[0] { await Snoozes.shared.refresh() } }
+        watch { model.state == .ready } then: { ready in if ready { await KeptRange.shared.moveOnce() } }
+        watch { router.thread } then: { thread in if let thread { Snoozes.shared.seen(thread) } }
         watch { model.views.map(\.name) } then: { _ in GodwitShortcuts.updateAppShortcutParameters() }
         watch { PushRegistration.Wish(model) } then: { wish in if wish.isReady { await PushRegistration.shared.refresh(model: model) } }
         watch { router.pendingMessageID } then: { [weak self] (id: String?) in
@@ -43,6 +51,7 @@ final class SystemServices {
             Task {
                 await model.start()
                 await takeShare()
+                await Snoozes.shared.refresh()
                 await publish()
                 await PushRegistration.shared.refresh(model: model)
                 await MailJobs.shared.resume()
@@ -139,6 +148,18 @@ final class SystemServices {
         }
     }
 
+    /// Opens a conversation that came back. The engine, asleep at the time,
+    /// brings it back as it starts.
+    func open(thread id: Int) async {
+        opening = UUID()
+        router.show(.inbox)
+        await model.start()
+        guard model.state == .ready else { return }
+        await Snoozes.shared.refresh()
+        router.show(thread: id)
+        Snoozes.shared.seen(id)
+    }
+
     /// Opens a mail, waiting for the sync that brings it.
     func open(_ mail: PushedMail) async {
         let turn = UUID()
@@ -148,7 +169,7 @@ final class SystemServices {
         guard model.state == .ready else { return }
         let found = (try? await find(mail, for: .seconds(25))) ?? []
         // The user went elsewhere meanwhile: stay there.
-        guard opening == turn, router.mailbox == .inbox, router.thread == nil else { return }
+        guard opening == turn, router.mailbox == .inbox, router.thread == nil, router.archived == nil else { return }
         if let ref = found.first {
             router.show(thread: ref.threadID)
         } else {
@@ -183,17 +204,35 @@ final class SystemServices {
         let snapshot = InboxSnapshot(mail: page.items.map { thread in
             InboxMail(
                 link: appLink("thread", id: String(thread.id)), sender: Self.name(of: thread.from),
-                subject: thread.subject, snippet: thread.snippet, date: thread.lastDate.date, isUnread: thread.unread > 0)
+                subject: thread.subject, snippet: thread.snippet, date: thread.lastDate.date, isUnread: thread.unread > 0,
+                account: model.account(thread.accountID)?.email)
         })
         let preferences = SharedPreferences(showsContent: settings.notifyPreview, showsBadge: settings.unreadOnAppIcon)
         if SharedStore.get(.preferences) != preferences { SharedStore.set(preferences, .preferences) }
-        if SharedStore.get(.unread) != unread || SharedStore.get(.inbox) != snapshot {
+        let redrawn = await publishMarks()
+        if redrawn || SharedStore.get(.unread) != unread || SharedStore.get(.inbox) != snapshot {
             SharedStore.set(unread, .unread)
             SharedStore.set(snapshot, .inbox)
             WidgetCenter.shared.reloadAllTimelines()
         }
         try? await UNUserNotificationCenter.current().setBadgeCount(preferences.showsBadge ? unread : 0)
         await clearDelivered(inboxes: Set(inboxes.map(\.id)))
+    }
+
+    /// Draws the accounts' marks for the widgets; true when they changed.
+    private func publishMarks() async -> Bool {
+        let accounts = model.accounts.count > 1 ? model.accounts : []
+        let now = accounts.map { "\($0.id) \($0.email) \($0.icon) \($0.provider)" }
+        guard now != marked else { return false }
+        var marks: AccountMarks = [:], whole = true
+        for account in accounts {
+            if let png = await MarkStore.shared.png(account) { marks[account.email.lowercased()] = png } else { whole = false }
+        }
+        // One that could not be read yet is tried again the next time.
+        if whole { marked = now }
+        guard SharedStore.get(.marks) != marks else { return false }
+        SharedStore.set(marks, .marks)
+        return true
     }
 
     /// Takes away the notifications of mail that was read, archived or deleted, here or elsewhere.
@@ -233,4 +272,19 @@ func within(_ limit: Duration, _ body: @escaping @MainActor () async -> Void) as
     let clock = Task { try? await Task.sleep(for: limit); end.finish() }
     for await _ in over {}
     clock.cancel()
+}
+
+/// Keeps iOS from suspending the app, from its making to `end`: about 30 s at
+/// most once the user has left. Each one must end.
+@MainActor
+final class Awake {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() { id = UIApplication.shared.beginBackgroundTask { self.end() } }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
 }

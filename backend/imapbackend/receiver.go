@@ -164,7 +164,7 @@ func (r *Receiver) Fetch(ctx context.Context, req backend.ContentRequest) (_ io.
 	validity, uid := Decode(string(req.Ref))
 	sel, err := c.Select(string(req.Folder), &imap.SelectOptions{ReadOnly: true}).Wait()
 	if err != nil {
-		return nil, err
+		return nil, uncertain(req.Folder, err)
 	}
 	if sel.UIDValidity != validity { // recreated since the sync
 		return nil, backend.ErrFolderReset
@@ -189,7 +189,10 @@ func (r *Receiver) Fetch(ctx context.Context, req backend.ContentRequest) (_ io.
 		}
 	}
 	if err := cmd.Close(); err != nil {
-		return nil, err
+		if noSuchMessage(err) { // Proton Mail Bridge
+			return nil, backend.ErrNotFound
+		}
+		return nil, uncertain(req.Folder, err)
 	}
 	return nil, backend.ErrNotFound
 }

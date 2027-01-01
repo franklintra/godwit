@@ -11,19 +11,31 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 
 ## Decision
 
-- **The computer shows a QR code, the phone scans it, once.** `StartDeviceTransfer` listens on a free TCP port of
+- **One device shows a QR code, the other scans it, once.** A computer, an iPhone or an iPad shows one; an iPhone
+  or an iPad scans it. Below, "the computer" is the device that shows it. `StartDeviceTransfer` listens on a free TCP port of
   the computer's private IPv4 addresses, and the code holds the addresses, the port and 32 random bytes:
-  `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key, base64url>`. Nothing goes through a server.
-- **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs. A new offer replaces
+  `godwit://setup?v=2&h=<host,host>&p=<port>&k=<key, base64url>`. Nothing goes through a server.
+- **The user allows the device that scanned it, on the one that shows the code.** Until then that device gets nothing,
+  so a photo of the code is not enough to take the accounts. Both show the same six digits, and the user compares them: a name proves
+  nothing, since anyone can call their phone what they want. A refusal ends the offer, because whoever had the code
+  was not the user. No answer in 2 minutes ends it too.
+- **Once the user was asked about a device, the offer is for that device or for nobody.** When its connection breaks, before
+  or after the user's yes, the code is over. Otherwise someone with a photo of the code could prove it too, wait,
+  and cut the phone off while the user compares: the dialog would ask the same question about his device, and the
+  user's click would be for that one.
+- **Allowing asks for Touch ID, Face ID or the password.** An unlocked computer or phone in other hands must not hand
+  out every password. macOS and iOS ask. Where there is nothing to check (Windows, Linux, a Mac or iPhone
+  without a password), the button alone decides.
+- **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs or devices that asked and
+  stopped halfway. A new offer replaces
   it, and closing the dialog takes it back.
-- **The offer ends when the last byte of the payload leaves**, whatever the phone answers. A connection that breaks
-  before that leaves the code usable, because the phone can read nothing of it yet. The dialog says which device took
+- **The offer ends when the last byte of the payload leaves**, whatever the phone answers. The dialog says which device took
   the accounts, with its address. When that device did not confirm, the dialog says so: the user changes nothing if it
   was his phone, makes a new code to try again, or changes his passwords if it was not.
 - **The phone previews, then the user picks** (`ReceiveDeviceTransfer`, `ApplyDeviceTransfer`). The payload stays in
   memory for 10 minutes. Nothing is saved before the second call.
-- **The preview shows every server the phone would use**: those of each account, the proxy, SimpleLogin and the push
-  relay. It also shows the security settings that would protect less. A name and addresses prove nothing: anyone who
+- **The preview shows every server the phone would use**: those of each account, the proxy, SimpleLogin, the push
+  relay and the mail archive. It also shows the security settings that would protect less. A name and addresses prove nothing: anyone who
   knows the user can write them into a payload.
 - **Only a code scanned or pasted in Godwit counts.** The app refuses a `godwit://setup` link that another app or a web
   page opens, and does not contact its host. Such a link could lead to a stranger's computer on a shared network.
@@ -40,6 +52,12 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 - Raw TCP, frames with a length. The sender speaks first with an X25519 public key, new for each connection. The
   receiver answers with its own, its name and an HMAC-SHA256. No byte of the payload leaves before that proof is
   checked. The sender then proves the code to the receiver in the same way.
+- **The six digits** are made from the connection's key and one random number of each side. The sender sends the hash
+  of its number first, then the receiver its own, then the sender shows the number it hashed (Bluetooth's numeric
+  comparison). Otherwise someone with a photo of the code, between the two devices, could try numbers until both showed the same digits.
+  As it is, they have one chance in a million.
+- After the user's yes, and not before, come the audit row and the payload.
+- An iPhone never listens on its mobile network (`pdp_ip0`), whose private addresses other customers may reach.
 - HKDF-SHA256 makes two keys, one to authenticate and one to encrypt, from the code's key and the X25519 secret, salted
   with both public keys. So a recorded request fails on the next connection, and a proof covers both public keys. A
   recording stays closed even to someone who gets the code later, because the private keys are gone.
@@ -63,7 +81,7 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 | Trusted and blocked senders | |
 | SimpleLogin's key and address, how its mailbox and Apple's show | Its cached aliases: read again |
 | The user's own proxy with its password | The system proxy's settings |
-| The push relay | |
+| The push relay, the mail archive (ADR 0075) | |
 | Settings: language (interface, reading), conversations, folding, quotes, label and row display, notifications and their preview, remote images, avatars, security warnings, signature delimiter, compose format | Theme, sizes, sidebar, window, menu bar and start-up settings, background receiving, Local API, MCP, models, masking, plugins, updates, msgvault, experiments |
 
 A server on localhost, a proxy or a SimpleLogin on localhost is never sent as it is.
@@ -75,11 +93,11 @@ nothing, or something else.
 
 **A device with no account takes over the other one's labels, views and settings. A device that has accounts keeps
 its own**, and only gets the labels, views and SimpleLogin it does not have. So a second code adds a forgotten account
-and changes nothing else, with one exception: **another push relay, or another key, replaces the phone's** once the user
-accepts the preview, which names both. Without that, a leaked key could not be changed. The phone's settings can also
+and changes nothing else, with one exception: **another push relay or mail archive, or another key, replaces the phone's** once the
+user accepts the preview, which names both. Without that, a leaked key could not be changed. The phone's settings can also
 forget the relay and turn off the proxy.
 
-**A phone keeps at most 3 months.** A range of 1 to 3 months stays. Any other becomes 3 months, also a number of
+**A phone keeps at most 6 months.** A range of 1 to 6 months stays. Any other becomes 6 months, also a number of
 messages: the newest 2000 of a quiet folder go back years.
 
 ## OAuth refresh tokens are copied
@@ -112,13 +130,13 @@ The transfer hands every credential to another machine, so it follows ADR 0003.
 
 - The methods are `uiOnly`: neither `full` nor `mcp` has them. The user clicks, sees what leaves and shows the code.
 - `HandOverDevice` is written before the first byte of the payload, with the phone's address and name. If the row
-  cannot be written, nothing leaves and the offer ends. `StartDeviceTransfer`, `ReceiveDeviceTransfer`,
-  `ApplyDeviceTransfer`, `SetDeviceRoute` and `SetPushRelay` write rows too, the last ones with the hosts that a
+  cannot be written, nothing leaves and the offer ends. `StartDeviceTransfer`, `ApproveDeviceTransfer`,
+  `RefuseDeviceTransfer`, `ReceiveDeviceTransfer`, `ApplyDeviceTransfer`, `SetDeviceRoute` and `SetPushRelay` write rows too, the last ones with the hosts that a
   device will sign in to later.
 - What this does not stop: a program of the same user can present the interface's token (ADR 0002) and ask for a
-  code. The audit row is then the trace.
-- Whoever photographs the code within 3 minutes, and is on the same network before the phone, gets the mail. The
-  dialog warns before, and names the device after. A photo is worth nothing later, even with a recording of the
+  code, and allow its own device: the check of the user is in the interface. The audit row is then the trace.
+- Whoever photographs the code within 3 minutes, and is on the same network before the phone, makes the computer ask
+  the user. They get the mail only if the user allows a number that his phone does not show. A photo is worth nothing later, even with a recording of the
   connection.
 
 ## Considered

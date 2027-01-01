@@ -53,6 +53,10 @@ func (cl *Client) AllAccountLabels(ctx context.Context) (map[int64][]core.Label,
 	return call[map[int64][]core.Label](cl, ctx, "AllAccountLabels")
 }
 
+func (cl *Client) AnswerArchived(ctx context.Context, id int64, mode string) (core.Draft, error) {
+	return call[core.Draft](cl, ctx, "AnswerArchived", id, mode)
+}
+
 func (cl *Client) AnswerQuestion(ctx context.Context, id int64, round int, answers [][]string) error {
 	return callErr(cl, ctx, "AnswerQuestion", id, round, answers)
 }
@@ -67,6 +71,10 @@ func (cl *Client) AppleRelayMailboxes(ctx context.Context) ([]core.AppleRelayBox
 
 func (cl *Client) ApplyEditedProposal(ctx context.Context, approvalID int64, edited string) error {
 	return callErr(cl, ctx, "ApplyEditedProposal", approvalID, edited)
+}
+
+func (cl *Client) ApproveDeviceTransfer(ctx context.Context, check string) error {
+	return callErr(cl, ctx, "ApproveDeviceTransfer", check)
 }
 
 func (cl *Client) ApproveDraft(ctx context.Context, draftID int64, revision int64) error {
@@ -87,6 +95,10 @@ func (cl *Client) ArchiveThreads(ctx context.Context, threadIDs []int64) (core.A
 
 func (cl *Client) ArchiveUsage(ctx context.Context, accountID int64) (int64, error) {
 	return call[int64](cl, ctx, "ArchiveUsage", accountID)
+}
+
+func (cl *Client) ArchivedAttachment(ctx context.Context, id int64, file string) (string, error) {
+	return call[string](cl, ctx, "ArchivedAttachment", id, file)
 }
 
 func (cl *Client) AskAgain(ctx context.Context, conversationID int64, turn string, input string, quoted []int64) (<-chan core.WitEvent, error) {
@@ -375,6 +387,14 @@ func (cl *Client) ForgetImageFailure(urls []string) {
 
 func (cl *Client) FullBodyFile(ctx context.Context, messageID int64) (string, error) {
 	return call[string](cl, ctx, "FullBodyFile", messageID)
+}
+
+func (cl *Client) GetArchiveServer(ctx context.Context) (core.ArchiveServer, error) {
+	return call[core.ArchiveServer](cl, ctx, "GetArchiveServer")
+}
+
+func (cl *Client) GetArchivedMail(ctx context.Context, id int64) (core.ArchivedMail, error) {
+	return call[core.ArchivedMail](cl, ctx, "GetArchivedMail", id)
 }
 
 func (cl *Client) GetCleanupList(ctx context.Context, id int64) (core.CleanupList, error) {
@@ -777,6 +797,10 @@ func (cl *Client) RefreshSimpleLogin(ctx context.Context) (core.SimpleLoginState
 	return call[core.SimpleLoginState](cl, ctx, "RefreshSimpleLogin")
 }
 
+func (cl *Client) RefuseDeviceTransfer(ctx context.Context) error {
+	return callErr(cl, ctx, "RefuseDeviceTransfer")
+}
+
 func (cl *Client) RemoveAccount(ctx context.Context, id int64) error {
 	return callErr(cl, ctx, "RemoveAccount", id)
 }
@@ -929,6 +953,10 @@ func (cl *Client) SavedViews(ctx context.Context) ([]core.SavedView, error) {
 	return call[[]core.SavedView](cl, ctx, "SavedViews")
 }
 
+func (cl *Client) SearchArchive(ctx context.Context, q core.ArchiveQuery) (core.ArchivePage, error) {
+	return call[core.ArchivePage](cl, ctx, "SearchArchive", q)
+}
+
 func (cl *Client) SearchWith(ctx context.Context, q core.SearchQuery, limit int) ([]core.MessageSummary, error) {
 	return call[[]core.MessageSummary](cl, ctx, "SearchWith", q, limit)
 }
@@ -963,6 +991,10 @@ func (cl *Client) SetAddressBookCollectionEnabled(ctx context.Context, collectio
 
 func (cl *Client) SetAppleRelayMailbox(ctx context.Context, mode string) (core.AppleRelayState, error) {
 	return call[core.AppleRelayState](cl, ctx, "SetAppleRelayMailbox", mode)
+}
+
+func (cl *Client) SetArchiveServer(ctx context.Context, a core.ArchiveServer) error {
+	return callErr(cl, ctx, "SetArchiveServer", a)
 }
 
 func (cl *Client) SetConversationModel(ctx context.Context, id int64, ref string, effort string) error {
@@ -1105,12 +1137,20 @@ func (cl *Client) SimpleLoginMailboxes(ctx context.Context) ([]core.SimpleLoginB
 	return call[[]core.SimpleLoginBox](cl, ctx, "SimpleLoginMailboxes")
 }
 
+func (cl *Client) Snooze(ctx context.Context, threadIDs []int64, until time.Time) (core.SnoozeUndo, error) {
+	return call[core.SnoozeUndo](cl, ctx, "Snooze", threadIDs, until)
+}
+
+func (cl *Client) Snoozed(ctx context.Context) ([]core.SnoozedThread, error) {
+	return call[[]core.SnoozedThread](cl, ctx, "Snoozed")
+}
+
 func (cl *Client) StarredCounts(ctx context.Context) (map[int64]int, int, error) {
 	return call2[map[int64]int, int](cl, ctx, "StarredCounts")
 }
 
-func (cl *Client) StartDeviceTransfer(ctx context.Context) (core.DeviceTransfer, error) {
-	return call[core.DeviceTransfer](cl, ctx, "StartDeviceTransfer")
+func (cl *Client) StartDeviceTransfer(ctx context.Context, deviceName string) (core.DeviceTransfer, error) {
+	return call[core.DeviceTransfer](cl, ctx, "StartDeviceTransfer", deviceName)
 }
 
 func (cl *Client) StartStorageAnalysis(ctx context.Context, accountID int64) error {
@@ -1253,8 +1293,16 @@ func (cl *Client) UndoSetThreadDeadline(ctx context.Context, before core.Removed
 	return callErr(cl, ctx, "UndoSetThreadDeadline", before)
 }
 
+func (cl *Client) UndoSnooze(ctx context.Context, u core.SnoozeUndo) error {
+	return callErr(cl, ctx, "UndoSnooze", u)
+}
+
 func (cl *Client) UninstallPlugin(ctx context.Context, name string) error {
 	return callErr(cl, ctx, "UninstallPlugin", name)
+}
+
+func (cl *Client) Unsnooze(ctx context.Context, threadIDs []int64) (core.UnsnoozeUndo, error) {
+	return call[core.UnsnoozeUndo](cl, ctx, "Unsnooze", threadIDs)
 }
 
 func (cl *Client) Unsubscribe(ctx context.Context, messageID int64) (core.UnsubscribeResult, error) {

@@ -23,7 +23,7 @@ struct ReaderView: View {
 enum ReaderSheet: Identifiable {
     case details(ReaderMail), security(ReaderMail), masked(String), source(ReaderMail), whole(ReaderMail)
     case export([URL], save: Bool)
-    case move, labels
+    case move, labels, snooze
 
     var id: String {
         switch self {
@@ -35,6 +35,7 @@ enum ReaderSheet: Identifiable {
         case .export: "export"
         case .move: "move"
         case .labels: "labels"
+        case .snooze: "snooze"
         }
     }
 }
@@ -50,9 +51,9 @@ private struct ReaderPane: View {
     @State private var sheet: ReaderSheet?
     /// A mail to write once the sheet that asked for it has closed.
     @State private var next: ComposeRequest?
-    /// A move to do once its sheet has closed: the reader then goes away.
+    /// A move or a snooze to do once its sheet has closed: the reader then goes away.
     @State private var move: MailOperation?
-    @State private var doubt: Doubt?
+    @State private var doubt: ReaderDoubt?
     @State private var leaving: ReaderMail?
     @State private var purging = false
     @State private var preview: URL?
@@ -61,9 +62,6 @@ private struct ReaderPane: View {
     @State private var followed: Int?
     @State private var moved = false
     @State private var onScreen = false
-
-    /// A link to ask about before it opens.
-    private struct Doubt { let url: URL; let shown: String? }
 
     private var actions: ReaderActions {
         ReaderActions(answer: answer, openLink: openLink, show: { sheet = $0 }, preview: show, export: export, unsubscribe: { leaving = $0 })
@@ -88,14 +86,7 @@ private struct ReaderPane: View {
             .onChange(of: model.settings.remoteImages) { talk.reload() }
             .sheet(item: $sheet, onDismiss: closed) { sheet($0).showsFailures() }
             .quickLookPreview($preview, in: previews)
-            .alert("Ouvrir ce lien ?", isPresented: Binding { doubt != nil } set: { if !$0 { doubt = nil } }, presenting: doubt) { doubt in
-                Button("Annuler", role: .cancel) {}
-                Button("Copier le lien") { UIPasteboard.general.string = doubt.url.absoluteString }
-                Button("Ouvrir", role: .destructive) { UIApplication.shared.open(doubt.url) }
-            } message: { doubt in
-                let host = doubt.url.host(percentEncoded: true) ?? ""
-                Text(verbatim: (doubt.shown.map { "Le texte du lien indique \($0), mais il ouvre \(host)." } ?? "L'expéditeur de ce message est suspect. Le lien ouvre \(host).") + "\n\n\(doubt.url.absoluteString.prefix(300))")
-            }
+            .asksBeforeLink($doubt)
             .alert("Se désabonner ?", isPresented: Binding { leaving != nil } set: { if !$0 { leaving = nil } }, presenting: leaving) { mail in
                 Button("Annuler", role: .cancel) {}
                 Button(mail.unsubscribe.method == "one_click" ? "Se désabonner" : "Continuer") { unsubscribe(mail) }
@@ -209,7 +200,9 @@ private struct ReaderPane: View {
             Group {
                 Button("Supprimer", systemImage: "trash") { trash() }
                 // Out of the archive, the junk and the trash, as the rows of these lists.
-                if ["archive", "junk", "trash"].contains(role) || role.isEmpty && !talk.isInInbox && !talk.isOwn {
+                if isAway {
+                    Button("Remettre dans la boîte de réception", systemImage: "tray.and.arrow.down") { bringBack() }
+                } else if ["archive", "junk", "trash"].contains(role) || role.isEmpty && !talk.isInInbox && !talk.isOwn {
                     Button("Déplacer dans la boîte de réception", systemImage: "tray.and.arrow.down") { act(.inbox) }
                 } else if !talk.isOwn {
                     Button("Archiver", systemImage: "archivebox") { act(.archive) }
@@ -244,6 +237,12 @@ private struct ReaderPane: View {
             }
             Button("Étiquettes", systemImage: "tag") { sheet = .labels }
         }
+        if isAway {
+            Button("Changer l'heure…", systemImage: "clock") { sheet = .snooze }
+        } else if talk.isInInbox {
+            Button("Mettre en attente…", systemImage: "clock") { sheet = .snooze }
+            if waits != nil { Button("Faire revenir les messages en attente", systemImage: "tray.and.arrow.down") { bringBack() } }
+        }
         if role == "junk" || role.isEmpty && talk.isInJunk {
             Button("Ce n'est pas indésirable", systemImage: "tray.and.arrow.down") { act(.inbox) }
         } else {
@@ -256,6 +255,12 @@ private struct ReaderPane: View {
     }
 
     // MARK: Actions
+
+    /// Until when the conversation waits, when it does.
+    private var waits: Date? { Snoozes.shared.until(talk.id) }
+    /// What shows is the mail that waits. In the inbox, a newer mail of the same conversation is filed as any other.
+    private var isAway: Bool { waits != nil && (router.mailbox == .snoozed || !talk.isInInbox) }
+    private func bringBack() { Task { await model.actions.unsnooze([talk.id]) } }
 
     /// The role of the mailbox on screen, when it shows this mail: "" from a
     /// search or a notification, whose mail can be anywhere.
@@ -270,7 +275,7 @@ private struct ReaderPane: View {
         let actions = model.actions, targets = talk.targets, mailbox = router.mailbox
         let closes = switch op {
         case .read, .star, .label: false
-        case .move: actions.leaves(op, mailbox)
+        case .move, .snooze: actions.leaves(op, mailbox)
         case .archive, .trash, .junk, .inbox, .purge: true
         }
         if closes {
@@ -324,7 +329,7 @@ private struct ReaderPane: View {
         case "http", "https":
             let shown = mail?.lies[url.absoluteString]
             let suspect = mail.flatMap { ReaderVerdict($0.security, settings: model.settings)?.warns } ?? false
-            if shown != nil || suspect { doubt = Doubt(url: url, shown: shown) } else { UIApplication.shared.open(url) }
+            if shown != nil || suspect { doubt = ReaderDoubt(url: url, shown: shown) } else { UIApplication.shared.open(url) }
         // Only iOS makes these, of a number, a date or an address in the text: the engine leaves no such link in a mail.
         case "tel", "x-apple-data-detectors": UIApplication.shared.open(url)
         default: break
@@ -388,6 +393,7 @@ private struct ReaderPane: View {
         case .whole(let mail): ReaderWhole(mail: mail)
         case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save ? [.large] : [.medium, .large])
         case .move: MoveSheet(targets: talk.targets, from: router.mailbox) { move = $0 }
+        case .snooze: SnoozeSheet(until: isAway ? waits : nil) { move = .snooze($0) }
         case .labels:
             let targets = talk.targets
             LabelSheet(targets: targets) { await model.actions.perform($0, on: targets, in: router.mailbox) }

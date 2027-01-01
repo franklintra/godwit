@@ -70,10 +70,20 @@ var table = []Error{
 	{Code: "unsupported_export_version", Err: core.ErrUnsupportedExportVersion},
 	{Code: "device_transfer_code", Err: core.ErrDeviceTransferCode},
 	{Code: "device_transfer_unreachable", Err: core.ErrDeviceTransferUnreachable},
+	{Code: "device_transfer_refused", Err: core.ErrDeviceTransferRefused},
 	{Code: "device_transfer_version", Err: core.ErrDeviceTransferVersion},
 	{Code: "device_transfer_network", Err: core.ErrDeviceTransferNetwork},
 	{Code: "device_route", Err: core.ErrDeviceRoute},
 	{Code: "push_relay", Err: core.ErrPushRelay},
+	{Code: "archive_server", Err: core.ErrArchiveServer},
+	{Code: "archive_off", Err: core.ErrArchiveOff},
+	{Code: "archive_key", Err: core.ErrArchiveKey},
+	{Code: "archive_unreachable", Err: core.ErrArchiveUnreachable}, // this and the next before "deadline", which they can be as well
+	{Code: "archive_timeout", Err: core.ErrArchiveTimeout},
+	{Code: "archive_unavailable", Err: core.ErrArchiveUnavailable},
+	{Code: "archive_answer", Err: core.ErrArchiveAnswer},
+	{Code: "archive_gone", Err: core.ErrArchiveGone},
+	{Code: "archive_query", Err: core.ErrArchiveQuery},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
 	{Code: "no_address_books", Err: core.ErrNoAddressBooks},
 	{Code: "local_archive", Err: core.ErrLocalArchive},
@@ -161,6 +171,12 @@ var table = []Error{
 	{Code: "unsubscribe_web", Err: core.ErrUnsubscribeWeb},
 	{Code: "unsubscribing", Err: core.ErrUnsubscribing},
 	{Code: "purge_too_late", Err: core.ErrPurgeTooLate, Key: "mail.purge.too_late"},
+	{Code: "snooze_past", Err: core.ErrSnoozePast, Key: "compose.send_later.past"},
+	{Code: "snooze_nothing", Err: core.ErrSnoozeNothing},
+	{Code: "snooze_unsupported", Err: core.ErrSnoozeUnsupported},
+	{Code: "snooze_refused", Err: core.ErrSnoozeRefused},
+	{Code: "snooze_offline", Err: core.ErrSnoozeOffline},
+	{Code: "snooze_no_id", Err: core.ErrSnoozeNoID},
 	{Code: "ai_delete_off", Err: core.ErrAIDeleteOff},
 	{Code: "cleanup_not_found", Err: core.ErrCleanupNotFound},
 	{Code: "cleanup_expired", Err: core.ErrCleanupExpired},
@@ -297,8 +313,11 @@ var uiOnly = map[string]bool{
 	// The set-up of another device (ADR 0074): it hands out every account's
 	// credentials, so only Godwit's own interface may start or take one.
 	"StartDeviceTransfer": true, "StopDeviceTransfer": true, "DeviceTransferStatus": true,
-	"ReceiveDeviceTransfer": true, "ApplyDeviceTransfer": true,
+	"ReceiveDeviceTransfer": true, "ApplyDeviceTransfer": true, "ApproveDeviceTransfer": true, "RefuseDeviceTransfer": true,
 	"DeviceRoutes": true, "SetDeviceRoute": true, "PushRelay": true, "SetPushRelay": true,
+	// The user's archive (ADR 0075): a search leaves this device for their own server.
+	"GetArchiveServer": true, "SetArchiveServer": true, "SearchArchive": true, "GetArchivedMail": true,
+	"ArchivedAttachment": true, "AnswerArchived": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.

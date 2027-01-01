@@ -49,8 +49,9 @@ struct RootView: View {
             Group {
                 switch sheet {
                 case .compose(let request): ComposeView(request: request)
-                case .settings(let account): SettingsView(account: account)
+                case .settings(let account, let page): SettingsView(account: account, page: page)
                 case .addAccount: AddAccountView()
+                case .sharing: SharingView()
                 case .pairing(let link): PairingView(link: link)
                 }
             }
@@ -71,7 +72,9 @@ struct MailView: View {
         } content: {
             ThreadListView(mailbox: router.mailbox).id(router.mailbox)
         } detail: {
-            if let thread = router.thread {
+            if let hit = router.archived {
+                ArchivedMailView(hit: hit).id(hit.id)
+            } else if let thread = router.thread {
                 ReaderView(threadID: thread, messageID: router.message).id(router.place)
             } else {
                 ContentUnavailableView("Aucun message sélectionné", systemImage: "envelope")

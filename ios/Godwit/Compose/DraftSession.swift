@@ -90,6 +90,7 @@ final class DraftSession {
                 opened = try await engine.newMailtoDraft(accountID: sender(0), link: url.absoluteString)
                 fieldsTouched = true
             case .draft(let id):
+                isNew = request.isFresh
                 opened = try await engine.getDraft(id: id)
                 if try await engine.listOutbox(accountID: opened.accountID).contains(where: { $0.draftID == id }) {
                     phase = .failed("Ce message est dans la boîte d'envoi. Annulez son envoi pour le modifier.")

@@ -9,6 +9,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -37,11 +38,14 @@ type deviceDialog struct {
 	code  ui.ImageSource // the offer's QR code
 	side  float32        // its size
 	tick  func()         // stops the countdown's timer
+	reads uint64         // bumped per state asked for: an older answer that comes late is not shown
+	asked bool           // the user's answer to the device that asks is on its way
 
-	routes map[int64]core.DeviceRoute
-	form   deviceRouteForm
-	relay  string // the push relay's address, "" for none
-	push   pushRelayForm
+	routes  map[int64]core.DeviceRoute
+	form    deviceRouteForm
+	relay   string // the push relay's address, "" for none
+	archive bool   // an archive is set, which goes along (ADR 0075)
+	push    pushRelayForm
 }
 
 // pushRelayForm is the push relay being typed.
@@ -82,15 +86,17 @@ func (d *deviceDialog) show() {
 func (d *deviceDialog) start() {
 	d.gen++
 	gen := d.gen
+	d.asked = false
 	d.busy, d.err, d.code, d.offer, d.state = true, nil, nil, core.DeviceTransfer{}, core.DeviceTransferState{}
 	var offer core.DeviceTransfer
 	var state core.DeviceTransferState
 	var routes []core.DeviceRoute
 	var relay core.PushRelay
+	var archive core.ArchiveServer
 	var code qr.Code
 	svc := d.a.svc
 	d.a.writes.Chain(deviceWrites, func(ctx context.Context) (err error) {
-		if offer, err = svc.StartDeviceTransfer(ctx); err != nil {
+		if offer, err = svc.StartDeviceTransfer(ctx, ""); err != nil {
 			return err
 		}
 		if code, err = qr.Encode([]byte(offer.URL)); err != nil {
@@ -100,6 +106,9 @@ func (d *deviceDialog) start() {
 			return err
 		}
 		if relay, err = svc.PushRelay(ctx); err != nil {
+			return err
+		}
+		if archive, err = svc.GetArchiveServer(ctx); err != nil {
 			return err
 		}
 		state, err = svc.DeviceTransferStatus(ctx)
@@ -120,6 +129,7 @@ func (d *deviceDialog) start() {
 		for _, r := range routes {
 			d.routes[r.AccountID] = r
 		}
+		d.archive = archive.KeySet
 		modules := code.Size + 2*qr.QuietZone
 		px := max(3, deviceCodeMax/modules) // whole DIPs a module: its edges stay sharp
 		d.code, d.side = ui.NewBitmap(code.Image(4*px)), float32(px*modules)
@@ -155,15 +165,51 @@ func (d *deviceDialog) load() {
 	if !d.open || d.busy {
 		return // start reads it too
 	}
-	gen := d.gen
+	d.reads++
+	gen, read := d.gen, d.reads
 	var st core.DeviceTransferState
 	d.a.do(func(ctx context.Context) (err error) {
 		st, err = d.a.svc.DeviceTransferStatus(ctx)
 		return err
 	}, func(err error) {
-		if gen == d.gen && err == nil {
+		if gen == d.gen && read == d.reads && err == nil {
 			d.state = st
 		}
+	})
+}
+
+// allow hands everything to the device that asks, once the system has checked
+// that the computer's user is there: an unlocked computer is not enough to
+// take every password with a phone.
+func (d *deviceDialog) allow() {
+	check, gen := d.state.Check, d.gen
+	d.answer(func(ctx context.Context) error {
+		ok, err := d.a.plat.Authenticate(i18n.T("settings.device.auth"))
+		if err != nil || !ok {
+			return err
+		}
+		err = d.a.svc.ApproveDeviceTransfer(ctx, check)
+		if errors.Is(err, core.ErrDeviceTransferCode) {
+			return nil // it went away meanwhile, or the time is over: so is the code, and the dialog says it
+		}
+		return err
+	}, gen)
+}
+
+// refuse ends the offer: who scanned the code is not who should.
+func (d *deviceDialog) refuse() { d.answer(d.a.svc.RefuseDeviceTransfer, d.gen) }
+
+func (d *deviceDialog) answer(call func(context.Context) error, gen uint64) {
+	d.asked = true
+	d.a.do(call, func(err error) {
+		if gen != d.gen {
+			return
+		}
+		d.asked = false
+		if err != nil {
+			d.a.toastErr(err)
+		}
+		d.load()
 	})
 }
 
@@ -237,11 +283,17 @@ func (d *deviceDialog) body() {
 	case d.err != nil:
 		kit.Alert(kit.ToneDanger, humanize(d.err), again(i18n.T("common.retry")))
 		return
+	case d.state.Phase == core.DevicePhaseAsking:
+		d.askView()
+		return
+	case d.state.Phase == core.DevicePhaseSending:
+		ui.Column().Style(style.Gap(th.Space(3)), style.Align(style.Center), style.Padding(th.Space(12))).Children(func() {
+			kit.Spinner()
+			ui.Text(i18n.T("settings.device.sending"))
+		})
+		return
 	case d.state.Phase == core.DevicePhaseTaken:
-		who := d.state.Address
-		if d.state.Device != "" {
-			who = d.state.Device + " (" + who + ")"
-		}
+		who := d.who()
 		if d.state.Confirmed {
 			kit.Alert(kit.ToneInfo, i18n.Tf("settings.device.taken", who), nil)
 		} else {
@@ -256,11 +308,44 @@ func (d *deviceDialog) body() {
 			text = i18n.T("settings.device.expired")
 		case d.state.Error == core.DeviceFailedAttempts:
 			text = i18n.T("settings.device.failed")
+		case d.state.Error == core.DeviceFailedRefused:
+			text = i18n.Tf("settings.device.refused", d.who())
+		case d.state.Error == core.DeviceFailedGone:
+			text = i18n.Tf("settings.device.gone", d.who())
 		}
 		kit.Alert(kit.ToneWarning, text, again(i18n.T("settings.device.new")))
 	}
 	d.accounts()
 	d.notifications()
+}
+
+// who is the device that asks or took everything, as it names itself, with
+// its address.
+func (d *deviceDialog) who() string {
+	if d.state.Device == "" {
+		return d.state.Address
+	}
+	return d.state.Device + " (" + d.state.Address + ")"
+}
+
+// askView names the device that scanned the code, with the number that it
+// shows too: anyone can give their phone the user's phone's name.
+func (d *deviceDialog) askView() {
+	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
+	check := d.state.Check
+	if len(check) == 6 {
+		check = check[:3] + " " + check[3:]
+	}
+	ui.Column().Style(style.Gap(th.Space(4)), style.Align(style.Center), style.Padding(th.Space(8), th.Space(4))).Children(func() {
+		ui.Text(i18n.Tf("settings.device.asks", d.who())).Style(style.FontWeight(600), style.TextAlign(style.Center))
+		ui.Text(check).Style(style.Font(theme.Mono), style.FontSize(t.Text.X3l), style.FontWeight(600))
+		ui.Text(i18n.T("settings.device.compare")).Style(style.TextColor(t.Muted), style.TextAlign(style.Center))
+		busy := live.F(func() bool { return d.asked })
+		ui.Row().Style(style.Gap(th.Space(3)), style.Padding(th.Space(2), 0, 0)).Children(func() {
+			kit.Button(i18n.T("settings.device.refuse"), kit.ButtonOpts{Variant: kit.Outline, Tone: kit.ToneDanger}).Disabled(busy).OnClick(live.H(d.refuse))
+			kit.Button(i18n.T("settings.device.allow"), kit.ButtonOpts{}).Disabled(busy).OnClick(live.H(d.allow))
+		})
+	})
 }
 
 // offerView is the code, how to use it and how long it lasts.
@@ -284,7 +369,7 @@ func (d *deviceDialog) offerView() {
 			})
 		})
 	})
-	kit.Alert(kit.ToneWarning, i18n.T("settings.device.warning"), nil)
+	kit.Alert(kit.ToneInfo, i18n.T("settings.device.warning"), nil)
 }
 
 // accounts is what the code hands over, each account with what it still needs.
@@ -301,6 +386,9 @@ func (d *deviceDialog) accounts() {
 			}
 		})
 		kit.Text(i18n.T("settings.device.also"), t.Text.Xs).Style(style.TextColor(t.Muted))
+		if d.archive {
+			kit.Text(i18n.T("settings.device.archive"), t.Text.Xs).Style(style.TextColor(t.Muted))
+		}
 	})
 }
 

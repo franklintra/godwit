@@ -952,3 +952,22 @@ func TestMoveToRoleWithoutFolder(t *testing.T) {
 	assert.Zero(t, e.count(t, "SELECT count(*) FROM ops"))
 	assert.Equal(t, e.folderID(t, "INBOX"), store.Int(e.rows(t, "SELECT "+shownCol+" FROM messages WHERE id = ?", id)[0][0]))
 }
+
+// A mail moved into a folder that was empty, and on by another device before
+// this one read that folder, is no longer there.
+func TestMovedOnFromEmptyFolder(t *testing.T) {
+	_, ds := newDevices(t, 2)
+	a, b := ds[0], ds[1]
+	a.put(t, "INBOX", eml("m@x", "Bob <bob@example.com>", "alice@example.org", "m", dayAt(5), "x"))
+	a.sync(t)
+	b.sync(t)
+	require.NoError(t, a.s.MoveToRole(bg, []int64{a.idOf(t, "m@x")}, "archive"))
+	recv := a.receiver(t)
+	require.NoError(t, a.s.pushOps(bg, recv, a.acc.ID, mailsync.PushOps))
+	b.sync(t)
+	require.NoError(t, b.s.MoveToRole(bg, []int64{b.idOf(t, "m@x")}, "inbox"))
+	b.sync(t)
+	a.sync(t)
+	assert.Equal(t, 1, a.count(t, "SELECT count(*) FROM messages"))
+	assert.Equal(t, []string{"m"}, a.inbox(t))
+}

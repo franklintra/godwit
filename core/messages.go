@@ -37,11 +37,15 @@ type MessageSummary struct {
 	Snippet                 string
 	To, Cc                  []string
 	Date                    time.Time // when it arrived: what lists sort by and show
-	SentAt                  time.Time // its Date header: what the message itself shows
-	Flags                   []string
-	HasAttachments          bool
-	AuthResults             string
-	Security                gomail.SecurityReport
+	// Returned is when it came back to the inbox after the user put it away
+	// (Snooze), zero for one that did not. ListMessages sets it, and sorts by
+	// it when it is later than Date.
+	Returned       time.Time `json:",omitzero"`
+	SentAt         time.Time // its Date header: what the message itself shows
+	Flags          []string
+	HasAttachments bool
+	AuthResults    string
+	Security       gomail.SecurityReport
 	// ListMail is a list's mail sent through one of the user's addresses
 	// with someone else's Reply-To (ADR 0052): Gmail files it in Sent, but
 	// Sent does not show it while it is in the inbox too. GetThread sets it.
@@ -52,6 +56,14 @@ type MessageSummary struct {
 	// HasUnsubscribe is true when the message is not in junk or a local archive
 	// and its stored List-Unsubscribe header holds a valid https, http, or mailto URI.
 	HasUnsubscribe bool `json:",omitempty"`
+}
+
+// listed is where ListMessages sorts m, in Unix seconds.
+func (m MessageSummary) listed() int64 {
+	if m.Returned.After(m.Date) {
+		return m.Returned.Unix()
+	}
+	return m.Date.Unix()
 }
 
 // MessagePage is one page of a flat message list.
@@ -352,6 +364,8 @@ func viewOnlyCond(v View) (string, []any, error) {
 		return labelViewCond, []any{v.LabelID}, nil
 	case v.Unified == "inbox" && v.FolderID == 0:
 		return shownIn("(SELECT id FROM folders WHERE role = 'inbox')"), nil, nil
+	case v == SnoozedView:
+		return shownIn("(SELECT id FROM folders WHERE role = '" + mailsync.RoleSnoozed + "')"), nil, nil
 	case v.Unified == "starred" && v.FolderID == 0:
 		return `instr(m.flags, '\Flagged') > 0`, nil, nil
 	case strings.HasPrefix(v.Unified, "starred:") && v.FolderID == 0:
@@ -373,7 +387,7 @@ func viewOnlyCond(v View) (string, []any, error) {
 	case v.Unified == "" && v.FolderID != 0:
 		return shownIn("(?)"), []any{v.FolderID}, nil
 	}
-	return "", nil, errors.New("view needs exactly one of FolderID, Unified (inbox, starred) or LabelID")
+	return "", nil, errors.New("view needs exactly one of FolderID, Unified (inbox, starred, snoozed) or LabelID")
 }
 
 // ListMessages lists the view's messages as flat rows, newest first.
@@ -401,31 +415,65 @@ func (s *Service) ListMessages(ctx context.Context, v View, cursor string, limit
 	}
 	sc := s.accessScope(ctx)
 	cond += " AND " + sc.messages("m") + " AND " + sc.folder(v.FolderID)
+	back, err := s.returned(ctx)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	first, firstArgs := cond, slices.Clone(args)
+	var cdate, cid int64
 	if cursor != "" {
 		d, i, err := decodeCursor(cursor)
 		if err != nil {
 			return MessagePage{}, err
 		}
+		cdate, cid = d, i
 		cond += " AND (" + date + " < ? OR (" + date + " = ? AND " + id + " < ?))"
 		args = append(args, d, d, i)
 	}
 	limit = clampLimit(limit)
-	rows, err := s.db.Query(ctx, "SELECT "+msgCols+" FROM "+from+" WHERE "+cond+" ORDER BY "+date+" DESC, "+id+" DESC LIMIT ?", append(args, limit+1)...)
+	rows, err := s.db.Query(ctx, "SELECT "+msgCols+" FROM "+from+" WHERE "+cond+" ORDER BY "+date+" DESC, "+id+" DESC LIMIT ?", append(args, limit+1+len(back))...)
 	if err != nil {
 		return MessagePage{}, err
 	}
 	var page MessagePage
-	for _, r := range rows.Values {
-		m := scanSummary(r)
-		if v.FolderID != 0 {
-			m.FolderID = v.FolderID
+	at := map[int64]time.Time{} // the few that came back sort by when they did: read apart, and merged
+	for _, m := range back {
+		at[m.id] = time.Unix(m.at, 0)
+	}
+	add := func(rows sqlite.Rows, returned bool) {
+		for _, r := range rows.Values {
+			m := scanSummary(r)
+			if t, ok := at[m.ID]; ok != returned {
+				continue
+			} else if ok {
+				if m.Returned = t; cursor != "" && !(m.listed() < cdate || m.listed() == cdate && m.ID < cid) {
+					continue
+				}
+			}
+			if v.FolderID != 0 {
+				m.FolderID = v.FolderID
+			}
+			page.Items = append(page.Items, m)
 		}
-		page.Items = append(page.Items, m)
+	}
+	add(rows, false)
+	if len(back) > 0 {
+		ids := make([]int64, 0, len(back))
+		for _, m := range back {
+			ids = append(ids, m.id)
+		}
+		if rows, err = s.db.Query(ctx, "SELECT "+msgCols+" FROM "+from+" WHERE "+first+" AND "+id+" IN (SELECT value FROM json_each(?))", append(firstArgs, intList(ids))...); err != nil {
+			return MessagePage{}, err
+		}
+		add(rows, true)
+		slices.SortStableFunc(page.Items, func(a, b MessageSummary) int {
+			return cmp.Or(cmp.Compare(b.listed(), a.listed()), cmp.Compare(b.ID, a.ID))
+		})
 	}
 	if len(page.Items) > limit {
 		page.Items = page.Items[:limit]
 		last := page.Items[limit-1]
-		page.NextCursor = encodeCursor(last.Date.Unix(), last.ID)
+		page.NextCursor = encodeCursor(last.listed(), last.ID)
 	}
 	if err := s.fillFromNames(ctx, page.Items); err != nil {
 		return MessagePage{}, err
@@ -907,15 +955,16 @@ type target struct {
 	in                 []shownAt // where it shows, in shownFolder's order
 }
 
-// shownAt is a folder a message shows in and its rank in shownFolder's order:
-// 0 the inbox, 1 another folder, 2 All Mail.
+// shownAt is a folder a message shows in and its rank as a place to leave:
+// 0 the inbox, or where mail put away waits to come back to it (ADR 0076), 1
+// another folder, 2 All Mail.
 type shownAt struct {
 	folder int64
 	rank   int
 }
 
 // shownAts is the column of message alias m that scanShownAts reads.
-const shownAts = `(SELECT group_concat(sl.folder_id || ':' || CASE sf.role WHEN 'inbox' THEN 0 WHEN 'all' THEN 2 ELSE 1 END, ' ')
+const shownAts = `(SELECT group_concat(sl.folder_id || ':' || CASE sf.role WHEN 'inbox' THEN 0 WHEN '` + mailsync.RoleSnoozed + `' THEN 0 WHEN 'all' THEN 2 ELSE 1 END, ' ')
 	FROM message_locations sl JOIN folders sf ON sf.id = sl.folder_id WHERE sl.message_id = m.id AND sl.shown)`
 
 func scanShownAts(v any) []shownAt {
@@ -1655,7 +1704,7 @@ func moveWrites(accountID int64, ts []target, from, folderID int64, binned bool,
 			due = now.Add(UndoArchiveWindow)
 		}
 		for _, src := range out {
-			stmts = append(stmts, mailsync.QueueMove(accountID, m.id, src, folderID, due))
+			stmts = append(stmts, mailsync.QueueMove(accountID, m.id, src, folderID, due, now))
 		}
 	}
 	return moved, stmts

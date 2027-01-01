@@ -162,9 +162,12 @@ type Service struct {
 	settingsMu sync.Mutex                  // settings read then written (SetSettings, the trusted senders)
 	settingsAt settingsReads               // what loadSettings read, while the store has not written since
 	proxy      atomic.Pointer[proxyConfig] // the saved proxy (loadProxy, SetSettings), read by Proxy
-	switches   atomic.Pointer[netSwitches] // 网络隐私's saved switches (loadNetSwitches, SetSettings)
-	editMu     sync.Mutex                  // local changes (SetFlags, Move, Delete, drafts, Send) read then write
-	ruleRunMu  sync.Mutex                  // one rule run at a time (runRule): the consumer, a retry, a run over existing mail
+	// tailnetHosts are the accounts' servers that Proxy never sends through a
+	// proxy (loadTailnetHosts, at New and as accounts change).
+	tailnetHosts atomic.Pointer[[]string]
+	switches     atomic.Pointer[netSwitches] // 网络隐私's saved switches (loadNetSwitches, SetSettings)
+	editMu       sync.Mutex                  // local changes (SetFlags, Move, Delete, drafts, Send) read then write
+	ruleRunMu    sync.Mutex                  // one rule run at a time (runRule): the consumer, a retry, a run over existing mail
 
 	outboxLocks sync.Map // account ID → 1-slot semaphore, independent of the receive lock
 	workersMu   sync.Mutex
@@ -288,6 +291,10 @@ type Service struct {
 	localHoldMu      sync.Mutex  // guards localHoldAt and localHoldStop
 	localHoldAt      time.Time   // when the armed sweepLocalHolds runs
 	localHoldStop    func() bool // stops it
+	snoozeMu         sync.Mutex  // the states of mail put away on the server (pushSnoozes, keepSnoozes); before editMu
+	snoozeTimerMu    sync.Mutex  // guards snoozeNext and snoozeStop
+	snoozeNext       time.Time   // when mail put away next comes back, zero for none (ADR 0076)
+	snoozeStop       func() bool // stops the next look at the clock
 	serverDraftFlush sync.Map    // draft IDs (int64) to store at the next round, without waiting ServerDraftIdle
 
 	catalog     atomic.Pointer[ai.ModelCatalog] // models.dev's (modelcatalog.go); nil knows none
@@ -316,6 +323,8 @@ type Service struct {
 	sl simpleLoginState // the SimpleLogin integration (simplelogin.go)
 
 	devices deviceSetup // setting up another device of the user's (devicetransfer.go)
+
+	arch archiveState // the user's mail archive (archiveserver.go)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -372,7 +381,8 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	s.labelJudge = s.defaultLabelJudge
 	s.securityJudge = s.defaultSecurityJudge
 	s.securityRaw = s.GetRawMessage
-	_ = os.RemoveAll(s.rawOutDir()) // RawMessageFile's left by an interface that died
+	_ = os.RemoveAll(s.rawOutDir())   // RawMessageFile's left by an interface that died
+	_ = os.RemoveAll(s.archivedDir()) // ArchivedAttachment's: nothing of the archive stays
 	s.assets = newModelAssets(s)
 	if exe, err := os.Executable(); err == nil {
 		s.nativeCmd = []string{exe, "plugin-host"}
@@ -393,6 +403,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		slog.Warn("proxy settings unreadable, following the system proxy", "err", err)
 		s.setProxy(defaultSettings(), "")
 	}
+	s.loadTailnetHosts(ctx)
 	if err := s.loadNetSwitches(ctx); err != nil {
 		slog.Warn("network privacy settings unreadable, using the defaults", "err", err)
 		s.setNetSwitches(defaultSettings())
@@ -531,6 +542,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 			s.startWorker(a.ID)
 		}
 	}
+	s.armSnoozes(ctx)      // mail put away that came due while Godwit was closed (ADR 0076)
 	go s.sweepLocalHolds() // holds that ended while Godwit was closed (ADR 0071)
 	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
@@ -560,6 +572,11 @@ func (s *Service) Close() error {
 			s.localHoldStop()
 		}
 		s.localHoldMu.Unlock()
+		s.snoozeTimerMu.Lock()
+		if s.snoozeStop != nil {
+			s.snoozeStop()
+		}
+		s.snoozeTimerMu.Unlock()
 		s.stopMCP()    // after stopCalls: nothing connects any more
 		s.endStreams() // every run, resumes included, has published its end
 		s.closeOAuth()
@@ -1063,10 +1080,27 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 			return smtpErr
 		}
 	}
+	// Mail put away (ADR 0076): what is due comes back, and a new state is on
+	// the server before the mail it names moves. What goes wrong there never
+	// keeps the account's other mail from syncing: it is tried again after the
+	// fetch, and returned at the end.
+	snoozeErr := s.sendSnoozes(ctx, recv, accountID, false)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if snoozeErr != nil {
+		slog.Warn("mail put away not sent", "account", accountID, "err", snoozeErr)
+	}
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushOps); err != nil {
 		return err
 	}
 	if only != nil {
+		// With the inbox, where mail that left it may be, or came from.
+		if _, away, err := s.snoozeFolder(ctx, accountID); err != nil {
+			return err
+		} else if away != "" && !slices.Contains(only, away) {
+			only = append(slices.Clone(only), away)
+		}
 		// 未完成操作和已清除邮件的本地收尾都需要完整拉取，重启后也一样。
 		full, err := mailsync.NeedsFullFetch(ctx, s.db, accountID)
 		if err != nil {
@@ -1114,9 +1148,20 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 		}
 		return err
 	}
+	// The fetch may have brought states another device wrote.
+	snoozeErr = s.sendSnoozes(ctx, recv, accountID, true)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	// Ops that waited for a move's claim can go now; ones already tried are not retried.
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
 		return err
+	}
+	if err := s.keepSnoozes(ctx, recv, accountID); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Warn("states of mail put away not tidied", "account", accountID, "err", err)
 	}
 	// After the fetch, which shows what other apps did in the Drafts folder.
 	if err := s.syncServerDrafts(ctx, recv, accountID); err != nil {
@@ -1128,7 +1173,7 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 	if useSMTP && smtpErr == nil && !folders {
 		smtpErr = s.processOutbox(ctx, recv, accountID, explicit)
 	}
-	return smtpErr
+	return cmp.Or(smtpErr, snoozeErr)
 }
 
 // checkSMTP reports whether the outbox may use SMTP: never for a
@@ -1188,8 +1233,13 @@ func (s *Service) pushOps(ctx context.Context, recv backend.Receiver, accountID 
 		if len(problems.Changed) > 0 {
 			s.announce(ctx, accountID, problems.Changed)
 		}
+		if problems.Strayed > 0 {
+			s.bus.Publish(mailsync.SnoozesStrayed(accountID, problems.Strayed))
+		}
 		if err == error(problems) {
-			s.bus.Publish(events.Event{Type: events.SyncFailed, AccountID: accountID, Error: problems.Error()})
+			if len(problems.Problems) > 0 {
+				s.bus.Publish(events.Event{Type: events.SyncFailed, AccountID: accountID, Error: problems.Error()})
+			}
 			return nil
 		}
 	}
@@ -1217,9 +1267,12 @@ func (s *Service) setStatus(ctx context.Context, accountID int64, status, detail
 	return err
 }
 
-// ListFolders returns the account's folders with their unread counts. Each role
-// is on one folder at most, the one mailsync.RoleFolder resolves; inbox and
-// Gmail's Starred (flagged) are detected only.
+// ListFolders returns the account's folders with their unread counts. The one
+// of role snoozed is where mail put away waits (ADR 0076): it tells the
+// account of a message there, and an interface shows Snoozed, not a row of
+// it, nor offers it as a place to move mail to. Each role
+// is on one folder at most, the one mailsync.RoleFolder resolves; inbox,
+// snoozed and Gmail's Starred (flagged) are detected only.
 func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, error) {
 	sc := s.accessScope(ctx)
 	// Roles resolve over every folder, as mailsync.RoleFolder does; the scope only hides rows (ADR 0045).
@@ -1304,7 +1357,7 @@ func (s *Service) ListFolders(ctx context.Context, accountID int64) ([]Folder, e
 		}
 		id := store.Int(r[0])
 		det := store.Str(r[3])
-		if det != "inbox" && det != "flagged" {
+		if det != "inbox" && det != "flagged" && det != mailsync.RoleSnoozed {
 			det = ""
 		}
 		cnt := byFolder[id]

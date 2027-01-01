@@ -47,6 +47,7 @@ func (p *benchPlatform) ShowWindow()                                            
 func (p *benchPlatform) SetThemeSource(string)                                            {}
 func (p *benchPlatform) TempDir() string                                                  { return p.temp }
 func (p *benchPlatform) TypeIcon(string, int) ([]byte, error)                             { return nil, errNone }
+func (p *benchPlatform) Authenticate(string) (bool, error)                                { return false, errNone }
 func (p *benchPlatform) QuickLook(string) error                                           { return errNone }
 func (p *benchPlatform) DataDir() (string, bool)                                          { return p.dataDir, true }
 func (p *benchPlatform) OpenCompose(int64)                                                {}

@@ -28,3 +28,28 @@ func TestRoles(t *testing.T) {
 		t.Fatalf("roles %q, want %q", got, want)
 	}
 }
+
+func TestFolderPlaces(t *testing.T) {
+	noselect := []imap.MailboxAttr{imap.MailboxAttrNoSelect}
+	for name, c := range map[string]struct {
+		list []*imap.ListData
+		want []string
+	}{
+		"at the top, or under INBOX": {[]*imap.ListData{{Mailbox: "INBOX", Delim: '.'}, {Mailbox: "INBOX.Sent", Delim: '.'}}, []string{"Later", "INBOX.Later"}},
+		"Proton Mail Bridge": {[]*imap.ListData{{Mailbox: "INBOX", Delim: '/'}, {Mailbox: "Folders", Delim: '/', Attrs: noselect},
+			{Mailbox: "Labels", Delim: '/', Attrs: noselect}, {Mailbox: "Folders/Later on", Delim: '/'}}, []string{"Folders/Later"}},
+		"a user's own Folders":  {[]*imap.ListData{{Mailbox: "INBOX", Delim: '/'}, {Mailbox: "Folders", Delim: '/'}}, []string{"Later", "INBOX/Later"}},
+		"a server with no tree": {[]*imap.ListData{{Mailbox: "INBOX"}}, []string{"Later"}},
+	} {
+		if got := folderPlaces(c.list, "Later"); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		if f, ok := namedFolder(c.list, "Later"); ok {
+			t.Errorf("%s: found %q", name, f.Name)
+		}
+	}
+	f, ok := namedFolder([]*imap.ListData{{Mailbox: "Folders/Later", Delim: '/'}}, "Later")
+	if !ok || f.Ref != "Folders/Later" {
+		t.Errorf("named: %+v %v", f, ok)
+	}
+}

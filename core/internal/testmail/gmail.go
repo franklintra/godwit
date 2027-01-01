@@ -155,6 +155,13 @@ func (m *GmailMessage) Folders() []string {
 	return slices.Sorted(maps.Keys(m.uids))
 }
 
+// Seen reports whether the message is read.
+func (m *GmailMessage) Seen() bool {
+	m.s.gmu.Lock()
+	defer m.s.gmu.Unlock()
+	return slices.Contains(m.flags, imap.FlagSeen)
+}
+
 // The memory backend writes FETCH responses holding its mailbox lock, and the
 // connection takes gmu to add X-GM items to them, so gmu is never held across
 // a call into the backend.
@@ -520,4 +527,26 @@ func (c *tconn) gmailCmd(line []byte) []byte {
 func (c *tconn) folder() string {
 	f, _ := c.selected.Load().(string)
 	return f
+}
+
+// AppendInAllMail makes a Gmail server file an APPENDed message in All Mail
+// too, as Gmail does.
+func (s *IMAP) AppendInAllMail() { s.appendAllMail.Store(true) }
+
+// inAllMail copies the message at uids[folder] to All Mail and notes it in uids.
+func (s *IMAP) inAllMail(uids map[string]imap.UID, folder string) error {
+	if folder == GmailAllMail {
+		return nil
+	}
+	var err error
+	s.inFolder(folder, func(sess *imapmemserver.UserSession) error {
+		var d *imap.CopyData
+		if d, err = sess.Copy(imap.UIDSetNum(uids[folder]), GmailAllMail); err == nil {
+			if nums, ok := d.DestUIDs.Nums(); ok && len(nums) == 1 {
+				uids[GmailAllMail] = nums[0]
+			}
+		}
+		return err
+	})
+	return err
 }

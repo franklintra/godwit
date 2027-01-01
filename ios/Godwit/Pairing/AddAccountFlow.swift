@@ -15,7 +15,7 @@ final class AddAccountFlow {
     var sendUsername = ""
     var sendSecret = ""
     /// The phone keeps recent mail only; older mail loads as a list scrolls.
-    var range = AddAccountFlow.ranges[1]
+    var range = Core.SyncRange.months(KeptMail.standard)
     var showsServers = false
 
     private(set) var provider = AddAccountFlow.other
@@ -30,7 +30,7 @@ final class AddAccountFlow {
     @ObservationIgnored private var flow = ""
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    static let ranges: [Core.SyncRange] = [.months(1), .months(3), .months(12), .newest(2000), .init()]
+    static let ranges: [Core.SyncRange] = [.months(1), .months(3), .months(6), .months(12), .newest(2000), .init()]
     static let other: Core.Provider = { var p = Core.Provider(); p.id = "other"; p.name = "Autre messagerie"; return p }()
 
     var isEmailValid: Bool {

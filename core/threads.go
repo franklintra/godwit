@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 )
 
 // View selects what a list shows: one folder, a unified view ("inbox",
-// "starred"), an identity's mailbox ("identity:<id>", IdentityView) or one
+// "starred", "snoozed"), an identity's mailbox ("identity:<id>", IdentityView) or one
 // label's mail across accounts. Exactly one is set.
 type View struct {
 	FolderID  int64
@@ -34,6 +35,13 @@ type ThreadSummary struct {
 	LastDate         time.Time
 	HasAttachments   bool
 	Security         gomail.SecurityReport
+	// Returned is when the conversation came back to the inbox after the user
+	// put it away (Snooze), zero for one that did not; LastDate is then that
+	// time, unless newer mail came, so lists show and sort it there.
+	Returned time.Time `json:",omitzero"`
+	// SnoozedUntil is when the part of it that is put away comes back, zero
+	// for none.
+	SnoozedUntil time.Time `json:",omitzero"`
 	// UnsubscribeMessageID is the newest non-junk, non-archive message in the
 	// thread with a valid stored List-Unsubscribe header (0 for none).
 	UnsubscribeMessageID int64 `json:",omitempty"`
@@ -66,13 +74,20 @@ type Thread struct {
 
 // ListThreads lists threads with at least one message in the view, newest first.
 func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit int) (ThreadPage, error) {
+	if v == SnoozedView {
+		return s.snoozedPage(ctx, cursor)
+	}
 	sc := s.accessScope(ctx)
 	limit = clampLimit(limit)
+	back, err := s.returnedThreads(ctx)
+	if err != nil {
+		return ThreadPage{}, err
+	}
 	lq, err := s.listCond(ctx, v) // viewCond, plus a folder's exclusions or an identity's mailbox (ADR 0052)
 	if err != nil {
 		return ThreadPage{}, err
 	}
-	q, args, err := threadsQuery(lq, v, sc, cursor, limit+1)
+	q, args, err := threadsQuery(lq, v, sc, cursor, limit+1+len(back))
 	if err != nil {
 		return ThreadPage{}, err
 	}
@@ -82,12 +97,19 @@ func (s *Service) ListThreads(ctx context.Context, v View, cursor string, limit 
 	}
 	var page ThreadPage
 	for _, r := range rows.Values {
-		if len(page.Items) == limit {
-			last := page.Items[limit-1]
-			page.NextCursor = encodeCursor(last.LastDate.Unix(), last.ID)
-			break
+		if _, ok := back[store.Int(r[0])]; !ok {
+			page.Items = append(page.Items, ThreadSummary{ID: store.Int(r[0]), AccountID: store.Int(r[3]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
 		}
-		page.Items = append(page.Items, ThreadSummary{ID: store.Int(r[0]), AccountID: store.Int(r[3]), Subject: store.Str(r[1]), LastDate: time.Unix(store.Int(r[2]), 0)})
+	}
+	// The few that came back sort by when they did, wherever their mail's date
+	// puts them: read apart, and merged.
+	if page.Items, err = s.mergeReturned(ctx, v, back, cursor, page.Items); err != nil {
+		return ThreadPage{}, err
+	}
+	if len(page.Items) > limit {
+		page.Items = page.Items[:limit]
+		last := page.Items[limit-1]
+		page.NextCursor = encodeCursor(last.LastDate.Unix(), last.ID)
 	}
 	if err := s.fillThreads(ctx, page.Items, sc.messages("m")); err != nil { // counts, snippet and people of the mail in the scope
 		return ThreadPage{}, err
@@ -268,7 +290,58 @@ func (s *Service) fillThreads(ctx context.Context, items []ThreadSummary, only s
 			t.Participants = append(t.Participants, name)
 		}
 	}
-	return nil
+	return s.markSnoozed(ctx, items)
+}
+
+// mergeReturned adds the view's conversations among back (returnedThreads)
+// after cursor to items, a page's others, in order.
+func (s *Service) mergeReturned(ctx context.Context, v View, back map[int64]int64, cursor string, items []ThreadSummary) ([]ThreadSummary, error) {
+	if len(back) == 0 {
+		return items, nil
+	}
+	ids := slices.Sorted(maps.Keys(back))
+	var date, id int64
+	if cursor != "" {
+		var err error
+		if date, id, err = decodeCursor(cursor); err != nil {
+			return nil, err
+		}
+	}
+	for chunk := range slices.Chunk(ids, threadRowsChunk) {
+		q, args, err := s.threadRowsQuery(ctx, v, chunk)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := s.db.Query(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows.Values {
+			t := store.Int(r[0])
+			at := max(store.Int(r[2]), back[t])
+			if cursor == "" || at < date || at == date && t < id {
+				items = append(items, ThreadSummary{ID: t, AccountID: store.Int(r[3]), Subject: store.Str(r[1]), LastDate: time.Unix(at, 0)})
+			}
+		}
+	}
+	sortThreadRows(items)
+	return items, nil
+}
+
+// snoozedPage is SnoozedView's only page.
+func (s *Service) snoozedPage(ctx context.Context, cursor string) (ThreadPage, error) {
+	if cursor != "" {
+		return ThreadPage{}, nil
+	}
+	all, err := s.Snoozed(ctx)
+	if err != nil {
+		return ThreadPage{}, err
+	}
+	var page ThreadPage
+	for _, t := range all {
+		page.Items = append(page.Items, t.Thread)
+	}
+	return page, nil
 }
 
 // GetThread returns the thread's messages by date ascending.

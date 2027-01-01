@@ -46,6 +46,13 @@ public struct FolderTree: Hashable, Sendable {
         own = root.nodes(account: folders.first?.accountID ?? 0)
     }
 
+    /// The unread mail of the rows that show a count: what a closed account says.
+    /// What the user sent, wrote or threw away counts for nothing, and Gmail's
+    /// Starred holds mail that the other rows count already.
+    public var unread: Int {
+        roles.filter { $0.role == "inbox" || $0.role == "archive" }.reduce(0) { $0 + $1.unread } + own.reduce(0) { $0 + $1.unread }
+    }
+
     /// Every folder with its depth, parents first: for a flat list.
     public var flat: [(node: FolderNode, depth: Int)] {
         func walk(_ nodes: [FolderNode], _ depth: Int) -> [(node: FolderNode, depth: Int)] {

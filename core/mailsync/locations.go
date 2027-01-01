@@ -74,3 +74,14 @@ func unlocate(msg, folder int64) []sqlite.Statement {
 		dropUnseen(msg),
 	}
 }
+
+// goneFrom returns the statements for message msg, which the server has no
+// longer in folder. Where a move still queued shows it there, it goes on
+// showing: nothing else would show it again.
+func goneFrom(msg, folder int64) []sqlite.Statement {
+	return []sqlite.Statement{
+		{SQL: `UPDATE message_locations SET server_ref = NULL WHERE message_id = ?1 AND folder_id = ?2 AND shown
+			AND EXISTS (SELECT 1 FROM ops WHERE message_id = ?1 AND kind = 'move' AND dst_folder_id = ?2 AND state IN ` + unfinished + `)`, Args: []any{msg, folder}},
+		{SQL: "DELETE FROM message_locations WHERE message_id = ? AND folder_id = ? AND server_ref IS NOT NULL", Args: []any{msg, folder}},
+	}
+}

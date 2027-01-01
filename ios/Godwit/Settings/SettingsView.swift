@@ -4,21 +4,24 @@ import SwiftUI
 struct SettingsView: View {
     /// The account whose page opens first.
     var account: Int?
+    var page: SettingsPage?
     @Environment(AppModel.self) private var model
-    var body: some View { SettingsRoot(model: model, account: account) }
+    var body: some View { SettingsRoot(model: model, account: account, page: page) }
 }
 
-private enum SettingsPage: Hashable, CaseIterable {
-    case notifications, reading, compose, views, labels, masked, privacy, storage, about
+enum SettingsPage: String, Hashable {
+    case notifications, reading, swipes, compose, views, labels, masked, archive, privacy, storage, about
 
     var title: String {
         switch self {
         case .notifications: "Notifications"
         case .reading: "Liste et lecture"
+        case .swipes: "Balayages"
         case .compose: "Rédaction et signatures"
         case .views: "Vues"
         case .labels: "Étiquettes"
         case .masked: "Adresses masquées"
+        case .archive: "Archive"
         case .privacy: "Confidentialité"
         case .storage: "Stockage"
         case .about: "À propos"
@@ -29,10 +32,12 @@ private enum SettingsPage: Hashable, CaseIterable {
         switch self {
         case .notifications: ("bell.badge.fill", .red)
         case .reading: ("list.bullet.rectangle.fill", .blue)
+        case .swipes: ("hand.draw.fill", .green)
         case .compose: ("square.and.pencil", .indigo)
         case .views: ("rectangle.stack.fill", .teal)
         case .labels: ("tag.fill", .orange)
         case .masked: ("theatermasks.fill", .purple)
+        case .archive: ("archivebox.fill", .brown)
         case .privacy: ("hand.raised.fill", .blue)
         case .storage: ("internaldrive.fill", .gray)
         case .about: ("info.circle.fill", .gray)
@@ -49,9 +54,11 @@ private struct SettingsRoot: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel, account: Int?) {
+    init(model: AppModel, account: Int?, page: SettingsPage?) {
         self.model = model
-        _path = State(initialValue: NavigationPath(account.map { [$0] } ?? []))
+        var path = NavigationPath()
+        if let account { path.append(account) } else if let page { path.append(page) }
+        _path = State(initialValue: path)
         _draft = State(initialValue: SettingsDraft(model))
     }
 
@@ -59,8 +66,8 @@ private struct SettingsRoot: View {
         NavigationStack(path: $path) {
             List {
                 accounts
-                Section { row(.notifications); row(.reading); row(.compose) }
-                Section { row(.views); row(.labels); row(.masked) }
+                Section { row(.notifications); row(.reading); row(.swipes); row(.compose) }
+                Section { row(.views); row(.labels); row(.masked); row(.archive) }
                 Section { row(.privacy); row(.storage); row(.about) }
             }
             .navigationTitle("Réglages").navigationBarTitleDisplayMode(.inline)
@@ -74,10 +81,12 @@ private struct SettingsRoot: View {
                     switch page {
                     case .notifications: NotificationSettings()
                     case .reading: ReadingSettings()
+                    case .swipes: SwipeSettings()
                     case .compose: ComposeSettings()
                     case .views: ViewSettings()
                     case .labels: LabelSettings()
                     case .masked: MaskedSettings()
+                    case .archive: ArchiveSettings()
                     case .privacy: PrivacySettings()
                     case .storage: StorageSettings()
                     case .about: AboutSettings()
@@ -125,7 +134,10 @@ private struct SettingsRoot: View {
                 }
             }
             Button("Ajouter un compte", systemImage: "plus") { adds = true }
-            Button("Configurer avec le code de mon Mac", systemImage: "qrcode.viewfinder") { router.sheet = .pairing(link: nil) }
+            Button("Scanner le code d'un autre appareil", systemImage: "qrcode.viewfinder") { router.sheet = .pairing(link: nil) }
+            if !model.accounts.isEmpty {
+                Button("Configurer un autre appareil", systemImage: "qrcode") { router.sheet = .sharing }
+            }
         }
     }
 

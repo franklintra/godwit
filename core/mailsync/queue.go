@@ -36,6 +36,7 @@ const (
 // from; opsTo makes no other change:
 //
 //	→ pending (queued)
+//	→ awaiting_claim (a move that another device made of mail this one has yet to do something with: follow)
 //	pending → pending (an attempt's error recorded) | awaiting_claim (moved, no location given) | done | conflict | failed | cancelled
 //	awaiting_claim → done (claimed) | conflict (unclaimable; its message, folder or account gone)
 //	cancelled → done (a purge whose expunge was under way when a rescue cancelled it: the message is gone)
@@ -88,6 +89,10 @@ type op struct {
 	id, msg, src, dst, dep, accountID int64
 	kind, payload                     string
 	attempts, refusals                int
+	back                              bool  // movePayload.Back
+	away                              bool  // it puts mail away (movePayload.Snooze)
+	quiet                             bool  // part of putting mail away or bringing it back (opSnoozed)
+	asked, in                         int64 // movePayload.Asked, flagsPayload.In
 }
 
 func markSnapshotNeeded(msg int64) sqlite.Statement {
@@ -145,14 +150,22 @@ func fail(ctx context.Context, db *store.DB, o op, cause error, stop bool) (stri
 // count adds n to o's attempts, in the row and in o. An attempt is counted
 // before anything is sent, so after a dropped connection the next round knows
 // it may have reached the server (ADR 0006); one that wrote nothing is taken
-// back.
+// back. errTakenBack says that the user took the op back since it was read.
 func count(ctx context.Context, db *store.DB, o *op, n int) error {
-	if _, err := db.Execute(ctx, "UPDATE ops SET attempts = attempts + ? WHERE id = ?", n, o.id); err != nil {
+	r, err := db.Execute(ctx, "UPDATE ops SET attempts = attempts + ? WHERE id = ? AND state != 'cancelled'", n, o.id)
+	if err != nil {
 		return err
+	}
+	if r.Changes == 0 && n > 0 {
+		return errTakenBack
 	}
 	o.attempts += n
 	return nil
 }
+
+// errTakenBack is an op that was cancelled as the push came to it: nothing is
+// sent.
+var errTakenBack = errors.New("the change was taken back")
 
 // noteError records cause on pending op id, whose state stays.
 func noteError(ctx context.Context, db *store.DB, id int64, cause string) error {
@@ -226,18 +239,45 @@ func claimPurge(ctx context.Context, db *store.DB, o *op, cond string, args []an
 const latestOp = "(SELECT max(id) FROM ops WHERE message_id = ? AND state IN " + unfinished + ")"
 
 // flagsPayload is a flags op's payload: flags to add, then flags to remove.
+// In is the folder the message must still be in, 0 for any: mail that comes
+// back from a snooze folder is marked unread there, and not where another
+// device has brought it and the user read it since (ADR 0076). DueAt is
+// movePayload's.
 type flagsPayload struct {
 	Add    []string `json:"add,omitempty"`
 	Remove []string `json:"remove,omitempty"`
+	In     int64    `json:"in,omitempty"`
+	DueAt  int64    `json:"due_at,omitempty"`
 }
 
 // movePayload is a move op's payload. DueAt (unix milliseconds, as opDue
 // reads it) ends the undo window of an archive from the message's last
 // visible Gmail location: the push leaves it until then. Before is the
 // destination's baseline its backend took before sending (saveBaseline).
+//
+// The rest is for mail that is put away (ADR 0076). Snooze is the token of the
+// state the move puts mail away for: it waits, due at heldAt, until that state is
+// on the server (ReleaseSnooze). State is the token of one whose time has come
+// before its move was sent (queueHome). Back marks a move that brings mail back from a
+// snooze folder, which every device of the user's may do at once: it waits too,
+// until this device has read what the others said (ReleaseBacks). Asked says that
+// the user asked for the move, and when (asking); 0 is a move that the clock
+// asked for. After is the newest message stored here then: the same mail in a
+// newer one is where another device moved it, in an older one it is a copy. Mark
+// is the proof such a move found, at MarkedAt (unix milliseconds), that the inbox
+// has the copy of a move cut off before it (claimBack). Again marks a move that
+// takes its message from where another device had put it (rejoin).
 type movePayload struct {
-	DueAt  int64                 `json:"due_at,omitempty"`
-	Before *backend.MoveBaseline `json:"before,omitempty"`
+	DueAt    int64                 `json:"due_at,omitempty"`
+	Before   *backend.MoveBaseline `json:"before,omitempty"`
+	Snooze   string                `json:"snooze,omitempty"`
+	State    string                `json:"state,omitempty"`
+	Back     bool                  `json:"back,omitempty"`
+	Asked    int64                 `json:"asked,omitempty"`
+	After    int64                 `json:"after,omitempty"`
+	Again    int                   `json:"again,omitempty"`
+	Mark     string                `json:"mark,omitempty"`
+	MarkedAt int64                 `json:"marked_at,omitempty"`
 }
 
 // purgePayload is a purge op's payload: the role whose folder (dst_folder_id) it
@@ -255,8 +295,9 @@ func payload(v any) string {
 	return string(b)
 }
 
-// opDue is the durable undo deadline of a purge or a last-location archive.
-const opDue = "CASE WHEN kind IN ('purge', 'move') THEN IFNULL(json_extract(payload, '$.due_at'), 0) ELSE 0 END"
+// opDue is the durable undo deadline of a purge or a last-location archive,
+// and heldAt for an op that is held.
+const opDue = "CASE WHEN kind IN ('purge', 'move') OR (kind = 'flags' AND json_valid(payload)) THEN IFNULL(json_extract(payload, '$.due_at'), 0) ELSE 0 END"
 
 // opReady also releases a deferred archive once fetch finds another server location.
 const opReady = "(" + opDue + ` <= ? OR (kind = 'move' AND dst_folder_id IS NULL AND EXISTS
@@ -265,7 +306,7 @@ const opReady = "(" + opDue + ` <= ? OR (kind = 'move' AND dst_folder_id IS NULL
 // NextOpDue is the account's first undo deadline after t; zero for none.
 func NextOpDue(ctx context.Context, db *store.DB, accountID int64, t time.Time) (time.Time, error) {
 	rows, err := db.Query(ctx, `SELECT MIN(`+opDue+`) FROM ops
-		WHERE account_id = ? AND state = 'pending' AND `+opDue+` > ?`, accountID, t.UnixMilli())
+		WHERE account_id = ? AND state = 'pending' AND `+opDue+` > ? AND `+opDue+` < ?`, accountID, t.UnixMilli(), heldAt)
 	if err != nil || len(rows.Values) == 0 || rows.Values[0][0] == nil {
 		return time.Time{}, err
 	}
@@ -301,7 +342,16 @@ func readyOp(ctx context.Context, db *store.DB, accountID, id int64, now time.Ti
 		return op{}, false, err
 	}
 	v := r.Values[0]
-	return op{id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
+	var mp movePayload
+	var fp flagsPayload
+	switch {
+	case store.Str(v[4]) == "":
+	case store.Str(v[0]) == "move":
+		_ = json.Unmarshal([]byte(store.Str(v[4])), &mp)
+	case store.Str(v[0]) == "flags":
+		_ = json.Unmarshal([]byte(store.Str(v[4])), &fp)
+	}
+	return op{back: mp.Back, away: mp.Snooze != "", quiet: mp.Back || mp.Snooze != "" || fp.In != 0, asked: mp.Asked, in: fp.In, id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
 		payload: store.Str(v[4]), dep: store.Int(v[5]), attempts: int(store.Int(v[6])), refusals: int(store.Int(v[7]))}, true, nil
 }
 
@@ -320,20 +370,23 @@ func queuePolicyPurges(role, from string, args ...any) sqlite.Statement {
 // QueueFlags queues adding then removing flags (canonical names) on message msg.
 func QueueFlags(accountID, msg int64, add, remove []string) sqlite.Statement {
 	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, payload, depends_on, created_at)
-		VALUES (?, ?, 'flags', ?, ` + latestOp + `, unixepoch())`, Args: []any{accountID, msg, payload(flagsPayload{add, remove}), msg}}
+		VALUES (?, ?, 'flags', ?, ` + latestOp + `, unixepoch())`, Args: []any{accountID, msg, payload(flagsPayload{Add: add, Remove: remove}), msg}}
 }
 
-// QueueMove queues moving message msg out of folder src into dst; dst 0
-// only takes it out of src (Gmail's archive with All Mail hidden). A non-zero
-// due opens an undo window: the push leaves the move until then. Nothing is
-// queued on an inbox-only account, where a move is local (InboxOnly).
-func QueueMove(accountID, msg, src, dst int64, due time.Time) sqlite.Statement {
+// QueueMove queues moving message msg out of folder src into dst, asked for at
+// now; dst 0 only takes it out of src (Gmail's archive with All Mail hidden). A
+// non-zero due opens an undo window: the push leaves the move until then. Nothing
+// is queued on an inbox-only account, where a move is local (InboxOnly).
+func QueueMove(accountID, msg, src, dst int64, due, now time.Time) sqlite.Statement {
 	var p movePayload
 	if !due.IsZero() {
 		p.DueAt = due.UnixMilli()
 	}
+	asked, args := asking(p, msg, now) // another device may have put the mail away or brought it back
+	args = append(append([]any{src}, args...), payload(p))
 	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-		SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT ` + InboxOnly, Args: []any{accountID, msg, src, nullID(dst), payload(p), msg, accountID}}
+		SELECT ?, ?, 'move', ?, ?, CASE WHEN EXISTS (SELECT 1 FROM folders WHERE id = ? AND role IN ('inbox', '` + RoleSnoozed + `')) THEN ` + asked + ` ELSE ? END, ` + latestOp + `, unixepoch() WHERE NOT ` + InboxOnly,
+		Args: slices.Concat([]any{accountID, msg, src, nullID(dst)}, args, []any{msg, accountID})}
 }
 
 // QueueRestore queues adding message msg to folder again (Gmail: its label

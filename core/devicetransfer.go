@@ -2,8 +2,8 @@ package core
 
 // Setting up another device of the user's from this one (ADR 0074). The
 // sender shows a QR code and hands its accounts, with their credentials, to
-// the one device that proves it read the code; the receiver previews them and
-// adds those the user picks.
+// the one device that proves it read the code and that the user allows on the
+// sender; the receiver previews them and adds those the user picks.
 //
 //   - devicetransfer.go: the calls, and the state of an offer
 //   - devicetransfer_wire.go: the code, the connection and its encryption
@@ -28,7 +28,7 @@ import (
 
 // DeviceTransfer is an offer to set up another device of the user (ADR 0074).
 type DeviceTransfer struct {
-	// URL is what the QR code holds: godwit://setup?v=1&h=…&p=…&k=…
+	// URL is what the QR code holds: godwit://setup?v=2&h=…&p=…&k=…
 	URL       string
 	ExpiresAt time.Time
 	// Accounts are the accounts it hands over, in the user's order. One with
@@ -61,19 +61,28 @@ const (
 
 // DeviceTransferState is where an offered transfer is.
 type DeviceTransferState struct {
-	// Phase is "" (none), "waiting", "taken", "expired" or "failed".
+	// Phase is "" (none), "waiting", "asking", "sending", "taken", "expired" or "failed".
 	Phase   string
-	Device  string // the name the device that took it gives itself, "" for none
+	Device  string // the name the device that asks for it, or took it, gives itself; "" for none
 	Address string // that device's
+	// Check is the number of six digits that the device that asks shows too,
+	// while the phase is "asking". Another number, or none there, means that a
+	// stranger's device asks: ApproveDeviceTransfer takes the number.
+	Check string
 	// Confirmed: that device said that it has everything. Without it the
 	// device may have it all the same, and the code is over either way.
 	Confirmed bool
-	Error     string // why it failed: DeviceFailedAttempts or DeviceFailedAudit
+	Error     string // why it failed: DeviceFailedAttempts, DeviceFailedAudit, DeviceFailedRefused or DeviceFailedGone
+	// ReceivingCheck is the Check of the transfer that this device is asking
+	// another one for (ReceiveDeviceTransfer), until that one's user answers.
+	ReceivingCheck string
 }
 
 // Where an offered transfer is (DeviceTransferState.Phase).
 const (
 	DevicePhaseWaiting = "waiting" // the code can be scanned
+	DevicePhaseAsking  = "asking"  // a device scanned it, and the user has to allow it
+	DevicePhaseSending = "sending" // the user did
 	DevicePhaseTaken   = "taken"   // everything left for a device
 	DevicePhaseExpired = "expired" // nobody scanned it in time
 	DevicePhaseFailed  = "failed"
@@ -81,7 +90,9 @@ const (
 
 // Why an offered transfer failed (DeviceTransferState.Error).
 const (
-	DeviceFailedAttempts = "attempts" // too many devices with a wrong key asked for it
+	DeviceFailedAttempts = "attempts" // too many devices asked for it with a wrong key, or stopped halfway
+	DeviceFailedGone     = "gone"     // the device the user was asked about, or allowed, went away before it had everything
+	DeviceFailedRefused  = "refused"  // the user refused the device that asked
 	DeviceFailedAudit    = "audit"    // the audit row could not be written, so nothing left
 )
 
@@ -109,9 +120,11 @@ type DeviceTransferPreview struct {
 	// What else comes along, for the user to read before they accept.
 	Signatures, Views, Labels int
 	// The other servers this device would use from then on, as host or
-	// host:port: its proxy, SimpleLogin's and the push relay. "" is none, or
-	// the one it has already. PushReplaces is the relay it would forget.
+	// host:port: its proxy, SimpleLogin's, the push relay and the mail archive.
+	// "" is none, or the one it has already. PushReplaces and ArchiveReplaces
+	// are the relay and the archive it would forget.
 	ProxyHost, SimpleLoginHost, PushHost, PushReplaces string
+	ArchiveHost, ArchiveReplaces                       string
 	// Lowered names the Settings that would protect less than this device's
 	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders).
 	Lowered []string
@@ -146,7 +159,8 @@ type PushRelay struct {
 
 const (
 	deviceTransferTTL   = 3 * time.Minute  // how long an offer waits
-	deviceTransferTries = 5                // wrong keys an offer ends after
+	deviceApproveTTL    = 2 * time.Minute  // how long the user has to allow a device
+	deviceTransferTries = 5                // wrong keys, and devices that stop halfway, an offer ends after
 	deviceTransferKeep  = 10 * time.Minute // how long a received transfer waits for ApplyDeviceTransfer
 )
 
@@ -155,10 +169,11 @@ type deviceSetup struct {
 	mu       sync.Mutex
 	offer    *deviceOffer // the last one, which state is about; it may be over
 	state    DeviceTransferState
+	check    string // ReceivingCheck
 	received *receivedTransfer
 	startMu  sync.Mutex // one StartDeviceTransfer or StopDeviceTransfer at a time
 	applyMu  sync.Mutex // one ApplyDeviceTransfer at a time
-	routeMu  sync.Mutex // a route's or the relay's row and keychain entry change together
+	routeMu  sync.Mutex // a route's, the relay's or the archive's row and keychain entry change together
 }
 
 // receivedTransfer is a payload waiting for ApplyDeviceTransfer.
@@ -173,10 +188,12 @@ func (s *Service) publishDeviceTransfer() {
 }
 
 // StartDeviceTransfer offers this device's configuration, once and for a few
-// minutes, to the device that scans URL. A second call replaces the first.
+// minutes, to the device that scans URL and that ApproveDeviceTransfer then
+// allows. deviceName is what the other device calls this one, "" the
+// computer's own name. A second call replaces the first.
 // The offer is what the accounts are now: a change (a new DeviceRoute) needs
 // another call. ErrDeviceTransferNetwork: no local network to offer it on.
-func (s *Service) StartDeviceTransfer(ctx context.Context) (DeviceTransfer, error) {
+func (s *Service) StartDeviceTransfer(ctx context.Context, deviceName string) (DeviceTransfer, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return DeviceTransfer{}, err
@@ -191,6 +208,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context) (DeviceTransfer, erro
 	if err != nil {
 		return DeviceTransfer{}, err
 	}
+	p.From = cmp.Or(cleanDeviceName(deviceName), p.From)
 	payload, err := json.Marshal(p)
 	if err != nil {
 		return DeviceTransfer{}, err
@@ -220,7 +238,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context) (DeviceTransfer, erro
 		}
 		return DeviceTransfer{}, err
 	}
-	o := &deviceOffer{s: s, key: key, payload: payload, lns: lns, conns: map[net.Conn]struct{}{}, serve: make(chan struct{}, 1), gone: make(chan struct{})}
+	o := &deviceOffer{s: s, key: key, payload: payload, lns: lns, conns: map[net.Conn]struct{}{}, serve: make(chan struct{}, 1), ended: make(chan struct{})}
 	for _, a := range accounts {
 		if a.Problem == "" {
 			o.count++
@@ -228,7 +246,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context) (DeviceTransfer, erro
 	}
 	d := &s.devices
 	d.mu.Lock()
-	o.stop = s.clk().AfterFunc(deviceTransferTTL, func() { o.finish(DeviceTransferState{Phase: DevicePhaseExpired}) })
+	o.arm(deviceTransferTTL)
 	d.offer, d.state = o, DeviceTransferState{Phase: DevicePhaseWaiting}
 	d.mu.Unlock()
 	o.run(octx, oend)
@@ -245,7 +263,7 @@ func (s *Service) stopDeviceOffer() {
 	d.mu.Unlock()
 	if o != nil {
 		o.hangUp()
-		<-o.gone
+		<-o.ended
 	}
 }
 
@@ -275,12 +293,77 @@ func (s *Service) StopDeviceTransfer(ctx context.Context) error {
 func (s *Service) DeviceTransferStatus(ctx context.Context) (DeviceTransferState, error) {
 	s.devices.mu.Lock()
 	defer s.devices.mu.Unlock()
-	return s.devices.state, nil
+	st := s.devices.state
+	st.ReceivingCheck = s.devices.check
+	return st, nil
+}
+
+// ApproveDeviceTransfer hands everything to the device that asks for it, whose
+// Check the user read on both. ErrDeviceTransferCode: that device went away,
+// which ended the offer.
+func (s *Service) ApproveDeviceTransfer(ctx context.Context, check string) error {
+	ctx, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer end()
+	if err := s.auditAPI(ctx, "ApproveDeviceTransfer", 0); err != nil {
+		return err
+	}
+	d := &s.devices
+	d.mu.Lock()
+	o := d.offer
+	ok := o != nil && !o.over && !o.late() && o.asks != nil && d.state.Phase == DevicePhaseAsking && check == d.state.Check
+	if ok {
+		o.stop() // the connection has its own limit from here
+		o.asks.answer <- true
+		o.asks = nil
+		d.state.Phase, d.state.Check = DevicePhaseSending, ""
+	}
+	d.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%w: no such device asks", ErrDeviceTransferCode)
+	}
+	s.publishDeviceTransfer()
+	return nil
+}
+
+// RefuseDeviceTransfer refuses the device that asks, and ends the offer: who
+// has its code is not who should. Without one it does nothing.
+func (s *Service) RefuseDeviceTransfer(ctx context.Context) error {
+	ctx, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer end()
+	if err := s.auditAPI(ctx, "RefuseDeviceTransfer", 0); err != nil {
+		return err
+	}
+	d := &s.devices
+	d.mu.Lock()
+	o := d.offer
+	if o == nil || o.over || o.asks == nil {
+		d.mu.Unlock()
+		return nil
+	}
+	a := o.asks
+	o.asks = nil
+	st := DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedRefused, Device: d.state.Device, Address: d.state.Address}
+	d.mu.Unlock()
+	if o.end(st, a.c) {
+		s.publishDeviceTransfer()
+	}
+	a.answer <- false // talk tells the device, and hangs up
+	return nil
 }
 
 // ReceiveDeviceTransfer fetches and decrypts what url offers. Nothing is saved
 // until ApplyDeviceTransfer, which has ten minutes. deviceName is what the
-// other device calls this one. It looks for the other device for ten seconds:
+// other device calls this one. It returns once the other device's user has
+// allowed this one, which may take two minutes; meanwhile
+// DeviceTransferStatus has the ReceivingCheck to show, and
+// device_transfer.changed announces it. ErrDeviceTransferRefused: they did
+// not. It looks for the other device for ten seconds:
 // iOS asks the user to allow the local network at the first call, which may
 // take longer, so an ErrDeviceTransferUnreachable is worth another call with
 // the same url. ErrDeviceTransferCode is a code that is wrong, used or
@@ -302,7 +385,7 @@ func (s *Service) ReceiveDeviceTransfer(ctx context.Context, url, deviceName str
 	if err := s.auditAPI(ctx, "ReceiveDeviceTransfer", 0, hosts...); err != nil {
 		return DeviceTransferPreview{}, err
 	}
-	raw, err := takeDevice(ctx, link, cleanDeviceName(deviceName))
+	raw, err := takeDevice(ctx, link, cleanDeviceName(deviceName), s.showReceivingCheck)
 	if err != nil {
 		return DeviceTransferPreview{}, err
 	}
@@ -328,6 +411,16 @@ func (s *Service) ReceiveDeviceTransfer(ctx context.Context, url, deviceName str
 	d.received = r
 	d.mu.Unlock()
 	return out, nil
+}
+
+// showReceivingCheck sets the number this device shows while the other one's
+// user decides, "" once they did.
+func (s *Service) showReceivingCheck(check string) {
+	d := &s.devices
+	d.mu.Lock()
+	d.check = check
+	d.mu.Unlock()
+	s.publishDeviceTransfer()
 }
 
 // forgetReceived drops r, if it is still the one waiting.

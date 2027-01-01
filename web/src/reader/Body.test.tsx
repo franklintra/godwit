@@ -535,6 +535,21 @@ test("shortcuts from iframe: ⌘[ inside the iframe → navigate(-1)", async () 
   expect(api.navigate).toHaveBeenLastCalledWith(1, 1);
 });
 
+test("Escape leaves an archived mail, and no other", async () => {
+  const press = (win: Window & typeof globalThis, on: EventTarget) =>
+    on.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  const mail = await start(body(1, "<p>x</p>"));
+  press(mail.win, mail.doc.body);
+  press(window, window);
+  expect(api.navigate).not.toHaveBeenCalled();
+  cleanup();
+  const old = await start(body(1, "<p>x</p>", { message: -9 }));
+  press(old.win, old.doc.body);
+  expect(api.navigate).toHaveBeenCalledExactlyOnceWith(1, -1);
+  press(window, window);
+  expect(api.navigate).toHaveBeenCalledTimes(2);
+});
+
 test("the list's single keys in the iframe act on the open mail, once while held", async () => {
   const { doc, win } = await start(body(1, "<p>x</p>"));
   const press = (init: KeyboardEventInit, on: Element = doc.body) => {
@@ -547,9 +562,10 @@ test("the list's single keys in the iframe act on the open mail, once while held
   press({ key: "Delete", code: "Delete" });
   press({ key: "u", code: "KeyU" });
   press({ key: "s", code: "KeyS" });
+  press({ key: "b", code: "KeyB" });
   press({ key: "у", code: "KeyE" }); // Cyrillic layout
   expect(vi.mocked(api.act).mock.calls).toEqual(
-    ["archive", "delete", "delete", "toggle_read", "toggle_star", "archive"].map((a) => [1, a]),
+    ["archive", "delete", "delete", "toggle_read", "toggle_star", "snooze", "archive"].map((a) => [1, a]),
   );
   vi.mocked(api.act).mockClear();
   press({ key: "e", code: "KeyE", repeat: true });

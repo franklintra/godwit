@@ -25,11 +25,17 @@ import (
 func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m backend.MessageAppeared, p *mail.Parsed, twins int, arrival bool, r *result) error {
 	size := m.Content.Size
 	ref := string(m.Ref)
-	if id, err := claim(ctx, db, a.id, f, ref, p.MessageID, size, twins, r); err != nil || id != 0 {
+	if id, err := claim(ctx, db, a.id, f, ref, m.ServerID, p, size, twins, r); err != nil || id != 0 {
 		if id != 0 {
 			r.changed = append(r.changed, id)
 		}
 		return err
+	}
+	if arrival { // mail put away, or back from there, is not new
+		var err error
+		if arrival, err = notSnoozed(ctx, db, a.id, f, p); err != nil {
+			return err
+		}
 	}
 	plan, err := planThread(ctx, db, a, p, r.core)
 	if err != nil {
@@ -248,13 +254,37 @@ func (r *result) logArrivalBatch(ctx context.Context, db *store.DB, accountID, f
 // waiting, another arrival, or a message already in f with the same Message-ID
 // and size), nothing is merged: the ops become conflicts, the local rows waiting
 // are deleted and every server copy is imported as a message of its own.
-func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref string, messageID string, size int64, twins int, r *result) (int64, error) {
+//
+// Mail put away or brought back (ADR 0076) is claimed all the same when the
+// arrival has the date, the sender and the subject of the one waiting too: then
+// it does not matter which copy it is, and what the user did to the message
+// meanwhile would be lost with its row. Where messages have an identity (Gmail),
+// two of them are never one, whatever they say.
+func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref, serverID string, p *mail.Parsed, size int64, twins int, r *result) (int64, error) {
+	messageID := p.MessageID
 	if messageID == "" {
 		return 0, nil
 	}
+	claimed := func(op, id int64) (int64, error) {
+		if _, err := db.Transaction(ctx, append(locate(id, f.id, ref), opsTo(opDone, fromAwaiting, "", "id = ?", op))); err != nil {
+			return 0, err
+		}
+		return id, nil
+	}
+	const itself = "(?1 = '' OR m.server_id IS NULL OR m.server_id = ?1)"
+	same, err := db.Query(ctx, `SELECT o.id, m.id FROM (SELECT * FROM ops WHERE `+opSnoozed+`) o JOIN messages m ON m.id = o.message_id
+		WHERE `+itself+` AND o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?
+			AND m.date = ? AND m.sent_at = ? AND m.from_addr = ? AND m.subject = ? ORDER BY o.id LIMIT 1`,
+		serverID, accountID, f.id, messageID, size, p.ArrivedAt().Unix(), p.Date.Unix(), p.From, p.Subject)
+	if err != nil {
+		return 0, err
+	}
+	if len(same.Values) > 0 {
+		return claimed(store.Int(same.Values[0][0]), store.Int(same.Values[0][1]))
+	}
 	rows, err := db.Query(ctx, `SELECT o.id, m.id FROM ops o JOIN messages m ON m.id = o.message_id
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?`,
-		accountID, f.id, messageID, size)
+		WHERE `+itself+` AND o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?`,
+		serverID, accountID, f.id, messageID, size)
 	if err != nil || len(rows.Values) == 0 {
 		return 0, err
 	}
@@ -263,13 +293,7 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 		return 0, err
 	}
 	if len(rows.Values) == 1 && twins <= 1 && store.Int(present.Values[0][0]) == 0 {
-		op, id := store.Int(rows.Values[0][0]), store.Int(rows.Values[0][1])
-		_, err = db.Transaction(ctx, append(locate(id, f.id, ref),
-			opsTo(opDone, fromAwaiting, "", "id = ?", op)))
-		if err != nil {
-			return 0, err
-		}
-		return id, nil
+		return claimed(store.Int(rows.Values[0][0]), store.Int(rows.Values[0][1]))
 	}
 	msg := fmt.Sprintf("a message moved to %q (Message-ID %s) could not be told apart from another copy there; the copies are kept as separate messages", f.name, messageID)
 	var ops, msgs []any
@@ -299,18 +323,30 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 // deleted; the copy in the destination was imported as a message of its own.
 // A Gmail message still in another folder stays, shown where the server has it.
 func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	rows, err := db.Query(ctx, `SELECT o.message_id, f.name FROM ops o LEFT JOIN folders f ON f.id = o.dst_folder_id
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.message_id IS NOT NULL`, accountID)
+	if rows, err := db.Query(ctx, "SELECT 1 FROM ops WHERE account_id = ? AND state = 'awaiting_claim' LIMIT 1", accountID); err != nil || len(rows.Values) == 0 {
+		return err
+	}
+	if err := rejoin(ctx, db, accountID, r); err != nil {
+		return err
+	}
+	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opSnoozed+` OR src_folder_id = dst_folder_id, `+strayed+` FROM ops o JOIN messages m ON m.id = o.message_id LEFT JOIN folders f ON f.id = o.dst_folder_id
+		WHERE o.account_id = ? AND o.state = 'awaiting_claim'`, accountID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
 	}
 	var msgs []any
 	var names []string
+	loud, strays := 0, 0
 	for _, v := range rows.Values {
-		msgs, names = append(msgs, v[0]), append(names, fmt.Sprintf("%q", store.Str(v[1])))
+		msgs = append(msgs, v[0])
+		if store.Int(v[2]) == 0 {
+			loud, names = loud+1, append(names, fmt.Sprintf("%q", store.Str(v[1])))
+		} else if store.Int(v[3]) != 0 { // else another device put it away or brought it back: nothing to tell
+			strays++
+		}
 	}
 	msg := fmt.Sprintf("%d message(s) moved to %s could not be matched to the copy there; the copy is kept as a new message and changes queued for the original were not applied",
-		len(msgs), strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
+		loud, strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
 	// One transaction per deleteBatch messages: each message's ops, delete
 	// and settle commit together, so a failed batch leaves the next round
 	// its messages, still awaiting their claim. Each batch tidies its own
@@ -318,8 +354,11 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	// the single transaction did.
 	done := 0
 	defer func() {
-		if done > 0 { // the committed batches' messages are in conflict now
+		if done > 0 && loud > 0 { // the committed batches' messages are in conflict now
 			r.conflicts = append(r.conflicts, msg)
+		}
+		if done > 0 {
+			r.strays += strays
 		}
 	}()
 	for batch := range slices.Chunk(msgs, deleteBatch) {
@@ -404,13 +443,22 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 		case !ok && r.inboxOnly: // kept where it shows, with no server location
 			changes = append(changes, change{stmts: unlocate(id, f.id), id: id, tids: []int64{store.Int(v[3])}})
 		case !ok:
-			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "DELETE FROM message_locations WHERE message_id = ? AND folder_id = ?", Args: []any{id, f.id}}},
-				id: id, tids: []int64{store.Int(v[3])}, vanish: true})
+			stmts := goneFrom(id, f.id)
+			switch f.role {
+			case RoleSnoozed:
+				stmts = append(append(stmts, broughtBack(id, f.id)...), follow(id, f.id, stable)...)
+			case "inbox":
+				stmts = append(stmts, leftInbox(id, f.id))
+			}
+			changes = append(changes, change{stmts: stmts, id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:
 			// Checked again in the UPDATE: a local edit may commit between this read and the write.
 			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}},
 				id: id, tids: []int64{store.Int(v[3])}}) // a change names its thread (ADR 0051)
 		}
+	}
+	if err := applySnoozeFlags(ctx, db, f, snap, refs, r); err != nil {
+		return err
 	}
 	if BeforeFlagsWrite != nil {
 		BeforeFlagsWrite()

@@ -19,6 +19,10 @@ import (
 // from a folder where it was not new is new mail all the same.
 func (s *syncRun) locate(ctx context.Context, f *folder, ms []backend.MessageAppeared) error {
 	db, r := s.db, s.r
+	ms, err := s.locateSnoozes(ctx, f, ms)
+	if err != nil || len(ms) == 0 {
+		return err
+	}
 	refs := make([]backend.MessageRef, len(ms))
 	for i, m := range ms {
 		refs[i] = m.Ref

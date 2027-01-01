@@ -271,6 +271,12 @@ type SyncRequest struct {
 	Folders map[FolderRef]FolderState // the folders local storage holds
 	Only    []FolderRef               // sync only these folders (a Watch wake); nil for all
 	Window  Window
+	// Whole, when not nil, picks the folders synced whole, whatever Window is,
+	// and before the others: the mail put away (ADR 0076), which every device
+	// must know, with what says when it returns. Of a folder the backend did
+	// not list this round it may know the Ref only. A backend that is no
+	// FolderCreator ignores it.
+	Whole func(Folder) bool
 	// Older, with Only, fetches only up to this many messages of each folder
 	// that the window left out, newest first (the user's 加载更早); more then
 	// reports that the server holds still more. ErrNotSynced: a full sync of
@@ -527,14 +533,16 @@ type Receiver interface {
 	// page. more reports that a backfill used its Pages with work left.
 	// An error from commit stops the round and is returned.
 	Sync(ctx context.Context, req SyncRequest, commit func(Page) error) (more bool, err error)
-	// Fetch reads content by server reference; ErrNotFound when it is gone.
+	// Fetch reads content by server reference; ErrNotFound when it is gone. A
+	// *FolderError is the server refusing to give it.
 	Fetch(ctx context.Context, req ContentRequest) (io.ReadCloser, error)
 	// Headers reads the header fields of the messages at refs in folder, in
 	// as few requests as the protocol allows; a ref gone from the server is
 	// missing from the result. A *FolderError is the server refusing folder.
 	Headers(ctx context.Context, folder FolderRef, refs []MessageRef, fields []string) (map[MessageRef][]byte, error)
 	// Find lists the messages in folder whose Message-ID (without angle
-	// brackets) is messageID and, when size > 0, of that size.
+	// brackets) is messageID and, when size > 0, of that size. A
+	// *FolderError is the server refusing folder.
 	Find(ctx context.Context, folder FolderRef, messageID string, size int64) ([]MessageRef, error)
 	// Apply writes one Op back. ErrNotFound: the op's location no longer
 	// names the message (its folder was reset, or with IdentityStable the
@@ -583,4 +591,58 @@ type FolderWatcher interface {
 	// watching, then at each change there, until ctx ends or the connection
 	// fails. ErrUnsupported: the server cannot push.
 	WatchFolder(ctx context.Context, folder FolderRef, wake func()) error
+}
+
+// FolderCreator is a Receiver that can create a folder.
+type FolderCreator interface {
+	// CreateFolder creates a folder called name where the server lets the user
+	// have one, and returns it. When a folder's last name segment is name
+	// already, that one is returned: two devices creating it at once get the
+	// same one. A *FolderError is the server's refusal.
+	CreateFolder(ctx context.Context, name string) (Folder, error)
+}
+
+// Claim is a device's wish to be the only one to do something to a message
+// that several devices may do at once (ADR 0076).
+type Claim struct {
+	Folder    FolderRef
+	Raw       []byte // the message that states the wish, with a ClaimHeader of Owner
+	MessageID string // its Message-ID, the same for every device's wish of the same thing
+	Owner     string // the device
+	// Own reports whether a message with that Message-ID is a wish of the
+	// user's devices. Any other is a mail: it neither counts nor is removed.
+	Own func(raw []byte) bool
+	// Lease is how long a wish holds, by the server's clock: one older than
+	// that when a new one is made was left by a device that stopped.
+	Lease time.Duration
+}
+
+// ClaimHeader names the device in a Claim's message.
+const ClaimHeader = "X-Godwit-Claim"
+
+// Claimer is a Receiver whose Move may be several steps on the server, so
+// that two devices moving a message at once could leave two copies of it.
+type Claimer interface {
+	// AtomicMove reports that a Move is one step on the server: of two
+	// devices moving the same message only one does, and no Claim is needed.
+	AtomicMove(ctx context.Context) (bool, error)
+	// Claim stores the wish on the server and reports whether it is the first
+	// of those that hold. A device that lost leaves nothing behind. A
+	// *FolderError is the server's refusal, with won when it is one to store
+	// the wish (a full mailbox): a mail has to move all the same.
+	Claim(ctx context.Context, c Claim) (won bool, err error)
+	// Release takes the device's wishes back, once it is done.
+	Release(ctx context.Context, c Claim) error
+	// Copied finds in folder to the copy of the message at at that a move left
+	// there when its device stopped before it deleted the one at at, and returns
+	// the mark that proves it, "" for none. A move marks the message before it
+	// copies it, so that the copy has the mark too, and no sender can set one. A
+	// message that is only the same proves nothing, wherever it is: the user may
+	// have it twice. Nor does a copy flagged as deleted. With mark, the one that
+	// an earlier look returned is looked for.
+	//
+	// The device that stopped may yet go on and delete the copy, if it finds its
+	// mark on the message at at: Copied takes the marks off there, so that it
+	// makes a new copy first.
+	Copied(ctx context.Context, at Location, to FolderRef, mark string) (string, error)
 }
