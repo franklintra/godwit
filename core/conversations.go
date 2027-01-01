@@ -1504,7 +1504,7 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 			return WitEvent{}, err
 		}
 	}
-	if res.Err != nil && res.Err.Code == ai.CodeCanceled && s.closing() {
+	if res.Err != nil && res.Err.Code == ai.CodeCanceled && len(req.Responses) == 0 && s.closing() {
 		// the app ends, not the user's patience: the question stays, to ask again
 		res.Err = &ai.Error{Code: ai.CodeCut, Msg: msgQuit}
 	}

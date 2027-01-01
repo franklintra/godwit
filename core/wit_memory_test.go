@@ -14,7 +14,9 @@ import (
 )
 
 // A phone has little memory for an app that is not in front: a long run, its
-// JavaScript engine included, stays under 150 MB (measured: about 80).
+// JavaScript engine included, stays under 150 MB. Go's collector lets the heap
+// grow to twice what is in use, so that is what is measured (about 30 MB; on
+// its own, a run takes 70 to 86 MB in all).
 func TestWitRunStaysSmall(t *testing.T) {
 	p := newWitPhone(t)
 	for i := range 12 {
@@ -28,18 +30,23 @@ func TestWitRunStaysSmall(t *testing.T) {
 	for i := range 8 {
 		p.door.LLM.Script(testllm.Turn{Calls: []testllm.Call{{Name: "get_message", Args: fmt.Sprintf(`{"id":%d}`, i+1)}, {Name: "get_message", Args: fmt.Sprintf(`{"id":%d}`, i+9)}}})
 	}
+	inUse := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := inUse()
 	stop, top := make(chan struct{}), make(chan uint64)
 	go func() {
-		var most uint64
-		var m runtime.MemStats
+		most := before
 		for {
 			select {
 			case <-stop:
-				top <- most
+				top <- most - before
 				return
-			case <-time.After(5 * time.Millisecond):
-				runtime.ReadMemStats(&m)
-				most = max(most, m.HeapInuse+m.StackInuse)
+			case <-time.After(20 * time.Millisecond):
+				most = max(most, inUse())
 			}
 		}
 	}()
@@ -50,7 +57,7 @@ func TestWitRunStaysSmall(t *testing.T) {
 	most := <-top
 	require.Equal(t, "done", evs[len(evs)-1].Kind, "%+v", evs[len(evs)-1].Err)
 	reqs := p.door.LLM.Requests()
-	t.Logf("%d MB at most, %v for %d requests, the last of %d KB", most>>20, took, len(reqs), len(reqs[len(reqs)-1].Body)>>10)
+	t.Logf("%d MB in use at most, %v for %d requests, the last of %d KB", most>>20, took, len(reqs), len(reqs[len(reqs)-1].Body)>>10)
 	require.Greater(t, len(reqs[len(reqs)-1].Body), 300<<10, "the run is a long one")
-	require.Less(t, most, uint64(150<<20))
+	require.Less(t, most, uint64(75<<20))
 }
