@@ -242,11 +242,13 @@ struct MailWindowView: View {
 
     private struct Reading: View {
         @Environment(Router.self) private var router
+        @Environment(\.windowWidth) private var width
 
         var body: some View {
             NavigationStack {
                 if let place = router.place { ReaderView(threadID: place.thread, messageID: place.message).id(place) } else { Color.clear }
             }
+            .modifier(WitColumn(isWide: width == .regular))
             .overlay(alignment: .bottom) { UndoToast() }
             // Archived or deleted: there is nothing left to read here.
             .onChange(of: router.place == nil) { _, isGone in if isGone { Windows.shared.close(router, isDone: true) } }
