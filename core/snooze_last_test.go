@@ -1,12 +1,16 @@
 package core
 
 import (
+	"maps"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/godwit-email/godwit/core/internal/testmail"
 	"github.com/godwit-email/godwit/core/mail"
+	"github.com/godwit-email/godwit/core/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -91,13 +95,20 @@ func proven(t *testing.T, ds ...*snoozeDevice) {
 // server hears first. Only when the mail has left both the inbox and the snooze
 // folder meanwhile can the later device not know which came last: the mail stays
 // where it is, and the user is told.
+//
+// Each case runs on one kind of server, in turn, and on all of them with
+// GODWIT_SNOOZE_STORM.
 func TestSnoozeLastDeedHolds(t *testing.T) {
-	for name := range stormServers {
+	kinds, n := slices.Sorted(maps.Keys(stormServers)), 0
+	for i, name := range kinds {
 		for _, waits := range []bool{true, false} {
 			for _, first := range snoozeDeeds {
 				for _, last := range snoozeDeeds {
 					for _, firstSyncs := range []bool{true, false} {
 						if !waits && (first.name == "back" || last.name == "back" || first.name != "away" && last.name != "away") {
+							continue
+						}
+						if n++; n%len(kinds) != i && os.Getenv("GODWIT_SNOOZE_STORM") == "" {
 							continue
 						}
 						order := ", in this order"
@@ -175,5 +186,184 @@ func TestSnoozeLastDeedHolds(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// On his phone, which has an old list, the user does something and takes it back
+// before the phone has a connection. That says nothing: what he did on his Mac
+// holds.
+func TestSnoozeUndoneOnAnOldList(t *testing.T) {
+	for name := range stormServers {
+		for _, mac := range []string{"back", "away"} {
+			for _, phone := range []string{"away", "back"} {
+				t.Run(name+"/"+mac+" on the Mac, "+phone+" undone", func(t *testing.T) {
+					im, ds := newDevices(t, 2, stormServers[name]...)
+					a, b := ds[0], ds[1]
+					putOld(t, name, im, a, imap.FlagSeen)
+					proven(t, a, b)
+					pass := func(by time.Duration) {
+						for _, d := range ds {
+							d.clock.Advance(by)
+						}
+					}
+					a.putAway(t, a.clock.Now().Add(10*time.Hour), "old@x")
+					a.sync(t)
+					b.sync(t)
+					pass(10 * time.Minute)
+					until := a.clock.Now().Add(40 * time.Hour).Truncate(time.Second)
+					for _, deed := range snoozeDeeds {
+						if deed.name == mac {
+							deed.do(t, a, until)
+						}
+					}
+					a.sync(t)
+					pass(10 * time.Minute)
+					thread, _ := b.first(t, "old@x")
+					if phone == "away" {
+						u := b.putAway(t, b.clock.Now().Add(20*time.Hour), "old@x")
+						require.NoError(t, b.s.UndoSnooze(bg, u))
+					} else {
+						u, err := b.s.Unsnooze(bg, []int64{thread})
+						require.NoError(t, err)
+						require.NoError(t, b.s.UndoUnsnooze(bg, u))
+					}
+					assert.Equal(t, []string{"old"}, b.waiting(t), "as it was")
+					assert.Empty(t, b.inbox(t))
+					pass(time.Minute)
+					for range 3 {
+						b.sync(t)
+						a.sync(t)
+					}
+					assert.Equal(t, placesOf(name)[mac], a.where(t, name, "old@x"))
+					for _, d := range ds {
+						ts, err := d.s.Snoozed(bg)
+						require.NoError(t, err)
+						if mac == "back" {
+							assert.Equal(t, []string{"old"}, d.inbox(t))
+							assert.Empty(t, ts)
+							continue
+						}
+						require.Len(t, ts, 1)
+						assert.Equal(t, until.Unix(), ts[0].Until.Unix())
+						assert.Equal(t, `\Seen`, store.Str(d.rows(t, "SELECT flags FROM messages WHERE message_id = 'old@x'")[0][0]))
+					}
+					clean(t, ds...)
+				})
+			}
+		}
+	}
+}
+
+// The user gives a mail a later time on his phone, whose list is old, and the app
+// is suspended seconds later: SyncSnoozed alone puts the mail away again.
+func TestSyncSnoozedFollows(t *testing.T) {
+	for name := range stormServers {
+		t.Run(name, func(t *testing.T) {
+			im, ds := newDevices(t, 2, stormServers[name]...)
+			mac, phone := ds[0], ds[1]
+			putOld(t, name, im, mac)
+			proven(t, mac, phone)
+			mac.putAway(t, mac.clock.Now().Add(10*time.Hour), "old@x")
+			mac.sync(t)
+			phone.sync(t)
+			mac.clock.Advance(10 * time.Minute)
+			phone.clock.Advance(20 * time.Minute)
+			snoozeDeeds[1].do(t, mac, time.Time{})
+			mac.sync(t)
+			phone.putAway(t, phone.clock.Now().Add(40*time.Hour), "old@x")
+			require.NoError(t, phone.s.SyncSnoozed(bg))
+			if name == "no COPYUID" || name == "no UIDPLUS" {
+				phone.sync(t) // finds the mail where it went
+			}
+			assert.Equal(t, mail.SnoozeFolder, phone.where(t, name, "old@x"))
+			assert.Equal(t, []string{"old"}, phone.waiting(t))
+			phone.sync(t)
+			clean(t, phone)
+		})
+	}
+}
+
+// The server refuses the new time of a mail that another device has brought
+// back: the mail is in the inbox, and the user is told.
+func TestSnoozeRefusedOnAnOldList(t *testing.T) {
+	for name := range stormServers {
+		for _, back := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: "", false: ", it still waits"}[back], func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				mac, phone := ds[0], ds[1]
+				putOld(t, name, im, mac)
+				proven(t, mac, phone)
+				until := mac.clock.Now().Add(10 * time.Hour).Truncate(time.Second)
+				mac.putAway(t, until, "old@x")
+				mac.sync(t)
+				phone.sync(t)
+				mac.clock.Advance(10 * time.Minute)
+				phone.clock.Advance(20 * time.Minute)
+				if back {
+					snoozeDeeds[1].do(t, mac, time.Time{})
+					mac.sync(t)
+				}
+				told := failures(phone)
+				phone.putAway(t, phone.clock.Now().Add(40*time.Hour), "old@x")
+				im.RefuseAppend(true)
+				phone.sync(t)
+				im.RefuseAppend(false)
+				phone.sync(t)
+				mac.sync(t)
+				assert.NotEmpty(t, told())
+				want := "INBOX"
+				if !back {
+					want = mail.SnoozeFolder
+				}
+				assert.Equal(t, want, phone.where(t, name, "old@x"))
+				for _, d := range ds {
+					ts, err := d.s.Snoozed(bg)
+					require.NoError(t, err)
+					if back {
+						assert.Equal(t, []string{"old"}, d.inbox(t))
+						assert.Empty(t, ts)
+						continue
+					}
+					require.Len(t, ts, 1)
+					assert.Equal(t, until.Unix(), ts[0].Until.Unix(), "the time it had")
+				}
+				clean(t, ds...)
+			})
+		}
+	}
+}
+
+// The user opens a mail in the list « En attente » of his phone, which another
+// device has brought back: it is read in the inbox.
+func TestSnoozeReadOnAnOldList(t *testing.T) {
+	for name := range stormServers {
+		t.Run(name, func(t *testing.T) {
+			im, ds := newDevices(t, 2, stormServers[name]...)
+			mac, phone := ds[0], ds[1]
+			putOld(t, name, im, mac)
+			proven(t, mac, phone)
+			mac.putAway(t, mac.clock.Now().Add(10*time.Hour), "old@x")
+			mac.sync(t)
+			phone.sync(t)
+			mac.clock.Advance(10 * time.Minute)
+			phone.clock.Advance(20 * time.Minute)
+			snoozeDeeds[1].do(t, mac, time.Time{})
+			mac.sync(t)
+			told := failures(phone)
+			_, id := phone.first(t, "old@x")
+			require.NoError(t, phone.s.SetFlags(bg, []int64{id}, []string{`\Seen`}, nil))
+			for range 2 {
+				phone.sync(t)
+				mac.sync(t)
+			}
+			assert.Empty(t, told())
+			in := serverFolder(t, mac, "INBOX")
+			require.Len(t, in, 1)
+			assert.Contains(t, in[0].flags, imap.FlagSeen)
+			for _, d := range ds {
+				assert.Equal(t, []string{"old"}, d.inbox(t))
+			}
+			clean(t, ds...)
+		})
 	}
 }
