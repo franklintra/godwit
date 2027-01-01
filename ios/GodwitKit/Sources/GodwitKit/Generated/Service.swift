@@ -72,6 +72,11 @@ extension Engine {
     /// everything asked for was added) is ErrDeviceTransferCode.
     public nonisolated func applyDeviceTransfer(id: String, emails: [String]) async throws -> Core.DeviceTransferResult { try await call("ApplyDeviceTransfer", [id, emails], zero: Core.DeviceTransferResult()) }
 
+    /// ApproveDeviceTransfer hands everything to the device that asks for it, whose
+    /// Check the user read on both. ErrDeviceTransferCode: that device went away,
+    /// or another one asks.
+    public nonisolated func approveDeviceTransfer(check: String) async throws { try await send("ApproveDeviceTransfer", [check]) }
+
     /// ArchiveMessages moves the messages to folderID, the archive folder of their
     /// account, and marks the conversations whose newest message is among them, so
     /// that 回复状态 leaves them until newer mail comes. Gmail removes INBOX only;
@@ -723,7 +728,11 @@ extension Engine {
 
     /// ReceiveDeviceTransfer fetches and decrypts what url offers. Nothing is saved
     /// until ApplyDeviceTransfer, which has ten minutes. deviceName is what the
-    /// other device calls this one. It looks for the other device for ten seconds:
+    /// other device calls this one. It returns once the other device's user has
+    /// allowed this one, which may take two minutes; meanwhile
+    /// DeviceTransferStatus has the ReceivingCheck to show, and
+    /// device_transfer.changed announces it. ErrDeviceTransferRefused: they did
+    /// not. It looks for the other device for ten seconds:
     /// iOS asks the user to allow the local network at the first call, which may
     /// take longer, so an ErrDeviceTransferUnreachable is worth another call with
     /// the same url. ErrDeviceTransferCode is a code that is wrong, used or
@@ -756,6 +765,10 @@ extension Engine {
     /// RefreshSimpleLogin reads the mailboxes and aliases from SimpleLogin now.
     /// Over the Local API it is audited with the instance's host.
     public nonisolated func refreshSimpleLogin() async throws -> Core.SimpleLoginState { try await call("RefreshSimpleLogin", [], zero: Core.SimpleLoginState()) }
+
+    /// RefuseDeviceTransfer refuses the device that asks, and ends the offer: who
+    /// has its code is not who should. Without one it does nothing.
+    public nonisolated func refuseDeviceTransfer() async throws { try await send("RefuseDeviceTransfer", []) }
 
     /// RemoveAccount deletes the account, its keychain entry, its cache directory,
     /// the copies programs made of its attachments and, for a local archive, its
@@ -1183,10 +1196,12 @@ extension Engine {
     }
 
     /// StartDeviceTransfer offers this device's configuration, once and for a few
-    /// minutes, to the device that scans URL. A second call replaces the first.
+    /// minutes, to the device that scans URL and that ApproveDeviceTransfer then
+    /// allows. deviceName is what the other device calls this one, "" the
+    /// computer's own name. A second call replaces the first.
     /// The offer is what the accounts are now: a change (a new DeviceRoute) needs
     /// another call. ErrDeviceTransferNetwork: no local network to offer it on.
-    public nonisolated func startDeviceTransfer() async throws -> Core.DeviceTransfer { try await call("StartDeviceTransfer", [], zero: Core.DeviceTransfer()) }
+    public nonisolated func startDeviceTransfer(deviceName: String) async throws -> Core.DeviceTransfer { try await call("StartDeviceTransfer", [deviceName], zero: Core.DeviceTransfer()) }
 
     /// StartStorageAnalysis imports, in the background, all of the account's mail
     /// that the sync range left out, folder by folder as LoadOlder does, so the

@@ -134,7 +134,10 @@ private struct SettingsRoot: View {
                 }
             }
             Button("Ajouter un compte", systemImage: "plus") { adds = true }
-            Button("Configurer avec le code de mon Mac", systemImage: "qrcode.viewfinder") { router.sheet = .pairing(link: nil) }
+            Button("Scanner le code d'un autre appareil", systemImage: "qrcode.viewfinder") { router.sheet = .pairing(link: nil) }
+            if !model.accounts.isEmpty {
+                Button("Configurer un autre appareil", systemImage: "qrcode") { router.sheet = .sharing }
+            }
         }
     }
 

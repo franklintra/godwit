@@ -4,20 +4,29 @@ package core
 // the QR code holds, the keys made from it, and the messages. Each message
 // is a frame, its length in four bytes, big endian, before it:
 //
-//	sender   {"v":1,"key":…}                  its X25519 key, new for each connection
-//	receiver {"v":1,"key":…,"name":…,"mac":…} its own, and the proof that it has the code
-//	sender   {"v":1,"mac":…}                  the same proof; or an "error"
+//	sender   {"v":2,"key":…}                  its X25519 key, new for each connection
+//	receiver {"v":2,"key":…,"name":…,"mac":…} its own, and the proof that it has the code
+//	sender   {"v":2,"nonce":…,"mac":…}        the same proof, and the hash of a number; or an "error"
+//	receiver {"v":2,"nonce":…,"mac":…}        a number of its own
+//	sender   {"v":2,"nonce":…,"mac":…}        the number it hashed
+//	         both show six digits made from the two numbers, and the sender's user compares
+//	sender   {"v":2,"mac":…}                  the user allows it; or an "error"
 //	sender   the payload, sealed with a key made for it
 //	sender   that key, sealed
-//	receiver {"v":1,"mac":…}                  it has read the payload
+//	receiver {"v":2,"mac":…}                  it has read the payload
 //
 // The connection's keys come from the code's key, the X25519 secret and both
 // public keys. So what one connection carried proves nothing on another, and
 // a recording stays closed to whoever gets the code later. The payload's key
 // goes last: a receiver that stops before the end can read none of it, and
 // one that has it all has ended the offer.
+//
+// The hash comes first so that nobody between the two devices can look for
+// numbers that give the same digits on both: each side is bound to its own
+// before it knows the other's. It is Bluetooth's numeric comparison.
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -48,7 +57,7 @@ import (
 )
 
 const (
-	deviceTransferVersion = 1
+	deviceTransferVersion = 2
 	deviceKeySize         = 32
 	deviceHelloMax        = 4 << 10  // a message that is not the payload
 	devicePayloadMax      = 64 << 20 // the payload, sealed
@@ -59,16 +68,20 @@ const (
 
 // How long the two sides wait for each other. Tests lower them.
 var (
-	deviceDialTime  = 10 * time.Second       // the receiver looks for the sender, on every host at once
-	deviceDialRetry = 300 * time.Millisecond // a host that did not answer is asked again
-	deviceHelloTime = 10 * time.Second       // a message
-	deviceDataTime  = 60 * time.Second       // the payload
+	deviceDialTime  = 10 * time.Second                  // the receiver looks for the sender, on every host at once
+	deviceDialRetry = 300 * time.Millisecond            // a host that did not answer is asked again
+	deviceHelloTime = 10 * time.Second                  // a message
+	deviceDataTime  = 60 * time.Second                  // the payload
+	deviceAnswer    = deviceApproveTTL + 10*time.Second // the user, whom the sender's clock hurries
 )
 
 var (
 	// ErrDeviceTransferCode is a set-up code that is not one, whose key the
 	// other device refuses, or that is over: used, expired or taken back.
 	ErrDeviceTransferCode = errors.New("the set-up code is wrong or has expired")
+	// ErrDeviceTransferRefused is a transfer that the other device's user
+	// refused this one. Its code is over.
+	ErrDeviceTransferRefused = errors.New("the other device refused this one")
 	// ErrDeviceTransferUnreachable is a sender that answers on none of the
 	// code's addresses.
 	ErrDeviceTransferUnreachable = errors.New("the other device cannot be reached on this network")
@@ -84,6 +97,7 @@ var (
 const (
 	deviceRefusedCode    = "code"
 	deviceRefusedVersion = "version"
+	deviceRefusedUser    = "refused"
 )
 
 // deviceMessage is any message but the payload.
@@ -91,6 +105,7 @@ type deviceMessage struct {
 	V     int    `json:"v"`
 	Key   []byte `json:"key,omitempty"`
 	Name  string `json:"name,omitempty"`
+	Nonce []byte `json:"nonce,omitempty"`
 	MAC   []byte `json:"mac,omitempty"`
 	Error string `json:"error,omitempty"`
 }
@@ -110,7 +125,9 @@ var deviceHosts = func() ([]netip.Addr, error) {
 	}
 	var all []netip.Addr
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+		// An iPhone's mobile network (pdp_ip0) has a private address too, which
+		// the operator's other customers may reach.
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || strings.HasPrefix(i.Name, "pdp_ip") {
 			continue
 		}
 		addrs, err := i.Addrs()
@@ -229,11 +246,11 @@ func newDeviceKeys(key []byte, own *ecdh.PrivateKey, peer, salt []byte) (deviceK
 		return deviceKeys{}, err
 	}
 	secret := slices.Concat(key, shared)
-	auth, err := hkdf.Key(sha256.New, secret, salt, "godwit device transfer 1 authentication", 32)
+	auth, err := hkdf.Key(sha256.New, secret, salt, "godwit device transfer 2 authentication", 32)
 	if err != nil {
 		return deviceKeys{}, err
 	}
-	enc, err := hkdf.Key(sha256.New, secret, salt, "godwit device transfer 1 encryption", 32)
+	enc, err := hkdf.Key(sha256.New, secret, salt, "godwit device transfer 2 encryption", 32)
 	if err != nil {
 		return deviceKeys{}, err
 	}
@@ -275,8 +292,25 @@ func (k deviceKeys) mac(step, text string) []byte {
 const (
 	deviceProof  = "proof"  // the receiver has the code
 	deviceSender = "sender" // so has the sender
+	deviceNonce  = "nonce"  // the receiver's number
+	deviceReveal = "reveal" // the sender's
+	deviceAllow  = "allow"  // the sender's user allows it
 	deviceDone   = "done"   // the receiver has read the payload
 )
+
+const deviceNonceSize = 32
+
+// commitDevice is the hash of the sender's number.
+func commitDevice(nonce []byte) []byte {
+	h := sha256.Sum256(append([]byte("godwit device transfer 2 commitment\x00"), nonce...))
+	return h[:]
+}
+
+// check is the number of six digits that the two users compare.
+func (k deviceKeys) check(sender, receiver []byte) string {
+	sum := k.mac("check", string(sender)+string(receiver))
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint64(sum)%1_000_000)
+}
 
 func writeFrame(w io.Writer, b []byte) error {
 	head := binary.BigEndian.AppendUint32(make([]byte, 0, 4+min(len(b), deviceHelloMax)), uint32(len(b)))
@@ -347,16 +381,77 @@ type deviceOffer struct {
 	key     []byte
 	payload []byte
 	count   int // accounts with their credentials, for the audit row
+	expires time.Time
 	lns     []net.Listener
-	stop    func() bool   // the expiry's
 	serve   chan struct{} // one receiver at a time is served
 	gone    chan struct{} // closed once every goroutine of it ended
 	wg      sync.WaitGroup
 
 	// under s.devices.mu
 	over  bool
-	tries int // wrong proofs
+	stop  func() bool // the expiry's
+	tries int         // wrong proofs, and devices that asked and went away
+	asks  *deviceAsk  // the device that waits for the user's answer
 	conns map[net.Conn]struct{}
+}
+
+// deviceAsk is a device that proved the code and waits for the user.
+type deviceAsk struct {
+	c      net.Conn
+	answer chan bool // room for the one answer
+}
+
+// arm has the offer expire in t. Under s.devices.mu.
+func (o *deviceOffer) arm(t time.Duration) {
+	if o.stop != nil {
+		o.stop()
+	}
+	o.stop = o.s.clk().AfterFunc(t, func() { o.finish(DeviceTransferState{Phase: DevicePhaseExpired}) })
+}
+
+// ask has the user asked about the device on c. nil: the offer is over.
+func (o *deviceOffer) ask(c net.Conn, st DeviceTransferState) *deviceAsk {
+	d := &o.s.devices
+	d.mu.Lock()
+	if o.over || d.offer != o {
+		d.mu.Unlock()
+		return nil
+	}
+	a := &deviceAsk{c: c, answer: make(chan bool, 1)}
+	o.asks, d.state = a, st
+	o.arm(deviceApproveTTL)
+	d.mu.Unlock()
+	o.s.publishDeviceTransfer()
+	return a
+}
+
+// again has the offer wait for a device once more, after one that went away
+// before it had everything.
+func (o *deviceOffer) again() {
+	d := &o.s.devices
+	d.mu.Lock()
+	if o.over {
+		d.mu.Unlock()
+		return
+	}
+	o.asks = nil
+	o.tries++
+	left, st := o.expires.Sub(o.s.clk().Now()), DeviceTransferState{}
+	switch {
+	case o.tries >= deviceTransferTries:
+		st = DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedAttempts}
+	case left <= 0:
+		st = DeviceTransferState{Phase: DevicePhaseExpired}
+	default:
+		o.arm(left)
+		d.state = DeviceTransferState{Phase: DevicePhaseWaiting}
+	}
+	d.mu.Unlock()
+	if st.Phase != "" {
+		o.finish(st)
+		return
+	}
+	o.s.publishDeviceTransfer()
 }
 
 // listenDevices listens on hosts, all at one port. A host it cannot listen
@@ -503,8 +598,8 @@ func (o *deviceOffer) hangUp() {
 }
 
 // talk is the sender's side of one connection. Nothing of the payload leaves
-// before the receiver's proof is checked and the hand-over is audited, and
-// what opens it leaves only once the offer is over.
+// before the receiver's proof is checked, the user has allowed it and the
+// hand-over is audited, and what opens it leaves only once the offer is over.
 func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 	c.SetDeadline(time.Now().Add(deviceHelloTime))
 	own, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -564,6 +659,50 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 	if ap, err := netip.ParseAddrPort(host); err == nil {
 		host = ap.Addr().Unmap().String()
 	}
+	// The number the user compares on both devices.
+	c.SetDeadline(time.Now().Add(deviceHelloTime))
+	nonce := make([]byte, deviceNonceSize)
+	rand.Read(nonce)
+	commit := commitDevice(nonce)
+	if err := writeMessage(c, deviceMessage{Nonce: commit, MAC: keys.mac(deviceSender, string(commit))}); err != nil {
+		return err
+	}
+	theirs, err := readMessage(c)
+	if err != nil {
+		return err
+	}
+	if len(theirs.Nonce) != deviceNonceSize || !hmac.Equal(theirs.MAC, keys.mac(deviceNonce, string(theirs.Nonce))) {
+		return errors.New("device transfer: the receiver's number is not one")
+	}
+	if err := writeMessage(c, deviceMessage{Nonce: nonce, MAC: keys.mac(deviceReveal, string(nonce))}); err != nil {
+		return err
+	}
+	c.SetDeadline(time.Now().Add(deviceAnswer))
+	a := o.ask(c, DeviceTransferState{Phase: DevicePhaseAsking, Device: name, Address: host, Check: keys.check(nonce, theirs.Nonce)})
+	if a == nil {
+		return nil
+	}
+	// The receiver says nothing before the end: what comes earlier is that it
+	// went away.
+	type word struct {
+		m   deviceMessage
+		err error
+	}
+	last := make(chan word, 1)
+	o.wg.Go(func() {
+		m, err := readMessage(c)
+		last <- word{m, err}
+	})
+	select {
+	case yes := <-a.answer:
+		if !yes {
+			c.SetDeadline(time.Now().Add(deviceHelloTime))
+			return writeMessage(c, deviceMessage{Error: deviceRefusedUser})
+		}
+	case w := <-last:
+		o.again()
+		return fmt.Errorf("device transfer: the receiver did not wait for the answer: %w", cmp.Or(w.err, io.ErrUnexpectedEOF))
+	}
 	// Credentials leave this computer now: the row first (ADR 0003).
 	if err := o.s.gateway().Record(ctx, gateway.Entry{Source: AuditUI, Tool: "HandOverDevice", TargetKind: "device", Destinations: []string{host},
 		Decision: "allow", Reason: fmt.Sprintf("%d accounts to %q", o.count, name)}); err != nil {
@@ -571,7 +710,8 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		return err
 	}
 	c.SetDeadline(time.Now().Add(deviceDataTime))
-	if err := writeMessage(c, deviceMessage{MAC: keys.mac(deviceSender, "")}); err != nil {
+	if err := writeMessage(c, deviceMessage{MAC: keys.mac(deviceAllow, "")}); err != nil {
+		o.again()
 		return err
 	}
 	once := make([]byte, 32)
@@ -581,6 +721,7 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		return err
 	}
 	if err := writeFrame(c, sealDevice(seal, payload)); err != nil {
+		o.again()
 		return err // it broke off: that device can read nothing, and the code still works
 	}
 	// The payload's key is the last thing to leave, and the offer ends before
@@ -594,11 +735,11 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		return err
 	}
 	c.SetDeadline(time.Now().Add(deviceHelloTime))
-	done, err := readMessage(c)
-	if err != nil {
-		return fmt.Errorf("device transfer: the receiver did not confirm: %w", err)
+	done := <-last
+	if done.err != nil {
+		return fmt.Errorf("device transfer: the receiver did not confirm: %w", done.err)
 	}
-	if !hmac.Equal(done.MAC, keys.mac(deviceDone, "")) {
+	if !hmac.Equal(done.m.MAC, keys.mac(deviceDone, "")) {
 		return errors.New("device transfer: the receiver did not confirm")
 	}
 	d.mu.Lock()
@@ -696,8 +837,9 @@ func greetDevice(ctx context.Context, addr string) (net.Conn, deviceMessage, err
 }
 
 // takeDevice is the receiver's side: it proves the code as name, has the
-// sender prove it too, and returns the payload, opened.
-func takeDevice(ctx context.Context, l deviceLink, name string) ([]byte, error) {
+// sender prove it too, waits for its user and returns the payload, opened.
+// show gets the number to compare, then "" once the user has answered.
+func takeDevice(ctx context.Context, l deviceLink, name string, show func(check string)) ([]byte, error) {
 	c, hello, err := reachDevice(ctx, l)
 	if err != nil {
 		return nil, err
@@ -724,19 +866,49 @@ func takeDevice(ctx context.Context, l deviceLink, name string) ([]byte, error) 
 	if err := writeMessage(c, deviceMessage{Key: pub, Name: name, MAC: keys.mac(deviceProof, name)}); err != nil {
 		return nil, lost(err)
 	}
-	m, err := readMessage(c)
-	switch {
-	case errors.Is(err, io.EOF) && ctx.Err() == nil: // it hung up: the offer is over
-		return nil, ErrDeviceTransferCode
-	case err != nil:
-		return nil, lost(err)
-	case m.Error == deviceRefusedVersion:
-		return nil, ErrDeviceTransferVersion
-	case m.Error != "":
-		return nil, ErrDeviceTransferCode
-	case !hmac.Equal(m.MAC, keys.mac(deviceSender, "")): // not the device whose code this is
-		return nil, fmt.Errorf("%w: the sender does not have it", ErrDeviceTransferCode)
+	// said is the sender's next message, which proves that it has the code.
+	said := func(step string) ([]byte, error) {
+		m, err := readMessage(c)
+		switch {
+		case errors.Is(err, io.EOF) && ctx.Err() == nil: // it hung up: the offer is over
+			return nil, ErrDeviceTransferCode
+		case err != nil:
+			return nil, lost(err)
+		case m.Error == deviceRefusedVersion:
+			return nil, ErrDeviceTransferVersion
+		case m.Error == deviceRefusedUser:
+			return nil, ErrDeviceTransferRefused
+		case m.Error != "":
+			return nil, ErrDeviceTransferCode
+		case !hmac.Equal(m.MAC, keys.mac(step, string(m.Nonce))): // not the device whose code this is
+			return nil, fmt.Errorf("%w: the sender does not have it", ErrDeviceTransferCode)
+		}
+		return m.Nonce, nil
 	}
+	commit, err := said(deviceSender)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, deviceNonceSize)
+	rand.Read(nonce)
+	if err := writeMessage(c, deviceMessage{Nonce: nonce, MAC: keys.mac(deviceNonce, string(nonce))}); err != nil {
+		return nil, lost(err)
+	}
+	theirs, err := said(deviceReveal)
+	if err != nil {
+		return nil, err
+	}
+	if len(theirs) != deviceNonceSize || !hmac.Equal(commit, commitDevice(theirs)) {
+		return nil, fmt.Errorf("%w: the sender changed its number", ErrDeviceTransferCode)
+	}
+	c.SetDeadline(time.Now().Add(deviceAnswer))
+	show(keys.check(theirs, nonce))
+	_, err = said(deviceAllow)
+	show("")
+	if err != nil {
+		return nil, err
+	}
+	c.SetDeadline(time.Now().Add(deviceDataTime))
 	frame := func(limit int) ([]byte, error) {
 		b, err := readFrame(c, limit)
 		switch {

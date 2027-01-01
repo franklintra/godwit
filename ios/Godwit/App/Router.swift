@@ -49,6 +49,8 @@ enum AppSheet: Identifiable, Hashable {
     case addAccount
     /// The set-up from another device. link is a godwit://setup link opened from outside the app, which the sheet refuses.
     case pairing(link: URL?)
+    /// The code that sets another device up from this one.
+    case sharing
 
     var id: String {
         switch self {
@@ -56,6 +58,7 @@ enum AppSheet: Identifiable, Hashable {
         case .settings: "settings"
         case .addAccount: "addAccount"
         case .pairing: "pairing"
+        case .sharing: "sharing"
         }
     }
 }
@@ -119,7 +122,7 @@ final class Router {
         switch sheet {
         case .compose: composeDetent = Self.titleOnly
         case .settings, .addAccount: sheet = nil
-        case .pairing, nil: break
+        case .pairing, .sharing, nil: break
         }
         self.mailbox = mailbox
         thread = nil

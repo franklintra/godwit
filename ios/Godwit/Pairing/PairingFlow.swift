@@ -13,6 +13,8 @@ final class PairingFlow {
     }
 
     private(set) var step = Step.scan
+    /// The number that the other device shows too while it waits for its user, "" before and after.
+    private(set) var check = ""
     /// The addresses to add.
     var chosen: Set<String> = []
     var canRetry: Bool { link != nil }
@@ -43,7 +45,7 @@ final class PairingFlow {
     func receive(_ model: AppModel) {
         guard let link else { step = .scan; return }
         work?.cancel()
-        step = .receiving
+        (step, check) = (.receiving, "")
         work = Task {
             do {
                 // The engine may still be starting.
@@ -71,6 +73,12 @@ final class PairingFlow {
                 if !preview.pushHost.isEmpty { await PushRegistration.shared.refresh(model: model) }
             } catch { fail(TransferFailure(error)) }
         }
+    }
+
+    /// Reads the number to show, at each move of a transfer.
+    func follow(_ model: AppModel) async {
+        guard case .receiving = step, let status = try? await model.engine.deviceTransferStatus(), case .receiving = step else { return }
+        check = status.receivingCheck
     }
 
     func scanAgain() { stop(); step = .scan }
@@ -117,6 +125,19 @@ struct PairingButton: View {
         .buttonStyle(.glassProminent).controlSize(.extraLarge)
         .disabled(busy)
         .accessibilityLabel(title)
+    }
+}
+
+/// The six digits that both devices show, read in two halves.
+struct CheckNumber: View {
+    let digits: String
+
+    var body: some View {
+        Text(verbatim: digits.count == 6 ? "\(digits.prefix(3)) \(digits.suffix(3))" : digits)
+            .font(.system(size: 52, weight: .semibold, design: .rounded)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .padding(.horizontal, 28).padding(.vertical, 14).background(.quaternary, in: .rect(cornerRadius: 22))
+            .accessibilityLabel(Text(verbatim: digits.map(String.init).joined(separator: " ")))
     }
 }
 

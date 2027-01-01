@@ -1826,31 +1826,39 @@ extension Core {
         public var phase: String = ""
         public var device: String = ""
         public var address: String = ""
+        public var check: String = ""
         public var confirmed: Bool = false
         public var error: String = ""
+        public var receivingCheck: String = ""
         public init() {}
         enum CodingKeys: String, CodingKey {
             case phase = "Phase"
             case device = "Device"
             case address = "Address"
+            case check = "Check"
             case confirmed = "Confirmed"
             case error = "Error"
+            case receivingCheck = "ReceivingCheck"
         }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try c.decodeIfPresent(String.self, forKey: .phase) { phase = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .device) { device = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .address) { address = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .check) { check = v }
             if let v = try c.decodeIfPresent(Bool.self, forKey: .confirmed) { confirmed = v }
             if let v = try c.decodeIfPresent(String.self, forKey: .error) { error = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .receivingCheck) { receivingCheck = v }
         }
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(phase, forKey: .phase)
             try c.encode(device, forKey: .device)
             try c.encode(address, forKey: .address)
+            try c.encode(check, forKey: .check)
             try c.encode(confirmed, forKey: .confirmed)
             try c.encode(error, forKey: .error)
+            try c.encode(receivingCheck, forKey: .receivingCheck)
         }
     }
 }

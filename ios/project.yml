@@ -85,8 +85,9 @@ targets:
             CFBundleTypeRole: Editor
             CFBundleURLSchemes:
               - mailto
-        NSCameraUsageDescription: "Godwit lit le code QR affiché par votre ordinateur, et joint à un message les photos que vous prenez."
-        NSLocalNetworkUsageDescription: "Godwit reçoit vos comptes de votre ordinateur, et joint les serveurs de courrier de votre réseau."
+        NSCameraUsageDescription: "Godwit lit le code QR affiché par votre autre appareil, et joint à un message les photos que vous prenez."
+        NSFaceIDUsageDescription: "Godwit vérifie que c'est bien vous avant d'envoyer vos comptes à un autre appareil."
+        NSLocalNetworkUsageDescription: "Godwit échange vos comptes avec votre autre appareil, et joint les serveurs de courrier de votre réseau."
         NSPhotoLibraryAddUsageDescription: "Godwit enregistre dans vos photos les images que vous choisissez."
 
   Widgets:

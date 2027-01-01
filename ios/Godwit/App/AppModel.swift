@@ -32,6 +32,8 @@ final class AppModel {
     private(set) var changes = 0
     /// Moves when drafts or the outbox changed.
     private(set) var draftChanges = 0
+    /// Moves with a transfer to or from another device (deviceTransferStatus).
+    private(set) var transfers = 0
     /// Every event, after the model took it.
     @ObservationIgnored var observers: [(Core.Event) -> Void] = []
 
@@ -140,6 +142,7 @@ final class AppModel {
         case "labels.changed": mark([.labels, .views, .mail]) // the engine announces a view's change with it too
         case "settings.changed": mark([.settings, .views, .mail])
         case "drafts.changed", "outbox.changed", "drafts.conflict": mark([.drafts])
+        case "device_transfer.changed": transfers += 1
         case "simplelogin.changed": mark([.mail, .folders]) // which mail the inbox shows, and the names of its senders
         case "events.dropped": mark([.accounts, .folders, .views, .labels, .codes, .settings, .mail, .drafts])
         default: break

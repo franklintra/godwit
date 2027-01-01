@@ -56,6 +56,11 @@ type Platform interface {
 	// on macOS), or closes that preview when it already shows path; where
 	// there is none, it opens path as OpenPath does. UI thread only.
 	QuickLook(path string) error
+	// Authenticate has the system check that the computer's user is there,
+	// with Touch ID or the password, and waits for it. reason completes
+	// "Godwit wants to …". It is false when they gave up, and true at once
+	// where the system has no such check.
+	Authenticate(reason string) (bool, error)
 	// DataDir is the data directory; custom: it is not the default one.
 	DataDir() (dir string, custom bool)
 	// OpenCompose shows draftID in a compose window of its own.

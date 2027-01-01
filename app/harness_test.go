@@ -522,14 +522,15 @@ type fakePlatform struct {
 	autoUpdates  bool   // UpdatesInstallThemselves' answer
 	gh           bool   // the GitHub CLI is signed in
 	starred      bool
-	login        bool     // SetOpenAtLogin's last request
-	loginOff     bool     // the user turned the login item off in the system
-	loginErr     error    // SetOpenAtLogin's error
-	files        []string // OpenFiles
-	dir          string   // OpenDirectory
-	savePath     string   // SaveFile
-	supported    bool     // NotificationsSupported
-	notifyErr    error    // Notify
+	stranger     atomic.Bool // Authenticate's user is not the computer's
+	login        bool        // SetOpenAtLogin's last request
+	loginOff     bool        // the user turned the login item off in the system
+	loginErr     error       // SetOpenAtLogin's error
+	files        []string    // OpenFiles
+	dir          string      // OpenDirectory
+	savePath     string      // SaveFile
+	supported    bool        // NotificationsSupported
+	notifyErr    error       // Notify
 	onNotify     func(Notification)
 	tempDir      string
 	openErr      error // OpenURL's
@@ -761,6 +762,10 @@ func (p *fakePlatform) OpenURL(url string) error {
 }
 func (p *fakePlatform) OpenPath(path string) error  { p.record("OpenPath", path); return nil }
 func (p *fakePlatform) QuickLook(path string) error { p.record("QuickLook", path); return nil }
+func (p *fakePlatform) Authenticate(reason string) (bool, error) {
+	p.record("Authenticate", reason)
+	return !p.stranger.Load(), nil
+}
 func (p *fakePlatform) TypeIcon(string, int) ([]byte, error) {
 	return nil, errors.New("no type icons")
 }

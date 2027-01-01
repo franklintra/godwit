@@ -73,6 +73,10 @@ func (cl *Client) ApplyEditedProposal(ctx context.Context, approvalID int64, edi
 	return callErr(cl, ctx, "ApplyEditedProposal", approvalID, edited)
 }
 
+func (cl *Client) ApproveDeviceTransfer(ctx context.Context, check string) error {
+	return callErr(cl, ctx, "ApproveDeviceTransfer", check)
+}
+
 func (cl *Client) ApproveDraft(ctx context.Context, draftID int64, revision int64) error {
 	return callErr(cl, ctx, "ApproveDraft", draftID, revision)
 }
@@ -793,6 +797,10 @@ func (cl *Client) RefreshSimpleLogin(ctx context.Context) (core.SimpleLoginState
 	return call[core.SimpleLoginState](cl, ctx, "RefreshSimpleLogin")
 }
 
+func (cl *Client) RefuseDeviceTransfer(ctx context.Context) error {
+	return callErr(cl, ctx, "RefuseDeviceTransfer")
+}
+
 func (cl *Client) RemoveAccount(ctx context.Context, id int64) error {
 	return callErr(cl, ctx, "RemoveAccount", id)
 }
@@ -1141,8 +1149,8 @@ func (cl *Client) StarredCounts(ctx context.Context) (map[int64]int, int, error)
 	return call2[map[int64]int, int](cl, ctx, "StarredCounts")
 }
 
-func (cl *Client) StartDeviceTransfer(ctx context.Context) (core.DeviceTransfer, error) {
-	return call[core.DeviceTransfer](cl, ctx, "StartDeviceTransfer")
+func (cl *Client) StartDeviceTransfer(ctx context.Context, deviceName string) (core.DeviceTransfer, error) {
+	return call[core.DeviceTransfer](cl, ctx, "StartDeviceTransfer", deviceName)
 }
 
 func (cl *Client) StartStorageAnalysis(ctx context.Context, accountID int64) error {

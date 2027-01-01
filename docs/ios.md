@@ -59,7 +59,7 @@ French interface, bundle `org.tranie.godwit`.
 
 ## Set-up from another device (contract; ADR 0074)
 
-`core/devicetransfer.go` holds the API. The QR code holds `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key>`:
+`core/devicetransfer.go` holds the API. The QR code holds `godwit://setup?v=2&h=<host,host>&p=<port>&k=<key>`:
 32 random bytes in base64url. The sender listens on the computer's private addresses for 3 minutes, serves
 one transfer to a device that proves it has the key, and stops as the last byte leaves. Each connection adds an
 ephemeral X25519 secret, and the payload is AES-256-GCM. It carries accounts with their credentials, signatures,

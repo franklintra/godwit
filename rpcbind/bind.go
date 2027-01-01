@@ -70,6 +70,7 @@ var table = []Error{
 	{Code: "unsupported_export_version", Err: core.ErrUnsupportedExportVersion},
 	{Code: "device_transfer_code", Err: core.ErrDeviceTransferCode},
 	{Code: "device_transfer_unreachable", Err: core.ErrDeviceTransferUnreachable},
+	{Code: "device_transfer_refused", Err: core.ErrDeviceTransferRefused},
 	{Code: "device_transfer_version", Err: core.ErrDeviceTransferVersion},
 	{Code: "device_transfer_network", Err: core.ErrDeviceTransferNetwork},
 	{Code: "device_route", Err: core.ErrDeviceRoute},
@@ -312,7 +313,7 @@ var uiOnly = map[string]bool{
 	// The set-up of another device (ADR 0074): it hands out every account's
 	// credentials, so only Godwit's own interface may start or take one.
 	"StartDeviceTransfer": true, "StopDeviceTransfer": true, "DeviceTransferStatus": true,
-	"ReceiveDeviceTransfer": true, "ApplyDeviceTransfer": true,
+	"ReceiveDeviceTransfer": true, "ApplyDeviceTransfer": true, "ApproveDeviceTransfer": true, "RefuseDeviceTransfer": true,
 	"DeviceRoutes": true, "SetDeviceRoute": true, "PushRelay": true, "SetPushRelay": true,
 	// The user's archive (ADR 0075): a search leaves this device for their own server.
 	"GetArchiveServer": true, "SetArchiveServer": true, "SearchArchive": true, "GetArchivedMail": true,

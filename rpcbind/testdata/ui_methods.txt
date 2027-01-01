@@ -3,6 +3,7 @@
 # TestUISurfacePinned fails until rpcbind.ExposeUI matches full_methods.txt + ui_methods.txt.
 AnswerArchived
 ApplyDeviceTransfer
+ApproveDeviceTransfer
 ApproveDraft
 ArchivedAttachment
 CachedAttachments
@@ -49,6 +50,7 @@ Quotas
 RawMessageFile
 ReceiveDeviceTransfer
 RecentLog
+RefuseDeviceTransfer
 RemoveAppAndWitDeadlines
 ReplaceUIBackend
 RotateMCPHTTPToken

@@ -86,6 +86,8 @@ public enum ErrorCode {
     public static let deviceTransferCode = "device_transfer_code"
     /// the other device cannot be reached on this network
     public static let deviceTransferUnreachable = "device_transfer_unreachable"
+    /// the other device refused this one
+    public static let deviceTransferRefused = "device_transfer_refused"
     /// the other device has another version of Godwit
     public static let deviceTransferVersion = "device_transfer_version"
     /// this computer is on no local network

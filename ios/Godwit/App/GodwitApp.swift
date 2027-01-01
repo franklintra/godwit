@@ -51,6 +51,7 @@ struct RootView: View {
                 case .compose(let request): ComposeView(request: request)
                 case .settings(let account, let page): SettingsView(account: account, page: page)
                 case .addAccount: AddAccountView()
+                case .sharing: SharingView()
                 case .pairing(let link): PairingView(link: link)
                 }
             }

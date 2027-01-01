@@ -12,6 +12,10 @@ enum Demo {
     /// What the list on screen hands over: its search, and the times of « Mettre en attente » for its first row.
     static var list: (search: MailSearch, snooze: () -> Void)?
 
+    /// The code that SharingView shows, and what PairingView's camera would read.
+    static var code: String?
+    static var scan: ((SetupLink) -> Void)?
+
     static func run(_ model: AppModel, _ router: Router) async {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["GODWIT_DEMO"] else { return }
@@ -62,6 +66,19 @@ enum Demo {
             case "settings": router.sheet = .settings(account: nil)
             case "swipes": router.sheet = .settings(account: nil, page: .swipes)
             case "storage": router.sheet = .settings(account: nil, page: .storage)
+            case "share": router.sheet = .sharing
+            case "allow": // this engine asks itself, by the machine's own network
+                router.sheet = .sharing
+                try await wait("the code") { code != nil }
+                let url = code ?? ""
+                Task { _ = try? await engine.receiveDeviceTransfer(url: url, deviceName: "iPad") }
+                try await wait("the question") { try await engine.deviceTransferStatus().phase == "asking" }
+            case "allowed":
+                let offer = try await engine.startDeviceTransfer(deviceName: "iPhone")
+                router.sheet = .pairing(link: nil)
+                try await wait("the scanner") { scan != nil }
+                if let link = SetupLink(offer.url) { scan?(link) }
+                try await wait("the number") { try await !engine.deviceTransferStatus().receivingCheck.isEmpty }
             case "masked": router.mailbox = .masked
             case "snooze":
                 try await wait("the list") { list != nil }

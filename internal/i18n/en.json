@@ -5141,7 +5141,7 @@
   "settings_device_help": "Hands your accounts with their passwords, signatures, labels and views to Godwit on your iPhone or iPad",
   "settings_device_button": "Set up an iPhone or iPad…",
   "settings_device_scan": "Open Godwit on the iPhone or iPad and scan this code. Both devices must be on the same network, or on Tailscale.",
-  "settings_device_warning": "This code gives access to all your mail: let nobody take a photo of it.",
+  "settings_device_warning": "The device that scans this code gets nothing until you allow it here.",
   "settings_device_code": "QR code that sets up an iPhone or iPad",
   "settings_device_left": "Expires in {arg1}",
   "@settings_device_left": {
@@ -5170,6 +5170,27 @@
   },
   "settings_device_expired": "The code has expired.",
   "settings_device_failed": "Too many devices tried a wrong code, so this one no longer works.",
+  "settings_device_asks": "{arg1} asks for your accounts",
+  "@settings_device_asks": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_compare": "Compare this number with the one on the other device. Allow it only if both are the same.",
+  "settings_device_allow": "Allow",
+  "settings_device_refuse": "Refuse",
+  "settings_device_refused": "You refused {arg1}. Nothing was sent, and the code no longer works.",
+  "@settings_device_refused": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_sending": "Sending your accounts…",
+  "settings_device_auth": "send your accounts and their passwords to another device",
   "settings_device_stopped": "The code no longer works.",
   "settings_device_new": "New code",
   "settings_device_accounts": "What is sent",
@@ -5221,6 +5242,7 @@
   "error_archive_gone": "The archive no longer has this item.",
   "error_archive_query": "Enter words (500 characters at most) or a sender.",
   "error_device_transfer_code": "This code is wrong or has expired. Make a new one on the other device.",
+  "error_device_transfer_refused": "The other device refused this one. To try again, make a new code on it.",
   "error_device_transfer_unreachable": "The other device cannot be reached. Put both on the same network, or on Tailscale, and try again.",
   "error_device_transfer_version": "The two devices have different versions of Godwit. Update both, then try again.",
   "error_device_transfer_network": "This computer is on no local network. Connect it to Wi-Fi or Tailscale, then try again.",

@@ -11,10 +11,18 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 
 ## Decision
 
-- **The computer shows a QR code, the phone scans it, once.** `StartDeviceTransfer` listens on a free TCP port of
+- **One device shows a QR code, the other scans it, once.** A computer, an iPhone or an iPad shows one; an iPhone
+  or an iPad scans it. Below, "the computer" is the device that shows it. `StartDeviceTransfer` listens on a free TCP port of
   the computer's private IPv4 addresses, and the code holds the addresses, the port and 32 random bytes:
-  `godwit://setup?v=1&h=<host,host>&p=<port>&k=<key, base64url>`. Nothing goes through a server.
-- **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs. A new offer replaces
+  `godwit://setup?v=2&h=<host,host>&p=<port>&k=<key, base64url>`. Nothing goes through a server.
+- **The user allows the device that scanned it, on the one that shows the code.** Until then that device gets nothing,
+  so a photo of the code is not enough to take the accounts. Both show the same six digits, and the user compares them: a name proves
+  nothing, since anyone can call their phone what they want. A refusal ends the offer, because whoever had the code
+  was not the user. No answer in 2 minutes ends it too.
+- **Allowing asks for Touch ID, Face ID or the password.** An unlocked computer or phone in other hands must not hand
+  out every password. macOS and iOS ask; Windows and Linux have no check, and there the button alone decides.
+- **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs or devices that asked and
+  went away. A new offer replaces
   it, and closing the dialog takes it back.
 - **The offer ends when the last byte of the payload leaves**, whatever the phone answers. A connection that breaks
   before that leaves the code usable, because the phone can read nothing of it yet. The dialog says which device took
@@ -40,6 +48,12 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
 - Raw TCP, frames with a length. The sender speaks first with an X25519 public key, new for each connection. The
   receiver answers with its own, its name and an HMAC-SHA256. No byte of the payload leaves before that proof is
   checked. The sender then proves the code to the receiver in the same way.
+- **The six digits** are made from the connection's key and one random number of each side. The sender sends the hash
+  of its number first, then the receiver its own, then the sender shows the number it hashed (Bluetooth's numeric
+  comparison). Otherwise someone with a photo of the code, between the two devices, could try numbers until both showed the same digits.
+  As it is, they have one chance in a million.
+- After the user's yes, and not before, come the audit row and the payload.
+- An iPhone never listens on its mobile network (`pdp_ip0`), whose private addresses other customers may reach.
 - HKDF-SHA256 makes two keys, one to authenticate and one to encrypt, from the code's key and the X25519 secret, salted
   with both public keys. So a recorded request fails on the next connection, and a proof covers both public keys. A
   recording stays closed even to someone who gets the code later, because the private keys are gone.
@@ -112,13 +126,13 @@ The transfer hands every credential to another machine, so it follows ADR 0003.
 
 - The methods are `uiOnly`: neither `full` nor `mcp` has them. The user clicks, sees what leaves and shows the code.
 - `HandOverDevice` is written before the first byte of the payload, with the phone's address and name. If the row
-  cannot be written, nothing leaves and the offer ends. `StartDeviceTransfer`, `ReceiveDeviceTransfer`,
-  `ApplyDeviceTransfer`, `SetDeviceRoute` and `SetPushRelay` write rows too, the last ones with the hosts that a
+  cannot be written, nothing leaves and the offer ends. `StartDeviceTransfer`, `ApproveDeviceTransfer`,
+  `RefuseDeviceTransfer`, `ReceiveDeviceTransfer`, `ApplyDeviceTransfer`, `SetDeviceRoute` and `SetPushRelay` write rows too, the last ones with the hosts that a
   device will sign in to later.
 - What this does not stop: a program of the same user can present the interface's token (ADR 0002) and ask for a
-  code. The audit row is then the trace.
-- Whoever photographs the code within 3 minutes, and is on the same network before the phone, gets the mail. The
-  dialog warns before, and names the device after. A photo is worth nothing later, even with a recording of the
+  code, and allow its own device: the check of the user is in the interface. The audit row is then the trace.
+- Whoever photographs the code within 3 minutes, and is on the same network before the phone, makes the computer ask
+  the user. They get the mail only if the user allows a number that his phone does not show. A photo is worth nothing later, even with a recording of the
   connection.
 
 ## Considered

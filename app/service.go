@@ -74,8 +74,10 @@ type Service interface {
 	DeleteSignature(ctx context.Context, id int64) error
 	DeleteView(ctx context.Context, id int64) error
 	// The set-up of another device (ADR 0074).
-	StartDeviceTransfer(ctx context.Context) (core.DeviceTransfer, error)
+	StartDeviceTransfer(ctx context.Context, deviceName string) (core.DeviceTransfer, error)
 	StopDeviceTransfer(ctx context.Context) error
+	ApproveDeviceTransfer(ctx context.Context, check string) error
+	RefuseDeviceTransfer(ctx context.Context) error
 	DeviceTransferStatus(ctx context.Context) (core.DeviceTransferState, error)
 	DeviceRoutes(ctx context.Context) ([]core.DeviceRoute, error)
 	SetDeviceRoute(ctx context.Context, r core.DeviceRoute) error
