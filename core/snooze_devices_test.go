@@ -927,3 +927,56 @@ func TestSnoozeStateTidiedOnEveryServer(t *testing.T) {
 		})
 	}
 }
+
+// Without a connection, the user puts a mail away that he has read, and its
+// time comes. On the server it never left the inbox, where he may have read it
+// on another device since: what the server says of it holds.
+func TestSnoozeNeverSentKeepsRead(t *testing.T) {
+	for name := range stormServers {
+		for _, tried := range []bool{false, true} {
+			if tried && name == "gmail" {
+				continue // its moves are changes of labels, each read again
+			}
+			t.Run(name+map[bool]string{false: "", true: " cut off"}[tried], func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				mac, phone := ds[0], ds[1]
+				if name == "gmail" {
+					im.AppendInAllMail()
+					for i, s := range []string{"old", "mid"} {
+						im.AddGmail(eml(s+"@x", "Bob <bob@example.com>", "alice@example.org", s, dayAt(5+i), "x"), []imap.Flag{imap.FlagSeen}, "INBOX", testmail.GmailAllMail)
+					}
+				} else {
+					for i, s := range []string{"old", "mid"} {
+						mac.putFlagged(t, "INBOX", eml(s+"@x", "Bob <bob@example.com>", "alice@example.org", s, dayAt(5+i), "x"), imap.FlagSeen)
+					}
+				}
+				phone.sync(t)
+				phone.snooze(t, phone.clock.Now().Add(100*time.Hour), "mid@x") // its first, which asks the server
+				phone.sync(t)
+				mac.sync(t)
+				phone.snooze(t, phone.clock.Now().Add(time.Hour), "old@x")
+				if tried {
+					im.DropBeforeNextCopy()
+					im.DropBeforeNextMove()
+					require.Error(t, phone.s.SyncNow(bg, phone.acc.ID))
+					im.ClearFaults()
+				}
+				phone.clock.Advance(3 * time.Hour)
+				require.NoError(t, phone.s.returnSnoozes(bg, 0))
+				assert.Equal(t, []string{"old"}, phone.inbox(t))
+				for range 3 {
+					phone.sync(t)
+				}
+				mac.later(t, 3*time.Hour)
+				in := serverFolder(t, mac, "INBOX")
+				require.Len(t, in, 1)
+				assert.Contains(t, in[0].flags, imap.FlagSeen, "nobody marked it unread")
+				for _, d := range ds {
+					assert.Equal(t, []string{"old"}, d.inbox(t))
+					assert.Equal(t, `\Seen`, store.Str(d.rows(t, "SELECT flags FROM messages WHERE message_id = 'old@x'")[0][0]))
+				}
+				clean(t, ds...)
+			})
+		}
+	}
+}

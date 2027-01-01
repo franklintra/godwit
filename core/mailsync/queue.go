@@ -89,6 +89,7 @@ type op struct {
 	kind, payload                     string
 	attempts, refusals                int
 	back                              bool  // movePayload.Back
+	away                              bool  // it puts mail away (movePayload.Snooze)
 	quiet                             bool  // part of putting mail away or bringing it back (opSnoozed)
 	in                                int64 // flagsPayload.In
 }
@@ -341,7 +342,7 @@ func readyOp(ctx context.Context, db *store.DB, accountID, id int64, now time.Ti
 	case store.Str(v[0]) == "flags":
 		_ = json.Unmarshal([]byte(store.Str(v[4])), &fp)
 	}
-	return op{back: mp.Back, quiet: mp.Back || mp.Snooze != "" || fp.In != 0, in: fp.In, id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
+	return op{back: mp.Back, away: mp.Snooze != "", quiet: mp.Back || mp.Snooze != "" || fp.In != 0, in: fp.In, id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
 		payload: store.Str(v[4]), dep: store.Int(v[5]), attempts: int(store.Int(v[6])), refusals: int(store.Int(v[7]))}, true, nil
 }
 

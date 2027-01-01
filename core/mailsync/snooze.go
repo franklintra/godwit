@@ -371,7 +371,9 @@ func UnsentSnoozes(ctx context.Context, db *store.DB, accountID int64) (map[stri
 // QueueBack queues moving message msg back out of the snooze folder src into
 // dst, for one transaction, and with unread marking it unread there first. Both
 // are held until ReleaseBacks. A move into src that nothing has sent yet is
-// cancelled instead. asked is when the user asked for it, zero for the clock.
+// cancelled instead: the message never left dst on the server, where the user
+// may have read it since, so what the server says of its flags holds from the
+// next sync on. asked is when the user asked for it, zero for the clock.
 func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool, asked time.Time) ([]sqlite.Statement, error) {
 	r, err := db.Query(ctx, `SELECT id FROM ops WHERE message_id = ? AND kind = 'move' AND dst_folder_id = ? AND src_folder_id = ?
 		AND state = 'pending' AND attempts = 0 ORDER BY id DESC LIMIT 1`, msg, src, dst)
@@ -379,22 +381,76 @@ func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64
 		return nil, err
 	}
 	var cancel int64
-	at := src // where the server has it
 	if len(r.Values) > 0 {
-		cancel, at = store.Int(r.Values[0][0]), dst
+		cancel = store.Int(r.Values[0][0])
 	}
-	var out []sqlite.Statement
+	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
+	out := []sqlite.Statement{opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", cancel)}
 	if unread {
-		out = append(out, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, payload, depends_on, created_at)
-			VALUES (?, ?, 'flags', ?, ` + latestOp + `, unixepoch())`,
-			Args: []any{accountID, msg, payload(flagsPayload{Remove: []string{`\Seen`}, In: at, DueAt: heldAt}), msg}})
+		home := markSnapshotNeeded(msg)
+		out = append(out, sqlite.Statement{SQL: home.SQL + " AND " + cancelled, Args: append(home.Args, cancel)},
+			sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, payload, depends_on, created_at)
+				SELECT ?, ?, 'flags', ?, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
+				Args: []any{accountID, msg, payload(flagsPayload{Remove: []string{`\Seen`}, In: src, DueAt: heldAt}), msg, cancel}})
 	}
 	p, args := asking(movePayload{Back: true, DueAt: heldAt}, msg, asked)
-	return append(out,
-		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", cancel),
-		sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-			SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')`,
-			Args: append(append([]any{accountID, msg, src, dst}, args...), msg, cancel)}), nil
+	return append(out, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
+		SELECT ?, ?, 'move', ?, ?, ` + p + `, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
+		Args: append(append([]any{accountID, msg, src, dst}, args...), msg, cancel)}), nil
+}
+
+// neverLeft settles o, a move that puts a message away, when an attempt of it
+// was cut off and its time has come since: if the message never left the inbox
+// on the server, nothing is sent, neither the move nor its return. Else the
+// message would go and come back for nothing, and be marked unread on the way.
+// A message of which the snooze folder may have a copy, on a server without
+// MOVE, takes that way.
+func (p *pusher) neverLeft(ctx context.Context, o op) (bool, error) {
+	r, err := p.db.Query(ctx, `SELECT m.message_id, f.server_ref, l.server_ref, d.server_ref FROM messages m
+		JOIN message_locations l ON l.message_id = m.id AND l.folder_id = ? AND l.server_ref IS NOT NULL
+		JOIN folders f ON f.id = l.folder_id JOIN folders d ON d.id = ? WHERE m.id = ? AND m.message_id != ''
+			AND EXISTS (SELECT 1 FROM ops WHERE message_id = m.id AND id > ? AND state = 'pending' AND src_folder_id = d.id AND dst_folder_id = f.id AND `+opBack+`)`,
+		o.src, o.dst, o.msg, o.id)
+	if err != nil || len(r.Values) == 0 {
+		return false, err
+	}
+	v := r.Values[0]
+	here, err := p.recv.Find(ctx, backend.FolderRef(store.Str(v[1])), store.Str(v[0]), 0)
+	if err != nil || !slices.Contains(here, backend.MessageRef(store.Str(v[2]))) {
+		return false, refusedLook(o, err)
+	}
+	if cl, ok := p.recv.(backend.Claimer); ok {
+		if atomic, err := cl.AtomicMove(ctx); err != nil {
+			return false, err
+		} else if !atomic {
+			if away, err := p.recv.Find(ctx, backend.FolderRef(store.Str(v[3])), store.Str(v[0]), 0); err != nil || len(away) > 0 {
+				return false, refusedLook(o, err)
+			}
+			// The attempt may have made a copy, flagged this one, and another
+			// device taken the copy back to the inbox since.
+			var mp movePayload
+			_ = json.Unmarshal([]byte(o.payload), &mp)
+			left := []string{`\Deleted`}
+			if mp.Before != nil && mp.Before.Token != "" {
+				left = append(left, mp.Before.Token)
+			}
+			at := backend.Location{Folder: backend.FolderRef(store.Str(v[1])), Ref: backend.MessageRef(store.Str(v[2]))}
+			res, err := p.recv.Apply(ctx, backend.SetFlags{At: at, Remove: backend.Flags{Keywords: left}})
+			if errors.Is(err, backend.ErrNotFound) {
+				return false, nil
+			}
+			if err != nil || res.Outcome != backend.Done {
+				return false, refusedLook(o, err)
+			}
+		}
+	}
+	_, err = p.db.Transaction(ctx, append([]sqlite.Statement{
+		opsTo(opCancelled, fromPending, "", "id = ?", o.id),
+		opsTo(opCancelled, fromPending, "", `message_id = ? AND id > ? AND (kind = 'move' AND src_folder_id = ? AND dst_folder_id = ? OR kind = 'flags' AND json_extract(payload, '$.in') = ?)
+			AND `+opReturn, o.msg, o.id, o.dst, o.src, o.dst),
+		markSnapshotNeeded(o.msg),
+	}, settle(o.msg)...))
+	return err == nil, err
 }
 
 // ClaimLease is how long a device that said it brings a mail back keeps the

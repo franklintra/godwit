@@ -145,6 +145,11 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 			return "", err
 		}
 	}
+	if o.away && o.attempts > 0 {
+		if home, err := p.neverLeft(ctx, o); home || err != nil {
+			return "", err
+		}
+	}
 	if o.kind == "move" && p.stable {
 		return p.pushStableMove(ctx, o)
 	}
