@@ -25,7 +25,7 @@ import (
 func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m backend.MessageAppeared, p *mail.Parsed, twins int, arrival bool, r *result) error {
 	size := m.Content.Size
 	ref := string(m.Ref)
-	if id, err := claim(ctx, db, a.id, f, ref, p, size, twins, r); err != nil || id != 0 {
+	if id, err := claim(ctx, db, a.id, f, ref, m.ServerID, p, size, twins, r); err != nil || id != 0 {
 		if id != 0 {
 			r.changed = append(r.changed, id)
 		}
@@ -258,8 +258,9 @@ func (r *result) logArrivalBatch(ctx context.Context, db *store.DB, accountID, f
 // Mail put away or brought back (ADR 0076) is claimed all the same when the
 // arrival has the date, the sender and the subject of the one waiting too: then
 // it does not matter which copy it is, and what the user did to the message
-// meanwhile would be lost with its row.
-func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref string, p *mail.Parsed, size int64, twins int, r *result) (int64, error) {
+// meanwhile would be lost with its row. Where messages have an identity (Gmail),
+// two of them are never one, whatever they say.
+func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref, serverID string, p *mail.Parsed, size int64, twins int, r *result) (int64, error) {
 	messageID := p.MessageID
 	if messageID == "" {
 		return 0, nil
@@ -270,10 +271,11 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 		}
 		return id, nil
 	}
+	const itself = "(?1 = '' OR m.server_id IS NULL OR m.server_id = ?1)"
 	same, err := db.Query(ctx, `SELECT o.id, m.id FROM (SELECT * FROM ops WHERE `+opSnoozed+`) o JOIN messages m ON m.id = o.message_id
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?
+		WHERE `+itself+` AND o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?
 			AND m.date = ? AND m.sent_at = ? AND m.from_addr = ? AND m.subject = ? ORDER BY o.id LIMIT 1`,
-		accountID, f.id, messageID, size, p.ArrivedAt().Unix(), p.Date.Unix(), p.From, p.Subject)
+		serverID, accountID, f.id, messageID, size, p.ArrivedAt().Unix(), p.Date.Unix(), p.From, p.Subject)
 	if err != nil {
 		return 0, err
 	}
@@ -281,8 +283,8 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 		return claimed(store.Int(same.Values[0][0]), store.Int(same.Values[0][1]))
 	}
 	rows, err := db.Query(ctx, `SELECT o.id, m.id FROM ops o JOIN messages m ON m.id = o.message_id
-		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?`,
-		accountID, f.id, messageID, size)
+		WHERE `+itself+` AND o.account_id = ? AND o.state = 'awaiting_claim' AND o.dst_folder_id = ? AND m.message_id = ? AND m.size = ?`,
+		serverID, accountID, f.id, messageID, size)
 	if err != nil || len(rows.Values) == 0 {
 		return 0, err
 	}
