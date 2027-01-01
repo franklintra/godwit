@@ -128,7 +128,16 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - `/v1/health` → `{"ok":true}`
 - `/v1/search?q=&from=&account=&after=&before=&attachments=1&offset=` → `{"hits":[{"id":1,"messageID":"<id@host>","account":"a@b.c",
   "subject":"","from":"a@b.c","fromName":"","snippet":"","date":"RFC 3339","attachments":true}],"next":25,"meaning":true}`.
-  25 hits a page; `next` 0 for no more; `after` and `before` are `YYYY-MM-DD`.
-- `/v1/mail/<id>` → the hit's fields, and `"to":[],"cc":[],"html":"","text":"","files":[{"id":"","name":"","type":"","size":0}]`
+  25 hits a page; `next` 0 for no more; `after` (included) and `before` (not) are `YYYY-MM-DD`, in UTC.
+  `meaning` is false when the search was by words alone. That is no fault when `q` is empty: a sender has no meaning
+  to search, so show no warning then.
+- `/v1/mail/<id>` → the hit's fields, and `"to":[],"cc":[],"html":"","text":"","files":[{"id":"","name":"","type":"","size":0}]`.
+  Two optional fields serve an answer: `"replyTo":["a@b.c"]`, who asks to be answered in place of `from`, and
+  `"references":["<id@host>"]`, the thread's earlier Message-IDs, the oldest first.
 - `/v1/mail/<id>/files/<file id>` → the bytes. A file of another mail is 404.
 - Errors: `{"error":"<code>"}` with 400 `bad_request`, 401 `unauthorized`, 404 `not_found`, 503 `unavailable`.
+- Time: an answer (a file: its start) comes within 25 s. A search that has no meaning after 12 s is done by words.
+  The engine waits 35 s (`archiveTimeout`). An archive that it reached and that took longer is `archive_timeout`. One
+  that it cannot connect to within 10 s is `archive_unreachable`: only that one is about the network or Tailscale.
+  Cancel the call when the user leaves the search: the server then stops its work, and only two searches run at once.
+- Messages whose Message-ID starts with `godwit-snooze.` (ADR 0076) never come out of a search or a read.

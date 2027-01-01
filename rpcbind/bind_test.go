@@ -308,7 +308,7 @@ func TestWireCodesPinned(t *testing.T) {
 		"account_not_found": core.ErrAccountNotFound, "account_exists": core.ErrAccountExists, "account_parent": core.ErrAccountParent, "bad_account_export": core.ErrBadAccountExport, "unsupported_export_version": core.ErrUnsupportedExportVersion, "address_book_not_found": core.ErrAddressBookNotFound, "no_address_books": core.ErrNoAddressBooks, "local_archive": core.ErrLocalArchive, "not_local_archive": core.ErrNotLocalArchive, "receive_only": core.ErrReceiveOnly, "jmap_off": core.ErrJMAPOff, "ews_off": core.ErrEWSOff, "role_folder": core.ErrRoleFolder, "folder_not_empty": core.ErrFolderNotEmpty,
 		"device_transfer_code": core.ErrDeviceTransferCode, "device_transfer_unreachable": core.ErrDeviceTransferUnreachable, "device_transfer_version": core.ErrDeviceTransferVersion,
 		"device_transfer_network": core.ErrDeviceTransferNetwork, "device_route": core.ErrDeviceRoute, "push_relay": core.ErrPushRelay,
-		"archive_server": core.ErrArchiveServer, "archive_off": core.ErrArchiveOff, "archive_key": core.ErrArchiveKey, "archive_unreachable": core.ErrArchiveUnreachable,
+		"archive_server": core.ErrArchiveServer, "archive_off": core.ErrArchiveOff, "archive_key": core.ErrArchiveKey, "archive_unreachable": core.ErrArchiveUnreachable, "archive_timeout": core.ErrArchiveTimeout,
 		"archive_unavailable": core.ErrArchiveUnavailable, "archive_answer": core.ErrArchiveAnswer, "archive_gone": core.ErrArchiveGone, "archive_query": core.ErrArchiveQuery,
 		"folder_name_empty": core.ErrFolderNameEmpty, "folder_exists": core.ErrFolderExists,
 		"provider_mismatch": core.ErrProviderMismatch, "needs_grant": core.ErrNeedsGrant,

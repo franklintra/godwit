@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -201,18 +202,27 @@ func TestArchiveErrors(t *testing.T) {
 	}
 	assert.Empty(t, other.Requests(), "no redirect is followed")
 
-	// Too slow, or stopped by the user.
+	// Reached and too slow, before its answer or in the middle of it, or stopped by the user.
 	a.Answer(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	setFor(t, &archiveTimeout, 20*time.Millisecond)
 	_, err := s.SearchArchive(bg, ArchiveQuery{Text: secret})
-	assert.ErrorIs(t, err, ErrArchiveUnreachable)
+	assert.ErrorIs(t, err, ErrArchiveTimeout)
+	assert.NotErrorIs(t, err, ErrArchiveUnreachable)
 	assert.NotContains(t, err.Error(), secret)
+	a.Answer(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"hits":[`)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	_, err = s.GetArchivedMail(bg, 1)
+	assert.ErrorIs(t, err, ErrArchiveTimeout)
 	archiveTimeout = time.Minute
 	ctx, cancel := context.WithCancel(bg)
 	time.AfterFunc(20*time.Millisecond, cancel)
 	_, err = s.SearchArchive(ctx, ArchiveQuery{Text: secret})
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, ErrArchiveUnreachable)
+	assert.NotErrorIs(t, err, ErrArchiveTimeout)
 	a.Answer(nil)
 	_, err = s.GetArchivedMail(bg, 99)
 	assert.ErrorIs(t, err, ErrArchiveGone)
@@ -222,6 +232,24 @@ func TestArchiveErrors(t *testing.T) {
 	_, err = s.SearchArchive(bg, ArchiveQuery{Text: secret})
 	assert.ErrorIs(t, err, ErrArchiveUnreachable)
 	assert.NotContains(t, err.Error(), secret)
+
+	// No connection in all that time is out of reach too, not slow.
+	deaf, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer deaf.Close()
+	require.NoError(t, s.saveArchiveServer(bg, ArchiveServer{URL: "https://" + deaf.Addr().String(), Key: archiveKey}))
+	archiveTimeout = 50 * time.Millisecond
+	_, err = s.SearchArchive(bg, ArchiveQuery{Text: secret})
+	assert.ErrorIs(t, err, ErrArchiveUnreachable)
+	assert.NotErrorIs(t, err, ErrArchiveTimeout)
+}
+
+// The client waits longer than the archive takes at most (docs/ios.md), for
+// the whole answer and for its first byte.
+func TestArchiveWaitsForTheServersBudget(t *testing.T) {
+	assert.Equal(t, 35*time.Second, archiveTimeout)
+	s := newSyncEnv(t).s
+	assert.GreaterOrEqual(t, s.archiveClient().Transport.(*http.Transport).ResponseHeaderTimeout, archiveTimeout)
 }
 
 // A page that would never end, ids and text made to break something.
@@ -369,7 +397,7 @@ func TestArchivedAttachment(t *testing.T) {
 		<-r.Context().Done()
 	})
 	_, err = s.ArchivedAttachment(bg, 1, "a/b?c")
-	assert.ErrorIs(t, err, ErrArchiveUnreachable)
+	assert.ErrorIs(t, err, ErrArchiveTimeout)
 
 	require.NoError(t, s.SetArchiveServer(bg, ArchiveServer{}))
 	assert.NoDirExists(t, s.archivedDir(), "forgotten with the archive")
@@ -444,6 +472,26 @@ func TestAnswerArchived(t *testing.T) {
 	_, err = e.s.AnswerArchived(bg, 99, "reply")
 	assert.ErrorIs(t, err, ErrArchiveGone)
 	assert.Equal(t, n, e.count(t, "SELECT count(*) FROM drafts"), "a failed answer leaves no draft")
+}
+
+// A cache that is full keeps the files of a forward until the draft has them.
+func TestForwardArchivedWithAFullCache(t *testing.T) {
+	s := newSendEnv(t, false).s
+	var files []archivetest.File
+	for _, n := range []string{"a", "b", "c"} {
+		files = append(files, archivetest.File{ID: n, Name: n + ".pdf", Type: "application/pdf", Data: []byte(strings.Repeat(n, 50))})
+	}
+	setArchive(t, s, oldMail(1, func(m *archivetest.Mail) { m.Files = files }), oldMail(2, func(m *archivetest.Mail) { m.Files = files[:1] }))
+	setFor(t, &cacheLimit, 10)
+	d, err := s.AnswerArchived(bg, 1, "forward")
+	require.NoError(t, err)
+	require.Len(t, d.Attachments, 3)
+	assert.Empty(t, s.arch.held)
+	_, err = s.ArchivedAttachment(bg, 2, "a")
+	require.NoError(t, err)
+	left, err := filepath.Glob(filepath.Join(s.archivedDir(), "*", "*"))
+	require.NoError(t, err)
+	assert.Len(t, left, 1, "then they go as any other")
 }
 
 // A mail that is here too is answered as the one here: the draft knows it.

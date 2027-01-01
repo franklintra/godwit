@@ -3064,6 +3064,7 @@
   "error_archive_off": "Er is geen archief ingesteld. Voeg het toe in Instellingen › Archief.",
   "error_archive_key": "Het archief weigert de sleutel. Controleer die in Instellingen › Archief.",
   "error_archive_unreachable": "Het archief reageert niet. Controleer je verbinding en Tailscale.",
+  "error_archive_timeout": "Het archief doet te lang over een antwoord. Probeer het opnieuw.",
   "error_archive_unavailable": "Het archief is nu niet beschikbaar. Probeer het later opnieuw.",
   "error_archive_answer": "Het antwoord komt niet van een archief. Controleer het adres in Instellingen › Archief.",
   "error_archive_gone": "Het archief heeft dit item niet meer.",

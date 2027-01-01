@@ -3064,6 +3064,7 @@
   "error_archive_off": "アーカイブが設定されていません。設定 › アーカイブで追加してください。",
   "error_archive_key": "アーカイブがキーを拒否しました。設定 › アーカイブで確認してください。",
   "error_archive_unreachable": "アーカイブが応答しません。接続と Tailscale を確認してください。",
+  "error_archive_timeout": "アーカイブの応答に時間がかかりすぎています。もう一度お試しください。",
   "error_archive_unavailable": "アーカイブは現在利用できません。後でもう一度お試しください。",
   "error_archive_answer": "アーカイブの応答ではありません。設定 › アーカイブでアドレスを確認してください。",
   "error_archive_gone": "この項目はもうアーカイブにありません。",

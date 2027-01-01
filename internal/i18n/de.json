@@ -3064,6 +3064,7 @@
   "error_archive_off": "Es ist kein Archiv eingerichtet. Fügen Sie es unter Einstellungen › Archiv hinzu.",
   "error_archive_key": "Das Archiv lehnt den Schlüssel ab. Prüfen Sie ihn unter Einstellungen › Archiv.",
   "error_archive_unreachable": "Das Archiv antwortet nicht. Prüfen Sie Ihre Verbindung und Tailscale.",
+  "error_archive_timeout": "Das Archiv braucht zu lange für die Antwort. Versuchen Sie es erneut.",
   "error_archive_unavailable": "Das Archiv ist gerade nicht verfügbar. Versuchen Sie es später erneut.",
   "error_archive_answer": "Die Antwort stammt nicht von einem Archiv. Prüfen Sie die Adresse unter Einstellungen › Archiv.",
   "error_archive_gone": "Das Archiv enthält dieses Element nicht mehr.",

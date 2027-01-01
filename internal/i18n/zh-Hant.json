@@ -3064,6 +3064,7 @@
   "error_archive_off": "尚未設定檔案庫，請在「設定 › 郵件檔案庫」中加入。",
   "error_archive_key": "檔案庫拒絕了金鑰，請在「設定 › 郵件檔案庫」中檢查。",
   "error_archive_unreachable": "檔案庫沒有回應，請檢查網路連線和 Tailscale。",
+  "error_archive_timeout": "檔案庫回應時間過長，請再試一次。",
   "error_archive_unavailable": "檔案庫暫時無法使用，請稍後再試。",
   "error_archive_answer": "這不是郵件檔案庫的回應，請在「設定 › 郵件檔案庫」中檢查位址。",
   "error_archive_gone": "檔案庫中已沒有此項目。",

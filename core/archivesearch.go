@@ -59,7 +59,7 @@ type ArchiveHit struct {
 }
 
 // ArchivePage is a page of hits, best first. Meaning is false when the archive
-// could only search by words.
+// searched by words alone: its model was away or slow, or the query has no Text.
 type ArchivePage struct {
 	Hits    []ArchiveHit
 	Next    int // the offset of the next page, 0 for none
@@ -82,7 +82,6 @@ type ArchivedFile struct {
 	ID, Name, ContentType string
 	Size                  int64
 }
-
 
 // MaxArchiveText is the longest text SearchArchive takes: it travels in an
 // address, which servers cut or refuse past a few kilobytes.
@@ -184,8 +183,8 @@ func (s *Service) askArchive(ctx context.Context, action string) (ArchiveServer,
 // SearchArchive asks the archive. Only the user's own request may call it:
 // what they search leaves this device, for their server. An error says why
 // it did not answer: ErrArchiveOff, ErrArchiveQuery (neither words nor a
-// sender, or too long), ErrArchiveUnreachable, ErrArchiveKey,
-// ErrArchiveUnavailable or ErrArchiveAnswer.
+// sender, or too long), ErrArchiveUnreachable, ErrArchiveTimeout (reached, but
+// too slow), ErrArchiveKey, ErrArchiveUnavailable or ErrArchiveAnswer.
 func (s *Service) SearchArchive(ctx context.Context, q ArchiveQuery) (ArchivePage, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
@@ -298,7 +297,7 @@ func (s *Service) readArchived(ctx context.Context, a ArchiveServer, id int64) (
 		return archiveMail{}, ErrArchiveGone
 	}
 	var m archiveMail
-	if err := s.archiveJSON(ctx, a, "/v1/mail/"+strconv.FormatInt(id, 10), nil, archiveMailTimeout, archiveMailBytes, &m); err != nil {
+	if err := s.archiveJSON(ctx, a, "/v1/mail/"+strconv.FormatInt(id, 10), nil, archiveTimeout, archiveMailBytes, &m); err != nil {
 		return archiveMail{}, err
 	}
 	if m.ID != id {
@@ -386,6 +385,12 @@ func (s *Service) archivedFile(ctx context.Context, a ArchiveServer, id int64, f
 	return files[i], nil
 }
 
+// archivedPath is where file f of mail id is in the cache, once downloaded.
+func (s *Service) archivedPath(id int64, f ArchivedFile) (string, error) {
+	sum := sha256.Sum256([]byte(f.ID))
+	return filepath.Abs(filepath.Join(s.archivedDir(), strconv.FormatInt(id, 10)+"-"+hex.EncodeToString(sum[:8]), f.Name))
+}
+
 // fetchArchived is f's file in the cache, downloaded unless it is there. It
 // streams, so memory does not grow with the file, and stops past limit bytes
 // whatever size the archive said.
@@ -393,12 +398,11 @@ func (s *Service) fetchArchived(ctx context.Context, a ArchiveServer, id int64, 
 	if f.Size > limit {
 		return "", ErrTooLarge
 	}
-	sum := sha256.Sum256([]byte(f.ID))
-	dir, err := filepath.Abs(filepath.Join(s.archivedDir(), strconv.FormatInt(id, 10)+"-"+hex.EncodeToString(sum[:8])))
+	path, err := s.archivedPath(id, f)
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, f.Name)
+	dir := filepath.Dir(path)
 	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
 		if st.Size() > limit {
 			return "", ErrTooLarge
@@ -428,7 +432,7 @@ func (s *Service) fetchArchived(ctx context.Context, a ArchiveServer, id int64, 
 	case call.Err() != nil:
 		err = call.Err()
 	case err != nil:
-		err = archiveNetErr(err)
+		err = archiveNetErr(err, true)
 	case n > limit:
 		err = ErrTooLarge
 	default:
@@ -493,6 +497,16 @@ func (s *Service) AnswerArchived(ctx context.Context, id int64, mode string) (Dr
 	}
 	var files []fetchedAttachment
 	if mode == "forward" { // before the draft: one that fails leaves none half made
+		var paths []string
+		for _, f := range m.files() {
+			path, err := s.archivedPath(id, f)
+			if err != nil {
+				return Draft{}, err
+			}
+			paths = append(paths, path)
+		}
+		// Each download trims the cache, which must not take the files before it.
+		defer s.holdArchived(paths)()
 		for _, f := range m.files() {
 			path, err := s.fetchArchived(ctx, a, id, f, attachLimit)
 			if err != nil {

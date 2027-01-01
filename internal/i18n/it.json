@@ -3064,6 +3064,7 @@
   "error_archive_off": "Nessun archivio impostato. Aggiungilo in Impostazioni › Archivio.",
   "error_archive_key": "L’archivio rifiuta la chiave. Controllala in Impostazioni › Archivio.",
   "error_archive_unreachable": "L’archivio non risponde. Controlla la connessione e Tailscale.",
+  "error_archive_timeout": "L’archivio impiega troppo tempo a rispondere. Riprova.",
   "error_archive_unavailable": "L’archivio non è disponibile al momento. Riprova più tardi.",
   "error_archive_answer": "La risposta non è quella di un archivio. Controlla l’indirizzo in Impostazioni › Archivio.",
   "error_archive_gone": "L’archivio non ha più questo elemento.",
