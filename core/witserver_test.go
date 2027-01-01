@@ -809,6 +809,25 @@ func TestDeviceTransferWitUnmasksNothingUnsaid(t *testing.T) {
 	}
 }
 
+// A set-up that stops before its end is not "all here already": the same code
+// brings the rest.
+func TestDeviceTransferWitGoesOn(t *testing.T) {
+	e := newDeviceEnv(t)
+	phone := e.phone.s
+	phone.phone = true
+	witComputer(t, e)
+	p, _, err := e.s.gatherDevicePayload(bg)
+	require.NoError(t, err)
+	again := *p.Wit
+	w, _, err := phone.fitWit(bg, p.Wit)
+	require.NoError(t, err)
+	require.NoError(t, phone.adoptWit(bg, *w)) // and the app is killed: no skills, no profiles
+	w, _, err = phone.fitWit(bg, &again)
+	require.NoError(t, err)
+	require.NotNil(t, w)
+	assert.NotEmpty(t, w.Skills)
+}
+
 // When its key cannot be saved, the phone's Wit is as it was.
 func TestDeviceTransferWitUndone(t *testing.T) {
 	e := newDeviceEnv(t)

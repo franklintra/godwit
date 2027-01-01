@@ -327,8 +327,12 @@ func (s *Service) adoptWit(ctx context.Context, w deviceWit) error {
 	if err != nil {
 		return err
 	}
+	done := w.hash
+	if s.isPhone() { // not before the rest is here (witParts), or the same code could not bring it
+		done = ""
+	}
 	if err := s.saveWit(ctx, WitServer{URL: w.URL, Key: w.Key, DefaultModel: w.DefaultModel, SmallModel: w.SmallModel, Models: w.Models, Tools: w.Tools},
-		witRow{Info: w.Info, Skills: row.Skills, Handover: w.hash}); err != nil || !s.isPhone() {
+		witRow{Info: w.Info, Skills: row.Skills, Handover: done}); err != nil || !s.isPhone() {
 		return err
 	}
 	srv, err := s.witTools(ctx)
@@ -416,7 +420,7 @@ func (m *deviceMap) witParts(ctx context.Context, p devicePayload, added []int64
 		}
 	}
 	s.bus.Publish(events.Event{Type: events.SkillsChanged})
-	row.Skills = versions
+	row.Skills, row.Handover = versions, p.Wit.hash
 	return s.writeWitRow(ctx, row)
 }
 
