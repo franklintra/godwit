@@ -515,7 +515,7 @@ func (r *syncRound) keepTheirs(ctx context.Context, row *syncRow) (kept bool, er
 	if old, err := r.row(ctx, scopeShared, id); err != nil || old != nil {
 		return err == nil, err
 	}
-	env.Name = uid
+	env.Name, env.Seen = uid, nil // each record counts for itself
 	d := syncData[syncDraft](env.Data)
 	d.Hold = nil
 	env.Data, _ = json.Marshal(d)
@@ -1055,7 +1055,8 @@ func draftKind() *syncKind { return syncKinds[len(syncKinds)-1] }
 // TakeDraftBack makes a draft that another device is sending
 // (Draft.SendingFrom) the user's to edit and send here, and stops that other
 // one. When it had begun (Draft.SendingStarted) the mail may have left: ask
-// the user first. ErrStaleDraft: it was sent, or changed, meanwhile.
+// the user first. ErrStaleDraft: it was sent, began to be, or changed since
+// this device heard last, so read it again.
 func (s *Service) TakeDraftBack(ctx context.Context, draftID int64) error {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
@@ -1065,11 +1066,19 @@ func (s *Service) TakeDraftBack(ctx context.Context, draftID int64) error {
 	if err := s.auditAPI(ctx, "TakeDraftBack", draftID); err != nil {
 		return err
 	}
+	shown, err := s.heldDraft(ctx, draftID)
+	if err != nil {
+		return err
+	}
 	if err := s.exchange(ctx, nil, true); err != nil {
 		return err
 	}
-	if h, err := s.heldDraft(ctx, draftID); err != nil || h == nil {
+	h, err := s.heldDraft(ctx, draftID)
+	if err != nil || h == nil {
 		return err
+	}
+	if h.Started && (shown == nil || !shown.Started) {
+		return ErrStaleDraft // the user was not told that it may have left
 	}
 	again, err := s.takeDraft(ctx, draftID)
 	if err != nil {
