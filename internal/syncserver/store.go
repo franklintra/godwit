@@ -161,6 +161,13 @@ func (s *Store) Enrol(ctx context.Context, scopes []string, program bool) (code 
 	return code, expires, err
 }
 
+// Keyed is whether the account has its keys: a new device then needs them, and
+// only a device that is in can pass them on.
+func (s *Store) Keyed(ctx context.Context) (bool, error) {
+	rows, err := s.db.Query(ctx, "SELECT 1 FROM keys LIMIT 1")
+	return err == nil && len(rows.Values) > 0, err
+}
+
 // joinRequest is what a new device says of itself. Keys marks the key that it
 // has, or made, for each scope.
 type joinRequest struct {

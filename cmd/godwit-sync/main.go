@@ -75,6 +75,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return serve(ctx, s, *listen)
 		}},
 		"enrol": {0, func(s *syncserver.Store) error {
+			if keyed, err := s.Keyed(ctx); err != nil {
+				return err
+			} else if keyed { // no device would get in with what this prints
+				return errors.New("this account has devices: make the key on one of them, in Settings › Godwit account.\nIf none is left, \"godwit-sync reset --yes\" empties the account, and the first device to join puts back what it has")
+			}
 			code, expires, err := s.Enrol(ctx, syncserver.Scopes, false)
 			if err == nil {
 				fmt.Fprintf(stdout, "%s%s\n", syncserver.KeyPrefix, code)
