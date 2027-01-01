@@ -765,9 +765,17 @@ func (s *IMAP) Running() bool {
 	return s.ln != nil
 }
 
-// Restart listens again on the same address with the same data.
+// Restart listens again on the same address with the same data. Another test's
+// process may have the port for a moment, as the end of a connection of its own.
 func (s *IMAP) Restart() {
 	ln, err := net.Listen("tcp", s.Addr)
+	for range 100 {
+		if err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+		ln, err = net.Listen("tcp", s.Addr)
+	}
 	if err != nil {
 		panic(err)
 	}

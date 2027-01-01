@@ -90,6 +90,7 @@ type storm struct {
 	im    *testmail.IMAP
 	ds    []*snoozeDevice
 	mails []*stormMail
+	cuts  int // how often a server without MOVE was cut off between its two steps
 	// labels are Gmail's messages, which tell where each of them is.
 	labels map[string][]*testmail.GmailMessage
 	log    []string
@@ -234,7 +235,15 @@ func (s *storm) fault(refusals bool) {
 		return
 	}
 	s.note("  fault: %s", f.name)
+	s.cut(f.name)
 	f.on()
+}
+
+// cut counts a fault that may leave a mail twice.
+func (s *storm) cut(name string) {
+	if !s.moves && (name == "cut after copy" || name == "cut at expunge") {
+		s.cuts++
+	}
 }
 
 func (s *storm) repair() {
@@ -412,7 +421,8 @@ func (s *storm) apart() {
 		}
 		s.talk(y)
 		s.repair()
-		tried, left = true, left || !slices.Contains(s.places()[m.mid], "INBOX")
+		in := s.places()[m.mid]
+		tried, left = true, left || !slices.Contains(in, "INBOX") || was.where == "inbox" && slices.Contains(in, mail.SnoozeFolder)
 	}
 	if s.one(3) {
 		try()
@@ -501,7 +511,7 @@ func (s *storm) apart() {
 		ts, err := y.s.Snoozed(bg)
 		require.NoError(t, err)
 		for _, x := range ts {
-			if x.Thread.Subject == m.subject && slices.ContainsFunc(ends, func(d deed) bool { return d.until.Equal(x.Until) }) {
+			if thread, _, _ := s.thread(y, m); x.Thread.ID == thread && slices.ContainsFunc(ends, func(d deed) bool { return d.until.Equal(x.Until) }) {
 				m.until = x.Until
 			}
 		}
@@ -544,6 +554,21 @@ func (s *storm) apart() {
 					m.copies[i].read, reads = reads[0], reads[1:]
 				}
 			}
+		}
+	}
+	s.check()
+}
+
+// acquaint has every device know the snooze folder, and some of them do their
+// first Snooze, which asks the server: later ones need no connection. A device
+// that has not seen the folder yet does not know that mail can be put away.
+func (s *storm) acquaint() {
+	m, until := s.mails[0], s.now().Add(time.Hour)
+	for i, d := range s.ds {
+		if i == 0 || s.one(2) {
+			undo := s.deed(d, m, "away", until)
+			require.NoError(s.t, undo())
+			s.settle(d)
 		}
 	}
 	s.check()
@@ -623,6 +648,7 @@ func (s *storm) doubled() {
 	}
 	cut := cuts[s.rng.IntN(len(cuts))]
 	s.note("  fault: %s", cut.name)
+	s.cut(cut.name)
 	cut.on()
 	s.talk(d)
 	s.settle(d)
@@ -967,7 +993,7 @@ func (s *storm) end(twice bool) {
 			assert.Len(t, in, n, "%s is on the server as often as it came", m.subject)
 		}
 		assert.GreaterOrEqual(t, len(in), n, "%s is on the server", m.subject)
-		assert.LessOrEqual(t, len(in), 2*n, "%s is on the server", m.subject)
+		assert.LessOrEqual(t, len(in), 2*n+s.cuts, "%s is on the server", m.subject)
 		assert.NotContains(t, in, mail.SnoozeFolder, "%s is hidden", m.subject)
 		// A copy elsewhere is no reason to keep one from the inbox.
 		back := 0
@@ -1012,6 +1038,11 @@ func (s *storm) end(twice bool) {
 // rows logs what each device keeps of a mail that is not as it must be.
 func (s *storm) rows(mid string) {
 	for _, d := range s.ds {
+		if d.count(s.t, "SELECT count(*) FROM messages WHERE message_id = ?", mid) == 0 {
+			s.note("device %d, %s: none; folders %v, changes of mail gone %v", s.name(d), mid,
+				d.rows(s.t, "SELECT id, name, cursor, snapshot_needed FROM folders ORDER BY id"),
+				d.rows(s.t, "SELECT id, kind, state, attempts, src_folder_id, dst_folder_id, payload, last_error FROM ops WHERE message_id IS NULL ORDER BY id DESC LIMIT 12"))
+		}
 		for _, r := range d.rows(s.t, "SELECT id FROM messages WHERE message_id = ?", mid) {
 			s.note("device %d, %s, row %v: at %v, changes %v", s.name(d), mid, r[0],
 				d.rows(s.t, "SELECT f.name, l.shown, l.server_ref, m.flags FROM message_locations l JOIN folders f ON f.id = l.folder_id JOIN messages m ON m.id = l.message_id WHERE l.message_id = ?", r[0]),
@@ -1062,6 +1093,7 @@ func eachStorm(t *testing.T, seeds int, run func(s *storm)) {
 // they knew. Every mail is then exactly where he put it, as he left it.
 func TestSnoozeStormInOrder(t *testing.T) {
 	eachStorm(t, 1, func(s *storm) {
+		s.acquaint()
 		for range 30 {
 			if s.one(3) {
 				s.pass(time.Duration(1+s.rng.IntN(150)) * time.Minute)
