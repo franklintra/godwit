@@ -1210,17 +1210,19 @@ func (s *Service) launch(ctx context.Context, end func(), conv Conversation, pro
 		if err == nil && len(quoted) > 0 {
 			quote, err = s.quote(ctx, job, quoted)
 		}
-		if err == nil && job.rewind != nil {
-			if err = s.exec(ctx, claimRewind(job.id, *job.rewind)); err == nil { // claimed: only then are they set aside
-				s.setGrantsAside(conv.ID, job.id)
+		if err == nil {
+			if job.rewind != nil {
+				claimed = []sqlite.Statement{claimRewind(job.id, *job.rewind)}
 			}
-		} else if err == nil {
 			if conv.Kind == "ask" {
 				snap, _ := json.Marshal(snapshot{MailIDs: true, Question: prompt, Quoted: quoted})
 				claimed = append(claimed, sqlite.Statement{SQL: "UPDATE runs SET snapshot = ? WHERE id = ?", Args: []any{snap, job.id}})
 			}
 			if len(claimed) > 0 {
 				_, err = s.db.Transaction(ctx, claimed)
+			}
+			if err == nil && job.rewind != nil { // claimed: only then are they set aside
+				s.setGrantsAside(conv.ID, job.id)
 			}
 		}
 		if err != nil {
@@ -1504,8 +1506,8 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 			return WitEvent{}, err
 		}
 	}
-	if res.Err != nil && res.Err.Code == ai.CodeCanceled && len(req.Responses) == 0 && s.closing() {
-		// the app ends, not the user's patience: the question stays, to ask again
+	quit := res.Err != nil && res.Err.Code == ai.CodeCanceled && len(req.Responses) == 0 && s.closing()
+	if quit { // the app ends, not the user's patience: the question stays, to ask again
 		res.Err = &ai.Error{Code: ai.CodeCut, Msg: msgQuit}
 	}
 	switch {
@@ -1522,8 +1524,9 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 			_, err = s.ledger.close(ctx, job.id, state, msgCancelled)
 		} else {
 			err = s.ledger.settle(ctx, job.id, state)
-			// nothing of it was saved: the question stays, with why, unless the user stopped it
-			if err == nil && state == "failed" && job.conv.Kind == "ask" && job.rewind == nil && job.host == nil && job.question != "" {
+			// nothing of it was saved: the question stays, with why, unless the user stopped it, or
+			// has it back in the field as one asked in place (not once the app is gone)
+			if err == nil && state == "failed" && job.conv.Kind == "ask" && (job.rewind == nil || quit) && job.host == nil && job.question != "" {
 				ids := make([]int64, 0, len(job.quoted))
 				for _, q := range job.quoted {
 					ids = append(ids, q.MessageID)

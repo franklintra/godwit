@@ -416,6 +416,54 @@ func TestWitRunCutWithTheApp(t *testing.T) {
 	assert.Equal(t, "done", evs[len(evs)-1].Kind)
 }
 
+// So does a question asked in place of another, which has replaced nothing yet.
+func TestWitEditedQuestionCutWithTheApp(t *testing.T) {
+	p := newWitPhone(t)
+	c := p.conv(t)
+	p.ask(t, c.ID, "Where is Bob?")
+	turns := func() []Turn {
+		got, err := p.s.GetConversation(bg, c.ID)
+		require.NoError(t, err)
+		assert.Zero(t, got.ActiveRunID)
+		return got.Turns
+	}
+	edit := func(q string) {
+		p.door.LLM.Script(testllm.Turn{Text: []string{"Bob "}, Hang: true})
+		n := len(p.door.LLM.Requests())
+		_, err := p.s.AskAgain(bg, c.ID, turns()[0].ID, q, []int64{p.msg})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return len(p.door.LLM.Requests()) == n+1 }, 5*time.Second, time.Millisecond)
+	}
+	check := func(q string) {
+		got := turns()
+		require.Len(t, got, 2, "what was typed is lost")
+		assert.Equal(t, []string{"Where is Bob?", ""}, []string{got[0].Question, got[0].Failed})
+		assert.Equal(t, []string{q, "ai:cut"}, []string{got[1].Question, got[1].Failed})
+		assert.Len(t, got[1].Quoted, 1)
+	}
+	edit("Where is Bob on Friday?")
+	p.restart(t)
+	check("Where is Bob on Friday?")
+
+	// Killed, not closed: the run is as it was under way.
+	edit("And on Monday?")
+	rows, err := p.s.db.Query(bg, "SELECT id, snapshot, rewind_from, rewind_to FROM runs ORDER BY id DESC LIMIT 1")
+	require.NoError(t, err)
+	r := rows.Values[0]
+	require.NoError(t, p.s.Close())
+	s, err := New(bg, Options{DataDir: p.s.dataDir})
+	require.NoError(t, err)
+	_, err = s.db.Execute(bg, "UPDATE runs SET state = 'running', snapshot = ?, rewind_from = ?, rewind_to = ? WHERE id = ?", r[1], r[2], r[3], r[0])
+	require.NoError(t, err)
+	_, err = s.db.Execute(bg, "UPDATE conversations SET failed_question = '', failed_reason = '', failed_quoted = '[]'")
+	require.NoError(t, err)
+	p.s = s
+	p.restart(t)
+	check("And on Monday?")
+	evs := p.ask(t, c.ID, "And on Monday?")
+	assert.Equal(t, "done", evs[len(evs)-1].Kind)
+}
+
 // A call that waits for the user waits across a restart, and out of the
 // server's reach it goes on waiting.
 func TestWitApprovalSurvivesARestart(t *testing.T) {
