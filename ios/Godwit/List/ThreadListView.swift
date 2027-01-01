@@ -119,7 +119,8 @@ struct MailListView: View {
                 RecentSearchList(recents: $recents) { search.start($0.words, $0.person, scope: search.scope) }.background(.background)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // A bar, not an inset: the rows that scroll under the chips fade, as under the title.
+        .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if router.searching { SearchChips(search: search, mailbox: mailbox) }
                 CodeBanner()
@@ -224,7 +225,9 @@ struct MailListView: View {
         .focused($focused)
         .onKeyPress(.downArrow) { step(1, scroll) }
         .onKeyPress(.upArrow) { step(-1, scroll) }
-        .onAppear { if width == .regular { focused = true } }
+        .onAppear {
+            if width == .regular { focused = true }
+        }
     }
 
     private func row(_ row: MailRow) -> some View {
