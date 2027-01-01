@@ -79,8 +79,7 @@ public struct WitTurn: Hashable, Sendable, Identifiable {
 }
 
 /// A conversation as it shows: what the engine has saved of it, and the events
-/// of its runs since. Loading and following are the session's; this says what
-/// they come to, and never shows an event twice.
+/// of its runs since (Engine.followWit).
 public struct WitTalk: Hashable, Sendable {
     public enum Signal: Hashable, Sendable {
         /// The run is over: its saved history is there to read.
@@ -102,8 +101,7 @@ public struct WitTalk: Hashable, Sendable {
     public private(set) var memory = 0.0
 
     private var nextID = 0
-    private var filter = WitFilter()
-    /// The runs that ended: nothing more comes of them.
+    /// The runs that ended, or were read whole: nothing of them is news.
     private var over: Set<Int> = []
     /// What asking in place took off, back if it comes to nothing.
     private var shelved: [WitTurn]?
@@ -116,16 +114,15 @@ public struct WitTalk: Hashable, Sendable {
 
     // MARK: What is saved
 
-    /// Takes the conversation as read. since: the events that came while it was
-    /// read, from a subscription opened before.
-    public mutating func load(_ c: Core.Conversation, since events: [Core.WitEvent] = []) {
+    /// Takes the conversation as read.
+    public mutating func load(_ c: Core.Conversation) {
         (conversation, title, model, effort) = (c.id, c.title, c.model, c.effort)
         memory = min(1, max(0, c.historyUse))
-        filter = WitFilter(c, events)
         // The runs tell a turn: the engine gives the number of one it did not save to the next.
         func own(_ t: Core.Turn) -> WitTurn? { turns.last { !$0.runs.isDisjoint(with: t.runs) || t.runs.isEmpty && !t.id.isEmpty && $0.turn == t.id } }
         var read = c.turns, last = turns.last
         let saved = Set(read.flatMap(\.runs))
+        over.formUnion(saved.filter { $0 != c.activeRunID })
         if let now = last, now.isLive, let run = now.runs.max(), c.activeRunID != run {
             // It ended unseen.
             last?.isLive = false
@@ -154,7 +151,6 @@ public struct WitTalk: Hashable, Sendable {
         if c.activeRunID != 0, !c.awaiting, let i = turns.lastIndex(where: { $0.runs.contains(c.activeRunID) }) { turns[i].isLive = true }
         run = turns.last?.isLive == true && c.activeRunID != 0 && !c.awaiting ? c.activeRunID : nil
         number()
-        for event in events { take(event) }
     }
 
     private mutating func turn(of t: Core.Turn, id: Int?) -> WitTurn {
@@ -233,7 +229,7 @@ public struct WitTalk: Hashable, Sendable {
 
     @discardableResult
     public mutating func take(_ event: Core.WitEvent) -> Signal? {
-        guard filter.keeps(event) else { return nil }
+        guard !over.contains(event.runID) else { return nil }
         let at = index(for: event)
         turns[at].runs.insert(event.runID)
         if event.kind != "text" { turns[at].closeText() }
@@ -404,51 +400,5 @@ extension Core.Cited {
         (n, messageID, subject, from, date) = (c.n, c.messageID, c.subject, c.from, c.date)
         (suspect, quote, snippet, gone) = (c.suspect, c.quote, c.snippet, c.gone)
         if c.callID.isEmpty { inContext = c.source != "quote" } else { callIDs = [c.callID] }
-    }
-}
-
-/// Which events of a subscription are news, beside the conversation as read: a
-/// run whose history was read tells nothing more, and one that waits for the
-/// user only what comes after its question (webui's followConversation).
-struct WitFilter: Hashable, Sendable {
-    private var read: Set<Int> = []
-    private var active = 0
-    private var isAwaiting = false
-    /// The approvals as read, each with its form: one asked again has another.
-    private var forms: [Int: JSONValue] = [:]
-    /// What the run sent up to its question is in what was read: to pass over.
-    private var skips = 0
-    private var waitsForInterrupt = false
-
-    init() {}
-
-    init(_ c: Core.Conversation, _ buffer: [Core.WitEvent]) {
-        (active, isAwaiting) = (c.activeRunID, c.awaiting)
-        for t in c.turns {
-            read.formUnion(t.runs)
-            for a in t.calls.compactMap(\.approval) + t.approvals { forms[a.id] = a.form }
-        }
-        guard active != 0 else { return }
-        let own = buffer.filter { $0.runID == active }
-        skips = (own.lastIndex { $0.kind == "interrupted" && (isKnown($0) || c.awaiting && !isAskedAgain($0)) }).map { $0 + 1 } ?? 0
-        waitsForInterrupt = c.awaiting && skips == 0 && own.contains { $0.kind == "start" }
-    }
-
-    private func isKnown(_ e: Core.WitEvent) -> Bool { e.approvals.first.map { forms[$0.id] == $0.form } ?? false }
-    private func isAskedAgain(_ e: Core.WitEvent) -> Bool { e.approvals.first.map { a in forms[a.id].map { $0 != a.form } ?? false } ?? false }
-
-    mutating func keeps(_ e: Core.WitEvent) -> Bool {
-        guard e.runID == active, active != 0 else {
-            // A run that is over, and was read, or an older one.
-            return !read.contains(e.runID) && e.runID > active
-        }
-        if skips > 0 { skips -= 1; return false }
-        guard isAwaiting else { return true }
-        if waitsForInterrupt {
-            if e.kind == "interrupted" { waitsForInterrupt = false }
-            return false
-        }
-        if e.kind == "start" { waitsForInterrupt = true; return false }
-        return !(e.kind == "interrupted" && isKnown(e))
     }
 }

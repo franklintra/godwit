@@ -65,11 +65,7 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
 
 @Test func anEventIsNeverShownTwice() {
     let step = Step.named("search")
-    // All of the run came while the conversation was read, which has it already.
-    var talk = WitTalk()
-    talk.load(step.after, since: step.events)
-    #expect(shape(talk.turns.last) == searched)
-    #expect(talk.turns.count == 1)
+    var talk = WitTalk(step.after)
     for e in step.events { #expect(talk.take(e) == nil) }
     #expect(shape(talk.turns.last) == searched)
 }
@@ -114,23 +110,19 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     #expect(shape(talk.turns.last).hasPrefix("text(Je prépare.) create_draft unstar_mail-"))
 }
 
-/// Opened again while the approvals wait, the events before them are in what is read.
-@Test func aConversationThatWaitsIsNotToldAgain() {
-    let asked = Step.named("interrupted"), resumed = Step.named("resumed")
-    for buffer in [[], Array(asked.events.suffix(2)), asked.events] {
-        var talk = WitTalk()
-        talk.load(asked.after, since: buffer)
-        #expect(shape(talk.turns.last) == "text(Je prépare.) create_draft? unstar_mail?")
-        for e in resumed.events { talk.take(e) }
-        #expect(shape(talk.turns.last).hasSuffix("text(C'est prêt.)"))
-        #expect(talk.turns.count == 2)
-    }
+/// Opened again while the approvals wait, it goes on from there.
+@Test func aConversationThatWaitsGoesOn() {
+    var talk = WitTalk(Step.named("interrupted").after)
+    #expect(shape(talk.turns.last) == "text(Je prépare.) create_draft? unstar_mail?")
+    #expect(!talk.isLive)
+    for e in Step.named("resumed").events { talk.take(e) }
+    #expect(shape(talk.turns.last).hasSuffix("text(C'est prêt.)"))
+    #expect(talk.turns.count == 2)
 }
 
 /// The stream broke in the middle of an answer, and the run went on without it.
 @Test func aLostStreamIsMadeGood() {
-    let before = Step.named("interrupted").after, step = Step.named("search")
-    _ = before
+    let step = Step.named("search")
     // It ended meanwhile: what is saved is the answer.
     var talk = WitTalk()
     talk.ask("Quand ?")
@@ -145,9 +137,9 @@ private let searched = "thought(**Le port**Il faut chercher.) text(Je cherche.) 
     for e in step.events.prefix(5) { talk.take(e) }
     var running = Core.Conversation()
     (running.id, running.activeRunID, running.answering) = (step.after.id, 1, true)
-    talk.load(running, since: [step.events[5]])
+    talk.load(running)
     #expect(talk.isLive && talk.run == 1)
-    for e in step.events.dropFirst(6) { talk.take(e) }
+    for e in step.events.dropFirst(5) { talk.take(e) }
     #expect(shape(talk.turns.last) == searched)
     #expect(talk.turns.count == 1)
 

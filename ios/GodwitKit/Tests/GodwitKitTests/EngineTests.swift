@@ -50,15 +50,18 @@ final class Peer: @unchecked Sendable {
     #expect(got[0].threadIDs == [1, 2])
 }
 
-/// Wit's runs: the stream is open once the call returns, and a refusal is thrown there.
-@Test func aStreamIsOpenOnceItReturns() async throws {
+/// Following Wit gives the conversation, then what comes after it; a refusal is thrown at once.
+@Test func followingStartsWithTheConversation() async throws {
     let p = Peer { line, id in
         guard let id else { return [] }
         if line.contains("AskWith") { return [#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"busy","data":{"code":"run_active"}}}"#] }
-        return [#"{"jsonrpc":"2.0","id":\#(id),"result":{"stream":4}}"#, #"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Kind":"start","RunID":9}]}"#]
+        // The engine may send the first items right behind its answer.
+        return [#"{"jsonrpc":"2.0","id":\#(id),"result":{"stream":4}}"#, #"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Conversation":{"ID":7,"Title":"T"}}]}"#,
+                #"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Event":{"Kind":"start","RunID":9}}]}"#]
     }
-    let events = try await p.engine.witEvents(id: 1)
-    await p.engine.receive(Data((#"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Kind":"text","Text":"a"}]}"# + "\n").utf8))
+    let (conversation, events) = try await p.engine.followWit(id: 7)
+    #expect(conversation.title == "T")
+    await p.engine.receive(Data((#"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Event":{"Kind":"text","Text":"a"}}]}"# + "\n").utf8))
     await p.engine.receive(Data((#"{"jsonrpc":"2.0","method":"$/stream.end","params":[4]}"# + "\n").utf8))
     var kinds: [String] = []
     for try await e in events { kinds.append(e.kind) }
@@ -66,9 +69,14 @@ final class Peer: @unchecked Sendable {
     await #expect(throws: EngineError.self) { _ = try await p.engine.startAsk(conversationID: 1, input: "?", quoted: []) }
 }
 
+@Test func aConversationThatIsGoneIsAnError() async throws {
+    let p = Peer { _, id in id.map { [#"{"jsonrpc":"2.0","id":\#($0),"result":{"stream":4}}"#, #"{"jsonrpc":"2.0","method":"$/stream.end","params":[4]}"#] } ?? [] }
+    await #expect(throws: EngineError.self) { _ = try await p.engine.followWit(id: 7) }
+}
+
 @Test func aStreamLetGoOfIsCancelled() async throws {
-    let p = Peer { _, id in id.map { [#"{"jsonrpc":"2.0","id":\#($0),"result":{"stream":4}}"#] } ?? [] }
-    let events = try await p.engine.witEvents(id: 1)
+    let p = Peer { _, id in id.map { [#"{"jsonrpc":"2.0","id":\#($0),"result":{"stream":4}}"#, #"{"jsonrpc":"2.0","method":"$/stream","params":[4,{"Conversation":{"ID":7}}]}"#] } ?? [] }
+    let (_, events) = try await p.engine.followWit(id: 7)
     let reader = Task { for try await _ in events {} }
     try await Task.sleep(for: .milliseconds(20))
     reader.cancel()

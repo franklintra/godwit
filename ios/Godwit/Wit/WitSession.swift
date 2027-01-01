@@ -2,7 +2,7 @@ import GodwitKit
 import SwiftUI
 
 /// One conversation with Wit: what it shows, what is typed, and its runs. The
-/// calls follow the desktop's (webui/witpage.go): subscribe, then read, then ask.
+/// calls follow the desktop's (webui/witpage.go): follow the conversation, then ask.
 @MainActor @Observable
 final class WitSession {
     private(set) var talk = WitTalk()
@@ -29,7 +29,7 @@ final class WitSession {
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var isFollowed = false
-    /// Events that came while the conversation was read, or since the last time it was shown.
+    /// Events that came since the view was last brought up to date.
     @ObservationIgnored private var inbox: [Core.WitEvent] = []
     @ObservationIgnored private var flushing: Task<Void, Never>?
     @ObservationIgnored private var starting: Task<Void, Never>?
@@ -62,14 +62,10 @@ final class WitSession {
         await follow()
     }
 
-    /// Subscribes, then reads: no event is missed, and the talk drops those told twice.
+    /// Reads the conversation, and takes the events of its runs from then on.
     private func follow() async {
         // A task of its own: the view that asked can go away in the middle.
-        let task = reading ?? Task {
-            await followNow()
-            reading = nil
-            if !inbox.isEmpty { flush() }
-        }
+        let task = reading ?? Task { await followNow(); reading = nil }
         reading = task
         await task.value
     }
@@ -77,26 +73,20 @@ final class WitSession {
     private func followNow() async {
         guard let id else { return }
         following?.cancel()
-        (problem, inbox) = (nil, [])
+        problem = nil
         do {
-            let events = try await engine.witEvents(id: id)
-            isFollowed = true
+            let (conversation, events) = try await engine.followWit(id: id)
+            flush()
+            talk.load(conversation)
+            (isFollowed, failures) = (true, 0)
             following = Task { [weak self] in
                 do { for try await event in events { self?.came(event) } } catch {}
                 if !Task.isCancelled { self?.lost() }
             }
-            load(try await engine.getConversation(id: id))
-            failures = 0
         } catch {
             isFollowed = false
             if (error as? EngineError)?.message.hasSuffix("not found") == true { Wit.shared.forget(id) } else if talk.turns.isEmpty { problem = WitWords.sentence(error) }
         }
-    }
-
-    private func load(_ c: Core.Conversation) {
-        let since = inbox
-        inbox = []
-        talk.load(c, since: since)
     }
 
     /// The stream ended by itself: what is saved says how far the answer is.
@@ -118,12 +108,12 @@ final class WitSession {
         guard let id, isFollowed, let c = try? await engine.getConversation(id: id) else { return }
         // At work again meanwhile: the read is older than what shows, and the end reads once more.
         guard starting == nil, !talk.isLive else { return }
-        load(c)
+        talk.load(c)
     }
 
     private func came(_ event: Core.WitEvent) {
         inbox.append(event)
-        guard reading == nil, flushing == nil else { return }
+        guard flushing == nil else { return }
         // Words come faster than anyone reads: the view follows 20 times a second.
         flushing = Task {
             if event.kind == "text" || event.kind == "reasoning" { try? await Task.sleep(for: .milliseconds(50)) }
@@ -133,8 +123,7 @@ final class WitSession {
     }
 
     private func flush() {
-        // What comes while the conversation is read waits for it (load).
-        guard reading == nil else { return }
+        guard !inbox.isEmpty else { return }
         var now = talk, signal: WitTalk.Signal?
         for event in inbox { signal = now.take(event) ?? signal }
         inbox = []

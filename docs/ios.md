@@ -181,7 +181,7 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - `GodwitKit/Wit` is what the engine says, read and tested without a screen. `WitTalk` turns the events of a run and the saved
   conversation into turns and their parts. `WitText` reads an answer's Markdown as it comes. `WitCard` reads an approval. The tests replay events of the real engine:
   after a change of a run's events, write `Fixtures/wit.json` again (`core/wit_sequences_test.go`).
-- `Wit.shared` holds the conversations on screen, so an answer goes on while its view is away. `WitSession` is one conversation: it subscribes, reads, then asks.
+- `Wit.shared` holds the conversations on screen, so an answer goes on while its view is away. `WitSession` is one conversation: it follows it (`FollowConversationStream`), then asks.
   Every entry point shows `WitSetup` while `Wit.isReady` is false.
 - Places: the mailbox `.wit` has the list and the page. `Router.showsWit` is the column beside the mail, and `AppSheet.wit` the sheet on a narrow window.
   `Wit.openPanel` chooses between the two. `Wit.ask(_:_:)` asks a question from a shortcut, once the engine is ready.
