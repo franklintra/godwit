@@ -256,15 +256,16 @@ type flagsPayload struct {
 // at heldAt, until that state is on the server (ReleaseSnooze). Back marks a move
 // that brings mail back from a snooze folder, which every device of the user's
 // may do at once (ADR 0076): it waits too, until this device has read what the
-// others said (ReleaseBacks). Twin is when (unix milliseconds) such a move first
-// found another copy of its message, in the folder TwinIn (claimBack).
+// others said (ReleaseBacks). Mark is the proof such a move found, at MarkedAt
+// (unix milliseconds), that the inbox has the copy of a move cut off before it
+// (claimBack).
 type movePayload struct {
-	DueAt  int64                 `json:"due_at,omitempty"`
-	Before *backend.MoveBaseline `json:"before,omitempty"`
-	Snooze string                `json:"snooze,omitempty"`
-	Back   bool                  `json:"back,omitempty"`
-	Twin   int64                 `json:"twin,omitempty"`
-	TwinIn string                `json:"twin_in,omitempty"`
+	DueAt    int64                 `json:"due_at,omitempty"`
+	Before   *backend.MoveBaseline `json:"before,omitempty"`
+	Snooze   string                `json:"snooze,omitempty"`
+	Back     bool                  `json:"back,omitempty"`
+	Mark     string                `json:"mark,omitempty"`
+	MarkedAt int64                 `json:"marked_at,omitempty"`
 }
 
 // purgePayload is a purge op's payload: the role whose folder (dst_folder_id) it

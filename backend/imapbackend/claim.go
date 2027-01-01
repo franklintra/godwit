@@ -170,9 +170,10 @@ func (r *Receiver) Claim(ctx context.Context, cl backend.Claim) (won bool, err e
 	return won, dropClaims(c, drop)
 }
 
-// Twin implements backend.Claimer. The marks are moveWithToken's: random
-// keywords that only the user's devices set, on a message before they copy it.
-func (r *Receiver) Twin(ctx context.Context, at backend.Location, folders []backend.FolderRef, messageID string, size int64, begun bool) (_ backend.FolderRef, err error) {
+// Copied implements backend.Claimer. The marks are moveWithToken's: random
+// keywords that only the user's devices set. A server that keeps no keywords
+// gives no proof.
+func (r *Receiver) Copied(ctx context.Context, at backend.Location, to backend.FolderRef, mark string) (_ string, err error) {
 	defer r.trace(&err)
 	c, wd, err := r.guarded(ctx)
 	if err != nil {
@@ -194,72 +195,45 @@ func (r *Receiver) Twin(ctx context.Context, at backend.Location, folders []back
 		return "", uncertain(at.Folder, err)
 	}
 	marks := slices.DeleteFunc(slices.Clone(here[0].Flags), func(f imap.Flag) bool { return !strings.HasPrefix(strings.ToLower(string(f)), copyTokenPrefix) })
-
+	look := marks
+	if mark != "" {
+		look = []imap.Flag{imap.Flag(mark)}
+	}
+	if len(look) == 0 {
+		return "", nil
+	}
 	sec := &imap.FetchItemBodySection{Peek: true}
-	read := func(uids ...imap.UID) ([]*imapclient.FetchMessageBuffer, error) { // in the selected folder
-		return c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, Flags: true, BodySection: []*imap.FetchItemBodySection{sec}}).Collect()
+	read := func(uids []imap.UID) ([]*imapclient.FetchMessageBuffer, error) { // in the selected folder
+		return c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{sec}}).Collect()
 	}
-	var raw []byte // the message at at, read once there is one to compare
-	in := func(folder backend.FolderRef) (bool, error) {
-		refs, err := find(c, folder, messageID, size)
+	mine, err := read([]imap.UID{uid})
+	if err != nil || len(mine) == 0 {
+		return "", uncertain(at.Folder, err)
+	}
+	raw := mine[0].FindBodySection(sec)
+	if _, err := c.Select(string(to), &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+		return "", uncertain(to, err)
+	}
+	for _, m := range look {
+		found, err := c.UIDSearch(&imap.SearchCriteria{Flag: []imap.Flag{m}, NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
 		if err != nil {
-			return false, err
+			return "", uncertain(to, err)
 		}
-		var uids []imap.UID
-		for _, ref := range refs {
-			if _, u := Decode(string(ref)); folder != at.Folder || imap.UID(u) != uid {
-				uids = append(uids, imap.UID(u))
-			}
-		}
+		uids := found.AllUIDs()
 		if len(uids) == 0 {
-			return false, nil
+			continue
 		}
-		found, err := read(uids...)
+		copies, err := read(uids)
 		if err != nil {
-			return false, err
+			return "", uncertain(to, err)
 		}
-		if raw == nil {
-			if _, err := selectAt(c, at); err != nil {
-				return false, err
-			}
-			msgs, err := read(uid)
-			if err != nil || len(msgs) == 0 {
-				return false, err
-			}
-			raw = msgs[0].FindBodySection(sec)
-		}
-		return len(raw) > 0 && slices.ContainsFunc(found, func(m *imapclient.FetchMessageBuffer) bool {
-			return !isDeleted(m.Flags) && bytes.Equal(m.FindBodySection(sec), raw)
-		}), nil
-	}
-	look := slices.Clone(folders)
-	if begun || len(marks) > 0 {
-		list, err := c.List("", "*", nil).Collect()
-		if err != nil {
-			return "", err
-		}
-		for _, d := range list {
-			if f := backend.FolderRef(d.Mailbox); Selectable(d) && !slices.Contains(look, f) {
-				look = append(look, f)
-			}
-		}
-	}
-	for i, folder := range look {
-		twin, err := in(folder)
-		var refused *imap.Error
-		if i >= len(folders) && errors.As(err, &refused) {
-			continue // one that does not open must not keep the mail away
-		}
-		if err != nil {
-			return "", uncertain(folder, err)
-		}
-		if !twin {
+		if len(raw) == 0 || !slices.ContainsFunc(copies, func(f *imapclient.FetchMessageBuffer) bool { return bytes.Equal(f.FindBodySection(sec), raw) }) {
 			continue
 		}
 		if _, err := selectAt(c, at); err != nil {
 			return "", uncertain(at.Folder, err)
 		}
-		return folder, storeFlags(c, uid, imap.StoreFlagsDel, marks)
+		return string(m), storeFlags(c, uid, imap.StoreFlagsDel, marks)
 	}
 	return "", nil
 }

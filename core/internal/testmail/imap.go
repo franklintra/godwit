@@ -30,6 +30,7 @@ type config struct {
 	sent                                             *IMAP                   // SMTP only: SaveToSent target
 	loginOnly                                        bool                    // SMTP only: AUTH LOGIN instead of PLAIN
 	quota                                            *[2]int64               // IMAP only: STORAGE usage and limit, in KiB
+	noKeywords                                       bool                    // IMAP only: PERMANENTFLAGS without \*
 }
 
 // Option customises StartIMAP and StartSMTP; each option says which servers it affects.
@@ -65,6 +66,10 @@ func WithoutUIDPlus() Option { return func(c *config) { c.uidplus, c.copyuid = f
 
 // WithoutCOPYUID keeps UIDPLUS advertised but suppresses COPYUID response codes.
 func WithoutCOPYUID() Option { return func(c *config) { c.copyuid = false } }
+
+// WithoutKeywords makes the IMAP server say that it keeps no keywords of a
+// client's.
+func WithoutKeywords() Option { return func(c *config) { c.noKeywords = true } }
 
 // WithoutIdle removes IDLE from the advertised capabilities (the server adds it
 // on its own, so the connection strips it from CAPABILITY lines).
@@ -381,6 +386,9 @@ func (c *tconn) rewrite(b []byte) []byte {
 			}
 			return append(l[:len(l):len(l)], " ID"...) // copy: l aliases line; ID is answered by Read
 		})
+		if c.s.cfg.noKeywords && bytes.HasPrefix(line, []byte("* OK [PERMANENTFLAGS")) {
+			line = bytes.Replace(line, []byte(` \*`), nil, 1)
+		}
 		if c.stripCopyUID.Load() {
 			line = uidCodes.ReplaceAll(line, []byte("* OK "))
 		}

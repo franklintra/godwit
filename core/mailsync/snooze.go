@@ -378,20 +378,21 @@ func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64
 // others from doing it: far longer than a COPY and an EXPUNGE take. Tests lower it.
 var ClaimLease = 15 * time.Minute
 
-// TwinSettles is how long a message has been seen in the snooze folder and in
-// another before the one that waits is removed: longer than a device that goes
-// on after it stopped takes to delete the one it copied. Tests lower it.
-var TwinSettles = 2 * time.Minute
+// CopySettles is how long the copy that a cut off return left in the inbox has
+// been seen there before the one that waits is removed: longer than a device
+// that goes on after it stopped takes to delete the one it copied. Tests lower it.
+var CopySettles = 2 * time.Minute
 
 // claimBack makes sure that taking o's message out of the snooze folder, from
-// at, leaves one copy of it. Several devices bring it back at the same minute,
-// perhaps as the user moves it himself, and a server without MOVE copies a
-// message before it deletes it. There a device first claims the message, and
-// then only copies it when there is no other copy: a device that stopped
-// halfway left one in the inbox, or where the user has moved it since, and
-// then the one that waits is removed (backend.Claimer.Twin). proceed is false
-// while there is something to wait for. release gives the claim back once the
-// move ended.
+// at, leaves it somewhere, and once if it can. Several devices bring it back at
+// the same minute, perhaps as the user moves it himself, and a server without
+// MOVE copies a message before it deletes it. There a device first claims the
+// message. Then it copies it, unless the inbox has the copy that a move of
+// this very message left there when its device stopped halfway: then the one
+// that waits is removed (backend.Claimer.Copied). Nothing else is proof, above
+// all not the same mail in another folder: the mail would be gone from the
+// inbox, where a second one does no harm. proceed is false while there is
+// something to wait for. release gives the claim back once the move ended.
 func (p *pusher) claimBack(ctx context.Context, o op, at backend.Location) (release func(), proceed bool, err error) {
 	nothing := func() {}
 	cl, ok := p.recv.(backend.Claimer)
@@ -401,11 +402,11 @@ func (p *pusher) claimBack(ctx context.Context, o op, at backend.Location) (rele
 	if atomic, err := cl.AtomicMove(ctx); err != nil || atomic {
 		return nothing, err == nil, err
 	}
-	r, err := p.db.Query(ctx, `SELECT m.message_id, m.size, a.email, (SELECT value FROM meta WHERE key = 'install_id') FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?`, o.msg)
+	r, err := p.db.Query(ctx, `SELECT m.message_id, a.email, (SELECT value FROM meta WHERE key = 'install_id') FROM messages m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?`, o.msg)
 	if err != nil || len(r.Values) == 0 || store.Str(r.Values[0][0]) == "" {
 		return nothing, err == nil, err
 	}
-	mid, size, email, owner := store.Str(r.Values[0][0]), store.Int(r.Values[0][1]), store.Str(r.Values[0][2]), store.Str(r.Values[0][3])
+	mid, email, owner := store.Str(r.Values[0][0]), store.Str(r.Values[0][1]), store.Str(r.Values[0][2])
 	dst, err := p.destination(ctx, o.dst)
 	if err != nil || dst.ref == "" {
 		return nothing, err == nil, err // pushOp fails it
@@ -437,23 +438,23 @@ func (p *pusher) claimBack(ctx context.Context, o op, at backend.Location) (rele
 	}
 	var mp movePayload
 	_ = json.Unmarshal([]byte(o.payload), &mp)
-	places := []backend.FolderRef{dst.ref}
-	if mp.TwinIn != "" && mp.TwinIn != string(dst.ref) {
-		places = append(places, backend.FolderRef(mp.TwinIn))
-	}
-	twin, err := cl.Twin(ctx, at, places, mid, size, mp.Before != nil)
+	mark, err := cl.Copied(ctx, at, dst.ref, mp.Mark)
 	switch now := time.Now(); {
 	case err != nil:
-		if err = refusedLook(o, err); err == nil { // perhaps the folder of the twin is gone: looked for anew
-			_, err = p.db.Execute(ctx, "UPDATE ops SET payload = json_remove(payload, '$.twin', '$.twin_in') WHERE id = ?", o.id)
+		err = refusedLook(o, err)
+	case mark == "":
+		if mp.Mark != "" { // that copy is gone: the next look starts anew
+			if _, err := p.db.Execute(ctx, "UPDATE ops SET payload = json_remove(payload, '$.mark', '$.marked_at') WHERE id = ?", o.id); err != nil {
+				release()
+				return nothing, false, err
+			}
 		}
-	case twin == "":
 		return release, true, nil
-	case mp.TwinIn != string(twin):
+	case mp.Mark != mark:
 		// The one that waits goes, but not at once: the device that left the
 		// other may be deleting it just now.
-		_, err = p.db.Execute(ctx, "UPDATE ops SET payload = json_set(payload, '$.twin', ?, '$.twin_in', ?) WHERE id = ?", now.UnixMilli(), string(twin), o.id)
-	case claimed && now.Sub(time.UnixMilli(mp.Twin)) >= TwinSettles:
+		_, err = p.db.Execute(ctx, "UPDATE ops SET payload = json_set(payload, '$.mark', ?, '$.marked_at', ?) WHERE id = ?", mark, now.UnixMilli(), o.id)
+	case claimed && now.Sub(time.UnixMilli(mp.MarkedAt)) >= CopySettles:
 		var res backend.Result
 		if res, err = p.recv.Apply(ctx, backend.Purge{At: at}); err != nil {
 			break
@@ -461,7 +462,7 @@ func (p *pusher) claimBack(ctx context.Context, o op, at backend.Location) (rele
 		if res.Outcome == backend.Done {
 			return release, true, nil // the move finds it gone, and ends
 		}
-		slog.Warn("a mail that is in another folder was left in the snooze folder", "account", o.accountID, "reason", res.Reason)
+		slog.Warn("a mail whose copy is in the inbox was left in the snooze folder", "account", o.accountID, "reason", res.Reason)
 	}
 	release()
 	return nothing, false, err

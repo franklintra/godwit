@@ -234,6 +234,11 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 		if o.payload != "" {
 			_ = json.Unmarshal([]byte(o.payload), &mp)
 		}
+		if o.back && mp.Before != nil && mp.Before.Token == "" {
+			// A server without keywords: no telling whether the last attempt left a
+			// copy in the inbox. The mail comes back, twice at worst (ADR 0076).
+			mp.Before = nil
+		}
 		w = backend.Move{
 			At: loc, To: dst.ref, Cursor: dst.cursor, Before: mp.Before,
 			BeforeCopy: func(b backend.MoveBaseline) error { return saveBaseline(ctx, db, o.id, b) },

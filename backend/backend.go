@@ -633,15 +633,16 @@ type Claimer interface {
 	Claim(ctx context.Context, c Claim) (won bool, err error)
 	// Release takes the device's wishes back, once it is done.
 	Release(ctx context.Context, c Claim) error
-	// Twin finds a folder that holds the message at at once more, as a device
-	// leaves it that stops in the middle of a move, "" for none: the same byte
-	// for byte and not flagged as deleted. messageID and size only find it,
-	// since a stranger can send a mail that has both. It looks in folders, and
-	// in every other one when begun says that this device may have copied the
-	// message, or the message at at has the mark of another that did: the copy
-	// may have been moved on since. That device may yet go on and delete the
-	// one it copied, if it finds its mark on the message at at: Twin removes
-	// the marks there, so that it makes a new copy first. The next look has to
-	// name the folder found.
-	Twin(ctx context.Context, at Location, folders []FolderRef, messageID string, size int64, begun bool) (FolderRef, error)
+	// Copied finds in folder to the copy of the message at at that a move left
+	// there when its device stopped before it deleted the one at at, and returns
+	// the mark that proves it, "" for none. A move marks the message before it
+	// copies it, so that the copy has the mark too, and no sender can set one. A
+	// message that is only the same proves nothing, wherever it is: the user may
+	// have it twice. Nor does a copy flagged as deleted. With mark, the one that
+	// an earlier look returned is looked for.
+	//
+	// The device that stopped may yet go on and delete the copy, if it finds its
+	// mark on the message at at: Copied takes the marks off there, so that it
+	// makes a new copy first.
+	Copied(ctx context.Context, at Location, to FolderRef, mark string) (string, error)
 }

@@ -369,7 +369,8 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 		tok = op.Before.Token
 	}
 	if tok != "" {
-		sr, err := c.UIDSearch(&imap.SearchCriteria{Flag: []imap.Flag{imap.Flag(tok)}}, nil).Wait()
+		// A copy flagged as deleted may be gone any time: that one proves nothing.
+		sr, err := c.UIDSearch(&imap.SearchCriteria{Flag: []imap.Flag{imap.Flag(tok)}, NotFlag: []imap.Flag{imap.FlagDeleted}}, nil).Wait()
 		if err != nil {
 			return backend.Result{}, err
 		}
@@ -389,6 +390,16 @@ func moveWithToken(c *imapclient.Client, op backend.Move, uid imap.UID, set imap
 				return backend.Result{}, err
 			}
 			return backend.Result{Outcome: backend.Unlocated}, nil
+		}
+		if slices.Contains(srcFlags, imap.FlagDeleted) {
+			// The last attempt flagged it once it had its copy, which another
+			// device has taken on since. The new copy must not carry the flag.
+			if _, err := selectAt(c, op.At); err != nil {
+				return backend.Result{}, err
+			}
+			if err := storeFlags(c, uid, imap.StoreFlagsDel, []imap.Flag{imap.FlagDeleted}); err != nil {
+				return backend.Result{}, err
+			}
 		}
 	} else {
 		var err error
