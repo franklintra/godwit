@@ -33,7 +33,7 @@ struct ReadingSettings: View {
                 }
             } header: { Text("Images distantes") } footer: { Text("Les images des indésirables ne se chargent jamais seules.") }
             Section {
-                Picker("Mail dans une autre langue", selection: draft.binding(\.translateMode, or: "offer")) {
+                Picker("Message dans une autre langue", selection: draft.binding(\.translateMode, or: "offer")) {
                     Text("Proposer de traduire").tag("offer")
                     Text("Traduire à l'ouverture").tag("auto")
                     Text("Ne rien faire").tag("off")
@@ -45,7 +45,7 @@ struct ReadingSettings: View {
                     LabeledContent("Langues que je lis") { Text(verbatim: draft.value.noTranslate.map { WitLanguages.name($0) }.joined(separator: ", ")).lineLimit(1) }
                 }
             } header: { Text("Traduction") } footer: {
-                Text(draft.value.translateMode == "auto" ? "Le texte de chaque mail dans une autre langue part vers le modèle de Wit dès que vous l'ouvrez."
+                Text(draft.value.translateMode == "auto" ? "Le texte de chaque message dans une autre langue part vers le modèle de Wit dès que vous l'ouvrez."
                     : "La langue est reconnue sur l'appareil. Le texte part vers le modèle de Wit seulement quand vous touchez « Traduire ».")
             }
         }
@@ -73,7 +73,7 @@ private struct ReadLanguages: View {
                     .disabled(isTarget)
                     .accessibilityAddTraits(isOn || isTarget ? .isSelected : [])
                 }
-            } footer: { Text("Godwit ne propose pas de traduire un mail dans ces langues.") }
+            } footer: { Text("Godwit ne propose pas de traduire un message dans ces langues.") }
         }
         .navigationTitle("Langues que je lis").navigationBarTitleDisplayMode(.inline)
     }

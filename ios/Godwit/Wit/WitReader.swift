@@ -181,8 +181,8 @@ struct WitTranslationLine: View {
         } else if let found = wit.offer(for: mail.id) {
             ReaderNotice(icon: "translate", color: .accentColor) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: "Ce mail est en \(WitLanguages.name(found.lang)).").font(.subheadline)
-                    Button("Traduire en \(WitLanguages.name(found.to))") { translate(found.to) }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                    Text(verbatim: "Ce message est en \(WitLanguages.name(found.lang)).").font(.subheadline)
+                    Button("Traduire en \(WitLanguages.name(found.to))") { translate(found.to) }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).padding(.bottom, -10)
                 }
                 Spacer(minLength: 4)
                 Menu("Autres choix", systemImage: "ellipsis") {

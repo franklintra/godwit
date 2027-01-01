@@ -22,7 +22,8 @@ final class Wit {
     /// The one of the page « Wit ».
     private(set) var page = WitSession()
     @ObservationIgnored private var readings: [WitReading] = []
-    @ObservationIgnored private var left = Date.distantPast
+    /// When the page was left; in the future while it shows, or before it first did.
+    @ObservationIgnored private var left = Date.distantFuture
     @ObservationIgnored private let refresher = Refresher()
 
     /// Made-up data on a build machine: nothing is asked of the engine (Wit/WitDemo.swift).
@@ -86,6 +87,7 @@ final class Wit {
     }
 
     private func showPage(_ router: Router) {
+        left = .distantFuture
         router.mailbox = .wit
         router.compactColumn = .detail
         // A row chosen in the sidebar leads to the next column by itself, after this.

@@ -214,7 +214,7 @@ struct WitWriteSheet: View {
             HStack(spacing: 10) { choice }
             VStack(spacing: 10) { choice }
         }
-        .buttonBorderShape(.capsule).controlSize(.large).lineLimit(1)
+        .buttonBorderShape(.capsule).controlSize(.large).lineLimit(1).minimumScaleFactor(0.8)
         .disabled(writer.isBusy)
         .padding(.horizontal).padding(.bottom, 8).frame(maxWidth: 640)
     }

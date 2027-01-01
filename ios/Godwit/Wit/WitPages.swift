@@ -160,8 +160,9 @@ struct WitConversations: View {
                 Text(verbatim: c.title.isEmpty ? "Conversation" : c.title).lineLimit(2)
                 if c.awaiting { Text("Attend votre accord").font(.footnote).foregroundStyle(.orange) }
             }
+            .layoutPriority(1)
             Spacer(minLength: 8)
-            if c.answering { ProgressView() } else { Text(verbatim: ReaderWords.short(c.updatedAt.date)).font(.footnote).foregroundStyle(.secondary) }
+            if c.answering { ProgressView() } else { Text(verbatim: ReaderWords.short(c.updatedAt.date)).font(.footnote).foregroundStyle(.secondary).fixedSize() }
         }
         .frame(minHeight: 36).contentShape(.rect)
         .accessibilityElement(children: .combine)

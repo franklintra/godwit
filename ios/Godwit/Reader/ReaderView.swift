@@ -49,6 +49,8 @@ private struct ReaderPane: View {
     @Environment(\.scenePhase) private var phase
 
     @State private var sheet: ReaderSheet?
+    /// An iPad's column with no room for every button: those that answer the mail stay, and the others go to the menu.
+    @State private var isNarrow = false
     /// A mail to write once the sheet that asked for it has closed.
     @State private var next: ComposeRequest?
     /// A move or a snooze to do once its sheet has closed: the reader then goes away.
@@ -82,6 +84,7 @@ private struct ReaderPane: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { bar }
+            .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { isNarrow = $0 && width == .regular }
             .task(id: model.changes) { await talk.load() }
             .task { await talk.loadPeople() }
             .witReads(talk)
@@ -230,7 +233,7 @@ private struct ReaderPane: View {
         // As Apple Mail: the actions are at the bottom of an iPhone, at the top of an iPad.
         let place: ToolbarItemPlacement = width == .compact ? .bottomBar : .topBarTrailing
         let listed = router.listed
-        if let at = listed.firstIndex(of: .init(thread: talk.id, message: talk.messageID)) {
+        if !isNarrow, let at = listed.firstIndex(of: .init(thread: talk.id, message: talk.messageID)) {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Message précédent", systemImage: "chevron.up") { router.open(listed[at - 1]) }.disabled(at == 0)
                 Button("Message suivant", systemImage: "chevron.down") { router.open(listed[at + 1]) }.disabled(at + 1 >= listed.count)
@@ -238,7 +241,7 @@ private struct ReaderPane: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("Plus d'actions", systemImage: "ellipsis") { menu }.disabled(talk.mails.isEmpty)
-                .popover(isPresented: popover(.labels, .snooze)) { inPopover }
+                .popover(isPresented: isNarrow ? popover(.labels, .snooze, .move) : popover(.labels, .snooze)) { inPopover }
         }
         ToolbarItemGroup(placement: place) {
             Group {
@@ -251,8 +254,10 @@ private struct ReaderPane: View {
                 } else if !talk.isOwn {
                     Button("Archiver", systemImage: "archivebox") { act(.archive) }
                 }
-                Button("Déplacer", systemImage: "folder") { sheet = .move }
-                    .popover(isPresented: popover(.move)) { inPopover }
+                if !isNarrow {
+                    Button("Déplacer", systemImage: "folder") { sheet = .move }
+                        .popover(isPresented: popover(.move)) { inPopover }
+                }
             }
             .disabled(talk.acted.isEmpty)
         }
@@ -285,6 +290,7 @@ private struct ReaderPane: View {
             Button("Étiquettes", systemImage: "tag") { sheet = .labels }
         }
         WitReaderActions(talk: talk)
+        if isNarrow { Button("Déplacer…", systemImage: "folder") { sheet = .move }.disabled(talk.acted.isEmpty) }
         if isAway {
             Button("Changer l'heure…", systemImage: "clock") { sheet = .snooze }
         } else if talk.isInInbox {

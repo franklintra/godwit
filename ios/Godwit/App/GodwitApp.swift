@@ -136,6 +136,11 @@ struct MailView: View {
     /// A list is as wide as its window lets it, so that a subject can be read.
     private var listWidth: CGFloat { min(max(space * 0.3, 340), 400) }
 
+    private func arrange() {
+        guard space > 0, width == .regular else { return }
+        if router.hasWitColumn { router.columns = isWide ? .doubleColumn : .detailOnly } else { router.columns = isWide && wantsSidebar ? .all : .doubleColumn }
+    }
+
     var body: some View {
         @Bindable var router = router
         NavigationSplitView(columnVisibility: $router.columns, preferredCompactColumn: $router.compactColumn) {
@@ -162,11 +167,11 @@ struct MailView: View {
         .overlay(alignment: .bottom) { UndoToast() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { space = $0 }
         // Three columns where they fit; in a narrower window the sidebar comes over the list, when asked.
-        .onChange(of: isWide, initial: true) { _, wide in
-            guard space > 0, width == .regular else { return }
-            router.columns = wide && wantsSidebar ? .all : .doubleColumn
-        }
-        .onChange(of: router.columns) { _, now in if isWide, MailDrag.shared.load == nil { wantsSidebar = now == .all } }
+        // iOS brings back the columns of the last time, which can be of an iPad held the other way.
+        .onChange(of: space > 0 ? isWide : nil, initial: true) { arrange() }
+        // Wit takes its place from the sidebar, then from the list, and never from the mail.
+        .onChange(of: router.hasWitColumn) { arrange() }
+        .onChange(of: router.columns) { _, now in if isWide, !router.hasWitColumn, MailDrag.shared.load == nil { wantsSidebar = now == .all } }
         .onChange(of: [router.mailbox.hashValue, router.thread ?? 0, router.message ?? 0], initial: true) { router.moved() }
     }
 }

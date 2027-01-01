@@ -12,7 +12,7 @@ bundle=org.tranie.godwit
 # wit wit-answer wit-approval wit-cleanup wit-panel wit-summary wit-compose wit-settings wit-setup.
 # Each costs about 7 s of a paid machine: at most 14 here and 8 for the iPad, each new screen in light and in dark on one of them.
 screens="inbox sidebar thread foreign invitation wit:dark wit-answer wit-approval wit-panel wit-summary wit-compose wit-settings wit-setup:dark"
-pad_screens="pad-mail pad-mail:dark pad-several foreign wit-answer wit-panel:dark pad-window pad-compose"
+pad_screens="pad-mail pad-mail:dark pad-several foreign wit-answer wit-panel:dark pad-compose"
 mkdir -p build/shots
 rm -f build/shots/*
 # A debug app also looks for its frameworks where it was built, and would load
