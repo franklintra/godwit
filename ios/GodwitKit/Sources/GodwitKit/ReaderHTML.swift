@@ -36,9 +36,8 @@ public enum ReaderHTML {
 
     /// Points every image that is not in the body itself at the app. size is
     /// what is known of a web image's pixels: its space is kept before it loads.
-    /// key tells this page's images from those of the one before. Without web,
-    /// the web images are left out, for a body that still has those not allowed.
-    public static func prepare(_ safe: String, key: Int, web: Bool = true, size: (String) -> (width: Int, height: Int)? = { _ in nil }) -> Prepared {
+    /// key tells this page's images from those of the one before.
+    public static func prepare(_ safe: String, key: Int, size: (String) -> (width: Int, height: Int)? = { _ in nil }) -> Prepared {
         var tokens: [String: String] = [:]
         func proxy(_ src: String) -> String? {
             if let t = tokens[src] { return "\(imageScheme)://m/\(t)" }
@@ -51,7 +50,7 @@ public enum ReaderHTML {
             var changed = false
             if tag.name == "img", let src = tag["src"], !src.lowercased().hasPrefix("data:") {
                 changed = true
-                tag["src"] = web && isWeb(src) || src.hasPrefix("cid:") ? proxy(src) : nil
+                tag["src"] = isWeb(src) || src.hasPrefix("cid:") ? proxy(src) : nil
                 let style = tag["style"]?.lowercased() ?? ""
                 if tag["src"] != nil, tag["width"] == nil, tag["height"] == nil, !style.contains("width"), !style.contains("height"), let s = size(src) {
                     tag["width"] = String(s.width)
@@ -61,7 +60,7 @@ public enum ReaderHTML {
             if let bg = tag["data-bg"] {
                 changed = true
                 tag["data-bg"] = nil
-                if web, isWeb(bg), let u = proxy(bg) {
+                if isWeb(bg), let u = proxy(bg) {
                     var style = (tag["style"] ?? "").trimmingCharacters(in: .whitespaces)
                     while style.hasSuffix(";") { style.removeLast() }
                     tag["style"] = (style.isEmpty ? "" : style + ";") + "background-image:url(\(u))"
