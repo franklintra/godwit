@@ -326,3 +326,71 @@ func TestSyncAccountServerNotKept(t *testing.T) {
 	defer phone.net.mu.Unlock()
 	require.LessOrEqual(t, phone.net.asked-before, 3)
 }
+
+// A mail does not wait for its files to reach the account's server, which on a
+// poor line takes longer than it waits for anything.
+func TestSyncAccountSendLargeFile(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	file := filepath.Join(t.TempDir(), "large.txt")
+	require.NoError(t, os.WriteFile(file, []byte("large"), 0o600))
+	slow := func(on bool) {
+		mac.net.mu.Lock()
+		defer mac.net.mu.Unlock()
+		mac.net.fault = func(r *http.Request) (bool, bool) { return false, on && r.Method == http.MethodPut }
+	}
+	attach := func(subject string) int64 {
+		slow(false)
+		mac.write(subject, "text")
+		settle(ds...)
+		slow(true)
+		_, err := mac.s.AddAttachment(bg, mac.draft(subject).ID, file, false)
+		require.NoError(t, err)
+		id := mac.draft(subject).ID
+		require.NoError(t, mac.s.Send(bg, id))
+		return id
+	}
+	attach("one")
+	mac.post()
+	require.Len(t, e.inbox.Messages(), 1)
+	settle(ds...)
+	require.Empty(t, mac.drafts())
+	require.Empty(t, phone.drafts())
+
+	// It still leaves from one device, and what the other one sent is not lost here.
+	attach("two")
+	phone.send(phone.draft("two"))
+	phone.post()
+	require.Len(t, e.inbox.Messages(), 2)
+	mac.post()
+	require.Len(t, e.inbox.Messages(), 2)
+	require.Empty(t, mac.outbox())
+	require.Len(t, mac.draft("two").Attachments, 1)
+
+	// Taken back on the phone, both are there.
+	slow(false)
+	require.NoError(t, mac.s.DeleteDraft(bg, mac.draft("two").ID))
+	settle(ds...)
+	three := attach("three")
+	mac.clock.Advance(UndoSendWindow + time.Second)
+	ok, err := mac.s.askLeave(bg, three, mac.outbox()[0].ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	phone.sync()
+	require.True(t, phone.draft("three").SendingStarted)
+	require.NoError(t, phone.s.TakeDraftBack(bg, phone.draft("three").ID))
+	ok, err = mac.s.askLeave(bg, three, mac.outbox()[0].ID)
+	require.NoError(t, err)
+	require.False(t, ok)
+	slow(false)
+	settle(ds...)
+	for _, d := range ds {
+		files := 0
+		for _, dr := range d.drafts() {
+			files += len(dr.Attachments)
+		}
+		require.Len(t, d.drafts(), 2, d.name)
+		require.Equal(t, 1, files, d.name)
+	}
+}

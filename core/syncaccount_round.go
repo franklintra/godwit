@@ -60,6 +60,7 @@ const (
 	syncGone  = "-"  // deleted here
 	syncSent  = "-s" // a draft that left from here
 	syncOther = "~"  // not what this device has: there is something to tell
+	syncClaim = "~c" // that this device sends the draft, and not yet what is in it (claimData)
 )
 
 // syncRow is a row of sync_records.
@@ -215,6 +216,8 @@ type syncRound struct {
 	again   bool             // a draft changed while it was being put in place
 	came    bool             // the account had something new
 	moved   bool             // something was written or put in place
+	claims  *syncRow         // a draft whose mail waits: that it leaves is told before its files are there
+	claimed bool             // and the server took it
 }
 
 func (r *syncRound) me() string { return r.cfg.Device }
@@ -771,8 +774,12 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 			if missing, err := r.unsent(ctx, row.scope, blobs); err != nil {
 				return false, err
 			} else if len(missing) > 0 {
-				r.files = append(r.files, missing...)
-				continue
+				if row != r.claims || row.env == nil || row.gone {
+					r.files = append(r.files, missing...)
+					continue
+				}
+				env.Data, blobs, news = claimData(row.env.Data, env.Data), r.draftBlobs(row), false
+				row.pushed = syncClaim
 			}
 			raw, err := json.Marshal(env)
 			if err != nil {
@@ -847,6 +854,7 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 				if row.gone {
 					row.local = 0
 				}
+				r.claimed = r.claimed || row == r.claims
 				if row.leave == leaveAsked {
 					save = append(save, row.setLeave(leaveGranted))
 				}

@@ -138,6 +138,17 @@ func (d *syncDraft) textHash() string {
 	return syncHash(b)
 }
 
+// claimData is was, a draft as the others know it, held as now is: this device sends
+// it, and has files for it that take a while to reach the server.
+func claimData(was, now json.RawMessage) json.RawMessage {
+	d := syncData[map[string]json.RawMessage](was)
+	if d["hold"] = syncData[map[string]json.RawMessage](now)["hold"]; d["hold"] == nil {
+		delete(d, "hold")
+	}
+	b, _ := json.Marshal(d)
+	return b
+}
+
 func sentData(text string) json.RawMessage {
 	b, _ := json.Marshal(syncDraft{Sent: true, Text: text})
 	return b
@@ -1097,6 +1108,7 @@ func (s *Service) askLeave(ctx context.Context, id, item int64) (bool, error) {
 		if !row.dirty() {
 			row.seen = syncOther // what it says is known: it is the version that counts
 		}
+		r.claims = row
 		again, err := r.push(ctx, syncClaimTimeout, func(o *syncRow) bool { return o == row })
 		if err != nil {
 			return false, err
@@ -1107,7 +1119,7 @@ func (s *Service) askLeave(ctx context.Context, id, item int64) (bool, error) {
 			}
 			continue
 		}
-		if !again && row.applied && !row.dirty() && row.base == row.version {
+		if !again && r.claimed && row.applied && row.base == row.version {
 			return true, nil
 		}
 	}
