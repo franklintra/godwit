@@ -140,7 +140,7 @@ func TestMailRead(t *testing.T) {
 func TestCompose(t *testing.T) {
 	runContract(t, func(t *testing.T, api contract.API, env *coretest.Env) any {
 		// As the full role writes it, typed too: a program's draft (ADR 0043).
-		ctx := core.WithExternalSource(t.Context(), core.AuditLocalAPI)
+		ctx := core.WithProgramName(core.WithExternalSource(t.Context(), core.AuditLocalAPI), "contract-test") // as the Local API marks it
 		acc := env.AddAccount(t, "alice@example.com")
 		out := map[string]any{}
 		d, err := api.NewDraft(ctx, acc.ID, "new", 0)
