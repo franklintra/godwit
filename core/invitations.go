@@ -75,7 +75,8 @@ type Invitation struct {
 	Attendees      []gomail.Invitee
 	More           int // attendees left out
 	// Mine is the attendee that is the user, as the organizer wrote it, ""
-	// when none is. Organizing: the user is the organizer.
+	// when none is. Organizing: the user is the organizer; he has a Mine too when
+	// he invites another of his addresses.
 	Mine       string
 	Organizing bool
 	// Status is the user's answer as known here (needs-action, accepted,
@@ -261,7 +262,7 @@ func (s *Service) openInvite(ctx context.Context, messageID int64) (*openInvite,
 		return nil, err
 	}
 	mine, ok := me.invited(e)
-	if !ok || o.inv.Organizing {
+	if !ok || o.inv.Organizing && m.sent {
 		return o, s.laterVersion(ctx, o)
 	}
 	o.inv.Mine, o.inv.Status = mine.Email, mine.Status
@@ -474,12 +475,14 @@ func mailboxOf(k string) string {
 }
 
 // invited is the attendee that is the user: one that can answer before one
-// that cannot, one written as his address is before a variant of it.
+// that cannot, one written as his address is before a variant of it. Never the
+// organizer's own line, who may invite himself at another of his addresses.
 func (u userAddresses) invited(e gomail.InviteEvent) (gomail.Invitee, bool) {
 	best, rank := gomail.Invitee{}, 0
+	organizer := mailboxOf(gomail.AddrKey(e.Organizer.Email))
 	for _, a := range slices.Concat(e.Attendees, e.Rest) {
 		k, ok := u.find(a.Email)
-		if !ok {
+		if !ok || organizer != "" && mailboxOf(k) == organizer {
 			continue
 		}
 		n := 1

@@ -484,6 +484,29 @@ func TestInvitationOfAnotherAddress(t *testing.T) {
 	assert.False(t, v.CanAnswer, "it cannot send")
 }
 
+// He invites himself, from one of his accounts to another: the one invited
+// answers, and the copy in Sent asks for nothing.
+func TestInvitationFromHisOtherAddress(t *testing.T) {
+	e := newSendEnv(t, true)
+	_, err := e.s.AddIdentity(bg, e.acc.ID, IdentityInput{Email: "team@example.com"})
+	require.NoError(t, err)
+	cal := calFile(t, "google.ics", "camille@atelier.example", "team@example.com")
+	e.put(t, "INBOX", invitation("self@x", "Team <team@example.com>", "alice@example.com", cal))
+	e.put(t, "Sent", invitation("selfsent@x", "Team <team@example.com>", "alice@example.com", strings.ReplaceAll(cal, "4kq0f2u8", "sent")))
+	e.sync(t)
+	v := e.invitation(t, e.idOf(t, "self@x"))
+	assert.True(t, v.Organizing)
+	assert.Equal(t, "alice@example.com", v.Mine, "not the organizer's own line")
+	require.True(t, v.CanAnswer)
+	assert.False(t, e.invitation(t, e.idOf(t, "selfsent@x")).CanAnswer)
+	_, err = e.s.AnswerInvitation(bg, v.MessageID, "accepted", "", "")
+	require.NoError(t, err)
+	p, got := e.sent(t, 1)
+	assert.Equal(t, "Alice <alice@example.com>", p.From)
+	assert.Equal(t, []string{"team@example.com"}, p.To)
+	assert.Equal(t, "alice@example.com", got.Event.Attendees[0].Email)
+}
+
 // A meeting of a whole company: he can answer wherever he is in its list.
 func TestInvitationToManyPeople(t *testing.T) {
 	e := newSendEnv(t, false)
