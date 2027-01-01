@@ -272,8 +272,8 @@ How the phone does it:
 - The user reads French and English. A mail in any other language shows a button, « Traduire en anglais », over its text, on the Mac and
   the phone. The language is found **on the device**: nothing leaves it before the tap.
 - Settings: `NoTranslate` (the languages he reads, `fr` and `en` for him), `TranslateTo` ("" the reading language; `en` for him), and
-  `TranslateMode`: "offer" (the button, the default), "auto" (translates when the mail opens) or "off". They travel to his other devices,
-  where "auto" arrives as "offer": only the user turns on AI that runs unasked. The target language, the reading language and the
+  `TranslateMode`: "offer" (the button, the default), "auto" (translates when the mail opens) or "off". The first two follow him to his other devices.
+  The mode stays each device's own, and a set-up code hands "auto" over as "offer": only the user turns on AI that runs unasked. The target language, the reading language and the
   interface's count as read without being in `NoTranslate`.
 - core: `MailLanguage(messageID) → MailLanguage{Lang, Offer, Auto, To}`, from the mail's text, stored with the message. `Lang` is "" when it
   is not sure. `Offer`: show the button. `Auto`: translate now, without a tap ("auto", never for junk). `To` is the language to ask for.
