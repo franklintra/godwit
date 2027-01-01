@@ -100,7 +100,9 @@ the push key), and a named pasteboard of the team for shared files. The engine's
   of role `snoozed` gets no row. In a list, `Returned` marks a conversation that came back, and `LastDate` already
   sorts it. After `Snooze`, `UndoSnooze`, `Unsnooze` and `UndoUnsnooze`, and on a `snoozed.changed` of the kind `returned`,
   call `SyncSnoozed()` inside a background task: until then the mail is still where it was on the other devices. It
-  costs no connection when there is nothing to tell. Keep what `Unsnooze` returns for `UndoUnsnooze`.
+  costs no connection when there is nothing to tell. Keep what `Unsnooze` returns for `UndoUnsnooze`. A `snoozed.changed`
+  with an error is for the user: of the kind `moved`, he had moved the mail on another device before, and it stays there;
+  else the server refused, and the mail is back.
 - **Mailboxes screen.** He loves the top. The accounts below stay sections that open in place, but well made: a real
   logo that shows on black and on white, a clear name (not a grey header that looks off), the unread count, and an
   account's trouble in plain words.

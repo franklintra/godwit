@@ -46,8 +46,15 @@ final class Snoozes {
 
     func take(_ event: Core.Event) {
         if event.type == "snoozed.changed" {
-            // The server can refuse after the row has left: the mail is back already.
-            if !event.error.isEmpty { refused() }
+            if !event.error.isEmpty {
+                // Moved on another device before this one knew: it stays there.
+                if event.kind == "moved" {
+                    tell("Message déjà déplacé", "Vous aviez déjà déplacé un message en attente sur un autre appareil. Il reste où il est.", as: "snooze-moved")
+                } else {
+                    // The server can refuse after the row has left: the mail is back already.
+                    tell("Message non mis en attente", "Le serveur a refusé de mettre un message en attente. Il est de retour dans la boîte de réception.", as: "snooze-refused")
+                }
+            }
             // This device brought mail back, its time come.
             if event.kind == "returned" { push([event.accountID]) }
         }
@@ -64,13 +71,12 @@ final class Snoozes {
         }
     }
 
-    private func refused() {
-        let text = "Le serveur a refusé de mettre un message en attente. Il est de retour dans la boîte de réception."
+    private func tell(_ title: String, _ text: String, as name: String) {
         guard UIApplication.shared.applicationState == .background else { return model.actions.failure = text }
         // Nobody sees the app: what it shows would be gone when it opens.
         let content = UNMutableNotificationContent()
-        (content.title, content.body, content.sound) = ("Message non mis en attente", text, .default)
-        Task { try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "snooze-refused", content: content, trigger: nil)) }
+        (content.title, content.body, content.sound) = (title, text, .default)
+        Task { try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: name, content: content, trigger: nil)) }
     }
 
     func refresh() async {
