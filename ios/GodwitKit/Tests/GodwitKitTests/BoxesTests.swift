@@ -52,6 +52,20 @@ private func at(_ text: String) -> Date { try! Date(text + "+01:00", strategy: .
     }
 }
 
+@Test func aFullSwipeDoesItsOwnActionOnly() {
+    var s = SwipeChoices()
+    // Snooze is for mail of the inbox: elsewhere, the delete beside it must not take its place.
+    s.leftFull = .snooze
+    #expect(s.buttons(left: true, role: "inbox") == ([.snooze, .trash], true))
+    for role in ["archive", "sent"] { #expect(s.buttons(left: true, role: role) == ([.trash], false)) }
+    for role in ["trash", "junk"] { #expect(s.buttons(left: true, role: role) == ([.purge], false)) }
+    (s.leftFull, s.leftShort) = (.junk, .trash)
+    #expect(s.buttons(left: true, role: "sent") == ([.trash], false))
+    // Archive turns into the delete in the sent mail only when the same swipe has the delete.
+    (s.leftFull, s.leftShort) = (.archive, .star)
+    #expect(s.buttons(left: true, role: "sent") == ([.star], false))
+}
+
 @Test func swipesFollowTheUser() {
     var s = SwipeChoices()
     (s.leftFull, s.leftShort, s.rightFull, s.rightShort) = (.none, .snooze, .star, .star)
