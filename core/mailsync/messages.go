@@ -414,8 +414,7 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 		case !ok && r.inboxOnly: // kept where it shows, with no server location
 			changes = append(changes, change{stmts: unlocate(id, f.id), id: id, tids: []int64{store.Int(v[3])}})
 		case !ok:
-			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "DELETE FROM message_locations WHERE message_id = ? AND folder_id = ?", Args: []any{id, f.id}}},
-				id: id, tids: []int64{store.Int(v[3])}, vanish: true})
+			changes = append(changes, change{stmts: goneFrom(id, f.id), id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:
 			// Checked again in the UPDATE: a local edit may commit between this read and the write.
 			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}},

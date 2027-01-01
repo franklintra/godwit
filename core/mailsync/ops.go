@@ -173,6 +173,15 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 			msg := "the message no longer has a server location, so the change could not be applied"
 			return msg, finish(ctx, db, o, "conflict", msg)
 		}
+		if o.kind == "move" { // in another folder, and no earlier move to wait for: it will never be in this one
+			elsewhere, err := db.Query(ctx, "SELECT 1 FROM message_locations WHERE message_id = ? AND server_ref IS NOT NULL LIMIT 1", o.msg)
+			if err != nil {
+				return "", err
+			}
+			if len(elsewhere.Values) > 0 {
+				return p.lostSource(ctx, o, o.attempts > 0)
+			}
+		}
 		return "", nil // no server location: the move before it awaits its claim
 	}
 	src, srcName := store.Int(r.Values[0][0]), store.Str(r.Values[0][3])
@@ -236,8 +245,9 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 	}
 	switch {
 	case errors.Is(err, backend.ErrNotFound) && !errors.Is(err, backend.ErrFolderReset) && o.kind == "flags" && p.stable:
-		// Another client took the message out of that folder: try its next location.
-		if _, err := db.Transaction(ctx, unlocate(o.msg, src)); err != nil {
+		// Another client took the message out of that folder, where it shows no
+		// more then: try its next location.
+		if _, err := db.Transaction(ctx, append(unlocate(o.msg, src), settle(o.msg)...)); err != nil {
 			return "", err
 		}
 		return p.pushOp(ctx, o)
