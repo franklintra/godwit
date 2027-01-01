@@ -165,8 +165,8 @@ type syncChange struct {
 	row  *syncRow
 	item *syncItem // what this device has of it, nil for nothing
 	done bool
-	// aside: what was put in place has another name than row says, and the
-	// other devices are to hear of it.
+	// aside: what was put in place is not all that row says (a label with
+	// another name, an order with one more), and the others are to hear of it.
 	aside bool
 }
 
@@ -288,7 +288,7 @@ func (r *syncRound) lookAt(ctx context.Context, k *syncKind) error {
 	if err != nil {
 		return err
 	}
-	rows, err := r.s.syncRows(ctx, "kind = ? AND NOT (gone = 1 AND applied = 1 AND base = version AND local_id = 0) ORDER BY changed_at, id", k.name)
+	rows, err := r.s.syncRows(ctx, "kind = ? AND NOT (gone = 1 AND applied = 1 AND base = version AND local_id = 0 AND changed IN (seen, '')) ORDER BY changed_at, id", k.name)
 	if err != nil {
 		return err
 	}

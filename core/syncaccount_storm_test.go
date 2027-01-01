@@ -473,7 +473,7 @@ func TestSyncAccountStorm(t *testing.T) {
 				if t.Failed() {
 					t.Logf("seed %d\n%s", seed, strings.Join(s.log, "\n"))
 					for _, d := range s.ds {
-						rows, _ := d.s.db.Query(bg, "SELECT substr(r.id, 1, 6), r.local_id, r.version, r.base, r.gone, r.applied, r.seen, r.changed, r.pushes, r.pushed, r.outbox_id, r.leave, r.held, d.subject FROM sync_records r LEFT JOIN drafts d ON d.id = r.local_id WHERE r.kind = 'draft' OR r.changed != r.seen")
+						rows, _ := d.s.db.Query(bg, "SELECT substr(r.id, 1, 6), r.local_id, r.version, r.base, r.gone, r.applied, r.seen, r.changed, r.pushes, r.pushed, r.outbox_id, r.leave, r.held, d.subject FROM sync_records r LEFT JOIN drafts d ON d.id = r.local_id WHERE r.kind IN ('draft', 'order', 'label') OR r.changed != r.seen")
 						for _, v := range rows.Values {
 							t.Log(d.name, fmt.Sprint(v...))
 						}
@@ -534,6 +534,13 @@ func TestSyncAccountLabelStorm(t *testing.T) {
 					x := l[s.rng.IntN(len(l))]
 					s.note("%s deletes %s", d.name, x.Name)
 					require.NoError(t, d.s.DeleteLabel(bg, x.ID))
+				case n < 8:
+					ids := []int64{}
+					for _, i := range s.rng.Perm(len(l)) {
+						ids = append(ids, l[i].ID)
+					}
+					s.note("%s orders them", d.name)
+					require.NoError(t, d.s.ReorderLabels(bg, ids))
 				default:
 					s.talks(d)
 				}

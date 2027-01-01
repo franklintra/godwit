@@ -792,6 +792,9 @@ func putSyncOrders(ctx context.Context, r *syncRound, changes []*syncChange) err
 			var stmts []sqlite.Statement
 			for i, v := range rows.Values {
 				stmts = append(stmts, sqlite.Statement{SQL: "UPDATE " + o.table + " SET position = ? WHERE id = ?", Args: []any{i, v[0]}})
+				if id := store.Str(v[1]); id != "" && !slices.Contains(list, id) {
+					ch.aside = true // the others are to put it in the same place
+				}
 			}
 			if len(stmts) > 0 {
 				_, err = r.exec(ctx, stmts...)
