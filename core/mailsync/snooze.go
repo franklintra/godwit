@@ -235,7 +235,7 @@ func HoldBacks(accountID int64) sqlite.Statement {
 // state holds goes when that is on the server (ReleaseSnooze).
 func ReleaseBacks(accountID int64) sqlite.Statement {
 	return sqlite.Statement{SQL: `UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE account_id = ?1 AND state = 'pending' AND (` + opReturn + `
-		OR attempts > 0 AND ` + PutsAway + ` NOT IN (SELECT token FROM snoozes WHERE account_id = ?1 AND status != 'dropped'))`, Args: []any{accountID}}
+		OR attempts > 0 AND ` + PutsAway + ` IS NOT NULL AND ` + PutsAway + ` NOT IN (SELECT token FROM snoozes WHERE account_id = ?1 AND status != 'dropped'))`, Args: []any{accountID}}
 }
 
 // asking is the SQL expression, with its args, of the payload p of a move of
@@ -364,6 +364,27 @@ func HoldSnooze(token string) sqlite.Statement {
 // state to, which says the same in its place.
 func RenameSnooze(token, to string) sqlite.Statement {
 	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_replace(payload, '$.snooze', ?, '$.state', ?) WHERE state = 'pending' AND " + StateOf + " = ?", Args: []any{to, to, token}}
+}
+
+// CancelStateless takes back the account's moves that put mail away for a state
+// that is no more, and that were not sent: the user took the Snooze back just as
+// the push tried the move, and the server did nothing.
+func CancelStateless(ctx context.Context, db *store.DB, accountID int64) error {
+	rows, err := db.Query(ctx, "SELECT DISTINCT "+PutsAway+" FROM ops WHERE account_id = ?1 AND state = 'pending' AND attempts = 0 AND "+PutsAway+" IS NOT NULL AND "+PutsAway+
+		" NOT IN (SELECT token FROM snoozes WHERE account_id = ?1 AND status != 'dropped')", accountID)
+	if err != nil {
+		return err
+	}
+	for _, v := range rows.Values {
+		cancel, err := CancelSnooze(ctx, db, store.Str(v[0]))
+		if err != nil {
+			return err
+		}
+		if _, err := db.Transaction(ctx, cancel); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UnsentSnoozes are the tokens of the account's states whose moves wait to be

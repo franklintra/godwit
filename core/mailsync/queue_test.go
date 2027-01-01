@@ -47,6 +47,27 @@ func TestOpStatesMoveOnlyAlongTheirEdges(t *testing.T) {
 	assert.NotPanics(t, func() { mailsync.OpsTo("conflict", []string{"pending", "awaiting_claim"}, "", "id = ?", 1) })
 }
 
+// A move that puts mail away whose state is gone is taken back when nothing has
+// sent it, and no later change waits for it.
+func TestStatelessSnoozeIsCancelled(t *testing.T) {
+	e := newEnv(t)
+	e.fake.Deliver(t, "INBOX", raw("a@x"))
+	e.sync()
+	e.exec(sqlite.Statement{SQL: "INSERT INTO folders(account_id, server_ref, name, role) VALUES (?, 'away', 'away', 'snoozed')", Args: []any{acct}})
+	msg, inbox, away := e.id("a@x"), e.folder("INBOX"), e.folder("away")
+	stmts := append(mailsync.ShowIn(msg, away, []int64{inbox}), mailsync.QueueSnooze(acct, msg, inbox, away, "gone", 7, mailsync.Back{})...)
+	_, put := e.exec(stmts...)
+	_, read := e.exec(mailsync.QueueFlags(acct, msg, []string{`\Seen`}, nil))
+
+	require.NoError(t, mailsync.CancelStateless(e.ctx, e.db, acct))
+	state, _, _ := e.op(put)
+	assert.Equal(t, "cancelled", state)
+	assert.Equal(t, []string{"a@x INBOX 1/1 shown"}, e.where())
+	require.NoError(t, e.push())
+	state, _, _ = e.op(read)
+	assert.Equal(t, "done", state)
+}
+
 // Every transition checks the state it leaves: an op that ended meanwhile is
 // left as it is.
 func TestEndedOpsStayEnded(t *testing.T) {

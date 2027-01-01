@@ -391,6 +391,9 @@ func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accoun
 		}
 		return err
 	}
+	if err := mailsync.CancelStateless(ctx, s.db, accountID); err != nil {
+		return err
+	}
 	release := []sqlite.Statement{mailsync.ReleaseBacks(accountID)}
 	if learned { // the whole account, not only the snooze folder
 		release = append(release, mailsync.ReleaseHome(accountID))
