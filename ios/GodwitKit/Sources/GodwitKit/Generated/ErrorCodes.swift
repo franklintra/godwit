@@ -134,6 +134,12 @@ public enum ErrorCode {
     public static let syncAccountFull = "sync_account_full"
     /// another device is sending this draft
     public static let draftElsewhere = "draft_elsewhere"
+    /// this Godwit belongs to a program: it writes drafts, and the user sends them from a device
+    public static let peer = "peer"
+    /// only a program's own Godwit does this
+    public static let peerOnly = "peer_only"
+    /// the archive cannot find mail by its Message-ID: give the mail's id in the archive
+    public static let archiveMessageId = "archive_message_id"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server

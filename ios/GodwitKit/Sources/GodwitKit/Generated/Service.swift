@@ -508,8 +508,8 @@ extension Engine {
     /// CachedImage call retries them at once.
     public nonisolated func forgetImageFailure(urls: [String]) async throws { try await send("ForgetImageFailure", [urls]) }
 
-    /// ForgetSyncMailAccount takes email out of the account's list, so that no
-    /// device offers to connect it. A device that still has it puts it back.
+    /// ForgetSyncMailAccount has this device no longer offer to connect email
+    /// (SyncAccount.ToConnect). The other devices keep it.
     public nonisolated func forgetSyncMailAccount(email: String) async throws { try await send("ForgetSyncMailAccount", [email]) }
 
     /// FullBodyFile writes message's whole body, sanitized and without remote
@@ -651,6 +651,7 @@ extension Engine {
     /// computer's own settings are kept over those that a phone began with.
     /// ErrSyncAccountAddress, ErrSyncAccountKey, ErrSyncAccountKeys,
     /// ErrSyncAccountUnreachable, ErrSyncAccountServer and ErrSyncAccountOn say why not.
+    /// It returns once the device is in; what both have is exchanged from then on.
     public nonisolated func joinSyncAccount(url: String, key: String, deviceName: String) async throws -> Core.SyncAccount { try await call("JoinSyncAccount", [url, key, deviceName], zero: Core.SyncAccount()) }
 
     /// KeychainStatus writes, reads back and deletes a fresh probe entry; any failure is
@@ -658,6 +659,8 @@ extension Engine {
     public nonisolated func keychainStatus() async throws { try await send("KeychainStatus", []) }
 
     /// LeaveSyncAccount takes this device out of the account. It keeps all it has.
+    /// Without an answer from the server the device leaves all the same, and stays
+    /// in the others' list until one of them removes it.
     public nonisolated func leaveSyncAccount() async throws { try await send("LeaveSyncAccount", []) }
 
     /// ListAccountLabels returns the labels with their counts and unread counts for one account.
@@ -1618,7 +1621,8 @@ extension Engine {
     /// TakeDraftBack makes a draft that another device is sending
     /// (Draft.SendingFrom) the user's to edit and send here, and stops that other
     /// one. When it had begun (Draft.SendingStarted) the mail may have left: ask
-    /// the user first.
+    /// the user first. ErrStaleDraft: it was sent, began to be, or changed since
+    /// this device heard last, so read it again.
     public nonisolated func takeDraftBack(draftID: Int) async throws { try await send("TakeDraftBack", [draftID]) }
 
     /// TaskModel is the "slug/model" skill runs on (quick replies when skill is
