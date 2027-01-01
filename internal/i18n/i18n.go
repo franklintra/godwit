@@ -172,6 +172,22 @@ func formatTimeIn(t time.Time, lang string, r mygoi18n.Region) string {
 	return mygoi18n.FormatDate(r.FormatLocale(lang), t, mygoi18n.DateOptions{Skeleton: "jm"})
 }
 
+// DateRange writes start to end in words, in start's zone, with the fields
+// of a CLDR skeleton ("yMMMMEEEEdjm"), in the interface's language and the
+// system's hour cycle: "jeudi 14 janvier 2027, 14:00 – 15:00". One time is
+// written once.
+func DateRange(start, end time.Time, skeleton string) string {
+	r, _ := region.Load().(mygoi18n.Region)
+	o := mygoi18n.DateOptions{Skeleton: skeleton, HourCycle: 24} // as FormatTime
+	if r.HourCycle == 12 {
+		o.HourCycle = 12
+	}
+	if !end.After(start) {
+		return mygoi18n.FormatDate(Locale(), start, o)
+	}
+	return mygoi18n.FormatDateRange(Locale(), start, end, o)
+}
+
 // FullDate is FullDateIn in the locale SetLanguage was given.
 func FullDate(t time.Time) string { return FullDateIn(t, locale.Load().(string)) }
 

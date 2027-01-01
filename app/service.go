@@ -316,6 +316,9 @@ type Service interface {
 	UpdateAddressBookAuth(ctx context.Context, id int64, password, oauthFlowID string, client core.OAuthClient) (core.AddressBook, error)
 	CancelTrayQuit(ctx context.Context) error
 	DevPreviewSignInCode(ctx context.Context, messageID int64, link bool) error
+	GetInvitation(ctx context.Context, messageID int64, lang string) (*core.Invitation, error)
+	AnswerInvitation(ctx context.Context, messageID int64, answer, note, organizer string) (core.InvitationAnswer, error)
+	InvitationFile(ctx context.Context, messageID int64) (string, error)
 }
 
 var _ Service = (*core.Service)(nil)

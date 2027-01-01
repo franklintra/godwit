@@ -57,6 +57,10 @@ func (cl *Client) AnswerArchived(ctx context.Context, id int64, mode string) (co
 	return call[core.Draft](cl, ctx, "AnswerArchived", id, mode)
 }
 
+func (cl *Client) AnswerInvitation(ctx context.Context, messageID int64, answer string, note string, organizer string) (core.InvitationAnswer, error) {
+	return call[core.InvitationAnswer](cl, ctx, "AnswerInvitation", messageID, answer, note, organizer)
+}
+
 func (cl *Client) AnswerQuestion(ctx context.Context, id int64, round int, answers [][]string) error {
 	return callErr(cl, ctx, "AnswerQuestion", id, round, answers)
 }
@@ -409,6 +413,10 @@ func (cl *Client) GetDraft(ctx context.Context, id int64) (core.Draft, error) {
 	return call[core.Draft](cl, ctx, "GetDraft", id)
 }
 
+func (cl *Client) GetInvitation(ctx context.Context, messageID int64, lang string) (*core.Invitation, error) {
+	return call[*core.Invitation](cl, ctx, "GetInvitation", messageID, lang)
+}
+
 func (cl *Client) GetMessageLazyImages(ctx context.Context, id int64, loadRemoteImages bool) (core.Message, error) {
 	return call[core.Message](cl, ctx, "GetMessageLazyImages", id, loadRemoteImages)
 }
@@ -459,6 +467,10 @@ func (cl *Client) InlineSignatureImages(ctx context.Context, html string) (strin
 
 func (cl *Client) InstallPlugin(ctx context.Context, srcDir string) (core.PluginInfo, error) {
 	return call[core.PluginInfo](cl, ctx, "InstallPlugin", srcDir)
+}
+
+func (cl *Client) InvitationFile(ctx context.Context, messageID int64) (string, error) {
+	return call[string](cl, ctx, "InvitationFile", messageID)
 }
 
 func (cl *Client) KeychainStatus(ctx context.Context) error {
