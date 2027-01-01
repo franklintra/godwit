@@ -647,12 +647,12 @@ type witStream struct {
 	end     <-chan struct{} // the Service's close; nil for none
 	mu      sync.Mutex
 	q       []WitEvent
-	waiting int                  // events in q that do not end a run
-	closing bool                 // no more pushes; ch closes once q is delivered
-	held    bool                 // q waits for release (FollowConversation)
-	skip    func(run int64) bool // runs whose events are not pushed (nil: none)
-	wake    chan struct{}        // 1 slot: q, closing or held changed
-	quit    chan struct{}        // closed by stop
+	waiting int                 // events in q that do not end a run
+	closing bool                // no more pushes; ch closes once q is delivered
+	held    bool                // q waits for release (FollowConversation)
+	skip    func(WitEvent) bool // events not pushed (nil: none)
+	wake    chan struct{}       // 1 slot: q, closing or held changed
+	quit    chan struct{}       // closed by stop
 	stopped sync.Once
 }
 
@@ -693,7 +693,7 @@ func (ev WitEvent) Terminal() bool { return terminal(ev) }
 
 func (w *witStream) push(ev WitEvent) {
 	w.mu.Lock()
-	if w.closing || w.skip != nil && w.skip(ev.RunID) {
+	if w.closing || w.skip != nil && w.skip(ev) {
 		w.mu.Unlock()
 		return
 	}
@@ -728,8 +728,8 @@ func (w *witStream) close() {
 func (w *witStream) stop() { w.stopped.Do(func() { close(w.quit) }) }
 
 // release delivers what keep keeps of what was held back, then the rest but
-// the events of runs skip drops.
-func (w *witStream) release(keep func([]WitEvent) []WitEvent, skip func(run int64) bool) {
+// the events skip drops.
+func (w *witStream) release(keep func([]WitEvent) []WitEvent, skip func(WitEvent) bool) {
 	w.mu.Lock()
 	w.q, w.skip = keep(w.q), skip
 	w.waiting = 0
@@ -831,19 +831,41 @@ func (s *Service) FollowConversation(ctx context.Context, id int64) (Conversatio
 		stop()
 		return Conversation{}, nil, nil, err
 	}
-	read := map[int64]bool{} // runs whose saved history is in c
+	// Its interrupt is saved, and on its way still: what the run sent up to now is in c.
+	_, telling := s.telling.Load(c.ActiveRunID)
+	telling = telling && c.Awaiting
+	read := map[int64]bool{}    // runs whose saved history is in c
+	shown := map[int64]string{} // the calls in c, by their form
 	for _, t := range c.Turns {
 		for _, r := range t.Runs {
 			read[r] = true
 		}
+		for _, call := range t.Calls {
+			if call.Approval != nil {
+				shown[call.Approval.ID] = string(call.Approval.Form)
+			}
+		}
+		for _, a := range t.Approvals {
+			shown[a.ID] = string(a.Form)
+		}
+	}
+	// the interrupt c shows; one that asks again has another form
+	old := func(ev WitEvent) bool {
+		if !c.Awaiting || ev.RunID != c.ActiveRunID || ev.Kind != "interrupted" || len(ev.Approvals) == 0 {
+			return false
+		}
+		form, ok := shown[ev.Approvals[0].ID]
+		return ok && form == string(ev.Approvals[0].Form)
 	}
 	w.release(func(q []WitEvent) []WitEvent {
-		// a run waiting on the user was read with its interrupt: what it sent up to that is in c
 		last := -1
 		for i, ev := range q {
-			if c.Awaiting && ev.RunID == c.ActiveRunID && ev.Kind == "interrupted" {
+			if old(ev) {
 				last = i
 			}
+		}
+		if last < 0 && telling {
+			last = len(q)
 		}
 		out := q[:0]
 		for i, ev := range q {
@@ -852,7 +874,7 @@ func (s *Service) FollowConversation(ctx context.Context, id int64) (Conversatio
 			}
 		}
 		return out
-	}, func(run int64) bool { return run != c.ActiveRunID && read[run] })
+	}, func(ev WitEvent) bool { return old(ev) || ev.RunID != c.ActiveRunID && read[ev.RunID] })
 	return c, w.ch, stop, nil
 }
 
@@ -1434,6 +1456,7 @@ func (s *Service) drive(job *runJob, end func(), run runFunc, req ai.Request, ou
 		}
 		res.Usage = used
 	}
+	s.telling.Store(job.id, true)
 	fin, err := s.settleRun(ctx, job, req, res)
 	applied := false
 	if err == nil && fin.Kind == "interrupted" {
@@ -1450,6 +1473,7 @@ func (s *Service) drive(job *runJob, end func(), run runFunc, req ai.Request, ou
 		s.ledger.beforeTell(job.id)
 	}
 	emit(fin)
+	s.telling.Delete(job.id)
 	if out != nil {
 		out.close()
 	}

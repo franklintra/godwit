@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -93,14 +94,24 @@ func TestWitAnswersAsWritten(t *testing.T) {
 	// decide settles the one call that waits, and reads what follows.
 	decide := func(conv int64, a core.Approval, answers [][]string) string {
 		t.Helper()
-		ch, stop := s.SubscribeConversation(conv)
-		defer stop()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		follow, err := s.FollowConversationStream(ctx, conv)
+		require.NoError(t, err)
+		if c := (<-follow).Conversation; assert.NotNil(t, c) {
+			assert.True(t, c.Awaiting)
+		}
 		if answers != nil {
 			require.NoError(t, s.AnswerQuestion(t.Context(), a.ID, 0, answers))
 		} else {
 			require.NoError(t, s.ResolveApproval(t.Context(), a.ID, true))
 		}
-		text, _, _ := ended(t, ch)
+		text := ""
+		for f := range follow {
+			if text += f.Event.Text; f.Event.Ends {
+				break
+			}
+		}
 		return text
 	}
 

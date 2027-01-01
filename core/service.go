@@ -229,6 +229,7 @@ type Service struct {
 	subsMu     sync.Mutex
 	subs       map[int64]map[*witStream]bool // SubscribeConversation streams by conversation
 	subsClosed bool
+	telling    sync.Map       // run ID -> true: its drive's end is saved, or being saved, and its event not out (FollowConversation)
 	streamsEnd chan struct{}  // closed by Close: every witStream stops delivering
 	streams    sync.WaitGroup // witStream goroutines
 
