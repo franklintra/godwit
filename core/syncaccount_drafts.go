@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -391,6 +392,12 @@ func fileName(key *scopeKey, data []byte) string {
 	return key.id("file", hex.EncodeToString(sum[:]))
 }
 
+// blobName is whether name is one that fileName gives. Any other may be a path
+// out of syncFilesDir, from whoever else has the shared key (a program's Godwit).
+func blobName(name string) bool {
+	return len(name) == draftUIDSize && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz234567") == ""
+}
+
 // draftBlobs are the files that data, a draft's, names.
 func (r *syncRound) draftBlobs(data json.RawMessage) (out []syncFile) {
 	for _, f := range syncData[struct{ Files []syncDraftFile }](data).Files {
@@ -625,6 +632,10 @@ func (r *syncRound) putDraft(ctx context.Context, ch *syncChange) error {
 	d := syncData[syncDraft](row.env.Data)
 	account := r.emails[emailKey(d.Account)]
 	if account == 0 || !draftModes[d.Mode] {
+		return nil
+	}
+	if i := slices.IndexFunc(d.Files, func(f syncDraftFile) bool { return !blobName(f.Blob) }); i >= 0 {
+		slog.Warn("a draft of the Godwit account names a file as no device does: it is left out")
 		return nil
 	}
 	identity := func(account int64, i *syncSender) (any, bool, error) {
