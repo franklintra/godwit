@@ -685,7 +685,7 @@ func (r *syncRound) decide(ctx context.Context, k *syncKind, ch *syncChange) (sy
 // batch is how many records, and bytes of them, one call writes.
 const (
 	batchRecords = 100
-	batchBytes   = 8 << 20
+	batchBytes   = 1 << 20
 )
 
 // maxSyncRecord is the most that one record says: the server takes 8 MB sealed.

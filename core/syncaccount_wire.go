@@ -45,8 +45,13 @@ var (
 	syncCallTimeout    = 20 * time.Second
 	syncClaimTimeout   = 8 * time.Second // what a mail about to leave waits for
 	syncFileTimeout    = 10 * time.Minute
+	syncBodyTimeout    = 2 * time.Minute // for an answer that has begun
 	syncPollWait       = 50 * time.Second
 )
+
+// syncSlowest is what the slowest line that still gets through carries in a
+// second: what a call sends has its own time, on top of the call's.
+const syncSlowest = 32 << 10
 
 // Limits of its answers.
 const (
@@ -221,11 +226,14 @@ func (s *Service) syncServerAt(url, token string) *syncServer {
 	return &syncServer{url: url, token: token, client: s.acct.client}
 }
 
-// do asks for path and returns the body of a good answer.
+// do asks for path and returns the body of a good answer, which begins within
+// timeout.
 func (v *syncServer) do(ctx context.Context, timeout time.Duration, method, path string, body []byte, limit int64) ([]byte, error) {
 	call := ctx
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	late := time.AfterFunc(timeout+time.Duration(len(body)/syncSlowest)*time.Second, cancel)
+	defer late.Stop()
 	req, err := http.NewRequestWithContext(ctx, method, v.url+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, ErrSyncAccountAddress
@@ -246,6 +254,7 @@ func (v *syncServer) do(ctx context.Context, timeout time.Duration, method, path
 		return nil, gone(err)
 	}
 	defer res.Body.Close()
+	late.Reset(max(timeout, syncBodyTimeout))
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return nil, gone(err)

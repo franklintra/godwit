@@ -337,7 +337,7 @@ type Changes struct {
 
 // pageBytes and pageRecords bound a page of Changes, which holds one at least.
 const (
-	pageBytes   = 4 << 20
+	pageBytes   = 1 << 20 // what a phone with a poor line gets in one go
 	pageRecords = 500
 )
 

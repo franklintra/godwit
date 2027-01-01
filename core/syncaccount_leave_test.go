@@ -2,8 +2,12 @@ package core
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/stretchr/testify/require"
@@ -166,4 +170,29 @@ func TestSyncAccountTooLarge(t *testing.T) {
 	mac.edit(mac.draft("large"), "<p>short now</p>")
 	settle(ds...)
 	require.Len(t, phone.drafts(), 2)
+}
+
+// A poor line gets through as long as the answer begins in time.
+func TestSyncAccountSlowLine(t *testing.T) {
+	var silent atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if silent.Load() {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,`))
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`"service":"godwit-sync"}`))
+	}))
+	defer srv.Close()
+	v := &syncServer{url: srv.URL, client: srv.Client()}
+	_, err := v.do(bg, 100*time.Millisecond, http.MethodGet, "/", nil, syncAnswerMax)
+	require.NoError(t, err)
+	setFor(t, &syncBodyTimeout, 50*time.Millisecond)
+	_, err = v.do(bg, 100*time.Millisecond, http.MethodGet, "/", nil, syncAnswerMax)
+	require.ErrorIs(t, err, ErrSyncAccountUnreachable, "one that stops on the way")
+	silent.Store(true)
+	_, err = v.do(bg, 100*time.Millisecond, http.MethodGet, "/", nil, syncAnswerMax)
+	require.ErrorIs(t, err, ErrSyncAccountUnreachable)
 }

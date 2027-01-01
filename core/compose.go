@@ -160,7 +160,8 @@ var afterDraftLoad func()
 var ErrStaleDraft = errors.New("draft changed since it was loaded")
 
 // checkWritable is ErrStaleDraft while an outbox item holds the draft, and
-// ErrDraftElsewhere while another device's does (ADR 0078). The caller holds editMu, so no Send queues the draft until it unlocks.
+// ErrDraftElsewhere while another device's does (ADR 0078). The caller holds
+// editMu, so no Send queues the draft until it unlocks.
 func (s *Service) checkWritable(ctx context.Context, draftID int64) error {
 	rows, err := s.db.Query(ctx, "SELECT 1 FROM outbox WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts d WHERE d.id = outbox.draft_id AND "+
 		s.accessScope(ctx).drafts("d")+") LIMIT 1", draftID)

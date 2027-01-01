@@ -145,8 +145,9 @@ func serve(ctx context.Context, store *syncserver.Store, addr string) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: syncserver.NewServer(ctx, store), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute,
-		WriteTimeout: 3 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10,
+	// A phone with a poor line takes its time over a file: 10 minutes at most.
+	srv := &http.Server{Handler: syncserver.NewServer(ctx, store), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 11 * time.Minute,
+		WriteTimeout: 11 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx }} // the waiting end with the server
 	slog.Info("serving", "address", ln.Addr().String())
 	done := make(chan error, 1)
