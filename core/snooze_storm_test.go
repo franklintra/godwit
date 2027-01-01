@@ -504,7 +504,7 @@ func (s *storm) end(twice bool) {
 	}
 	for _, d := range s.ds {
 		shown := []string{}
-		for _, r := range d.rows(t, "SELECT m.message_id FROM messages m JOIN message_locations l ON l.message_id = m.id AND l.shown JOIN folders f ON f.id = l.folder_id WHERE f.role = 'inbox'") {
+		for _, r := range d.rows(t, "SELECT m.message_id FROM messages m JOIN message_locations l ON l.message_id = m.id AND l.shown JOIN folders f ON f.id = l.folder_id WHERE f.role = 'inbox' AND "+notPurgedCond) {
 			shown = append(shown, store.Str(r[0]))
 		}
 		assert.ElementsMatch(t, inbox, shown, "device %d", s.name(d))
