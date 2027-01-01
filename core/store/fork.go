@@ -374,6 +374,20 @@ var ForkMigrations = []ForkMigration{{
 			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 			since INTEGER NOT NULL)`,
 	},
+}, {
+	Name: "device-index",
+	Stmts: []string{
+		// What the device's own search was given (core/deviceindex.go), one row
+		// per message, without a reference: the row of a deleted message says
+		// what to take back. stamp is the version given. given 0: the mail holds
+		// a sign-in code and was kept out.
+		`CREATE TABLE device_index (
+			message_id INTEGER PRIMARY KEY,
+			thread_id INTEGER NOT NULL,
+			stamp INTEGER NOT NULL,
+			given INTEGER NOT NULL)`,
+		`CREATE INDEX device_index_thread ON device_index(thread_id)`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

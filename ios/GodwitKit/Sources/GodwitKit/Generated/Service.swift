@@ -410,6 +410,10 @@ extension Engine {
         return (try r.value(0, zero: Core.Provider() as Core.Provider), try r.value(1, zero: Core.Source() as Core.Source))
     }
 
+    /// DeviceIndexed writes down that the device's search has the mail of added, in
+    /// those versions, and no longer has removed.
+    public nonisolated func deviceIndexed(added: [Core.IndexedRef], removed: [Int]) async throws { try await send("DeviceIndexed", [added, removed]) }
+
     /// DeviceRoutes are the routes the user set.
     public nonisolated func deviceRoutes() async throws -> [Core.DeviceRoute] { try await call("DeviceRoutes", [], zero: []) }
 
@@ -832,6 +836,15 @@ extension Engine {
     /// mail.MailtoHeader keeps; it is never sent.
     public nonisolated func newMailtoDraft(accountID: Int, link: String) async throws -> Core.Draft { try await call("NewMailtoDraft", [accountID, link], zero: Core.Draft()) }
 
+    /// NextDeviceIndex compares the mail held here with what the device's search was
+    /// given, and returns the next step of the difference, the newest mail first.
+    /// threadIDs limits it to these conversations (Delta.Threads), empty for all
+    /// mail; before is 0, then the last step's Next. The caller changes the system's
+    /// index, then says so with DeviceIndexed: a step that it did not say comes again.
+    ///
+    /// Mail that holds a sign-in code is never in a step's Add.
+    public nonisolated func nextDeviceIndex(threadIDs: [Int], before: Int, limit: Int) async throws -> Core.DeviceIndexStep { try await call("NextDeviceIndex", [threadIDs, before, limit], zero: Core.DeviceIndexStep()) }
+
     /// OpenServerDraft makes the message, a draft another app saved in its
     /// account's Drafts folder, a Godwit draft and returns its ID, so it opens in
     /// a compose window. The message becomes the draft's server copy: hidden from
@@ -1051,6 +1064,10 @@ extension Engine {
     /// RescanSecurity admits one run only while no earlier work/import is active.
     /// The fixed cutoff and highest ID are reused by SecurityProgress.
     public nonisolated func rescanSecurity(days: Int, all: Bool) async throws -> Int { try await call("RescanSecurity", [days, all], zero: 0) }
+
+    /// ResetDeviceIndex forgets what the device's search has: the user turned it
+    /// off, or the system lost or emptied its index.
+    public nonisolated func resetDeviceIndex() async throws { try await send("ResetDeviceIndex", []) }
 
     /// ResolveAll resolves the run's pending approvals one by one in seq order;
     /// accepting leaves its questions pending: only AnswerQuestion accepts them.

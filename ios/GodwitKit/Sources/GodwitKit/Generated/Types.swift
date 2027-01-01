@@ -2191,6 +2191,34 @@ extension Core {
 }
 
 extension Core {
+    /// IndexedRef names a version of a mail that the device's search now has: the
+    /// IndexedMail's own fields, as the mail can be gone by then.
+    public struct IndexedRef: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var threadID: Int = 0
+        public var stamp: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case threadID = "ThreadID"
+            case stamp = "Stamp"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .threadID) { threadID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .stamp) { stamp = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(stamp, forKey: .stamp)
+        }
+    }
+}
+
+extension Core {
     /// DeviceRoute is how the user's other devices reach an account whose server
     /// is only reachable from this computer (a bridge on localhost). Its servers
     /// need TLS or STARTTLS. Password is write-only: "" keeps the stored one while
@@ -4298,6 +4326,37 @@ extension Core {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(labelID, forKey: .labelID)
             try c.encode(auto, forKey: .auto)
+        }
+    }
+}
+
+extension Core {
+    /// DeviceIndexStep is the next of what the device's search must change.
+    public struct DeviceIndexStep: Codable, Hashable, Sendable {
+        public var add: [Core.IndexedMail] = []
+        public var remove: [Int] = []
+        public var next: Int = 0
+        public var more: Bool = false
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case add = "Add"
+            case remove = "Remove"
+            case next = "Next"
+            case more = "More"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent([Core.IndexedMail].self, forKey: .add) { add = v }
+            if let v = try c.decodeIfPresent([Int].self, forKey: .remove) { remove = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .next) { next = v }
+            if let v = try c.decodeIfPresent(Bool.self, forKey: .more) { more = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if !add.isEmpty { try c.encode(add, forKey: .add) }
+            if !remove.isEmpty { try c.encode(remove, forKey: .remove) }
+            try c.encode(next, forKey: .next)
+            try c.encode(more, forKey: .more)
         }
     }
 }
@@ -7818,6 +7877,58 @@ extension Core {
             try c.encode(last, forKey: .last)
             if !senders.isEmpty { try c.encode(senders, forKey: .senders) }
             try c.encode(createdAt, forKey: .createdAt)
+        }
+    }
+}
+
+extension Core {
+    /// IndexedMail is a mail as the device's search shows it. Stamp says which
+    /// version of it this is, for DeviceIndexed.
+    public struct IndexedMail: Codable, Hashable, Sendable {
+        public var id: Int = 0
+        public var threadID: Int = 0
+        public var accountID: Int = 0
+        public var subject: String = ""
+        public var from: String = ""
+        public var fromName: String = ""
+        public var snippet: String = ""
+        public var date: GoTime = GoTime()
+        public var stamp: Int = 0
+        public init() {}
+        enum CodingKeys: String, CodingKey {
+            case id = "ID"
+            case threadID = "ThreadID"
+            case accountID = "AccountID"
+            case subject = "Subject"
+            case from = "From"
+            case fromName = "FromName"
+            case snippet = "Snippet"
+            case date = "Date"
+            case stamp = "Stamp"
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try c.decodeIfPresent(Int.self, forKey: .id) { id = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .threadID) { threadID = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .accountID) { accountID = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .subject) { subject = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .from) { from = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .fromName) { fromName = v }
+            if let v = try c.decodeIfPresent(String.self, forKey: .snippet) { snippet = v }
+            if let v = try c.decodeIfPresent(GoTime.self, forKey: .date) { date = v }
+            if let v = try c.decodeIfPresent(Int.self, forKey: .stamp) { stamp = v }
+        }
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(threadID, forKey: .threadID)
+            try c.encode(accountID, forKey: .accountID)
+            try c.encode(subject, forKey: .subject)
+            try c.encode(from, forKey: .from)
+            try c.encode(fromName, forKey: .fromName)
+            try c.encode(snippet, forKey: .snippet)
+            try c.encode(date, forKey: .date)
+            try c.encode(stamp, forKey: .stamp)
         }
     }
 }
