@@ -84,6 +84,14 @@ public struct InvitationWords: Sendable {
         return (start, max(start, localDay(invite.end.date.addingTimeInterval(-86_400))))
     }
 
+    /// How it repeats, for a calendar; nil as for CalendarRule. The last day of
+    /// an all-day event is a day here, whatever the device's zone.
+    public var rule: CalendarRule? {
+        guard var rule = CalendarRule(invite.rule) else { return nil }
+        if invite.allDay, let until = rule.until { rule.until = localDay(until.addingTimeInterval(86_400)).addingTimeInterval(-1) }
+        return rule
+    }
+
     // MARK: Who
 
     public var title: String { invite.summary.isEmpty ? "Événement sans titre" : invite.summary }
