@@ -11,6 +11,9 @@ final class SharingFlow {
     private(set) var code: UIImage?
     private(set) var state = Core.DeviceTransferState()
     private(set) var failure: String?
+    /// Why the user's answer did not go through, "" for nothing.
+    var trouble = ""
+    @ObservationIgnored private var reads = 0
     /// The user's answer is on its way.
     private(set) var answers = false
 
@@ -29,7 +32,11 @@ final class SharingFlow {
     }
 
     func follow(_ model: AppModel) async {
-        guard offer != nil, let now = try? await model.engine.deviceTransferStatus() else { return }
+        guard offer != nil else { return }
+        reads += 1
+        let read = reads
+        // An older answer that comes late is not shown.
+        guard let now = try? await model.engine.deviceTransferStatus(), read == reads, offer != nil else { return }
         state = now
     }
 
@@ -38,14 +45,19 @@ final class SharingFlow {
     func allow(_ model: AppModel) async {
         let check = state.check
         answers = true
-        if await Self.isOwner() { try? await model.engine.approveDeviceTransfer(check: check) }
-        await follow(model) // also when that device went away meanwhile
+        if await Self.isOwner() {
+            do { try await model.engine.approveDeviceTransfer(check: check) }
+            // That device went away meanwhile: the code is over, and the page says so.
+            catch let error as EngineError where error.is(ErrorCode.deviceTransferCode) {}
+            catch { trouble = EngineMessage.text(error) }
+        }
+        await follow(model)
         answers = false
     }
 
     func refuse(_ model: AppModel) async {
         answers = true
-        try? await model.engine.refuseDeviceTransfer()
+        do { try await model.engine.refuseDeviceTransfer() } catch { trouble = EngineMessage.text(error) }
         await follow(model)
         answers = false
     }
@@ -92,6 +104,7 @@ struct SharingView: View {
         .task(id: model.transfers) { await flow.follow(model) }
         // iOS suspends the engine behind another app, and nobody could reach it.
         .onChange(of: phase) { _, now in if now == .background, flow.state.phase != "taken" { dismiss() } }
+        .failureAlert($flow.trouble)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
@@ -206,6 +219,7 @@ struct SharingView: View {
     private var why: String {
         switch flow.state.error {
         case "refused": "Vous avez refusé « \(who) ». Rien n'a été envoyé."
+        case "gone": "« \(who) » s'est déconnecté avant la fin et n'a rien reçu."
         case "attempts": "Trop d'appareils ont essayé de s'en servir. Rien n'a été envoyé."
         default: flow.state.phase == "expired" ? "Il a expiré. Rien n'a été envoyé." : "Rien n'a été envoyé."
         }

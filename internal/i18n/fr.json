@@ -3031,6 +3031,7 @@
   "settings_device_allow": "Autoriser",
   "settings_device_refuse": "Refuser",
   "settings_device_refused": "Vous avez refusé {arg1}. Rien n’a été envoyé, et le code ne marche plus.",
+  "settings_device_gone": "{arg1} s’est déconnecté avant la fin et n’a rien reçu. Pour réessayer, créez un nouveau code.",
   "settings_device_sending": "Envoi de vos comptes…",
   "settings_device_auth": "envoyer vos comptes et leurs mots de passe à un autre appareil",
   "settings_device_stopped": "Le code ne marche plus.",

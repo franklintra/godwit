@@ -18,6 +18,7 @@ final class PairingFlow {
     /// The addresses to add.
     var chosen: Set<String> = []
     var canRetry: Bool { link != nil }
+    var isReceiving: Bool { if case .receiving = step { true } else { false } }
     var isApplying: Bool { if case .applying = step { true } else { false } }
 
     /// Kept until the transfer came through, then forgotten: it holds the key.

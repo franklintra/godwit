@@ -512,7 +512,8 @@ func TestDeviceTransferTakenInSilence(t *testing.T) {
 	assert.Equal(t, taken, e.phase(t))
 }
 
-// A connection that broke before the end leaves the code usable.
+// A connection that broke before the end took nothing it can read, and the code
+// is over: whoever broke it may wait with the same one.
 func TestDeviceTransferBroken(t *testing.T) {
 	e := newDeviceEnv(t)
 	big := SignatureHTMLPrefix + strings.Repeat("<p>x</p>", 1<<20) // more than the network buffers
@@ -525,9 +526,9 @@ func TestDeviceTransferBroken(t *testing.T) {
 	_, err = io.ReadFull(c, make([]byte, 1<<10))
 	require.NoError(t, err)
 	c.Close()
-	require.Eventually(t, func() bool { return e.phase(t).Phase == DevicePhaseWaiting }, 5*time.Second, 2*time.Millisecond)
+	require.Eventually(t, func() bool { return e.phase(t).Error == DeviceFailedGone }, 5*time.Second, 2*time.Millisecond)
 	_, err = e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
-	require.NoError(t, err)
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
 }
 
 // Closing does not wait for a device that has everything and says nothing.
@@ -638,48 +639,86 @@ func TestDeviceTransferNoAnswer(t *testing.T) {
 	assert.Zero(t, e.handOvers(t))
 }
 
-// A device that goes away while the user reads leaves the code to the next
-// one, for the time it had left, a few times.
+// When the device that the user was asked about goes away, its code goes with
+// it. Another one that waits with the same code must never take its place: the
+// user has just read the first one's number.
 func TestDeviceTransferAskerGoesAway(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.byHand.Store(true)
 	tr := e.start(t)
 	ctx, cancel := context.WithCancel(bg)
-	old, done := e.receiving(t, ctx, tr.URL)
+	check, done := e.receiving(t, ctx, tr.URL)
 	e.asking(t)
-	e.clock.Advance(time.Minute)
+	second := make(chan error, 1)
+	go func() {
+		_, err := newDevice(t).s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
+		second <- err
+	}()
+	require.Eventually(t, func() bool { // it has proved the code, and waits
+		e.s.devices.mu.Lock()
+		defer e.s.devices.mu.Unlock()
+		return len(e.s.devices.offer.conns) == 2
+	}, 5*time.Second, 2*time.Millisecond)
 	cancel()
 	assert.ErrorIs(t, <-done, context.Canceled)
-	waits := func() bool { return e.phase(t) == DeviceTransferState{Phase: DevicePhaseWaiting} }
-	require.Eventually(t, waits, 5*time.Second, 2*time.Millisecond)
-	check, done := e.receiving(t, bg, tr.URL)
-	e.asking(t)
-	if old != check { // one time in a million
-		assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, old), ErrDeviceTransferCode, "the one before was another")
-	}
-	require.NoError(t, e.s.ApproveDeviceTransfer(bg, check))
-	require.NoError(t, <-done)
+	assert.ErrorIs(t, <-second, ErrDeviceTransferCode)
+	assert.Equal(t, DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedGone, Device: "iPhone", Address: "127.0.0.1"}, e.phase(t))
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, check), ErrDeviceTransferCode)
+	assert.Zero(t, e.handOvers(t))
+}
 
+// One that proves the code and goes no further holds up the others only for a
+// moment, and a few times.
+func TestDeviceTransferStopsHalfway(t *testing.T) {
+	e := newDeviceEnv(t)
+	setFor(t, &deviceNumberTime, 50*time.Millisecond)
 	l := link(t, e.start(t).URL)
-	e.clock.Advance(time.Minute)
-	c, _, _, _, _ := askWith(t, l)
-	e.asking(t)
-	c.Close()
-	require.Eventually(t, waits, 5*time.Second, 2*time.Millisecond)
-	e.clock.Advance(2*time.Minute - time.Second)
-	assert.Equal(t, DevicePhaseWaiting, e.phase(t).Phase)
-	e.clock.Advance(time.Second)
-	assert.Equal(t, DevicePhaseExpired, e.phase(t).Phase, "three minutes in all")
-
-	l = link(t, e.start(t).URL)
-	for i := range deviceTransferTries {
-		c, _, _, _, _ := askWith(t, l)
-		e.asking(t)
-		c.Close()
-		require.Eventually(t, func() bool { return e.phase(t).Phase != DevicePhaseAsking }, 5*time.Second, 2*time.Millisecond, i)
+	half := func() {
+		c, hello, err := reachDevice(bg, l)
+		require.NoError(t, err)
+		t.Cleanup(func() { c.Close() })
+		own, err := ecdh.X25519().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		pub := own.PublicKey().Bytes()
+		keys, err := newDeviceKeys(l.key, own, hello.Key, slices.Concat(hello.Key, pub))
+		require.NoError(t, err)
+		require.NoError(t, writeMessage(c, deviceMessage{Key: pub, Name: "iPhone", MAC: keys.mac(deviceProof, "iPhone")}))
 	}
-	assert.Equal(t, DeviceFailedAttempts, e.phase(t).Error)
-	assert.Equal(t, 1, e.handOvers(t))
+	for range deviceTransferTries - 1 {
+		half()
+	}
+	_, err := e.phone.s.ReceiveDeviceTransfer(bg, l.String(), "iPhone")
+	require.NoError(t, err, "the user's device gets its turn")
+	l = link(t, e.start(t).URL)
+	for range deviceTransferTries {
+		half()
+	}
+	require.Eventually(t, func() bool { return e.phase(t).Error == DeviceFailedAttempts }, 5*time.Second, 2*time.Millisecond)
+}
+
+// A computer that slept past the end hands nothing over when it wakes, though
+// its timers did not run.
+func TestDeviceTransferAfterSleep(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.byHand.Store(true)
+	slept := func() {
+		e.s.devices.mu.Lock()
+		defer e.s.devices.mu.Unlock()
+		e.s.devices.offer.until = e.clock.Now().Add(-time.Second)
+	}
+	tr := e.start(t)
+	slept()
+	_, err := e.phone.s.ReceiveDeviceTransfer(bg, tr.URL, "iPhone")
+	assert.ErrorIs(t, err, ErrDeviceTransferCode)
+	assert.Equal(t, DevicePhaseExpired, e.phase(t).Phase)
+
+	check, done := e.receiving(t, bg, e.start(t).URL)
+	e.asking(t)
+	slept()
+	assert.ErrorIs(t, e.s.ApproveDeviceTransfer(bg, check), ErrDeviceTransferCode)
+	assert.Zero(t, e.handOvers(t))
+	require.NoError(t, e.s.StopDeviceTransfer(bg))
+	assert.Error(t, <-done)
 }
 
 // A device that says its last word before the answer is not handed anything.
@@ -688,7 +727,7 @@ func TestDeviceTransferAskerSpeaksEarly(t *testing.T) {
 	e.byHand.Store(true)
 	c, _, _, keys, _ := askWith(t, link(t, e.start(t).URL))
 	require.NoError(t, writeMessage(c, deviceMessage{MAC: keys.mac(deviceDone, "")}))
-	require.Eventually(t, func() bool { return e.phase(t).Phase == DevicePhaseWaiting }, 5*time.Second, 2*time.Millisecond)
+	require.Eventually(t, func() bool { return e.phase(t).Error == DeviceFailedGone }, 5*time.Second, 2*time.Millisecond)
 	_, err := readMessage(c)
 	assert.Error(t, err)
 	assert.Zero(t, e.handOvers(t))

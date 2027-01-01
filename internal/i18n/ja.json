@@ -3031,6 +3031,7 @@
   "settings_device_allow": "許可",
   "settings_device_refuse": "拒否",
   "settings_device_refused": "{arg1} を拒否しました。何も送信されておらず、コードは使えなくなりました。",
+  "settings_device_gone": "{arg1} は完了前に切断され、何も受信していません。もう一度試すには、新しいコードを作成してください。",
   "settings_device_sending": "アカウントを送信中…",
   "settings_device_auth": "アカウントとパスワードを別のデバイスに送信",
   "settings_device_stopped": "このコードは使えなくなりました。",

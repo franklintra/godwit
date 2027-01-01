@@ -5189,6 +5189,14 @@
       }
     }
   },
+  "settings_device_gone": "{arg1} disconnected before the end and received nothing. To try again, make a new code.",
+  "@settings_device_gone": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
   "settings_device_sending": "Sending your accounts…",
   "settings_device_auth": "send your accounts and their passwords to another device",
   "settings_device_stopped": "The code no longer works.",

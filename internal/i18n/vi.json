@@ -3031,6 +3031,7 @@
   "settings_device_allow": "Cho phép",
   "settings_device_refuse": "Từ chối",
   "settings_device_refused": "Bạn đã từ chối {arg1}. Chưa có gì được gửi và mã không còn dùng được.",
+  "settings_device_gone": "{arg1} đã ngắt kết nối trước khi hoàn tất và chưa nhận được gì. Để thử lại, hãy tạo mã mới.",
   "settings_device_sending": "Đang gửi tài khoản của bạn…",
   "settings_device_auth": "gửi các tài khoản và mật khẩu của bạn sang thiết bị khác",
   "settings_device_stopped": "Mã không còn dùng được.",

@@ -19,6 +19,7 @@ const (
 	laPasscodeNotSet = -5 // an account without a password: nothing to check
 	laAppCancel      = -9
 	laWrong          = -1
+	laDomain         = "com.apple.LocalAuthentication" // LAErrorDomain: another domain's -5 means something else
 )
 
 var loadLocalAuthentication = sync.OnceValue(func() error {
@@ -45,7 +46,10 @@ func authenticate(reason string) (bool, error) {
 	block := objc.NewBlock(func(_ objc.Block, ok bool, err objc.ID) {
 		a := answer{ok: ok}
 		if !ok && err != 0 {
-			a.code = objc.Send[int](err, objc.RegisterName("code"))
+			domain := noteSend(err, "domain")
+			if domain != 0 && objc.Send[bool](domain, objc.RegisterName("isEqualToString:"), noteString(laDomain)) {
+				a.code = objc.Send[int](err, objc.RegisterName("code"))
+			}
 		}
 		select {
 		case got <- a:

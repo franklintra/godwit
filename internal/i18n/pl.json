@@ -3031,6 +3031,7 @@
   "settings_device_allow": "Zezwól",
   "settings_device_refuse": "Odmów",
   "settings_device_refused": "Odmówiono: {arg1}. Nic nie wysłano, a kod już nie działa.",
+  "settings_device_gone": "{arg1}: połączenie przerwano przed końcem i nic nie zostało odebrane. Aby spróbować ponownie, utwórz nowy kod.",
   "settings_device_sending": "Wysyłanie kont…",
   "settings_device_auth": "wysłać Twoje konta i ich hasła na inne urządzenie",
   "settings_device_stopped": "Kod już nie działa.",

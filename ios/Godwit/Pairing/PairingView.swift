@@ -28,7 +28,12 @@ struct PairingView: View {
         #if DEBUG
         .onAppear { Demo.scan = { flow.open($0, model: model) } }
         #endif
-        .onDisappear { flow.stop() }
+        // The other device's user may take two minutes: this one must not lock meanwhile.
+        .onChange(of: flow.isReceiving) { _, now in UIApplication.shared.isIdleTimerDisabled = now }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            flow.stop()
+        }
     }
 
     private var isDone: Bool { if case .done = flow.step { true } else { false } }

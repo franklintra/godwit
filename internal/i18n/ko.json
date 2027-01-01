@@ -3031,6 +3031,7 @@
   "settings_device_allow": "허용",
   "settings_device_refuse": "거부",
   "settings_device_refused": "{arg1}을(를) 거부했습니다. 아무것도 전송되지 않았으며 코드는 더 이상 사용할 수 없습니다.",
+  "settings_device_gone": "{arg1}의 연결이 완료 전에 끊겨 아무것도 받지 못했습니다. 다시 시도하려면 새 코드를 만드세요.",
   "settings_device_sending": "계정을 보내는 중…",
   "settings_device_auth": "계정과 비밀번호를 다른 기기로 보내려고",
   "settings_device_stopped": "코드를 더 이상 사용할 수 없습니다.",

@@ -28,7 +28,7 @@ import (
 
 // DeviceTransfer is an offer to set up another device of the user (ADR 0074).
 type DeviceTransfer struct {
-	// URL is what the QR code holds: godwit://setup?v=1&h=…&p=…&k=…
+	// URL is what the QR code holds: godwit://setup?v=2&h=…&p=…&k=…
 	URL       string
 	ExpiresAt time.Time
 	// Accounts are the accounts it hands over, in the user's order. One with
@@ -72,7 +72,7 @@ type DeviceTransferState struct {
 	// Confirmed: that device said that it has everything. Without it the
 	// device may have it all the same, and the code is over either way.
 	Confirmed bool
-	Error     string // why it failed: DeviceFailedAttempts, DeviceFailedAudit or DeviceFailedRefused
+	Error     string // why it failed: DeviceFailedAttempts, DeviceFailedAudit, DeviceFailedRefused or DeviceFailedGone
 	// ReceivingCheck is the Check of the transfer that this device is asking
 	// another one for (ReceiveDeviceTransfer), until that one's user answers.
 	ReceivingCheck string
@@ -90,7 +90,8 @@ const (
 
 // Why an offered transfer failed (DeviceTransferState.Error).
 const (
-	DeviceFailedAttempts = "attempts" // too many devices asked for it with a wrong key, or went away
+	DeviceFailedAttempts = "attempts" // too many devices asked for it with a wrong key, or stopped halfway
+	DeviceFailedGone     = "gone"     // the device the user was asked about, or allowed, went away before it had everything
 	DeviceFailedRefused  = "refused"  // the user refused the device that asked
 	DeviceFailedAudit    = "audit"    // the audit row could not be written, so nothing left
 )
@@ -159,7 +160,7 @@ type PushRelay struct {
 const (
 	deviceTransferTTL   = 3 * time.Minute  // how long an offer waits
 	deviceApproveTTL    = 2 * time.Minute  // how long the user has to allow a device
-	deviceTransferTries = 5                // wrong keys and devices that went away an offer ends after
+	deviceTransferTries = 5                // wrong keys, and devices that stop halfway, an offer ends after
 	deviceTransferKeep  = 10 * time.Minute // how long a received transfer waits for ApplyDeviceTransfer
 )
 
@@ -237,7 +238,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context, deviceName string) (D
 		}
 		return DeviceTransfer{}, err
 	}
-	o := &deviceOffer{s: s, key: key, payload: payload, expires: out.ExpiresAt, lns: lns, conns: map[net.Conn]struct{}{}, serve: make(chan struct{}, 1), gone: make(chan struct{})}
+	o := &deviceOffer{s: s, key: key, payload: payload, lns: lns, conns: map[net.Conn]struct{}{}, serve: make(chan struct{}, 1), ended: make(chan struct{})}
 	for _, a := range accounts {
 		if a.Problem == "" {
 			o.count++
@@ -262,7 +263,7 @@ func (s *Service) stopDeviceOffer() {
 	d.mu.Unlock()
 	if o != nil {
 		o.hangUp()
-		<-o.gone
+		<-o.ended
 	}
 }
 
@@ -299,7 +300,7 @@ func (s *Service) DeviceTransferStatus(ctx context.Context) (DeviceTransferState
 
 // ApproveDeviceTransfer hands everything to the device that asks for it, whose
 // Check the user read on both. ErrDeviceTransferCode: that device went away,
-// or another one asks.
+// which ended the offer.
 func (s *Service) ApproveDeviceTransfer(ctx context.Context, check string) error {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
@@ -312,7 +313,7 @@ func (s *Service) ApproveDeviceTransfer(ctx context.Context, check string) error
 	d := &s.devices
 	d.mu.Lock()
 	o := d.offer
-	ok := o != nil && !o.over && o.asks != nil && d.state.Phase == DevicePhaseAsking && check == d.state.Check
+	ok := o != nil && !o.over && !o.late() && o.asks != nil && d.state.Phase == DevicePhaseAsking && check == d.state.Check
 	if ok {
 		o.stop() // the connection has its own limit from here
 		o.asks.answer <- true

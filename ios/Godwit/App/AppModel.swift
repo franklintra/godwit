@@ -144,7 +144,9 @@ final class AppModel {
         case "drafts.changed", "outbox.changed", "drafts.conflict": mark([.drafts])
         case "device_transfer.changed": transfers += 1
         case "simplelogin.changed": mark([.mail, .folders]) // which mail the inbox shows, and the names of its senders
-        case "events.dropped": mark([.accounts, .folders, .views, .labels, .codes, .settings, .mail, .drafts])
+        case "events.dropped":
+            transfers += 1
+            mark([.accounts, .folders, .views, .labels, .codes, .settings, .mail, .drafts])
         default: break
         }
         observers.forEach { $0(event) }

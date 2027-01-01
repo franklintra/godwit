@@ -3031,6 +3031,7 @@
   "settings_device_allow": "İzin ver",
   "settings_device_refuse": "Reddet",
   "settings_device_refused": "{arg1} reddedildi. Hiçbir şey gönderilmedi ve kod artık çalışmıyor.",
+  "settings_device_gone": "{arg1} işlem bitmeden bağlantıyı kesti ve hiçbir şey almadı. Yeniden denemek için yeni bir kod oluşturun.",
   "settings_device_sending": "Hesaplarınız gönderiliyor…",
   "settings_device_auth": "hesaplarınızı ve parolalarını başka bir cihaza göndermek",
   "settings_device_stopped": "Kod artık çalışmıyor.",

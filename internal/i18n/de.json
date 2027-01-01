@@ -3031,6 +3031,7 @@
   "settings_device_allow": "Erlauben",
   "settings_device_refuse": "Ablehnen",
   "settings_device_refused": "Sie haben {arg1} abgelehnt. Es wurde nichts gesendet, und der Code gilt nicht mehr.",
+  "settings_device_gone": "{arg1} hat die Verbindung vor dem Ende getrennt und nichts erhalten. Erstellen Sie einen neuen Code, um es erneut zu versuchen.",
   "settings_device_sending": "Ihre Konten werden gesendet…",
   "settings_device_auth": "Ihre Konten und deren Passwörter an ein anderes Gerät senden",
   "settings_device_stopped": "Der Code gilt nicht mehr.",

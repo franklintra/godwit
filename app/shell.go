@@ -211,7 +211,8 @@ func (a *App) onEvent(ev events.Event) {
 			a.syncProgress[ev.AccountID] = *ev.Progress
 		}
 		return
-	case events.Dropped: // a sync's end may have been lost
+	case events.Dropped: // a sync's end may have been lost, or a device that asks for the accounts
+		a.pages[PageSettings].(*settingsPage).device.load()
 		clear(a.syncProgress)
 		clear(a.syncing)
 	case events.SyncFinished:

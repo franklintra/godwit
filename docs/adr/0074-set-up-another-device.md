@@ -19,13 +19,17 @@ does not need it. The export file (`ExportAccounts`) leaves the credentials out 
   so a photo of the code is not enough to take the accounts. Both show the same six digits, and the user compares them: a name proves
   nothing, since anyone can call their phone what they want. A refusal ends the offer, because whoever had the code
   was not the user. No answer in 2 minutes ends it too.
+- **Once the user was asked about a device, the offer is for that device or for nobody.** When its connection breaks, before
+  or after the user's yes, the code is over. Otherwise someone with a photo of the code could prove it too, wait,
+  and cut the phone off while the user compares: the dialog would ask the same question about his device, and the
+  user's click would be for that one.
 - **Allowing asks for Touch ID, Face ID or the password.** An unlocked computer or phone in other hands must not hand
-  out every password. macOS and iOS ask; Windows and Linux have no check, and there the button alone decides.
+  out every password. macOS and iOS ask. Where there is nothing to check (Windows, Linux, a Mac or iPhone
+  without a password), the button alone decides.
 - **An offer is short.** It lives 3 minutes, serves one device, and ends after 5 wrong proofs or devices that asked and
-  went away. A new offer replaces
+  stopped halfway. A new offer replaces
   it, and closing the dialog takes it back.
-- **The offer ends when the last byte of the payload leaves**, whatever the phone answers. A connection that breaks
-  before that leaves the code usable, because the phone can read nothing of it yet. The dialog says which device took
+- **The offer ends when the last byte of the payload leaves**, whatever the phone answers. The dialog says which device took
   the accounts, with its address. When that device did not confirm, the dialog says so: the user changes nothing if it
   was his phone, makes a new code to try again, or changes his passwords if it was not.
 - **The phone previews, then the user picks** (`ReceiveDeviceTransfer`, `ApplyDeviceTransfer`). The payload stays in

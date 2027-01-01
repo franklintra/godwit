@@ -3031,6 +3031,7 @@
   "settings_device_allow": "Permitir",
   "settings_device_refuse": "Recusar",
   "settings_device_refused": "Você recusou {arg1}. Nada foi enviado, e o código não funciona mais.",
+  "settings_device_gone": "{arg1} se desconectou antes do fim e não recebeu nada. Para tentar de novo, crie um novo código.",
   "settings_device_sending": "Enviando suas contas…",
   "settings_device_auth": "enviar suas contas e as senhas delas para outro dispositivo",
   "settings_device_stopped": "O código não funciona mais.",

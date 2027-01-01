@@ -3031,6 +3031,7 @@
   "settings_device_allow": "允許",
   "settings_device_refuse": "拒絕",
   "settings_device_refused": "你已拒絕 {arg1}。沒有傳送任何內容，QR Code 已失效。",
+  "settings_device_gone": "{arg1} 在完成前中斷了連線，沒有收到任何內容。如要重試，請產生新的 QR Code。",
   "settings_device_sending": "正在傳送你的帳號…",
   "settings_device_auth": "將你的帳號和密碼傳送到另一台裝置",
   "settings_device_stopped": "QR Code 已失效。",

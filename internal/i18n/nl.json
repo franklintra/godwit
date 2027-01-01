@@ -3031,6 +3031,7 @@
   "settings_device_allow": "Toestaan",
   "settings_device_refuse": "Weigeren",
   "settings_device_refused": "Je hebt {arg1} geweigerd. Er is niets verstuurd en de code werkt niet meer.",
+  "settings_device_gone": "{arg1} verbrak de verbinding voor het einde en heeft niets ontvangen. Maak een nieuwe code om het opnieuw te proberen.",
   "settings_device_sending": "Je accounts worden verstuurd…",
   "settings_device_auth": "je accounts en hun wachtwoorden naar een ander apparaat sturen",
   "settings_device_stopped": "De code werkt niet meer.",

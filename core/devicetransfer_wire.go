@@ -68,11 +68,12 @@ const (
 
 // How long the two sides wait for each other. Tests lower them.
 var (
-	deviceDialTime  = 10 * time.Second                  // the receiver looks for the sender, on every host at once
-	deviceDialRetry = 300 * time.Millisecond            // a host that did not answer is asked again
-	deviceHelloTime = 10 * time.Second                  // a message
-	deviceDataTime  = 60 * time.Second                  // the payload
-	deviceAnswer    = deviceApproveTTL + 10*time.Second // the user, whom the sender's clock hurries
+	deviceDialTime   = 10 * time.Second                  // the receiver looks for the sender, on every host at once
+	deviceDialRetry  = 300 * time.Millisecond            // a host that did not answer is asked again
+	deviceHelloTime  = 10 * time.Second                  // a message
+	deviceNumberTime = 5 * time.Second                   // the receiver's number, which needs nobody
+	deviceDataTime   = 60 * time.Second                  // the payload
+	deviceAnswer     = deviceApproveTTL + 10*time.Second // the user, whom the sender's clock hurries
 )
 
 var (
@@ -381,16 +382,16 @@ type deviceOffer struct {
 	key     []byte
 	payload []byte
 	count   int // accounts with their credentials, for the audit row
-	expires time.Time
 	lns     []net.Listener
 	serve   chan struct{} // one receiver at a time is served
-	gone    chan struct{} // closed once every goroutine of it ended
+	ended   chan struct{} // closed once every goroutine of it ended
 	wg      sync.WaitGroup
 
 	// under s.devices.mu
 	over  bool
 	stop  func() bool // the expiry's
-	tries int         // wrong proofs, and devices that asked and went away
+	until time.Time   // when it is, by the wall clock
+	tries int         // wrong proofs, and devices that proved the code and went no further
 	asks  *deviceAsk  // the device that waits for the user's answer
 	conns map[net.Conn]struct{}
 }
@@ -406,6 +407,7 @@ func (o *deviceOffer) arm(t time.Duration) {
 	if o.stop != nil {
 		o.stop()
 	}
+	o.until = o.s.clk().Now().Round(0).Add(t)
 	o.stop = o.s.clk().AfterFunc(t, func() { o.finish(DeviceTransferState{Phase: DevicePhaseExpired}) })
 }
 
@@ -413,8 +415,11 @@ func (o *deviceOffer) arm(t time.Duration) {
 func (o *deviceOffer) ask(c net.Conn, st DeviceTransferState) *deviceAsk {
 	d := &o.s.devices
 	d.mu.Lock()
-	if o.over || d.offer != o {
+	if late := o.late(); late || o.over || d.offer != o {
 		d.mu.Unlock()
+		if late {
+			o.finish(DeviceTransferState{Phase: DevicePhaseExpired})
+		}
 		return nil
 	}
 	a := &deviceAsk{c: c, answer: make(chan bool, 1)}
@@ -425,34 +430,30 @@ func (o *deviceOffer) ask(c net.Conn, st DeviceTransferState) *deviceAsk {
 	return a
 }
 
-// again has the offer wait for a device once more, after one that went away
-// before it had everything.
-func (o *deviceOffer) again() {
+// gone ends the offer: the device that the user was asked about, or allowed,
+// went away before it had everything. Another one that waits with the code must
+// not take its place on screen, under a number the user has just read. It may
+// have been cut off for that.
+func (o *deviceOffer) gone(st DeviceTransferState) {
+	o.finish(DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedGone, Device: st.Device, Address: st.Address})
+}
+
+// attempt counts a device that had no right to the offer, or wasted its time,
+// and ends the offer after deviceTransferTries of them.
+func (o *deviceOffer) attempt() {
 	d := &o.s.devices
 	d.mu.Lock()
-	if o.over {
-		d.mu.Unlock()
-		return
-	}
-	o.asks = nil
 	o.tries++
-	left, st := o.expires.Sub(o.s.clk().Now()), DeviceTransferState{}
-	switch {
-	case o.tries >= deviceTransferTries:
-		st = DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedAttempts}
-	case left <= 0:
-		st = DeviceTransferState{Phase: DevicePhaseExpired}
-	default:
-		o.arm(left)
-		d.state = DeviceTransferState{Phase: DevicePhaseWaiting}
-	}
+	over := o.tries >= deviceTransferTries
 	d.mu.Unlock()
-	if st.Phase != "" {
-		o.finish(st)
-		return
+	if over {
+		o.finish(DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedAttempts})
 	}
-	o.s.publishDeviceTransfer()
 }
+
+// late is whether the offer's time has passed by the wall clock. A timer does
+// not run while the computer sleeps. Under s.devices.mu.
+func (o *deviceOffer) late() bool { return o.s.clk().Now().Round(0).After(o.until) }
 
 // listenDevices listens on hosts, all at one port. A host it cannot listen
 // on is left out.
@@ -490,7 +491,7 @@ func (o *deviceOffer) run(ctx context.Context, end func()) {
 	go func() {
 		o.wg.Wait()
 		stop()
-		close(o.gone)
+		close(o.ended)
 		end()
 	}()
 }
@@ -629,16 +630,10 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 	}
 	keys, kerr := newDeviceKeys(o.key, own, m.Key, slices.Concat(pub, m.Key))
 	good := err == nil && kerr == nil && hmac.Equal(m.MAC, keys.mac(deviceProof, m.Name))
-	if !good {
-		o.tries++
-	}
-	tries := o.tries
 	d.mu.Unlock()
 	if !good {
 		werr := writeMessage(c, deviceMessage{Error: deviceRefusedCode})
-		if tries >= deviceTransferTries {
-			o.finish(DeviceTransferState{Phase: DevicePhaseFailed, Error: DeviceFailedAttempts})
-		}
+		o.attempt()
 		return werr
 	}
 	// One at a time: whoever comes second finds the offer over, or, when the
@@ -660,7 +655,7 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		host = ap.Addr().Unmap().String()
 	}
 	// The number the user compares on both devices.
-	c.SetDeadline(time.Now().Add(deviceHelloTime))
+	c.SetDeadline(time.Now().Add(deviceNumberTime))
 	nonce := make([]byte, deviceNonceSize)
 	rand.Read(nonce)
 	commit := commitDevice(nonce)
@@ -669,16 +664,19 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 	}
 	theirs, err := readMessage(c)
 	if err != nil {
+		o.attempt() // it keeps the others waiting
 		return err
 	}
 	if len(theirs.Nonce) != deviceNonceSize || !hmac.Equal(theirs.MAC, keys.mac(deviceNonce, string(theirs.Nonce))) {
+		o.attempt()
 		return errors.New("device transfer: the receiver's number is not one")
 	}
 	if err := writeMessage(c, deviceMessage{Nonce: nonce, MAC: keys.mac(deviceReveal, string(nonce))}); err != nil {
 		return err
 	}
 	c.SetDeadline(time.Now().Add(deviceAnswer))
-	a := o.ask(c, DeviceTransferState{Phase: DevicePhaseAsking, Device: name, Address: host, Check: keys.check(nonce, theirs.Nonce)})
+	asks := DeviceTransferState{Phase: DevicePhaseAsking, Device: name, Address: host, Check: keys.check(nonce, theirs.Nonce)}
+	a := o.ask(c, asks)
 	if a == nil {
 		return nil
 	}
@@ -700,7 +698,7 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 			return writeMessage(c, deviceMessage{Error: deviceRefusedUser})
 		}
 	case w := <-last:
-		o.again()
+		o.gone(asks)
 		return fmt.Errorf("device transfer: the receiver did not wait for the answer: %w", cmp.Or(w.err, io.ErrUnexpectedEOF))
 	}
 	// Credentials leave this computer now: the row first (ADR 0003).
@@ -711,7 +709,7 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 	}
 	c.SetDeadline(time.Now().Add(deviceDataTime))
 	if err := writeMessage(c, deviceMessage{MAC: keys.mac(deviceAllow, "")}); err != nil {
-		o.again()
+		o.gone(asks)
 		return err
 	}
 	once := make([]byte, 32)
@@ -721,8 +719,8 @@ func (o *deviceOffer) talk(ctx context.Context, c net.Conn) error {
 		return err
 	}
 	if err := writeFrame(c, sealDevice(seal, payload)); err != nil {
-		o.again()
-		return err // it broke off: that device can read nothing, and the code still works
+		o.gone(asks)
+		return err // it broke off: that device can read nothing
 	}
 	// The payload's key is the last thing to leave, and the offer ends before
 	// it does: whatever the receiver answers, nobody gets the payload twice.
@@ -862,7 +860,8 @@ func takeDevice(ctx context.Context, l deviceLink, name string, show func(check 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDeviceTransferCode, err)
 	}
-	c.SetDeadline(time.Now().Add(deviceDataTime))
+	// The sender may be asking its user about another device first.
+	c.SetDeadline(time.Now().Add(deviceAnswer))
 	if err := writeMessage(c, deviceMessage{Key: pub, Name: name, MAC: keys.mac(deviceProof, name)}); err != nil {
 		return nil, lost(err)
 	}

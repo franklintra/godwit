@@ -74,7 +74,7 @@ extension Engine {
 
     /// ApproveDeviceTransfer hands everything to the device that asks for it, whose
     /// Check the user read on both. ErrDeviceTransferCode: that device went away,
-    /// or another one asks.
+    /// which ended the offer.
     public nonisolated func approveDeviceTransfer(check: String) async throws { try await send("ApproveDeviceTransfer", [check]) }
 
     /// ArchiveMessages moves the messages to folderID, the archive folder of their

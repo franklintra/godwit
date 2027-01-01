@@ -153,6 +153,33 @@ func TestSettingsDeviceTransferRefused(t *testing.T) {
 	h.see(i18n.T("settings.device.waiting"))
 }
 
+// The device goes away while the user is at the system's prompt: nothing is
+// handed over, and no other device takes its place on screen.
+func TestSettingsDeviceTransferGone(t *testing.T) {
+	h, _, phone := deviceHarness(t)
+	h.click(i18n.T("settings.device.button"))
+	h.see(i18n.T("settings.device.waiting"))
+	url := h.device().offer.URL
+	ctx, leave := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	go func() {
+		_, err := phone.ReceiveDeviceTransfer(ctx, url, "iPhone de test")
+		done <- err
+	}()
+	h.see(i18n.Tf("settings.device.asks", "iPhone de test (127.0.0.1)"))
+	h.plat.onAuthenticate = func() {
+		leave()
+		if err := <-done; err == nil {
+			t.Error("the phone did not leave")
+		}
+	}
+	h.click(i18n.T("settings.device.allow"))
+	h.see(i18n.Tf("settings.device.gone", "iPhone de test (127.0.0.1)"))
+	if h.tt.HasText(i18n.T("settings.device.allow")) {
+		t.Error("it still asks")
+	}
+}
+
 // A device that took everything and did not say so: the user reads which one.
 func TestSettingsDeviceTransferUnconfirmed(t *testing.T) {
 	h, _, _ := deviceHarness(t)

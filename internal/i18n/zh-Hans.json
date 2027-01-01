@@ -3031,6 +3031,7 @@
   "settings_device_allow": "允许",
   "settings_device_refuse": "拒绝",
   "settings_device_refused": "你已拒绝 {arg1}。没有发送任何内容，二维码已失效。",
+  "settings_device_gone": "{arg1} 在完成前断开了连接，没有收到任何内容。如要重试，请生成新的二维码。",
   "settings_device_sending": "正在发送你的账户…",
   "settings_device_auth": "将你的账户和密码发送到另一台设备",
   "settings_device_stopped": "二维码已失效。",

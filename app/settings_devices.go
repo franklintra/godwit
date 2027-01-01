@@ -38,6 +38,7 @@ type deviceDialog struct {
 	code  ui.ImageSource // the offer's QR code
 	side  float32        // its size
 	tick  func()         // stops the countdown's timer
+	reads uint64         // bumped per state asked for: an older answer that comes late is not shown
 	asked bool           // the user's answer to the device that asks is on its way
 
 	routes  map[int64]core.DeviceRoute
@@ -164,17 +165,15 @@ func (d *deviceDialog) load() {
 	if !d.open || d.busy {
 		return // start reads it too
 	}
-	gen := d.gen
+	d.reads++
+	gen, read := d.gen, d.reads
 	var st core.DeviceTransferState
 	d.a.do(func(ctx context.Context) (err error) {
 		st, err = d.a.svc.DeviceTransferStatus(ctx)
 		return err
 	}, func(err error) {
-		if gen == d.gen && err == nil {
+		if gen == d.gen && read == d.reads && err == nil {
 			d.state = st
-			if st.Phase == core.DevicePhaseWaiting { // the device that asked went away
-				d.countdown()
-			}
 		}
 	})
 }
@@ -191,7 +190,7 @@ func (d *deviceDialog) allow() {
 		}
 		err = d.a.svc.ApproveDeviceTransfer(ctx, check)
 		if errors.Is(err, core.ErrDeviceTransferCode) {
-			return nil // it went away meanwhile, or the time is over: the dialog says so
+			return nil // it went away meanwhile, or the time is over: so is the code, and the dialog says it
 		}
 		return err
 	}, gen)
@@ -311,6 +310,8 @@ func (d *deviceDialog) body() {
 			text = i18n.T("settings.device.failed")
 		case d.state.Error == core.DeviceFailedRefused:
 			text = i18n.Tf("settings.device.refused", d.who())
+		case d.state.Error == core.DeviceFailedGone:
+			text = i18n.Tf("settings.device.gone", d.who())
 		}
 		kit.Alert(kit.ToneWarning, text, again(i18n.T("settings.device.new")))
 	}
