@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "Posticipata: {arg1}",
   "mail_snooze_returned": "Tornata: {arg1}",
   "mail_snooze_refused": "Il server ha rifiutato di posticipare un’email. È di nuovo nella posta in arrivo.",
+  "mail_snooze_moved": "Avevi già spostato un’email posticipata su un altro dispositivo. Resta dov’è.",
   "mail_snooze_time_later": "Più tardi oggi",
   "mail_snooze_time_tomorrow": "Domani mattina",
   "mail_snooze_time_weekend": "Questo fine settimana",

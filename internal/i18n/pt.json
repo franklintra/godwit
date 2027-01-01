@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "Adiado: {arg1}",
   "mail_snooze_returned": "De volta: {arg1}",
   "mail_snooze_refused": "O servidor recusou adiar um e-mail. Ele voltou para a caixa de entrada.",
+  "mail_snooze_moved": "Você já tinha movido um e-mail adiado em outro dispositivo. Ele continua onde está.",
   "mail_snooze_time_later": "Mais tarde hoje",
   "mail_snooze_time_tomorrow": "Amanhã de manhã",
   "mail_snooze_time_weekend": "Neste fim de semana",

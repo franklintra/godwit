@@ -165,9 +165,22 @@ func (s *syncer) expunged(ctx context.Context, f *folder, search bool) ([]backen
 			return nil, nil
 		}
 	}
+	held, err := s.held(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	// A message this device moved here itself is above the cursor until a fetch
+	// passes it. One that left again before that is never fetched, so only this
+	// tells.
+	top := f.last
+	for ref := range held {
+		if v, uid := Decode(string(ref)); v == f.validity {
+			top = max(top, uid)
+		}
+	}
 	s.stats.searches++
 	var upto imap.UIDSet
-	upto.AddRange(1, imap.UID(f.last))
+	upto.AddRange(1, imap.UID(top))
 	found, err := s.c.UIDSearch(&imap.SearchCriteria{UID: []imap.UIDSet{upto}}, nil).Wait()
 	if err != nil {
 		return nil, err
@@ -176,13 +189,9 @@ func (s *syncer) expunged(ctx context.Context, f *folder, search bool) ([]backen
 	for _, u := range found.AllUIDs() {
 		on[uint32(u)] = true
 	}
-	held, err := s.held(ctx, f)
-	if err != nil {
-		return nil, err
-	}
 	var gone []backend.Change
 	for ref := range held {
-		if v, uid := Decode(string(ref)); v == f.validity && uid != 0 && uid <= f.last && !on[uid] {
+		if v, uid := Decode(string(ref)); v == f.validity && uid != 0 && !on[uid] {
 			gone = append(gone, backend.MessageGone{Location: backend.Location{Folder: f.fref(), Ref: ref}})
 		}
 	}

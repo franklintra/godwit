@@ -537,6 +537,9 @@ func (s *syncer) fetchImport(ctx context.Context, f *folder, set imap.NumSet, ba
 	if msgs, err = s.c.Fetch(set, opts).Collect(); err != nil {
 		return nil, 0, nil, err
 	}
+	if !s.gmail { // Gmail's are asked for one by one below
+		msgs = slices.DeleteFunc(msgs, flagsOnly)
+	}
 	for _, m := range msgs {
 		top = max(top, uint32(m.UID))
 	}
@@ -582,6 +585,13 @@ func (s *syncer) fetchImport(ctx context.Context, f *folder, set imap.NumSet, ba
 	}
 	msgs, err = s.c.Fetch(imap.UIDSetNum(rest...), s.importItems()).Collect()
 	return msgs, top, located, err
+}
+
+// flagsOnly reports whether m is no answer to a FETCH of importItems: a server
+// tells of a change of flags in a FETCH of its own, also of a message that came
+// meanwhile, and "1:*" has that one too. The next round fetches it whole.
+func flagsOnly(m *imapclient.FetchMessageBuffer) bool {
+	return m.RFC822Size == 0 && m.BodyStructure == nil && len(m.BodySection) == 0
 }
 
 // gmailID is m's X-GM-MSGID as a ServerID: decimal text, "" when not fetched.

@@ -16,9 +16,12 @@ import (
 
 // OpsError lists ops that PushOps marked conflict or failed; the push went on.
 // Changed holds messages shown in a different folder because a move ended so.
+// Strayed counts the mail put away or brought back that was elsewhere by then
+// (SnoozesStrayed), which is among the Changed and has no problem in the list.
 type OpsError struct {
 	Problems []string
 	Changed  []int64
+	Strayed  int
 }
 
 func (e *OpsError) Error() string { return strings.Join(e.Problems, "; ") }
@@ -57,6 +60,7 @@ func PushNewOps(ctx context.Context, db *store.DB, recv backend.Receiver, accoun
 func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int64, now time.Time, newOnly bool) (rerr error) {
 	var problems []string
 	var changed []int64
+	strayed := 0
 	rs, err := db.Transaction(ctx, []sqlite.Statement{
 		// A purge of a message already gone has nothing left to do; nor has
 		// putting mail away or bringing it back, which another device did.
@@ -82,7 +86,7 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 	}
 	if len(ids) == 0 {
 		if len(problems) > 0 {
-			return &OpsError{problems, changed}
+			return &OpsError{problems, changed, 0}
 		}
 		return nil
 	}
@@ -106,6 +110,9 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 		}
 		if o.quiet && problem != "" { // gone from where it was: another device put it away or brought it back
 			if r, qerr := db.Query(ctx, "SELECT 1 FROM ops WHERE id = ? AND state = 'conflict'", o.id); qerr == nil && len(r.Values) > 0 {
+				if same, qerr := there(ctx, db, o); o.asked != 0 && qerr == nil && !same {
+					strayed, changed = strayed+1, append(changed, o.msg)
+				}
 				problem = ""
 			}
 		}
@@ -122,13 +129,13 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 		}
 		if err != nil {
 			if len(problems) > 0 {
-				err = errors.Join(err, &OpsError{problems, changed})
+				err = errors.Join(err, &OpsError{problems, changed, strayed})
 			}
 			return err
 		}
 	}
-	if len(problems) > 0 {
-		return &OpsError{problems, changed}
+	if len(problems) > 0 || strayed > 0 {
+		return &OpsError{problems, changed, strayed}
 	}
 	return nil
 }
@@ -142,6 +149,14 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 	}
 	if p.stable {
 		if wait, err := unadopted(ctx, db, o.msg, o.src); wait || err != nil {
+			return "", err
+		}
+	}
+	if err := p.putAway(ctx, &o); err != nil {
+		return "", err
+	}
+	if o.away && o.attempts > 0 {
+		if home, err := p.neverLeft(ctx, o); home || err != nil {
 			return "", err
 		}
 	}
@@ -233,6 +248,11 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 		var mp movePayload
 		if o.payload != "" {
 			_ = json.Unmarshal([]byte(o.payload), &mp)
+		}
+		if o.back && mp.Before != nil && mp.Before.Token == "" {
+			// A server without keywords: no telling whether the last attempt left a
+			// copy in the inbox. The mail comes back, twice at worst (ADR 0076).
+			mp.Before = nil
 		}
 		w = backend.Move{
 			At: loc, To: dst.ref, Cursor: dst.cursor, Before: mp.Before,
@@ -370,12 +390,17 @@ func flagsOf(names []string) backend.Flags {
 // the move is a conflict. A message the server has nowhere else waits for
 // the claim of the move before it.
 func (p *pusher) lostSource(ctx context.Context, o op, sent bool) (string, error) {
-	r, err := p.db.Query(ctx, `SELECT count(*), coalesce(sum(folder_id = ?), 0) FROM message_locations
-		WHERE message_id = ? AND folder_id != ? AND server_ref IS NOT NULL`, o.dst, o.msg, o.src)
+	r, err := p.db.Query(ctx, `SELECT count(*), coalesce(sum(folder_id = ?1), 0), (SELECT role = 'all' FROM folders WHERE id = ?1),
+		EXISTS (SELECT 1 FROM folders WHERE account_id = ?4 AND role = '`+RoleSnoozed+`') FROM message_locations
+		WHERE message_id = ?2 AND folder_id != ?3 AND server_ref IS NOT NULL`, o.dst, o.msg, o.src, o.accountID)
 	if err != nil {
 		return "", err
 	}
 	switch {
+	case store.Int(r.Values[0][1]) > 0 && store.Int(r.Values[0][2]) != 0 && store.Int(r.Values[0][3]) != 0 && o.asked != 0 && sent:
+		// Archived on Gmail, where All Mail has everything: the mail may have left
+		// the inbox only to wait in the snooze folder. The fetch tells (rejoin).
+		return "", moved(ctx, p.db, o, "")
 	case store.Int(r.Values[0][1]) > 0:
 		_, err := p.db.Transaction(ctx, append(unlocate(o.msg, o.src), opDoneStmt(o.id)))
 		return "", err

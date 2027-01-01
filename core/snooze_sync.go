@@ -199,17 +199,19 @@ func (s *Service) returnSnoozes(ctx context.Context, accountID int64) error {
 	}
 	c := s.newSnoozeChange()
 	c.kind = SnoozeReturned
-	if err := c.bring(ctx, due, true); err != nil {
+	if err := c.bring(ctx, due, true, mailsync.BackDue); err != nil {
 		return err
 	}
 	return c.commit(ctx)
 }
 
 // keepAway takes back the returns shown here whose mail still waits: another
-// device gave it a later time, which this one has just read. Mail the user
-// did something with since stays in the inbox. A move that may have reached a
-// server on which it is several steps (atomic is false) goes on, or it could
-// leave two copies.
+// device gave it a later time, which this one has just read. One that the user
+// asked for here gives way only to a time that he chose after that: the state
+// may speak of another mail with the same Message-ID, or be the one that an
+// UndoSnooze put back. Mail the user did something with since stays in the
+// inbox. A move that may have reached a server on which it is several steps
+// (atomic is false) goes on, or it could leave two copies.
 func (s *Service) keepAway(ctx context.Context, accountID int64, atomic bool) error {
 	backs, err := mailsync.Backs(ctx, s.db, accountID)
 	if err != nil || len(backs) == 0 {
@@ -239,15 +241,52 @@ func (s *Service) keepAway(ctx context.Context, accountID int64, atomic bool) er
 	c := s.newSnoozeChange()
 	for _, m := range ms {
 		h := holds[m.key()]
-		if h == nil || h.until <= now {
+		b := byID[m.id]
+		if h == nil || h.until <= now || b.Asked != 0 && h.seq <= b.Asked {
 			continue
 		}
-		b := byID[m.id]
 		c.stmts = append(append(c.stmts, mailsync.ShowIn(m.id, b.From, []int64{m.folder})...), mailsync.CancelBack(b)...)
 		if b.Unread {
 			c.stmts = append(c.stmts, localFlags(m.id, append(strings.Fields(m.flags), `\Seen`)))
 		}
 		c.touch(m)
+	}
+	return c.commit(ctx)
+}
+
+// giveWay takes back what the user did here to mail of the inbox or of the
+// snooze folder, when he put that mail away or brought it back on another device
+// after it: what he did last holds. The server does not know yet of what is
+// taken back.
+func (s *Service) giveWay(ctx context.Context, accountID int64, atomic bool) error {
+	asks, err := mailsync.Asks(ctx, s.db, accountID, atomic)
+	if err != nil || len(asks) == 0 {
+		return err
+	}
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	if asks, err = mailsync.Asks(ctx, s.db, accountID, atomic); err != nil { // as it is now
+		return err
+	}
+	byID := map[int64]mailsync.Ask{}
+	for _, a := range asks {
+		byID[a.Message] = a
+	}
+	rows, err := s.db.Query(ctx, "SELECT m.id, m.thread_id, m.message_id FROM messages m WHERE m.message_id != '' AND "+inMessages, intList(slices.Collect(maps.Keys(byID))))
+	if err != nil {
+		return err
+	}
+	_, holds, err := s.snoozeRows(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	c := s.newSnoozeChange()
+	for _, r := range rows.Values {
+		m := snoozeMail{id: store.Int(r[0]), account: accountID, thread: store.Int(r[1]), mid: store.Str(r[2])}
+		if h := holds[m.key()]; h != nil && h.seq > byID[m.id].Asked {
+			c.stmts = append(c.stmts, mailsync.TakeBack(byID[m.id])...)
+			c.touch(m)
+		}
 	}
 	return c.commit(ctx)
 }
@@ -290,13 +329,19 @@ func refusedFolder(err error) bool {
 // sendSnoozes tells the account's server of the mail put away and brought back
 // here, as far as states and released moves go; the push that follows sends the
 // moves. learned: this round has read the snooze folder already. Without
-// anything to tell it asks nothing. A server's refusal is no error: it must
+// anything to tell, nor a change of mail that another device may have put away
+// or brought back, it asks nothing. A server's refusal is no error: it must
 // not keep the account's other mail from syncing, and the next round tries
 // again. The caller holds the account's lock.
 func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accountID int64, learned bool) error {
 	unsent, err := mailsync.SnoozesUnsent(ctx, s.db, accountID)
 	if err != nil {
 		return err
+	}
+	if !unsent {
+		if unsent, err = mailsync.MovesUnsent(ctx, s.db, accountID); err != nil {
+			return err
+		}
 	}
 	if !unsent {
 		if due, err := s.dueSnoozes(ctx, accountID); err != nil || len(due) == 0 {
@@ -333,6 +378,9 @@ func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accoun
 	if err := s.keepAway(ctx, accountID, atomic); err != nil {
 		return err
 	}
+	if err := s.giveWay(ctx, accountID, atomic); err != nil {
+		return err
+	}
 	if err := s.returnSnoozes(ctx, accountID); err != nil {
 		return err
 	}
@@ -343,8 +391,14 @@ func (s *Service) sendSnoozes(ctx context.Context, recv backend.Receiver, accoun
 		}
 		return err
 	}
-	release := mailsync.ReleaseBacks(accountID)
-	_, err = s.db.Execute(ctx, release.SQL, release.Args...)
+	if err := mailsync.CancelStateless(ctx, s.db, accountID); err != nil {
+		return err
+	}
+	release := []sqlite.Statement{mailsync.ReleaseBacks(accountID)}
+	if learned { // the whole account, not only the snooze folder
+		release = append(release, mailsync.ReleaseHome(accountID))
+	}
+	_, err = s.db.Transaction(ctx, release)
 	return err
 }
 
@@ -402,6 +456,29 @@ func (s *Service) syncSnoozed(ctx context.Context, accountID int64) error {
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushOps); err != nil {
 		return err
 	}
+	// Mail that another device brought back, and that the user put away here: the
+	// inbox tells where it is.
+	if followed, err := mailsync.Followed(ctx, s.db, accountID); err != nil {
+		return err
+	} else if followed {
+		rows, err := s.db.Query(ctx, "SELECT server_ref FROM folders WHERE account_id = ? AND role = 'inbox' AND server_ref IS NOT NULL", accountID)
+		if err != nil {
+			return err
+		}
+		inbox := make([]backend.FolderRef, len(rows.Values))
+		for i, r := range rows.Values {
+			inbox[i] = backend.FolderRef(store.Str(r[0]))
+		}
+		if _, err := mailsync.Fetch(ctx, s.db, recv, accountID, s.bus, inbox, originals{s, accountID}); err != nil {
+			return err
+		}
+		if err := s.sendSnoozes(ctx, recv, accountID, false); err != nil {
+			return err
+		}
+		if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
+			return err
+		}
+	}
 	s.snoozeMu.Lock()
 	defer s.snoozeMu.Unlock()
 	folderID, folder, err := s.snoozeFolder(ctx, accountID)
@@ -439,8 +516,9 @@ func (s *Service) ownSnoozes(ctx context.Context, accountID int64, cond string) 
 // pushSnoozes stores this device's new states in the account's snooze folder,
 // then lets the mail they name move there. A state cut off in its APPEND is
 // looked for first, and one that another device removed while its mail had yet
-// to move is stored again. A refusal undoes that one, whose mail has not moved
-// on the server, and is returned as ErrSnoozeRefused once the others went.
+// to move is stored again, under a new token. A refusal undoes that one, whose
+// mail has not moved on the server, and is returned as ErrSnoozeRefused once the
+// others went.
 func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accountID int64) error {
 	s.snoozeMu.Lock()
 	defer s.snoozeMu.Unlock()
@@ -493,15 +571,21 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 			if err != nil {
 				return err
 			}
+			if refs, err = s.standing(ctx, folderID, refs); err != nil {
+				return err
+			}
 			if len(refs) > 0 {
 				if err := s.snoozeStored(ctx, accountID, folderID, o, refs[0]); err != nil {
 					return err
 				}
 				continue
 			}
-			if _, err := s.db.Transaction(ctx, []sqlite.Statement{mailsync.HoldSnooze(o.token),
-				{SQL: "UPDATE snoozes SET status = 'queued' WHERE id = ? AND status != 'dropped'", Args: []any{o.id}}}); err != nil {
+			var renewed bool
+			if o, renewed, err = s.renewSnooze(ctx, accountID, o); err != nil {
 				return err
+			}
+			if !renewed { // undone meanwhile
+				continue
 			}
 		}
 		err := s.storeSnooze(ctx, recv, acc, folderID, folder, o)
@@ -522,6 +606,43 @@ func (s *Service) pushSnoozes(ctx context.Context, recv backend.Receiver, accoun
 		}
 	}
 	return refused
+}
+
+// standing are those of refs, state messages that the server found in the snooze
+// folder, which this device has read there and which are not flagged \Deleted:
+// that one is removed, on a server that cannot expunge one alone. No fetch
+// reports one that was flagged before this device saw it.
+func (s *Service) standing(ctx context.Context, folderID int64, refs []backend.MessageRef) ([]backend.MessageRef, error) {
+	rows, err := s.db.Query(ctx, "SELECT server_ref FROM snooze_locations WHERE folder_id = ? AND deleted = 0", folderID)
+	if err != nil {
+		return nil, err
+	}
+	known := map[backend.MessageRef]bool{}
+	for _, r := range rows.Values {
+		known[backend.MessageRef(store.Str(r[0]))] = true
+	}
+	return slices.DeleteFunc(refs, func(ref backend.MessageRef) bool { return !known[ref] }), nil
+}
+
+// renewSnooze readies o, which the server does not have or no longer, to be
+// stored again: under a new token, which the mail it has yet to move waits for.
+// The device that removed it may remember the old one as removed, and would
+// remove that again. ok is false when the user took o back.
+func (s *Service) renewSnooze(ctx context.Context, accountID int64, o ownSnooze) (_ ownSnooze, ok bool, err error) {
+	token := mail.SnoozeToken()
+	res, err := s.db.Transaction(ctx, append([]sqlite.Statement{
+		{SQL: `INSERT INTO snoozes(account_id, token, kind, seq, until, created_at, status, noticed_at)
+			SELECT account_id, ?, kind, seq, until, created_at, 'queued', noticed_at FROM snoozes WHERE id = ? AND status != 'dropped'`, Args: []any{token, o.id}},
+		{SQL: `INSERT INTO snooze_mail(snooze_id, message_id_hdr) SELECT n.id, k.message_id_hdr FROM snoozes n JOIN snooze_mail k ON k.snooze_id = ?
+			WHERE n.account_id = ? AND n.token = ?`, Args: []any{o.id, accountID, token}},
+		mailsync.HoldSnooze(o.token),
+		mailsync.RenameSnooze(o.token, token),
+	}, dropSnooze(o.id)...))
+	if err != nil || res[0].Changes == 0 {
+		return o, false, err
+	}
+	o.id, o.token, o.status = res[0].LastInsertID, token, "queued"
+	return o, true, nil
 }
 
 // storeSnooze APPENDs o. The row says so first, so that after a crash the next
@@ -625,12 +746,13 @@ func (s *Service) giveBack(ctx context.Context, accountID int64, o ownSnooze, pr
 		names = append(names, m)
 	}
 	ms, err := s.snoozeMails(ctx, awayRoles, "m.account_id = ? AND m.message_id IN ("+placeholders(len(o.mids))+`)
-		AND EXISTS (SELECT 1 FROM ops o WHERE o.message_id = m.id AND o.kind = 'move' AND o.state = 'pending' AND json_extract(o.payload, '$.snooze') = ?)`, append(names, o.token)...)
+		AND EXISTS (SELECT 1 FROM ops o WHERE o.message_id = m.id AND o.kind = 'move' AND o.state = 'pending' AND o.src_folder_id != o.dst_folder_id
+			AND json_extract(o.payload, '$.snooze') = ?)`, append(names, o.token)...)
 	if err != nil {
 		return err
 	}
 	c := s.newSnoozeChange()
-	if err := c.bring(ctx, ms, false); err != nil {
+	if err := c.bring(ctx, ms, false, mailsync.BackRefused); err != nil {
 		return err
 	}
 	// Also the moves of mail that shows elsewhere by now.

@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "En attente : {arg1}",
   "mail_snooze_returned": "De retour : {arg1}",
   "mail_snooze_refused": "Le serveur a refusé de mettre un mail en attente. Il est de retour dans la boîte de réception.",
+  "mail_snooze_moved": "Vous aviez déjà déplacé un mail en attente sur un autre appareil. Il reste où il est.",
   "mail_snooze_time_later": "Plus tard dans la journée",
   "mail_snooze_time_tomorrow": "Demain matin",
   "mail_snooze_time_weekend": "Ce week-end",

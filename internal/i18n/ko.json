@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "다시 알림: {arg1}",
   "mail_snooze_returned": "돌아옴: {arg1}",
   "mail_snooze_refused": "서버가 메일의 다시 알림을 거부했습니다. 메일이 받은편지함에 다시 있습니다.",
+  "mail_snooze_moved": "다시 알림으로 설정한 메일을 이미 다른 기기에서 옮겼습니다. 메일은 지금 위치에 그대로 있습니다.",
   "mail_snooze_time_later": "오늘 나중에",
   "mail_snooze_time_tomorrow": "내일 아침",
   "mail_snooze_time_weekend": "이번 주말",

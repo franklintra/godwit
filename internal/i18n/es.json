@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "Pospuesto: {arg1}",
   "mail_snooze_returned": "De vuelta: {arg1}",
   "mail_snooze_refused": "El servidor ha rechazado posponer un correo. Ha vuelto a la bandeja de entrada.",
+  "mail_snooze_moved": "Ya habías movido un correo pospuesto en otro dispositivo. Se queda donde está.",
   "mail_snooze_time_later": "Más tarde hoy",
   "mail_snooze_time_tomorrow": "Mañana por la mañana",
   "mail_snooze_time_weekend": "Este fin de semana",

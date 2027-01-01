@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -154,7 +155,8 @@ func TestSnoozeReturnKeepsAnotherMail(t *testing.T) {
 
 // Without MOVE, a device stops while it puts a mail away: the mail waits
 // already, and the one in the inbox is flagged as deleted, or not yet. Its time
-// comes, another device brings it back, and the first goes on. One is left.
+// comes, another device brings it back, and the first goes on. None waits. One
+// is left, or two when the first could not know what became of its copy.
 func TestSnoozeReturnAfterCutMove(t *testing.T) {
 	for name, cut := range map[string]func(*testmail.IMAP){
 		"at the expunge": func(im *testmail.IMAP) { im.DropOnNextUIDExpunge() },
@@ -197,7 +199,12 @@ func TestSnoozeReturnAfterCutMove(t *testing.T) {
 					require.NotEmpty(t, stays())
 					b.sync(t)
 				}
-				assert.Equal(t, []string{"INBOX"}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder))
+				want := []string{"INBOX"}
+				if name == "at the expunge" {
+					want = append(want, "INBOX")
+				}
+				assert.Equal(t, want, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder))
+				assert.Equal(t, want, stays(), "none is flagged as deleted")
 				for _, d := range ds {
 					assert.Len(t, d.inbox(t), 3)
 				}
@@ -207,32 +214,37 @@ func TestSnoozeReturnAfterCutMove(t *testing.T) {
 	}
 }
 
-// The user archives a mail that waits, and that device stops between the copy
-// and the removal. The mail stays archived when its time comes.
-func TestSnoozeArchivedHalfway(t *testing.T) {
-	im, ds := newDevices(t, 2, testmail.WithoutMove())
-	a, b := ds[0], ds[1]
-	putThree(t, a)
-	a.sync(t)
-	a.snooze(t, a.clock.Now().Add(time.Hour), "old@x")
-	a.sync(t)
-	b.sync(t)
-	require.NoError(t, a.s.MoveToRole(bg, []int64{a.idOf(t, "old@x")}, "archive"))
-	im.DropAfterNextCopy()
-	require.Error(t, a.s.SyncNow(bg, a.acc.ID))
-	require.Equal(t, []string{mail.SnoozeFolder, "Archive"}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder, "Archive"))
-	for range 3 {
-		b.later(t, time.Hour)
+// The user moves a mail that waits elsewhere, and that device stops between the
+// copy and the removal. When its time comes, nothing tells the copy from one
+// that he had there before: the mail is in the inbox too.
+func TestSnoozeMovedHalfway(t *testing.T) {
+	for role, folder := range map[string]string{"archive": "Archive", "trash": "Trash"} {
+		t.Run(role, func(t *testing.T) {
+			im, ds := newDevices(t, 2, testmail.WithoutMove())
+			a, b := ds[0], ds[1]
+			putThree(t, a)
+			a.sync(t)
+			a.snooze(t, a.clock.Now().Add(time.Hour), "old@x")
+			a.sync(t)
+			b.sync(t)
+			require.NoError(t, a.s.MoveToRole(bg, []int64{a.idOf(t, "old@x")}, role))
+			im.DropAfterNextCopy()
+			require.Error(t, a.s.SyncNow(bg, a.acc.ID))
+			require.Equal(t, []string{mail.SnoozeFolder, folder}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder, folder))
+			for range 3 {
+				b.later(t, time.Hour)
+			}
+			assert.Equal(t, []string{"INBOX", folder}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder, folder))
+			a.later(t, 3*time.Hour)
+			a.sync(t)
+			b.sync(t)
+			assert.Equal(t, []string{"INBOX", folder}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder, folder))
+			for _, d := range ds {
+				assert.Equal(t, []string{"old", "new", "mid"}, d.inbox(t))
+			}
+			clean(t, a, b)
+		})
 	}
-	assert.Equal(t, []string{"Archive"}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder, "Archive"))
-	a.later(t, 3*time.Hour)
-	a.sync(t)
-	b.sync(t)
-	assert.Equal(t, []string{"Archive"}, everywhere(t, b, "old@x", "INBOX", mail.SnoozeFolder, "Archive"))
-	for _, d := range ds {
-		assert.Equal(t, []string{"new", "mid"}, d.inbox(t))
-	}
-	clean(t, a, b)
 }
 
 // And his mail that looks like a device's claim stops no return and is not
@@ -613,4 +625,408 @@ func TestSnoozeRefusedThenArchived(t *testing.T) {
 	assert.Equal(t, []string{"Archive"}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder, "Archive"))
 	assert.Equal(t, []string{"new"}, a.inbox(t))
 	clean(t, a)
+}
+
+// first is the thread and the id of the first message here with this
+// Message-ID, which others may have too.
+func (d *snoozeDevice) first(t *testing.T, mid string) (thread, id int64) {
+	t.Helper()
+	r := d.rows(t, "SELECT thread_id, id FROM messages WHERE message_id = ? ORDER BY id LIMIT 1", mid)
+	require.Len(t, r, 1)
+	return store.Int(r[0][0]), store.Int(r[0][1])
+}
+
+// putAway snoozes the conversation of first.
+func (d *snoozeDevice) putAway(t *testing.T, until time.Time, mid string) SnoozeUndo {
+	t.Helper()
+	thread, _ := d.first(t, mid)
+	u, err := d.s.Snooze(bg, []int64{thread}, until)
+	require.NoError(t, err)
+	return u
+}
+
+// Without MOVE, a return is cut off just before the COPY. The same mail is
+// somewhere else too, where the user put it: that says nothing about the
+// return, and the mail is back in the inbox.
+func TestSnoozeReturnTrustsNoOtherCopy(t *testing.T) {
+	raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "the same twice")
+	for _, where := range []string{"Trash", "Archive", "Junk", "INBOX"} {
+		t.Run(where, func(t *testing.T) {
+			im, ds := newDevices(t, 1, testmail.WithoutMove())
+			a := ds[0]
+			if where == "Junk" {
+				require.NoError(t, a.dial(t).Create(where, nil).Wait())
+			}
+			a.put(t, "INBOX", raw)
+			a.sync(t)
+			a.snooze(t, a.clock.Now().Add(time.Hour), "old@x")
+			a.sync(t)
+			a.put(t, where, raw)
+			a.sync(t)
+			im.DropBeforeNextCopy()
+			a.clock.Advance(time.Hour)
+			require.Error(t, a.s.SyncNow(bg, a.acc.ID))
+			for range 4 {
+				a.later(t, time.Hour)
+			}
+			places := []string{"INBOX", mail.SnoozeFolder}
+			if where != "INBOX" {
+				places = append(places, where)
+			}
+			assert.Equal(t, []string{"INBOX", where}, everywhere(t, a, "old@x", places...))
+			assert.Empty(t, a.waiting(t))
+			clean(t, a)
+		})
+	}
+}
+
+// The same, as the user comes to it: he has a mail twice, deletes one and puts
+// the other away.
+func TestSnoozeOneOfTwoDeleted(t *testing.T) {
+	im, ds := newDevices(t, 1, testmail.WithoutMove())
+	a := ds[0]
+	for range 2 {
+		a.put(t, "INBOX", eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "the same twice"))
+	}
+	a.sync(t)
+	_, id := a.first(t, "old@x")
+	require.NoError(t, a.s.Delete(bg, []int64{id}))
+	a.sync(t)
+	a.putAway(t, a.clock.Now().Add(time.Hour), "old@x")
+	a.sync(t)
+	require.Equal(t, []string{mail.SnoozeFolder, "Trash"}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder, "Trash"))
+	im.DropBeforeNextCopy()
+	a.clock.Advance(time.Hour)
+	require.Error(t, a.s.SyncNow(bg, a.acc.ID))
+	for range 4 {
+		a.later(t, time.Hour)
+	}
+	assert.Equal(t, []string{"INBOX", "Trash"}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder, "Trash"))
+	clean(t, a)
+}
+
+// Two identical mails wait, and both come back.
+func TestSnoozeTwoCopiesComeBack(t *testing.T) {
+	for name, opts := range map[string][]testmail.Option{"move": nil, "copy delete": {testmail.WithoutMove()}} {
+		t.Run(name, func(t *testing.T) {
+			_, ds := newDevices(t, 2, opts...)
+			a, b := ds[0], ds[1]
+			for range 2 {
+				a.put(t, "INBOX", eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "the same twice"))
+			}
+			a.sync(t)
+			a.putAway(t, a.clock.Now().Add(time.Hour), "old@x")
+			a.sync(t)
+			b.sync(t)
+			for range 3 {
+				b.later(t, time.Hour)
+				a.later(t, time.Hour)
+			}
+			assert.Equal(t, []string{"INBOX", "INBOX"}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder))
+			clean(t, ds...)
+		})
+	}
+}
+
+// A server that keeps no keywords gives no proof of whose copy is in the inbox
+// after a return was cut off. The mail is there, twice at worst, and none waits
+// for ever.
+func TestSnoozeReturnWithoutKeywords(t *testing.T) {
+	for name, cut := range map[string]func(*testmail.IMAP){
+		"before the copy": func(im *testmail.IMAP) { im.DropBeforeNextCopy() },
+		"after the copy":  func(im *testmail.IMAP) { im.DropAfterNextCopy() },
+		"at the expunge":  func(im *testmail.IMAP) { im.DropOnNextUIDExpunge() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			im, ds := newDevices(t, 1, testmail.WithoutMove(), testmail.WithoutKeywords())
+			a := ds[0]
+			putThree(t, a)
+			a.sync(t)
+			a.snooze(t, a.clock.Now().Add(time.Hour), "old@x")
+			a.sync(t)
+			cut(im)
+			a.clock.Advance(time.Hour)
+			require.Error(t, a.s.SyncNow(bg, a.acc.ID))
+			a.later(t, time.Minute)
+			a.later(t, time.Minute)
+			want := []string{"INBOX", "INBOX"}
+			if name == "before the copy" {
+				want = want[:1]
+			}
+			assert.Equal(t, want, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder))
+			assert.Empty(t, a.waiting(t))
+			clean(t, a)
+		})
+	}
+}
+
+// The user takes back a Snooze of a conversation of which one mail waited
+// already, and the other, with the same Message-ID, was in the inbox. That one
+// is in the inbox again, and stays there.
+func TestSnoozeUndoOfAnotherCopy(t *testing.T) {
+	for name := range stormServers {
+		t.Run(name, func(t *testing.T) {
+			im, ds := newDevices(t, 2, stormServers[name]...)
+			a, b := ds[0], ds[1]
+			arrive := func(day int) {
+				raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(day), "body")
+				if name == "gmail" {
+					im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
+					return
+				}
+				a.put(t, "INBOX", raw)
+			}
+			if name == "gmail" {
+				im.AppendInAllMail()
+			}
+			arrive(5)
+			a.sync(t)
+			until := a.clock.Now().Add(100 * time.Hour).Truncate(time.Second)
+			a.putAway(t, until, "old@x")
+			a.sync(t)
+			arrive(6)
+			a.sync(t)
+			b.sync(t)
+			a.clock.Advance(time.Minute)
+			b.clock.Advance(time.Minute)
+			u := a.putAway(t, a.clock.Now().Add(time.Hour), "old@x")
+			require.NoError(t, a.s.SyncSnoozed(bg))
+			a.clock.Advance(5 * time.Second)
+			require.NoError(t, a.s.UndoSnooze(bg, u))
+			for range 3 {
+				assert.Len(t, a.inbox(t), 1)
+				require.NoError(t, a.s.SyncSnoozed(bg))
+				a.sync(t)
+				b.sync(t)
+			}
+			assert.Equal(t, []string{"INBOX", mail.SnoozeFolder}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder))
+			for _, d := range ds {
+				assert.Equal(t, []string{"old"}, d.inbox(t))
+				ts, err := d.s.Snoozed(bg)
+				require.NoError(t, err)
+				require.Len(t, ts, 1)
+				assert.Equal(t, until.Unix(), ts[0].Until.Unix())
+			}
+			a.later(t, 100*time.Hour)
+			b.later(t, 100*time.Hour)
+			a.sync(t)
+			assert.Equal(t, []string{"INBOX", "INBOX"}, everywhere(t, a, "old@x", "INBOX", mail.SnoozeFolder))
+			clean(t, ds...)
+		})
+	}
+}
+
+// The user brings a mail back on one device without a connection, and gives it
+// another time on the other. What he did last holds, whichever device the
+// server hears first.
+func TestSnoozeBackOrAnotherTime(t *testing.T) {
+	for name := range stormServers {
+		for _, backLast := range []bool{false, true} {
+			for _, macFirst := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, back last %v, mac first %v", name, backLast, macFirst), func(t *testing.T) {
+					im, ds := newDevices(t, 2, stormServers[name]...)
+					mac, phone := ds[0], ds[1]
+					raw := eml("old@x", "Bob <bob@example.com>", "alice@example.org", "old", dayAt(5), "x")
+					if name == "gmail" {
+						im.AppendInAllMail()
+						im.AddGmail(raw, nil, "INBOX", testmail.GmailAllMail)
+					} else {
+						mac.put(t, "INBOX", raw)
+					}
+					mac.sync(t)
+					mac.snooze(t, mac.clock.Now().Add(10*time.Hour), "old@x")
+					mac.sync(t)
+					phone.sync(t)
+					pass := func(by time.Duration) {
+						mac.clock.Advance(by)
+						phone.clock.Advance(by)
+					}
+					pass(time.Minute)
+					until := mac.clock.Now().Add(50 * time.Hour).Truncate(time.Second)
+					back := func() {
+						_, err := mac.s.Unsnooze(bg, []int64{mac.threadOf(t, "old@x")})
+						require.NoError(t, err)
+					}
+					if backLast {
+						phone.snooze(t, until, "old@x")
+						pass(time.Minute)
+						back()
+					} else {
+						back()
+						pass(time.Minute)
+						phone.snooze(t, until, "old@x")
+					}
+					pass(time.Minute)
+					first, second := mac, phone
+					if !macFirst {
+						first, second = phone, mac
+					}
+					for range 3 {
+						first.sync(t)
+						second.sync(t)
+					}
+					want := mail.SnoozeFolder
+					if backLast {
+						want = "INBOX"
+					}
+					assert.Equal(t, []string{want}, everywhere(t, mac, "old@x", "INBOX", mail.SnoozeFolder))
+					for _, d := range ds {
+						if backLast {
+							assert.Equal(t, []string{"old"}, d.inbox(t))
+							continue
+						}
+						ts, err := d.s.Snoozed(bg)
+						require.NoError(t, err)
+						require.Len(t, ts, 1)
+						assert.Equal(t, until.Unix(), ts[0].Until.Unix())
+					}
+					clean(t, ds...)
+				})
+			}
+		}
+	}
+}
+
+// A device stores the state and is cut off before the mail moves. Another takes
+// the state for lost and removes it: on a server without UIDPLUS it only flags
+// it. The first goes on, and the mail waits until its time.
+func TestSnoozeStateTidiedOnEveryServer(t *testing.T) {
+	for name := range stormServers {
+		for _, cut := range []string{"before the move", "after the append"} {
+			if name == "gmail" && cut == "before the move" {
+				continue // nothing is cut off between its labels
+			}
+			t.Run(name+", cut off "+cut, func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				a, b := ds[0], ds[1]
+				putOld(t, name, im, a)
+				proven(t, a, b)
+				if cut == "before the move" {
+					im.DropBeforeNextCopy()
+					im.DropBeforeNextMove()
+				} else {
+					im.DropAfterNextAppend()
+				}
+				a.snooze(t, a.clock.Now().Add(100*time.Hour), "old@x")
+				require.Error(t, a.s.SyncSnoozed(bg))
+				im.ClearFaults()
+				b.sync(t)
+				b.later(t, 2*time.Hour)
+				b.sync(t)
+				a.later(t, 3*time.Hour)
+				for range 3 {
+					b.sync(t)
+					a.sync(t)
+					a.clock.Advance(20 * time.Minute)
+					b.clock.Advance(20 * time.Minute)
+				}
+				for _, d := range ds {
+					assert.Equal(t, []string{"old"}, d.waiting(t))
+				}
+				mails, _ := split(serverFolder(t, a, mail.SnoozeFolder))
+				assert.Equal(t, []string{"old"}, mails)
+				a.later(t, 100*time.Hour)
+				b.later(t, 100*time.Hour)
+				assert.Equal(t, "INBOX", a.where(t, name, "old@x"))
+				clean(t, a, b)
+			})
+		}
+	}
+}
+
+// Without a connection, the user puts a mail away that he has read, and its
+// time comes. On the server it never left the inbox, where he may have read it
+// on another device since: what the server says of it holds.
+func TestSnoozeNeverSentKeepsRead(t *testing.T) {
+	for name := range stormServers {
+		for _, tried := range []bool{false, true} {
+			if tried && name == "gmail" {
+				continue // its moves are changes of labels, each read again
+			}
+			t.Run(name+map[bool]string{false: "", true: " cut off"}[tried], func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				mac, phone := ds[0], ds[1]
+				if name == "gmail" {
+					im.AppendInAllMail()
+					for i, s := range []string{"old", "mid"} {
+						im.AddGmail(eml(s+"@x", "Bob <bob@example.com>", "alice@example.org", s, dayAt(5+i), "x"), []imap.Flag{imap.FlagSeen}, "INBOX", testmail.GmailAllMail)
+					}
+				} else {
+					for i, s := range []string{"old", "mid"} {
+						mac.putFlagged(t, "INBOX", eml(s+"@x", "Bob <bob@example.com>", "alice@example.org", s, dayAt(5+i), "x"), imap.FlagSeen)
+					}
+				}
+				phone.sync(t)
+				phone.snooze(t, phone.clock.Now().Add(100*time.Hour), "mid@x") // its first, which asks the server
+				phone.sync(t)
+				mac.sync(t)
+				phone.snooze(t, phone.clock.Now().Add(time.Hour), "old@x")
+				if tried {
+					im.DropBeforeNextCopy()
+					im.DropBeforeNextMove()
+					require.Error(t, phone.s.SyncNow(bg, phone.acc.ID))
+					im.ClearFaults()
+				}
+				phone.clock.Advance(3 * time.Hour)
+				require.NoError(t, phone.s.returnSnoozes(bg, 0))
+				assert.Equal(t, []string{"old"}, phone.inbox(t))
+				for range 3 {
+					phone.sync(t)
+				}
+				mac.later(t, 3*time.Hour)
+				in := serverFolder(t, mac, "INBOX")
+				require.Len(t, in, 1)
+				assert.Contains(t, in[0].flags, imap.FlagSeen, "nobody marked it unread")
+				for _, d := range ds {
+					assert.Equal(t, []string{"old"}, d.inbox(t))
+					assert.Equal(t, `\Seen`, store.Str(d.rows(t, "SELECT flags FROM messages WHERE message_id = 'old@x'")[0][0]))
+				}
+				clean(t, ds...)
+			})
+		}
+	}
+}
+
+// The move that puts a mail away is cut off, and then the server refuses the
+// state, which another device had taken for lost: the mail is in the inbox, and
+// nothing waits for ever.
+func TestSnoozeCutThenRefused(t *testing.T) {
+	for name := range stormServers {
+		for _, why := range []string{"refused", "undone"} {
+			t.Run(name+"/"+why, func(t *testing.T) {
+				im, ds := newDevices(t, 2, stormServers[name]...)
+				a, b := ds[0], ds[1]
+				putOld(t, name, im, a)
+				proven(t, a, b)
+				im.DropBeforeNextCopy()
+				im.DropBeforeNextMove()
+				u := a.putAway(t, a.clock.Now().Add(100*time.Hour), "old@x")
+				require.Error(t, a.s.SyncSnoozed(bg))
+				im.ClearFaults()
+				b.sync(t)
+				b.later(t, 2*time.Hour)
+				a.clock.Advance(2 * time.Hour)
+				if why == "refused" {
+					im.RefuseAppend(true)
+				} else {
+					im.RefuseSelect(mail.SnoozeFolder)
+					_ = a.s.SyncSnoozed(bg)
+					im.ClearFaults()
+					require.NoError(t, a.s.UndoSnooze(bg, u))
+				}
+				_ = a.s.SyncNow(bg, a.acc.ID)
+				im.RefuseAppend(false)
+				for range 2 {
+					a.sync(t)
+					b.sync(t)
+				}
+				assert.Equal(t, "INBOX", a.where(t, name, "old@x"))
+				for _, d := range ds {
+					assert.Equal(t, []string{"old"}, d.inbox(t))
+					assert.Empty(t, d.waiting(t))
+				}
+				clean(t, ds...)
+			})
+		}
+	}
 }

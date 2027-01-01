@@ -34,7 +34,7 @@ func newDevices(t *testing.T, n int, opts ...testmail.Option) (*testmail.IMAP, [
 	t.Helper()
 	keyring.MockInit()
 	setFor(t, &snoozeFindWaits, []time.Duration{0})
-	setFor(t, &mailsync.TwinSettles, 0)
+	setFor(t, &mailsync.CopySettles, 0)
 	im := testmail.StartIMAP(t, opts...)
 	smtpAddr, in := testmail.StartSMTP(t)
 	var out []*snoozeDevice

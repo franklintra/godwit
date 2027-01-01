@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "Odłożono: {arg1}",
   "mail_snooze_returned": "Wróciła: {arg1}",
   "mail_snooze_refused": "Serwer odmówił odłożenia wiadomości. Jest z powrotem w skrzynce odbiorczej.",
+  "mail_snooze_moved": "Odłożona wiadomość została już przeniesiona na innym urządzeniu. Pozostaje tam, gdzie jest.",
   "mail_snooze_time_later": "Później dzisiaj",
   "mail_snooze_time_tomorrow": "Jutro rano",
   "mail_snooze_time_weekend": "W ten weekend",

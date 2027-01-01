@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "Zurückgestellt: {arg1}",
   "mail_snooze_returned": "Wieder da: {arg1}",
   "mail_snooze_refused": "Der Server hat das Zurückstellen einer E-Mail abgelehnt. Sie ist wieder im Posteingang.",
+  "mail_snooze_moved": "Eine zurückgestellte E-Mail wurde bereits auf einem anderen Gerät verschoben. Sie bleibt, wo sie ist.",
   "mail_snooze_time_later": "Später heute",
   "mail_snooze_time_tomorrow": "Morgen früh",
   "mail_snooze_time_weekend": "Dieses Wochenende",

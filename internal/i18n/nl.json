@@ -3093,6 +3093,7 @@
   "mail_snooze_done": "Gesnoozed: {arg1}",
   "mail_snooze_returned": "Terug: {arg1}",
   "mail_snooze_refused": "De server weigerde een e-mail te snoozen. Die staat weer in je inbox.",
+  "mail_snooze_moved": "Je had een gesnoozede e-mail al op een ander apparaat verplaatst. Die blijft waar hij is.",
   "mail_snooze_time_later": "Later vandaag",
   "mail_snooze_time_tomorrow": "Morgenochtend",
   "mail_snooze_time_weekend": "Dit weekend",

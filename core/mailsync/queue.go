@@ -36,6 +36,7 @@ const (
 // from; opsTo makes no other change:
 //
 //	→ pending (queued)
+//	→ awaiting_claim (a move that another device made of mail this one has yet to do something with: follow)
 //	pending → pending (an attempt's error recorded) | awaiting_claim (moved, no location given) | done | conflict | failed | cancelled
 //	awaiting_claim → done (claimed) | conflict (unclaimable; its message, folder or account gone)
 //	cancelled → done (a purge whose expunge was under way when a rescue cancelled it: the message is gone)
@@ -89,8 +90,9 @@ type op struct {
 	kind, payload                     string
 	attempts, refusals                int
 	back                              bool  // movePayload.Back
+	away                              bool  // it puts mail away (movePayload.Snooze)
 	quiet                             bool  // part of putting mail away or bringing it back (opSnoozed)
-	in                                int64 // flagsPayload.In
+	asked, in                         int64 // movePayload.Asked, flagsPayload.In
 }
 
 func markSnapshotNeeded(msg int64) sqlite.Statement {
@@ -252,19 +254,30 @@ type flagsPayload struct {
 // reads it) ends the undo window of an archive from the message's last
 // visible Gmail location: the push leaves it until then. Before is the
 // destination's baseline its backend took before sending (saveBaseline).
-// Snooze is the token of the state the move puts mail away for: it waits, due
-// at heldAt, until that state is on the server (ReleaseSnooze). Back marks a move
-// that brings mail back from a snooze folder, which every device of the user's
-// may do at once (ADR 0076): it waits too, until this device has read what the
-// others said (ReleaseBacks). Twin is when (unix milliseconds) such a move first
-// found another copy of its message, in the folder TwinIn (claimBack).
+//
+// The rest is for mail that is put away (ADR 0076). Snooze is the token of the
+// state the move puts mail away for: it waits, due at heldAt, until that state is
+// on the server (ReleaseSnooze). State is the token of one whose time has come
+// before its move was sent (queueHome). Back marks a move that brings mail back from a
+// snooze folder, which every device of the user's may do at once: it waits too,
+// until this device has read what the others said (ReleaseBacks). Asked says that
+// the user asked for the move, and when (asking); 0 is a move that the clock
+// asked for. After is the newest message stored here then: the same mail in a
+// newer one is where another device moved it, in an older one it is a copy. Mark
+// is the proof such a move found, at MarkedAt (unix milliseconds), that the inbox
+// has the copy of a move cut off before it (claimBack). Again marks a move that
+// takes its message from where another device had put it (rejoin).
 type movePayload struct {
-	DueAt  int64                 `json:"due_at,omitempty"`
-	Before *backend.MoveBaseline `json:"before,omitempty"`
-	Snooze string                `json:"snooze,omitempty"`
-	Back   bool                  `json:"back,omitempty"`
-	Twin   int64                 `json:"twin,omitempty"`
-	TwinIn string                `json:"twin_in,omitempty"`
+	DueAt    int64                 `json:"due_at,omitempty"`
+	Before   *backend.MoveBaseline `json:"before,omitempty"`
+	Snooze   string                `json:"snooze,omitempty"`
+	State    string                `json:"state,omitempty"`
+	Back     bool                  `json:"back,omitempty"`
+	Asked    int64                 `json:"asked,omitempty"`
+	After    int64                 `json:"after,omitempty"`
+	Again    int                   `json:"again,omitempty"`
+	Mark     string                `json:"mark,omitempty"`
+	MarkedAt int64                 `json:"marked_at,omitempty"`
 }
 
 // purgePayload is a purge op's payload: the role whose folder (dst_folder_id) it
@@ -338,7 +351,7 @@ func readyOp(ctx context.Context, db *store.DB, accountID, id int64, now time.Ti
 	case store.Str(v[0]) == "flags":
 		_ = json.Unmarshal([]byte(store.Str(v[4])), &fp)
 	}
-	return op{back: mp.Back, quiet: mp.Back || mp.Snooze != "" || fp.In != 0, in: fp.In, id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
+	return op{back: mp.Back, away: mp.Snooze != "", quiet: mp.Back || mp.Snooze != "" || fp.In != 0, asked: mp.Asked, in: fp.In, id: id, kind: store.Str(v[0]), msg: store.Int(v[1]), src: store.Int(v[2]), dst: store.Int(v[3]), accountID: accountID,
 		payload: store.Str(v[4]), dep: store.Int(v[5]), attempts: int(store.Int(v[6])), refusals: int(store.Int(v[7]))}, true, nil
 }
 
@@ -360,17 +373,20 @@ func QueueFlags(accountID, msg int64, add, remove []string) sqlite.Statement {
 		VALUES (?, ?, 'flags', ?, ` + latestOp + `, unixepoch())`, Args: []any{accountID, msg, payload(flagsPayload{Add: add, Remove: remove}), msg}}
 }
 
-// QueueMove queues moving message msg out of folder src into dst; dst 0
-// only takes it out of src (Gmail's archive with All Mail hidden). A non-zero
-// due opens an undo window: the push leaves the move until then. Nothing is
-// queued on an inbox-only account, where a move is local (InboxOnly).
-func QueueMove(accountID, msg, src, dst int64, due time.Time) sqlite.Statement {
+// QueueMove queues moving message msg out of folder src into dst, asked for at
+// now; dst 0 only takes it out of src (Gmail's archive with All Mail hidden). A
+// non-zero due opens an undo window: the push leaves the move until then. Nothing
+// is queued on an inbox-only account, where a move is local (InboxOnly).
+func QueueMove(accountID, msg, src, dst int64, due, now time.Time) sqlite.Statement {
 	var p movePayload
 	if !due.IsZero() {
 		p.DueAt = due.UnixMilli()
 	}
+	asked, args := asking(p, msg, now) // another device may have put the mail away or brought it back
+	args = append(append([]any{src}, args...), payload(p))
 	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-		SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT ` + InboxOnly, Args: []any{accountID, msg, src, nullID(dst), payload(p), msg, accountID}}
+		SELECT ?, ?, 'move', ?, ?, CASE WHEN EXISTS (SELECT 1 FROM folders WHERE id = ? AND role IN ('inbox', '` + RoleSnoozed + `')) THEN ` + asked + ` ELSE ? END, ` + latestOp + `, unixepoch() WHERE NOT ` + InboxOnly,
+		Args: slices.Concat([]any{accountID, msg, src, nullID(dst)}, args, []any{msg, accountID})}
 }
 
 // QueueRestore queues adding message msg to folder again (Gmail: its label

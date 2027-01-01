@@ -141,7 +141,7 @@ func (e *env) queueFlags(mid string, flags string, add ...string) int64 {
 func (e *env) queueMove(mid, from, to string) int64 {
 	e.t.Helper()
 	msg, src, dst := e.id(mid), e.folder(from), e.folder(to)
-	res, err := e.db.Transaction(e.ctx, append(mailsync.ShowIn(msg, dst, []int64{src}), mailsync.QueueMove(acct, msg, src, dst, time.Time{})))
+	res, err := e.db.Transaction(e.ctx, append(mailsync.ShowIn(msg, dst, []int64{src}), mailsync.QueueMove(acct, msg, src, dst, time.Time{}, time.Now())))
 	require.NoError(e.t, err)
 	return res[len(res)-1].LastInsertID
 }
@@ -375,7 +375,7 @@ func TestUnlocatedMoveAmongTwinsConflicts(t *testing.T) {
 	moved := store.Int(inbox[0][0])
 	msg, src, dst := moved, e.folder("INBOX"), e.folder("Archive")
 	res, err := e.db.Transaction(e.ctx, append(mailsync.ShowIn(msg, dst, []int64{src}), // core's part, as queueMove
-		mailsync.QueueMove(acct, msg, src, dst, time.Time{})))
+		mailsync.QueueMove(acct, msg, src, dst, time.Time{}, time.Now())))
 	require.NoError(t, err)
 	op := res[len(res)-1].LastInsertID
 	e.fake.OnApply = func(_ backend.Op, apply func() (backend.Result, error)) (backend.Result, error) {
