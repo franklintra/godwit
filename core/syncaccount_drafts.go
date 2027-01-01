@@ -984,13 +984,13 @@ func (s *Service) mayLeave(ctx context.Context, o outboxRow) (bool, error) {
 		return true, nil
 	}
 	now := s.clk().Now()
-	if at, ok := s.acct.granted.Load(o.id); ok && now.Sub(at.(time.Time)) < grantFresh {
+	if at, ok := s.acct.granted.Load(o.id); ok && now.Round(0).Sub(at.(time.Time)).Abs() < grantFresh {
 		return true, nil
 	}
 	leave, err := s.askLeave(ctx, id, o.id)
 	switch {
 	case err == nil && leave:
-		s.acct.granted.Store(o.id, now)
+		s.acct.granted.Store(o.id, now.Round(0)) // the wall clock: the other one stops while a phone sleeps
 		s.acct.waiting.Delete(o.id)
 		return true, nil
 	case err == nil:
