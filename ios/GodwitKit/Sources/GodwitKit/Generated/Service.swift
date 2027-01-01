@@ -1155,6 +1155,17 @@ extension Engine {
     /// many messages it ran on. A message the rule already ran on is skipped.
     public nonisolated func runRuleOnExisting(ruleID: Int) async throws -> Int { try await call("RunRuleOnExisting", [ruleID], zero: 0) }
 
+    /// RunSkill runs an enabled skill on t with no tools. The first event is
+    /// "context": Text is a JSON list of {message_id, suspect} for the mail the
+    /// model sees, so the UI can flag suspected prompt injection, and Model is the
+    /// "slug/model" the run uses (skill godwit-model, else SmallModel for the small
+    /// tier, else DefaultModel). message and
+    /// thread runs are cached by everything that changes their output; a hit
+    /// replays context, one text event and done without asking the model. The
+    /// channel ends with exactly one of done or error and is closed after it;
+    /// cancel ctx to stop early.
+    public nonisolated func runSkill(name: String, t: Core.Target) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("RunSkill", [name, t]) }
+
     /// SaveAttachmentCopy writes a copy of an attachment for a program over the
     /// Local API to work with, and returns its path. The caller chooses neither
     /// folder nor name: the file goes into Godwit's own folder under a safe name,
