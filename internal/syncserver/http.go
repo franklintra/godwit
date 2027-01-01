@@ -122,7 +122,7 @@ func fail(w http.ResponseWriter, err error) {
 		status, code = http.StatusConflict, "needs_keys"
 	case errors.Is(err, errMissing):
 		status, code = http.StatusNotFound, "not_found"
-	case errors.Is(err, errFull):
+	case errors.Is(err, errFull), diskFull(err):
 		status, code = http.StatusInsufficientStorage, "full"
 	case errors.Is(err, errBad):
 		status, code = http.StatusBadRequest, "bad_request"

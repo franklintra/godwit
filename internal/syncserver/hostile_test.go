@@ -1,6 +1,7 @@
 package syncserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -120,4 +121,20 @@ func TestRemovedWithInvite(t *testing.T) {
 	require.Equal(t, 204, st)
 	st, _ = e.joinAs(tokenC, code, bothKeys)
 	require.Equal(t, 200, st)
+}
+
+// A disk that takes nothing more still gives what it has, and says what is wrong.
+func TestReadsOnFullDisk(t *testing.T) {
+	e := start(t, t.TempDir(), 1<<30)
+	e.joinAs(tokenA, e.code(), bothKeys)
+	e.put(tokenA, write("shared", rec1, 0, 1, "one"))
+	_, err := e.store.db.Execute(context.Background(), "CREATE TRIGGER full BEFORE UPDATE OF seen_at ON devices BEGIN SELECT RAISE(FAIL, 'full'); END")
+	require.NoError(t, err)
+	e.store.now = func() time.Time { return time.Now().Add(time.Hour) } // when it was seen is to be written
+	require.Len(t, e.feed(tokenA, "since=0").Records, 1)
+
+	_, err = e.store.db.Query(context.Background(), "PRAGMA max_page_count = 1")
+	require.NoError(t, err)
+	st, out := e.do(tokenA, "PUT", "/v1/blobs/shared/"+rec2, make([]byte, 1<<20))
+	require.Equal(t, 507, st, string(out))
 }

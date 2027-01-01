@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -146,9 +147,12 @@ func (s *Store) device(ctx context.Context, bearer string) (Device, error) {
 		return Device{}, err
 	}
 	if now-num(r[3]) >= 60 || now < num(r[3]) {
-		_, err = s.db.Execute(ctx, "UPDATE devices SET seen_at = ? WHERE id = ?", now, d.ID)
+		// A full disk takes no note of it, and still gives what it has.
+		if _, err := s.db.Execute(ctx, "UPDATE devices SET seen_at = ? WHERE id = ?", now, d.ID); err != nil && ctx.Err() == nil {
+			slog.Warn("when a device was seen", "err", err)
+		}
 	}
-	return d, err
+	return d, nil
 }
 
 // still is errUnknown for a device that was taken out since its request began.
