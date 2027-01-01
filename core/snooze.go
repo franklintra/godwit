@@ -54,6 +54,20 @@ type SnoozeRetimed struct {
 	Until     time.Time
 }
 
+// UnsnoozeUndo is what UndoUnsnooze needs: each message an Unsnooze brought
+// back, as it waited.
+type UnsnoozeUndo struct {
+	Messages []UnsnoozedMail `json:",omitempty"`
+}
+
+// UnsnoozedMail is a message that an Unsnooze brought back: when it was to
+// return, and whether it was read, since it comes back unread.
+type UnsnoozedMail struct {
+	MessageID int64
+	Until     time.Time
+	Read      bool
+}
+
 var (
 	// ErrSnoozePast is a Snooze until a time that is not ahead.
 	ErrSnoozePast = errors.New("the time to bring the mail back has passed")
@@ -141,6 +155,10 @@ type snoozeMail struct {
 
 func (m snoozeMail) key() snoozeKey { return snoozeKey{m.account, m.mid} }
 
+func (m snoozeMail) seen() bool { return slices.ContainsFunc(strings.Fields(m.flags), isSeen) }
+
+func isSeen(flag string) bool { return strings.EqualFold(flag, `\Seen`) }
+
 // snoozeMails reads the messages (alias m) that meet cond and show in a folder
 // of one of roles.
 func (s *Service) snoozeMails(ctx context.Context, roles, cond string, args ...any) ([]snoozeMail, error) {
@@ -173,7 +191,8 @@ func (m snoozeMail) target() target { return target{id: m.id, thread: m.thread, 
 // in the inbox as usual. An account's first time asks its server, and fails
 // before anything moves when that cannot do it; later ones need no
 // connection, and a refusal then comes as a SnoozedChanged with Error, the
-// mail back in the inbox it never left on the server.
+// mail back in the inbox it never left on the server. An app that may be
+// suspended soon calls SyncSnoozed next.
 func (s *Service) Snooze(ctx context.Context, threadIDs []int64, until time.Time) (SnoozeUndo, error) {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
@@ -304,6 +323,18 @@ func (s *Service) prepareSnooze(ctx context.Context, accountID int64) (snoozePla
 		}
 		s.bus.Publish(events.Event{Type: events.FoldersChanged, AccountID: accountID, FolderID: p.folder})
 	}
+	// What another device put away there, which this Snooze may change. A sync
+	// that has the account reads it itself.
+	if unlock, ok := s.tryLockAccount(accountID); ok {
+		_, err := s.learnSnoozes(ctx, recv, accountID)
+		unlock()
+		if err != nil {
+			return fail(errors.Join(ErrSnoozeOffline, err))
+		}
+		if p.folder, _, err = s.snoozeFolder(ctx, accountID); err != nil || p.folder == 0 {
+			return fail(errors.Join(ErrSnoozeRefused, err))
+		}
+	}
 	return p, nil
 }
 
@@ -349,13 +380,10 @@ func (s *Service) snoozeLocally(ctx context.Context, threadIDs []int64, places m
 				c.touch(m)
 				continue
 			}
-			place := places[m.account].folder
-			c.stmts = append(append(c.stmts, mailsync.ShowIn(m.id, place, []int64{m.folder})...), mailsync.CancelPurges(m.id),
-				mailsync.QueueSnooze(m.account, m.id, m.folder, place, tokens[m.mid]))
+			c.away(m, places[m.account].folder, tokens[m.mid], mailsync.Back{})
 			if !slices.Contains(undo.MessageIDs, m.id) {
 				undo.MessageIDs = append(undo.MessageIDs, m.id)
 			}
-			c.touch(m)
 		}
 	}
 	return undo, c.commit(ctx)
@@ -423,8 +451,50 @@ func (s *Service) UndoSnooze(ctx context.Context, u SnoozeUndo) error {
 	return c.commit(ctx)
 }
 
-// Unsnooze brings conversations back now, unread.
-func (s *Service) Unsnooze(ctx context.Context, threadIDs []int64) error {
+// Unsnooze brings conversations back now, unread. What it returns is for
+// UndoUnsnooze.
+func (s *Service) Unsnooze(ctx context.Context, threadIDs []int64) (UnsnoozeUndo, error) {
+	ctx, end, err := s.begin(ctx, 0)
+	if err != nil {
+		return UnsnoozeUndo{}, err
+	}
+	defer end()
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	ms, err := s.snoozeMails(ctx, awayRoles, inThreads, intList(threadIDs))
+	if err != nil || len(ms) == 0 {
+		return UnsnoozeUndo{}, err
+	}
+	_, holds, err := s.snoozeRows(ctx, 0)
+	if err != nil {
+		return UnsnoozeUndo{}, err
+	}
+	var undo UnsnoozeUndo
+	c := s.newSnoozeChange()
+	byThread := map[int64][]snoozeMail{}
+	for _, m := range ms {
+		byThread[m.thread] = append(byThread[m.thread], m)
+		if h := holds[m.key()]; h != nil {
+			undo.Messages = append(undo.Messages, UnsnoozedMail{MessageID: m.id, Until: time.Unix(h.until, 0), Read: m.seen()})
+		}
+	}
+	now := s.clk().Now().Unix()
+	for _, g := range byThread {
+		if _, err := c.wait(ctx, g[0].account, mids(g), now); err != nil { // tells the other devices when it came back
+			return UnsnoozeUndo{}, err
+		}
+	}
+	if err := c.bring(ctx, ms, true); err != nil {
+		return UnsnoozeUndo{}, err
+	}
+	return undo, c.commit(ctx)
+}
+
+// UndoUnsnooze takes an Unsnooze back: its messages, and no other mail of
+// their conversations, wait again until the time they had, read if they were.
+// One whose time has come since stays in the inbox, and so does one that the
+// user has moved.
+func (s *Service) UndoUnsnooze(ctx context.Context, u UnsnoozeUndo) error {
 	ctx, end, err := s.begin(ctx, 0)
 	if err != nil {
 		return err
@@ -432,23 +502,67 @@ func (s *Service) Unsnooze(ctx context.Context, threadIDs []int64) error {
 	defer end()
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
-	ms, err := s.snoozeMails(ctx, awayRoles, inThreads, intList(threadIDs))
-	if err != nil || len(ms) == 0 {
+	ids := make([]int64, len(u.Messages))
+	for i, m := range u.Messages {
+		ids[i] = m.MessageID
+	}
+	if ids, err = s.resolve(ctx, ids); err != nil {
+		return err
+	}
+	was := map[int64]UnsnoozedMail{}
+	for i, id := range ids {
+		was[id] = u.Messages[i]
+	}
+	ms, err := s.snoozeMails(ctx, "'inbox'", inMessages, intList(ids))
+	if err != nil {
 		return err
 	}
 	c := s.newSnoozeChange()
-	byThread := map[int64][]snoozeMail{}
-	for _, m := range ms {
-		byThread[m.thread] = append(byThread[m.thread], m)
-	}
+	type when struct{ account, until int64 }
+	again := map[when][]snoozeMail{}
+	folders := map[int64]int64{}
+	backs := map[int64]mailsync.Back{} // what has yet to move on the server stays there
 	now := s.clk().Now().Unix()
-	for _, g := range byThread {
-		if _, err := c.wait(ctx, g[0].account, mids(g), now); err != nil { // tells the other devices when it came back
-			return err
+	for _, m := range ms {
+		if _, ok := folders[m.account]; !ok {
+			if folders[m.account], _, err = s.snoozeFolder(ctx, m.account); err != nil {
+				return err
+			}
+			queued, err := mailsync.Backs(ctx, s.db, m.account)
+			if err != nil {
+				return err
+			}
+			for _, b := range queued {
+				backs[b.Message] = b
+			}
+		}
+		if t := was[m.id].Until.Unix(); t > now && folders[m.account] != 0 {
+			again[when{m.account, t}] = append(again[when{m.account, t}], m)
 		}
 	}
-	if err := c.bring(ctx, ms, true); err != nil {
-		return err
+	for w, g := range again {
+		tokens, err := c.wait(ctx, w.account, mids(g), w.until)
+		if err != nil {
+			return err
+		}
+		for _, m := range g {
+			b := backs[m.id]
+			if b.Sent || b.From != folders[m.account] {
+				b = mailsync.Back{}
+			}
+			if was[m.id].Read && !m.seen() {
+				if b.Unread { // here only
+					c.stmts = append(c.stmts, localFlags(m.id, append(strings.Fields(m.flags), `\Seen`)))
+				} else {
+					read, err := flagWrites(m.account, []target{m.target()}, []string{`\Seen`}, nil)
+					if err != nil {
+						return err
+					}
+					c.stmts = append(c.stmts, read...)
+				}
+			}
+			c.away(m, folders[m.account], tokens[m.mid], b)
+		}
 	}
 	return c.commit(ctx)
 }
@@ -614,8 +728,25 @@ func (c *snoozeChange) touch(ms ...snoozeMail) {
 	}
 }
 
+// away puts m, which shows in an inbox, away into the snooze folder place, for
+// the state token. instead is m's return, when the server has yet to do it.
+func (c *snoozeChange) away(m snoozeMail, place int64, token string, instead mailsync.Back) {
+	c.stmts = append(append(append(c.stmts, mailsync.ShowIn(m.id, place, []int64{m.folder})...), mailsync.CancelPurges(m.id)),
+		mailsync.QueueSnooze(m.account, m.id, m.folder, place, token, instead)...)
+	c.touch(m)
+}
+
+// localFlags sets message id's flags here, and nowhere else.
+func localFlags(id int64, flags []string) sqlite.Statement {
+	flags = flagSet(flags)
+	slices.Sort(flags)
+	return sqlite.Statement{SQL: "UPDATE messages SET flags = ? WHERE id = ?", Args: []any{strings.Join(flags, " "), id}}
+}
+
 // wait adds states that bring the messages names of the account back at until,
-// above every state that names one, and returns each message's.
+// above every state that names one, and returns each message's. Seq is a time
+// too, this device's: of two devices that did not know of each other, the
+// one the user touched last has the higher.
 func (c *snoozeChange) wait(ctx context.Context, accountID int64, names []string, until int64) (map[string]string, error) {
 	out := map[string]string{}
 	if len(names) == 0 {
@@ -630,8 +761,8 @@ func (c *snoozeChange) wait(ctx context.Context, accountID int64, names []string
 	if err != nil {
 		return nil, err
 	}
-	c.seq = max(c.seq, store.Int(rows.Values[0][0])) + 1
 	now := c.s.clk().Now().Unix()
+	c.seq = max(c.seq+1, store.Int(rows.Values[0][0])+1, now)
 	for part := range slices.Chunk(names, mail.MaxSnoozeIDs) {
 		token := mail.SnoozeToken()
 		c.stmts = append(c.stmts, sqlite.Statement{SQL: `INSERT INTO snoozes(account_id, token, kind, seq, until, created_at, status, noticed_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,
@@ -695,7 +826,8 @@ func dropSnooze(id int64) []sqlite.Statement {
 }
 
 // bring moves ms from the snooze folder back to their account's inbox, unread
-// when unread is set.
+// when unread is set. The server is told once this device has read what the
+// others said there (sendSnoozes).
 func (c *snoozeChange) bring(ctx context.Context, ms []snoozeMail, unread bool) error {
 	inbox := map[int64]int64{}
 	for _, m := range ms {
@@ -709,14 +841,11 @@ func (c *snoozeChange) bring(ctx context.Context, ms []snoozeMail, unread bool) 
 			}
 			inbox[m.account] = in[0]
 		}
-		if unread && slices.ContainsFunc(strings.Fields(m.flags), func(f string) bool { return strings.EqualFold(f, `\Seen`) }) {
-			w, err := flagWrites(m.account, []target{m.target()}, nil, []string{`\Seen`})
-			if err != nil {
-				return err
-			}
-			c.stmts = append(c.stmts, w...)
+		unread := unread && m.seen()
+		if unread {
+			c.stmts = append(c.stmts, localFlags(m.id, slices.DeleteFunc(strings.Fields(m.flags), isSeen)))
 		}
-		move, err := mailsync.QueueBack(ctx, c.s.db, m.account, m.id, m.folder, inbox[m.account])
+		move, err := mailsync.QueueBack(ctx, c.s.db, m.account, m.id, m.folder, inbox[m.account], unread)
 		if err != nil {
 			return err
 		}

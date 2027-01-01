@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"mime"
 	"mime/quotedprintable"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,6 +37,11 @@ const (
 // field may pass what a server takes.
 const MaxSnoozeIDs = 50
 
+// maxSnoozeTime, the end of the year 9999, is the last time a state may name,
+// and the highest Seq, which is a time too: JSON writes none after it, and
+// adding one to it is safe.
+const maxSnoozeTime = 253402300799
+
 // snoozeID starts the Message-ID of Godwit's own messages, which tells them
 // apart where a server drops the header.
 const snoozeID = "godwit-snooze."
@@ -47,7 +53,7 @@ type SnoozeState struct {
 	Version int      `json:"v"`
 	Kind    string   `json:"kind"`
 	Token   string   `json:"token"`             // names the state
-	Seq     int64    `json:"seq,omitempty"`     // above that of the states it replaces
+	Seq     int64    `json:"seq,omitempty"`     // above that of the states it replaces, and no less than Created
 	Until   int64    `json:"until,omitempty"`   // when the mail comes back, Unix seconds
 	Created int64    `json:"created,omitempty"` // the writer's clock, Unix seconds
 	IDs     []string `json:"ids,omitempty"`     // the Message-IDs of the mail, without angle brackets
@@ -84,7 +90,7 @@ func BuildSnooze(email string, st SnoozeState, header map[string]string, now tim
 	field("Date", now.Format(time.RFC1123Z))
 	field("From", "Godwit <"+email+">")
 	field("To", "<"+email+">")
-	field("Subject", mime.QEncoding.Encode("utf-8", "Godwit : mise en attente"))
+	field("Subject", mime.QEncoding.Encode("utf-8", snoozeSubject))
 	field("Message-ID", "<"+messageID+">")
 	field(SnoozeHeader, strings.Join(lines, "\r\n "))
 	for k, v := range header {
@@ -96,17 +102,20 @@ func BuildSnooze(email string, st SnoozeState, header map[string]string, now tim
 	field("Content-Transfer-Encoding", "quoted-printable")
 	b.WriteString("\r\n")
 	w := quotedprintable.NewWriter(&b)
-	fmt.Fprintf(w, "Godwit utilise ce message pour faire revenir un mail à l'heure choisie.\r\n"+
-		"Ne le supprimez pas : le mail reviendrait tout de suite dans la boîte de réception.\r\n\r\n"+
-		"%s\r\n%s\r\n%s\r\n", snoozeBegin, strings.Join(lines, "\r\n"), snoozeEnd)
+	fmt.Fprintf(w, "%s\r\n\r\n%s\r\n%s\r\n%s\r\n", snoozeNote, snoozeBegin, strings.Join(lines, "\r\n"), snoozeEnd)
 	if err := w.Close(); err != nil {
 		return nil, "", err
 	}
 	return b.Bytes(), messageID, nil
 }
 
-// The body repeats the header between these lines.
+// The body is snoozeNote, then what the header says between two lines. Subject
+// and body are part of the format: a device takes a message with any others
+// for mail.
 const (
+	snoozeSubject = "Godwit : mise en attente"
+	snoozeNote    = "Godwit utilise ce message pour faire revenir un mail à l'heure choisie.\r\n" +
+		"Ne le supprimez pas : le mail reviendrait tout de suite dans la boîte de réception."
 	snoozeBegin = "-----BEGIN GODWIT-----"
 	snoozeEnd   = "-----END GODWIT-----"
 )
@@ -118,30 +127,60 @@ func BuildSnoozeClaim(email, messageID string, header map[string]string, now tim
 	return BuildSnooze(email, SnoozeState{Version: 1, Kind: SnoozeClaim, Token: "claim." + hex.EncodeToString(sum[:16])}, header, now)
 }
 
-// ParseSnooze reads the state p carries, in its header or, where a server
-// dropped that, in its body. ok is false for any other mail.
+// DeliveryHeaders are the header fields that mail servers add to a message they
+// deliver, and that no sender can keep them from adding: the first two are
+// required of them (RFC 5321, 4.4). A message a mail app stores itself has none.
+var DeliveryHeaders = []string{"Received", "Return-Path", "Delivered-To", "Authentication-Results", "DKIM-Signature"}
+
+// ParseSnooze reads the state of p, one of Godwit's own messages. ok is false
+// for any other mail, above all for one that a stranger wrote to look like a
+// state: everything in a message is the sender's to write but what its
+// delivery adds, so p must carry no trace of a delivery. And it must say
+// nothing else than a state does, no more text, no file: whoever removes it
+// removes no mail. The Message-ID and the sender prove nothing, and only have
+// to agree with the rest. The body is what counts, since a server may drop the
+// header; a header that says something else is not Godwit's.
 func ParseSnooze(p *Parsed) (st SnoozeState, ok bool) {
-	if p.Snooze != "" {
-		if st, ok = decodeSnooze(p.Snooze); ok {
-			return st, true
-		}
-	}
-	if !strings.HasPrefix(p.MessageID, snoozeID) {
+	if p.Delivered || p.Truncated || p.HTML != "" || len(p.Attachments) > 0 || p.Subject != snoozeSubject || !strings.HasPrefix(p.MessageID, snoozeID) {
 		return SnoozeState{}, false
 	}
-	_, code, found := strings.Cut(p.Text, snoozeBegin)
-	if !found {
+	note, rest, _ := strings.Cut(p.Text, snoozeBegin)
+	code, after, closed := strings.Cut(rest, snoozeEnd)
+	words := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	if !closed || words(note) != words(snoozeNote) || words(after) != "" {
 		return SnoozeState{}, false
 	}
-	code, _, _ = strings.Cut(code, snoozeEnd)
-	return decodeSnooze(code)
+	if st, ok = decodeSnooze(code); !ok {
+		return SnoozeState{}, false
+	}
+	from, err := ParseAddress(p.From)
+	if err != nil || p.MessageID != SnoozeMessageID(from.Address, st.Token) {
+		return SnoozeState{}, false
+	}
+	if head, ok := decodeSnooze(p.Snooze); ok && !head.equal(st) {
+		return SnoozeState{}, false
+	}
+	return st, true
+}
+
+func (st SnoozeState) equal(o SnoozeState) bool {
+	return st.Kind == o.Kind && st.Token == o.Token && st.Seq == o.Seq && st.Until == o.Until && st.Created == o.Created && slices.Equal(st.IDs, o.IDs)
 }
 
 func decodeSnooze(code string) (st SnoozeState, ok bool) {
 	code = strings.Join(strings.Fields(code), "")
 	data, err := base64.StdEncoding.DecodeString(code)
-	if err != nil || json.Unmarshal(data, &st) != nil || st.Version < 1 || st.Token == "" || len(st.IDs) > 10*MaxSnoozeIDs {
+	if err != nil || json.Unmarshal(data, &st) != nil || st.Version < 1 || !isSnoozeToken(st.Token) || len(st.IDs) > 10*MaxSnoozeIDs {
 		return SnoozeState{}, false
 	}
+	for _, t := range []int64{st.Seq, st.Until, st.Created} {
+		if t < 0 || t > maxSnoozeTime {
+			return SnoozeState{}, false
+		}
+	}
 	return st, true
+}
+
+func isSnoozeToken(s string) bool {
+	return s != "" && len(s) <= 100 && !strings.ContainsFunc(s, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '.' })
 }

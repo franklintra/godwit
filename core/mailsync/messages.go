@@ -33,7 +33,7 @@ func importMessage(ctx context.Context, db *store.DB, a *account, f *folder, m b
 	}
 	if arrival { // mail put away, or back from there, is not new
 		var err error
-		if arrival, err = notSnoozed(ctx, db, a.id, f, p.MessageID); err != nil {
+		if arrival, err = notSnoozed(ctx, db, a.id, f, p); err != nil {
 			return err
 		}
 	}
@@ -305,7 +305,7 @@ func claim(ctx context.Context, db *store.DB, accountID int64, f *folder, ref st
 // deleted; the copy in the destination was imported as a message of its own.
 // A Gmail message still in another folder stays, shown where the server has it.
 func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opBack+` FROM ops o LEFT JOIN folders f ON f.id = o.dst_folder_id
+	rows, err := db.Query(ctx, `SELECT o.message_id, f.name, `+opSnoozed+` FROM ops o LEFT JOIN folders f ON f.id = o.dst_folder_id
 		WHERE o.account_id = ? AND o.state = 'awaiting_claim' AND o.message_id IS NOT NULL`, accountID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
@@ -315,7 +315,7 @@ func unclaimable(ctx context.Context, db *store.DB, accountID int64, r *result) 
 	loud := 0
 	for _, v := range rows.Values {
 		msgs = append(msgs, v[0])
-		if store.Int(v[2]) == 0 { // another device brought it back: nothing to tell
+		if store.Int(v[2]) == 0 { // another device put it away or brought it back: nothing to tell
 			loud, names = loud+1, append(names, fmt.Sprintf("%q", store.Str(v[1])))
 		}
 	}
@@ -414,8 +414,11 @@ func applyFlags(ctx context.Context, db *store.DB, stable bool, accountID int64,
 		case !ok && r.inboxOnly: // kept where it shows, with no server location
 			changes = append(changes, change{stmts: unlocate(id, f.id), id: id, tids: []int64{store.Int(v[3])}})
 		case !ok:
-			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "DELETE FROM message_locations WHERE message_id = ? AND folder_id = ?", Args: []any{id, f.id}}},
-				id: id, tids: []int64{store.Int(v[3])}, vanish: true})
+			stmts := goneFrom(id, f.id)
+			if f.role == RoleSnoozed {
+				stmts = append(stmts, broughtBack(id, f.id)...)
+			}
+			changes = append(changes, change{stmts: stmts, id: id, tids: []int64{store.Int(v[3])}, vanish: true})
 		case fl != flags && store.Int(v[4]) == 0:
 			// Checked again in the UPDATE: a local edit may commit between this read and the write.
 			changes = append(changes, change{stmts: []sqlite.Statement{{SQL: "UPDATE messages SET flags = ? WHERE id = ? AND NOT " + pendingFlags, Args: []any{fl, id}}},

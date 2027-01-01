@@ -7,21 +7,27 @@ status: accepted (fork)
 The user puts a mail away until a time. It must leave the inbox and come back on time on his Mac and his iPhone, which
 share no server but the ones that hold his mail. ADR 0039's sync between devices is not built.
 
+Two rules stand above the rest. No mail is ever deleted from a server because of what a message says. When in doubt, the
+mail is in the inbox.
+
 ## Decision
 
 - **The mail waits in one folder of its own account**, `Godwit En attente`, created at the first use. The name is the
   same on every device and in every language. The folder gets the role `snoozed` here: interfaces show the list
   « En attente » and no row for the folder.
-- **A state message in the same folder says when.** One message for each conversation, appended already read. The
-  header `X-Godwit-Snooze` holds base64 JSON: a version, a token, the Message-IDs, the time, a sequence number. The body
-  repeats it for a server that drops the header, after two sentences for the user who meets it in another app.
+- **A state message in the same folder says when.** One message for each conversation, appended already read. Its body
+  holds base64 JSON after two sentences for the user who meets it in another app: a version, a token, the Message-IDs,
+  the time, a sequence number. The header `X-Godwit-Snooze` repeats it, and a server may drop that.
 - **The state goes first, the mail after.** The moves are queued at once but held until the server has the state. So
   no mail is ever put away without something that brings it back.
 - **A state is true at any time, and nobody edits it.** Before its time the mail waits; from its time on the mail is in
   the inbox, on top of the list, with that time. A new time is a new state with a higher sequence number. The old one is
-  removed later. Of two states that name a mail, the higher `(seq, created, token)` counts on every device.
-- **Any device brings the mail back**, unread, with an ordinary queued move. It first does so in its own database, so
-  the list is right on time without a connection.
+  removed later. Of two states that name a mail, the higher `(seq, created, token)` counts on every device. The sequence
+  number is one more than that of the states it replaces, and no less than the time of the change. So of two devices that
+  did not know of each other, the one the user touched last counts.
+- **Any device brings the mail back**, unread, with a queued move. It first does so in its own database, so the list is
+  right on time without a connection.
+- **A device learns first and acts after** (see below).
 - **When in doubt, the mail is in the inbox.** Mail in the folder that no state names goes back after 10 minutes.
 - Only inbox mail is put away, so a state names no folder to go back to.
 
@@ -39,11 +45,60 @@ The sync puts them in the tables `snoozes`, `snooze_mail` and `snooze_locations`
 needs no condition for it. The sync still tells the backend that it holds them, or each round would fetch them again.
 
 A state is read in every folder but an inbox, so that Gmail's All Mail and Trash hide it too. It counts only in the
-snooze folder. A stranger can send a mail with this header. It arrives in the inbox and is an ordinary mail there.
+snooze folder.
 
 The snooze folder is synced whole, whatever the account's range is, and before the inbox. A phone that keeps 6 months
 of mail still knows an older mail that waits, and a mail that comes back is not taken for a new one: no rule runs on
 it. A round of the inbox alone takes the folder with it.
+
+## What is a state message, and what may be removed
+
+A stranger can write a mail that looks like a state, and the user can put that very mail away. So the folder proves
+nothing, and neither do the Message-ID, the sender or the text: a sender writes all of them. `mail.ParseSnooze` is the one
+test, on every device and in every folder. A message is Godwit's own when both hold:
+
+- **It was never delivered.** A mail server adds `Received` and `Return-Path` to what it delivers (RFC 5321 requires
+  both), and a sender cannot prevent it. A message that an app stores itself has neither. `Delivered-To`,
+  `Authentication-Results` and `DKIM-Signature` count as well.
+- **It says nothing else.** The subject and the whole text are the ones Godwit writes, there is no HTML and no file, the
+  Message-ID holds the token, and no number is absurd. The wording is part of the format.
+
+Any other message in the folder is a mail: it shows, it waits if a state names it, and it comes back.
+
+Snooze removes messages in three places, and no other:
+
+| What | Only if |
+|---|---|
+| A state of no more use | The server's copy, read again right before, passes the test and has the token of that state. In Gmail it is tested again in the Trash. |
+| A claim (see "Two devices at once") | The whole message passes the test. |
+| The second copy of a mail, without MOVE | Another folder holds the same message byte for byte, not flagged as deleted, for two minutes at least. |
+
+So even a message that fooled the first half of the test would lose the user nothing: it holds no word of anybody. The
+account's first state message is an exception to the test, when the server changed it so that it fails. It is removed if it
+still holds its token, which is random and was made a second before.
+
+A mail that reaches the inbox with the Message-ID of a mail that was put away is new, with rules and a notification, if it
+arrived more than 10 minutes after the user last put that one away. Its sender may have used the Message-ID again.
+
+## A device that slept
+
+A phone wakes up at 9:00 and knows that a mail was to return at 8:00. Since then the user may have chosen 18:00 on his Mac.
+Or the Mac brought the mail back, and the user read and archived it.
+
+- The phone shows the mail in the inbox at once. The move is queued, and held.
+- Before it changes anything on the server, a round with such work fetches the snooze folder. That costs one SELECT, and a
+  round with nothing to tell does not do it.
+- A later time found there cancels the return here, unless the user did something with the mail since.
+- A mail that is gone from the folder was brought back by another device. The move then waits for it in the inbox, as a move
+  without COPYUID does, so the message keeps its row here.
+- The mail is marked unread in the snooze folder only, before the move. When it has left the folder, its flags are the
+  server's.
+
+**A failure here stops no sync.** It is logged, the other mail syncs, and the step runs once more after the fetch. When the
+server refuses the folder, the list of folders tells whether it is gone. Then the mail that had yet to move is given back.
+
+`SyncSnoozed` does these steps and the push for the accounts that have something to tell, and nothing else. An app that iOS
+may suspend calls it after each change.
 
 ## The servers
 
@@ -57,8 +112,8 @@ it. A round of the inbox alone takes the folder with it.
 | Without MOVE | See "Two devices at once". |
 
 **The first snooze of an account asks its server**, before anything moves: the folder is created, the state is stored,
-read back and compared. A server that refuses the folder or the message, or that loses what the state says (Exchange
-writes messages anew), makes the call fail with a clear error. So the first one needs a connection. Later ones do not.
+read back, tested and compared. A server that refuses the folder or the message, or that loses what the state says
+(Exchange writes messages anew), makes the call fail with a clear error. So the first one needs a connection. Later ones do not.
 When a later one is refused (a full mailbox), the mail never left the inbox on the server, it shows there again, and
 `snoozed.changed` carries the error.
 
@@ -74,8 +129,11 @@ Both devices act in the same second, because both wait for the same minute.
 - Without MOVE, a move is a COPY and an EXPUNGE, and two devices could leave two copies. There a device first claims
   the message (`backend.Claimer`): it appends a claim to the folder, then reads the claims. The server gives UIDs in
   order, so the lowest one wins, and no clock of a device counts. The others wait. A claim holds for 15 minutes by the
-  server's dates. The winner copies only when the inbox has no message with that Message-ID and size. Else it only
-  removes the one that waits: a device stopped between the two steps.
+  server's dates, and one a day old is removed. The winner copies only when no other folder holds the same message: the
+  inbox, or any folder when the one that waits has the mark of an unfinished move. Else a device stopped between the two
+  steps, and the winner only removes the one that waits. That device may have stopped while it put the mail away, and it
+  then deletes the copy in the inbox as soon as it goes on. It does so only if it finds its mark on the one that waits. So
+  the winner takes that mark off first, and waits two minutes.
 
 ## What can go wrong
 
@@ -87,9 +145,14 @@ Both devices act in the same second, because both wait for the same minute.
 | Another app moves or deletes the mail | It stays where it was put. The state is removed after the server was asked. |
 | Another app puts a mail in the folder | It is back in the inbox after 10 minutes. |
 | Another app renames the folder | It is an ordinary folder with the mail in it. Nothing comes back by itself. |
-| Another app deletes the folder | Its mail goes with it, as the user asked there. On Gmail the mail stays in All Mail. |
+| Another app deletes the folder | Its mail goes with it, as the user asked there. On Gmail the mail stays in All Mail. Mail that had yet to move is in the inbox. |
+| A mail is put away without a connection on two devices | It waits until the time chosen last. |
+| A server adds `Received` to what an app stores, or changes the text | The first snooze fails with a clear error. |
+| A server hides `Received` and `Return-Path` of delivered mail | A stranger's mail can set a wrong time, once the user puts that mail away. It can delete no mail. |
 | A clock is ahead | The mail comes back early by that much. The others leave it in the inbox. |
 | Two copies of one mail wait, on a server without MOVE | One copy comes back. They are the same message. |
+| A full mailbox on a server without MOVE, two devices in the same second | The server takes no claim. The mail comes back, perhaps twice. |
+| A device is cut off as it puts a mail away on a server without MOVE, and the user moves the one in the inbox on another | The mail is there twice, and one copy comes back. A copy in another folder proves nothing by itself: the user may have made it. |
 
 **When no device runs, nothing comes back.** No mail server knows about the time. The mail returns as soon as one Godwit
 starts, with the time that was asked for. The Mac's background process brings mail back while the Mac is awake, also
@@ -107,10 +170,22 @@ in no view and has no reply status until it is back. Its unread mail is in no co
 1:30, "tomorrow morning" is the same morning. The hours are the clock's, whatever a change to summer time does.
 
 A return on time notifies as new mail does (`snoozed.changed` with the kind `returned`), because the user asked for a
-reminder.
+reminder. On a device that slept, a second `snoozed.changed` may take it back.
+
+`Unsnooze` returns each message with its time and whether it was read. `UndoUnsnooze` puts those back and no other mail of
+the conversation.
+
+## How it is tested
+
+`core/snooze_storm_test.go` has two or three devices act in random orders, on five kinds of servers, with connections cut at
+each step, restarts, and mail that looks like Godwit's own. In the end each mail is on the server once (without MOVE at
+least once), none waits for ever, every device shows what the server has, and no state is left. `GODWIT_SNOOZE_STORM=500`
+runs 500 seeds for each server.
 
 ## Considered
 
+- **A signature with a key of the user's.** The devices share no secret: an account can be set up by hand on each of them.
+  A key kept in the mailbox would need the same proof as a state.
 - **One folder for each time**, with the time in its name. The move would be the only step, and no state message
   would exist. But folders must be deleted, and a server deletes a folder with the mail that another device moved into
   it a second before. That loses mail.

@@ -58,9 +58,9 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 	var problems []string
 	var changed []int64
 	rs, err := db.Transaction(ctx, []sqlite.Statement{
-		// A purge of a message already gone has nothing left to do; nor has a
-		// move back of mail another device brought back.
-		opsTo(opCancelled, fromPending, "", "account_id = ? AND message_id IS NULL AND (kind = 'purge' OR "+opBack+")", accountID),
+		// A purge of a message already gone has nothing left to do; nor has
+		// putting mail away or bringing it back, which another device did.
+		opsTo(opCancelled, fromPending, "", "account_id = ? AND message_id IS NULL AND (kind = 'purge' OR "+opSnoozed+")", accountID),
 		opsTo(opConflict, fromUnfinished, "last_error = 'the message no longer exists'", "account_id = ? AND message_id IS NULL", accountID),
 	})
 	if err != nil {
@@ -101,7 +101,10 @@ func push(ctx context.Context, db *store.DB, recv backend.Receiver, accountID in
 			continue
 		}
 		problem, err := p.pushOp(ctx, o)
-		if o.back && problem != "" { // gone from the snooze folder: another device brought it back
+		if errors.Is(err, errTakenBack) {
+			continue
+		}
+		if o.quiet && problem != "" { // gone from where it was: another device put it away or brought it back
 			if r, qerr := db.Query(ctx, "SELECT 1 FROM ops WHERE id = ? AND state = 'conflict'", o.id); qerr == nil && len(r.Values) > 0 {
 				problem = ""
 			}
@@ -151,11 +154,16 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 	local := o.kind == "purge" && p.inboxOnly // from a local folder: the server has it in the inbox only
 	if o.kind != "flags" && !local {
 		at, args = " AND l.folder_id = ?", append(args, o.src)
+	} else if o.in != 0 {
+		at, args = " AND l.folder_id = ?", append(args, o.in)
 	}
-	r, err := db.Query(ctx, `SELECT l.folder_id, f.server_ref, l.server_ref, f.name FROM message_locations l
+	r, err := db.Query(ctx, `SELECT l.folder_id, f.server_ref, l.server_ref, f.name, f.role FROM message_locations l
 		JOIN folders f ON f.id = l.folder_id WHERE l.message_id = ? AND l.server_ref IS NOT NULL`+at+" LIMIT 1", args...)
 	if err != nil {
 		return "", err
+	}
+	if len(r.Values) == 0 && o.in != 0 {
+		return "", p.leave(ctx, o)
 	}
 	if len(r.Values) == 0 {
 		if p.inboxOnly { // no longer on the server: kept here (a purged one the fetch deletes)
@@ -173,6 +181,15 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 			msg := "the message no longer has a server location, so the change could not be applied"
 			return msg, finish(ctx, db, o, "conflict", msg)
 		}
+		if o.kind == "move" { // in another folder, and no earlier move to wait for: it will never be in this one
+			elsewhere, err := db.Query(ctx, "SELECT 1 FROM message_locations WHERE message_id = ? AND server_ref IS NOT NULL LIMIT 1", o.msg)
+			if err != nil {
+				return "", err
+			}
+			if len(elsewhere.Values) > 0 {
+				return p.lostSource(ctx, o, o.attempts > 0)
+			}
+		}
 		return "", nil // no server location: the move before it awaits its claim
 	}
 	src, srcName := store.Int(r.Values[0][0]), store.Str(r.Values[0][3])
@@ -183,7 +200,7 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 	if o.kind == "purge" {
 		return p.pushPurge(ctx, o, loc)
 	}
-	if o.back {
+	if o.back || o.kind == "move" && store.Str(r.Values[0][4]) == RoleSnoozed {
 		release, proceed, err := p.claimBack(ctx, o, loc)
 		if err != nil || !proceed {
 			return "", err
@@ -235,9 +252,12 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 		}
 	}
 	switch {
+	case errors.Is(err, backend.ErrNotFound) && o.in != 0:
+		return "", p.leave(ctx, o)
 	case errors.Is(err, backend.ErrNotFound) && !errors.Is(err, backend.ErrFolderReset) && o.kind == "flags" && p.stable:
-		// Another client took the message out of that folder: try its next location.
-		if _, err := db.Transaction(ctx, unlocate(o.msg, src)); err != nil {
+		// Another client took the message out of that folder, where it shows no
+		// more then: try its next location.
+		if _, err := db.Transaction(ctx, append(unlocate(o.msg, src), settle(o.msg)...)); err != nil {
 			return "", err
 		}
 		return p.pushOp(ctx, o)
@@ -270,6 +290,13 @@ func (p *pusher) pushOp(ctx context.Context, o op) (problem string, err error) {
 		return "", finish(ctx, db, o, "done", "")
 	}
 	return "", moved(ctx, db, o, string(res.Ref))
+}
+
+// leave drops flags op o, whose message is no longer in the folder it is for:
+// what the server says of it now holds.
+func (p *pusher) leave(ctx context.Context, o op) error {
+	_, err := p.db.Transaction(ctx, []sqlite.Statement{opsTo(opCancelled, fromPending, "", "id = ?", o.id), markSnapshotNeeded(o.msg)})
+	return err
 }
 
 // clearPurge removes the \Deleted that a purge of the message, when one

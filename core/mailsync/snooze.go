@@ -45,8 +45,9 @@ func AddSnoozeFolder(ctx context.Context, db *store.DB, accountID int64, f backe
 	return store.Int(rows.Values[0][0]), nil
 }
 
-// snoozeState is the state p carries. One in an inbox is an ordinary message:
-// only a mail that came from outside, or one the user moved, can be there.
+// snoozeState is the state p carries (mail.ParseSnooze: Godwit's own only). One
+// in an inbox is an ordinary message: the user moved it there, and what is in
+// the inbox shows.
 func snoozeState(f *folder, p *mail.Parsed) (mail.SnoozeState, bool) {
 	if f.role == "inbox" {
 		return mail.SnoozeState{}, false
@@ -54,10 +55,15 @@ func snoozeState(f *folder, p *mail.Parsed) (mail.SnoozeState, bool) {
 	return mail.ParseSnooze(p)
 }
 
-// storeSnooze stores state st, whose message is at m.
+// storeSnooze stores state st, whose message is at m. The claims on one mail
+// share a row, whose until is when the server received the last of them.
 func (s *syncRun) storeSnooze(ctx context.Context, f *folder, m backend.MessageAppeared, st mail.SnoozeState) error {
+	if st.Kind == mail.SnoozeClaim {
+		st.Until = m.Content.Date.Unix()
+	}
 	stmts := []sqlite.Statement{{SQL: `INSERT INTO snoozes(account_id, token, kind, seq, until, created_at, server_id, noticed_at) VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
-		ON CONFLICT(account_id, token) DO UPDATE SET server_id = coalesce(server_id, excluded.server_id), status = CASE status WHEN 'appending' THEN '' ELSE status END`,
+		ON CONFLICT(account_id, token) DO UPDATE SET server_id = coalesce(server_id, excluded.server_id), until = max(until, excluded.until),
+			status = CASE WHEN status = 'appending' OR kind = '` + mail.SnoozeClaim + `' THEN '' ELSE status END`,
 		Args: []any{s.a.id, st.Token, st.Kind, st.Seq, st.Until, st.Created, nullable(m.ServerID)}}}
 	const row = "(SELECT id FROM snoozes WHERE account_id = ? AND token = ?)"
 	for _, id := range st.IDs {
@@ -154,34 +160,163 @@ func applySnoozeFlags(ctx context.Context, db *store.DB, f *folder, snap map[bac
 	return err
 }
 
-// notSnoozed reports whether an arrival in f with this Message-ID is new mail:
-// not mail that was put away, nor mail that comes back from there.
-func notSnoozed(ctx context.Context, db *store.DB, accountID int64, f *folder, messageID string) (bool, error) {
+// snoozeNews is how much later than the last time it was put away a mail may
+// have arrived and still be the one that was: the clocks that tell the two
+// times, the server's and a device's, differ.
+const snoozeNews = 10 * time.Minute
+
+// notSnoozed reports whether the arrival p in f is new mail: not mail that was
+// put away, nor mail that comes back from there. A state names it by its
+// Message-ID, which its sender may use again, so mail that reached the server
+// after the user last put that one away is new.
+func notSnoozed(ctx context.Context, db *store.DB, accountID int64, f *folder, p *mail.Parsed) (bool, error) {
 	if f.role == RoleSnoozed {
 		return false, nil
 	}
-	if f.role != "inbox" || messageID == "" {
+	if f.role != "inbox" || p.MessageID == "" {
 		return true, nil
 	}
-	rows, err := db.Query(ctx, "SELECT 1 FROM snooze_mail k JOIN snoozes s ON s.id = k.snooze_id WHERE k.message_id_hdr = ? AND s.account_id = ? LIMIT 1", messageID, accountID)
-	return err == nil && len(rows.Values) == 0, err
+	rows, err := db.Query(ctx, "SELECT MAX(s.created_at) FROM snooze_mail k JOIN snoozes s ON s.id = k.snooze_id WHERE k.message_id_hdr = ? AND s.account_id = ?", p.MessageID, accountID)
+	if err != nil || len(rows.Values) == 0 || rows.Values[0][0] == nil {
+		return err == nil, err
+	}
+	return p.ArrivedAt().After(time.Unix(store.Int(rows.Values[0][0]), 0).Add(snoozeNews)), nil
 }
 
-// heldAt is the due time, in Unix milliseconds, of a move that waits for its
-// state message to be on the server: never.
+// heldAt is the due time, in Unix milliseconds, of an op that waits for
+// something else than a time: never.
 const heldAt = int64(1) << 50
 
 // opBack is the condition on ops (no alias, or none that hides kind and
 // payload) that it is a move back from a snooze folder (movePayload.Back).
 const opBack = "(kind = 'move' AND IFNULL(json_extract(payload, '$.back'), 0))"
 
+// opReturn is opBack, or the change of flags that goes with such a move
+// (flagsPayload.In).
+const opReturn = "(CASE WHEN json_valid(payload) THEN kind = 'move' AND IFNULL(json_extract(payload, '$.back'), 0) OR kind = 'flags' AND IFNULL(json_extract(payload, '$.in'), 0) ELSE 0 END)"
+
+// opSnoozed is opReturn, or a move into a snooze folder (movePayload.Snooze).
+const opSnoozed = "(CASE WHEN json_valid(payload) THEN kind = 'move' AND (IFNULL(json_extract(payload, '$.back'), 0) OR json_extract(payload, '$.snooze') IS NOT NULL) OR kind = 'flags' AND IFNULL(json_extract(payload, '$.in'), 0) ELSE 0 END)"
+
+// SnoozesUnsent reports whether the account's server has yet to be told of
+// mail put away or brought back here: a move, its flags, or a state to store
+// or to remove.
+func SnoozesUnsent(ctx context.Context, db *store.DB, accountID int64) (bool, error) {
+	rows, err := db.Query(ctx, `SELECT EXISTS (SELECT 1 FROM ops WHERE account_id = ?1 AND state = 'pending' AND `+opSnoozed+`)
+		OR EXISTS (SELECT 1 FROM snoozes s WHERE s.account_id = ?1 AND (s.status IN ('queued', 'appending') OR s.status = 'dropped' AND (
+			NOT EXISTS (SELECT 1 FROM snooze_locations l WHERE l.snooze_id = s.id)
+			OR EXISTS (SELECT 1 FROM snooze_locations l JOIN folders f ON f.id = l.folder_id WHERE l.snooze_id = s.id AND l.deleted = 0 AND f.role = '`+RoleSnoozed+`'))))`, accountID)
+	return err == nil && len(rows.Values) > 0 && store.Int(rows.Values[0][0]) != 0, err
+}
+
+// broughtBack are the statements for message msg, gone from snooze folder f on
+// the server while this device was to bring it back: another did, so the move
+// waits for the message in the inbox as one that was sent does, and its flags
+// are the server's.
+func broughtBack(msg, f int64) []sqlite.Statement {
+	return []sqlite.Statement{
+		opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'flags' AND "+opReturn+" AND json_extract(payload, '$.in') = ?", msg, f),
+		opsTo(opAwaiting, fromPending, "", "message_id = ? AND src_folder_id = ? AND "+opBack, msg, f),
+	}
+}
+
+// HoldBacks holds the account's moves out of a snooze folder that were not
+// sent, with their flags: what the other devices said has to be read first.
+func HoldBacks(accountID int64) sqlite.Statement {
+	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_set(payload, '$.due_at', ?) WHERE account_id = ? AND state = 'pending' AND attempts = 0 AND " + opReturn,
+		Args: []any{heldAt, accountID}}
+}
+
+// ReleaseBacks lets them go.
+func ReleaseBacks(accountID int64) sqlite.Statement {
+	return sqlite.Statement{SQL: "UPDATE ops SET payload = json_remove(payload, '$.due_at') WHERE account_id = ? AND state = 'pending' AND " + opReturn, Args: []any{accountID}}
+}
+
+// Back is a queued move that brings a message back from the snooze folder
+// From, where the server still has it, and that no later change of the message
+// waits for.
+type Back struct {
+	op, Message, From int64
+	// Sent: an attempt may have reached the server. Unread: the message is
+	// marked unread with it, which the server does not know yet.
+	Sent, Unread bool
+}
+
+// Backs lists the account's.
+func Backs(ctx context.Context, db *store.DB, accountID int64) ([]Back, error) {
+	rows, err := db.Query(ctx, `SELECT id, message_id, src_folder_id, attempts > 0,
+			EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.kind = 'flags' AND o.state = 'pending' AND json_valid(o.payload) AND json_extract(o.payload, '$.in') = ops.src_folder_id)
+		FROM ops WHERE account_id = ? AND state = 'pending' AND `+opBack+`
+			AND NOT EXISTS (SELECT 1 FROM ops o WHERE o.message_id = ops.message_id AND o.id > ops.id AND o.state IN `+unfinished+`)
+			AND EXISTS (SELECT 1 FROM message_locations l WHERE l.message_id = ops.message_id AND l.folder_id = ops.src_folder_id AND l.server_ref IS NOT NULL)`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Back, len(rows.Values))
+	for i, v := range rows.Values {
+		out[i] = Back{op: store.Int(v[0]), Message: store.Int(v[1]), From: store.Int(v[2]), Sent: store.Int(v[3]) != 0, Unread: store.Int(v[4]) != 0}
+	}
+	return out, nil
+}
+
+// CancelBack takes b back, with its flags. Only for the goroutine that pushes
+// the account's ops: any other may come too late, and uses QueueSnooze.
+func CancelBack(b Back) []sqlite.Statement {
+	return []sqlite.Statement{
+		opsTo(opCancelled, fromPending, "", "id = ?", b.op),
+		opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'flags' AND "+opReturn, b.Message),
+	}
+}
+
+// FolderLost settles the account's queued returns once its snooze folder is
+// gone from the server. The mail went with the folder, but for Gmail's
+// (stable), which is in All Mail then: it gets its inbox label all the same.
+func FolderLost(ctx context.Context, db *store.DB, accountID int64, stable bool) error {
+	const lost = "account_id = ? AND state = 'pending' AND " + opReturn + " AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.id = IFNULL(json_extract(payload, '$.in'), src_folder_id))"
+	stmts := []sqlite.Statement{opsTo(opCancelled, fromPending, "", lost+" AND kind = 'flags'", accountID)}
+	if stable {
+		stmts = append(stmts, sqlite.Statement{SQL: "UPDATE ops SET src_folder_id = NULL, payload = json_remove(payload, '$.due_at') WHERE " + lost + " AND src_folder_id IS NOT NULL", Args: []any{accountID}})
+	} else {
+		stmts = append(stmts, opsTo(opCancelled, fromPending, "", lost, accountID))
+	}
+	_, err := db.Transaction(ctx, stmts)
+	return err
+}
+
 // QueueSnooze queues moving message msg out of src into the snooze folder
 // dst, held until ReleaseSnooze says that the state token names is on the
-// server: no mail is put away that nothing would bring back.
-func QueueSnooze(accountID, msg, src, dst int64, token string) sqlite.Statement {
-	return sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
-		VALUES (?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch())`,
-		Args: []any{accountID, msg, src, dst, payload(movePayload{DueAt: heldAt, Snooze: token}), msg}}
+// server: no mail is put away that nothing would bring back. instead is its
+// return, if one is queued that nothing has sent yet: that is cancelled, and
+// the message stays where it waits.
+func QueueSnooze(accountID, msg, src, dst int64, token string, instead Back) []sqlite.Statement {
+	const cancelled = "EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')"
+	return []sqlite.Statement{
+		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", instead.op),
+		opsTo(opCancelled, fromPending, "", "message_id = ? AND kind = 'flags' AND "+opReturn+" AND "+cancelled, msg, instead.op),
+		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
+			SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT ` + cancelled,
+			Args: []any{accountID, msg, src, dst, payload(movePayload{DueAt: heldAt, Snooze: token}), msg, instead.op}},
+	}
+}
+
+// CancelSnooze takes back the moves QueueSnooze held for the state that have
+// not been sent: their messages are where they were, and what is queued after
+// takes them from there.
+func CancelSnooze(ctx context.Context, db *store.DB, token string) ([]sqlite.Statement, error) {
+	rows, err := db.Query(ctx, "SELECT id, message_id, src_folder_id, dst_folder_id FROM ops WHERE attempts = 0 AND message_id IS NOT NULL AND "+snoozeOps, token)
+	if err != nil {
+		return nil, err
+	}
+	var out []sqlite.Statement
+	for _, v := range rows.Values {
+		id, msg := store.Int(v[0]), store.Int(v[1])
+		out = append(append(out,
+			opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", id),
+			sqlite.Statement{SQL: `UPDATE ops SET src_folder_id = ? WHERE message_id = ? AND kind IN ('move', 'purge') AND state = 'pending'
+				AND src_folder_id = ? AND id > ? AND EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')`, Args: []any{v[2], msg, v[3], id, id}}),
+			settle(msg)...)
+	}
+	return out, nil
 }
 
 const snoozeOps = "kind = 'move' AND state = 'pending' AND json_extract(payload, '$.snooze') = ?"
@@ -212,37 +347,51 @@ func UnsentSnoozes(ctx context.Context, db *store.DB, accountID int64) (map[stri
 }
 
 // QueueBack queues moving message msg back out of the snooze folder src into
-// dst, for one transaction. A move into src that nothing has sent yet is
+// dst, for one transaction, and with unread marking it unread there first. Both
+// are held until ReleaseBacks. A move into src that nothing has sent yet is
 // cancelled instead.
-func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64) ([]sqlite.Statement, error) {
+func QueueBack(ctx context.Context, db *store.DB, accountID, msg, src, dst int64, unread bool) ([]sqlite.Statement, error) {
 	r, err := db.Query(ctx, `SELECT id FROM ops WHERE message_id = ? AND kind = 'move' AND dst_folder_id = ? AND src_folder_id = ?
 		AND state = 'pending' AND attempts = 0 ORDER BY id DESC LIMIT 1`, msg, src, dst)
 	if err != nil {
 		return nil, err
 	}
 	var cancel int64
+	at := src // where the server has it
 	if len(r.Values) > 0 {
-		cancel = store.Int(r.Values[0][0])
+		cancel, at = store.Int(r.Values[0][0]), dst
 	}
-	return []sqlite.Statement{
+	var out []sqlite.Statement
+	if unread {
+		out = append(out, sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, payload, depends_on, created_at)
+			VALUES (?, ?, 'flags', ?, ` + latestOp + `, unixepoch())`,
+			Args: []any{accountID, msg, payload(flagsPayload{Remove: []string{`\Seen`}, In: at, DueAt: heldAt}), msg}})
+	}
+	return append(out,
 		opsTo(opCancelled, fromPending, "", "id = ? AND attempts = 0", cancel),
-		{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
+		sqlite.Statement{SQL: `INSERT INTO ops(account_id, message_id, kind, src_folder_id, dst_folder_id, payload, depends_on, created_at)
 			SELECT ?, ?, 'move', ?, ?, ?, ` + latestOp + `, unixepoch() WHERE NOT EXISTS (SELECT 1 FROM ops WHERE id = ? AND state = 'cancelled')`,
-			Args: []any{accountID, msg, src, dst, payload(movePayload{Back: true}), msg, cancel}},
-	}, nil
+			Args: []any{accountID, msg, src, dst, payload(movePayload{Back: true, DueAt: heldAt}), msg, cancel}}), nil
 }
 
-// claimLease is how long a device that said it brings a mail back keeps the
-// others from doing it: far longer than a COPY and an EXPUNGE take.
-const claimLease = 15 * time.Minute
+// ClaimLease is how long a device that said it brings a mail back keeps the
+// others from doing it: far longer than a COPY and an EXPUNGE take. Tests lower it.
+var ClaimLease = 15 * time.Minute
 
-// claimBack makes sure that bringing o's message back from at leaves one copy
-// of it. Several devices do it at the same minute, and a server without MOVE
-// copies the message before it deletes it. There a device first claims the
-// message, and then only copies it when the destination has none: another
-// device that stopped halfway left its copy there. proceed is false when
-// there is nothing left to move, or while another device does it. release
-// gives the claim back once the move ended.
+// TwinSettles is how long a message has been seen in the snooze folder and in
+// another before the one that waits is removed: longer than a device that goes
+// on after it stopped takes to delete the one it copied. Tests lower it.
+var TwinSettles = 2 * time.Minute
+
+// claimBack makes sure that taking o's message out of the snooze folder, from
+// at, leaves one copy of it. Several devices bring it back at the same minute,
+// perhaps as the user moves it himself, and a server without MOVE copies a
+// message before it deletes it. There a device first claims the message, and
+// then only copies it when there is no other copy: a device that stopped
+// halfway left one in the inbox, or where the user has moved it since, and
+// then the one that waits is removed (backend.Claimer.Twin). proceed is false
+// while there is something to wait for. release gives the claim back once the
+// move ended.
 func (p *pusher) claimBack(ctx context.Context, o op, at backend.Location) (release func(), proceed bool, err error) {
 	nothing := func() {}
 	cl, ok := p.recv.(backend.Claimer)
@@ -265,42 +414,69 @@ func (p *pusher) claimBack(ctx context.Context, o op, at backend.Location) (rele
 	if err != nil {
 		return nothing, false, err
 	}
-	claim := backend.Claim{Folder: at.Folder, Raw: raw, MessageID: id, Owner: owner, Lease: claimLease}
+	claim := backend.Claim{Folder: at.Folder, Raw: raw, MessageID: id, Owner: owner, Lease: ClaimLease, Own: func(raw []byte) bool {
+		p, err := mail.Parse(raw)
+		if err != nil {
+			return false
+		}
+		st, ok := mail.ParseSnooze(p)
+		return ok && st.Kind == mail.SnoozeClaim
+	}}
 	won, err := cl.Claim(ctx, claim)
-	var refused *backend.FolderError
-	if errors.As(err, &refused) { // it takes no message (a full mailbox): the mail comes back all the same
-		won, err = true, nil
+	if !won {
+		return nothing, false, refusedLook(o, err)
 	}
-	if err != nil || !won {
-		return nothing, false, err
-	}
+	claimed := err == nil // else the server takes no wish (a full mailbox), and the mail comes back all the same
 	release = func() {
 		if err := cl.Release(context.WithoutCancel(ctx), claim); err != nil {
 			slog.Warn("a claim on mail put away was left on the server", "account", o.accountID, "err", err)
 		}
 	}
-	var mp movePayload
-	_ = json.Unmarshal([]byte(o.payload), &mp)
-	if mp.Before != nil && mp.Before.Token != "" {
-		return release, true, nil // this device's own copy: the backend tells it apart
-	}
-	there, err := p.recv.Find(ctx, dst.ref, mid, size)
-	if err == nil && len(there) == 0 {
+	if !o.back {
 		return release, true, nil
 	}
-	defer release()
-	if err != nil {
-		return nothing, false, err
+	var mp movePayload
+	_ = json.Unmarshal([]byte(o.payload), &mp)
+	places := []backend.FolderRef{dst.ref}
+	if mp.TwinIn != "" && mp.TwinIn != string(dst.ref) {
+		places = append(places, backend.FolderRef(mp.TwinIn))
 	}
-	res, err := p.recv.Apply(ctx, backend.Purge{At: at})
-	if err != nil {
-		return nothing, false, err
+	twin, err := cl.Twin(ctx, at, places, mid, size, mp.Before != nil)
+	switch now := time.Now(); {
+	case err != nil:
+		if err = refusedLook(o, err); err == nil { // perhaps the folder of the twin is gone: looked for anew
+			_, err = p.db.Execute(ctx, "UPDATE ops SET payload = json_remove(payload, '$.twin', '$.twin_in') WHERE id = ?", o.id)
+		}
+	case twin == "":
+		return release, true, nil
+	case mp.TwinIn != string(twin):
+		// The one that waits goes, but not at once: the device that left the
+		// other may be deleting it just now.
+		_, err = p.db.Execute(ctx, "UPDATE ops SET payload = json_set(payload, '$.twin', ?, '$.twin_in', ?) WHERE id = ?", now.UnixMilli(), string(twin), o.id)
+	case claimed && now.Sub(time.UnixMilli(mp.Twin)) >= TwinSettles:
+		var res backend.Result
+		if res, err = p.recv.Apply(ctx, backend.Purge{At: at}); err != nil {
+			break
+		}
+		if res.Outcome == backend.Done {
+			return release, true, nil // the move finds it gone, and ends
+		}
+		slog.Warn("a mail that is in another folder was left in the snooze folder", "account", o.accountID, "reason", res.Reason)
 	}
-	if res.Outcome != backend.Done {
-		slog.Warn("a mail that is back in the inbox was left in the snooze folder", "account", o.accountID, "reason", res.Reason)
-		return nothing, false, nil
+	release()
+	return nothing, false, err
+}
+
+// refusedLook is err of a look before bringing o's message back, nil when it
+// is only the server's refusal: that leaves the mail where it waits until the
+// next round, and the push goes on.
+func refusedLook(o op, err error) error {
+	var refused *backend.FolderError
+	if errors.As(err, &refused) {
+		slog.Warn("mail put away does not come back yet", "account", o.accountID, "err", err)
+		return nil
 	}
-	return nothing, false, moved(ctx, p.db, o, "")
+	return err
 }
 
 // BackFailed is the condition on messages alias m that the server refused to

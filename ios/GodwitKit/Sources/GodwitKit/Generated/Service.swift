@@ -1164,7 +1164,8 @@ extension Engine {
     /// in the inbox as usual. An account's first time asks its server, and fails
     /// before anything moves when that cannot do it; later ones need no
     /// connection, and a refusal then comes as a SnoozedChanged with Error, the
-    /// mail back in the inbox it never left on the server.
+    /// mail back in the inbox it never left on the server. An app that may be
+    /// suspended soon calls SyncSnoozed next.
     public nonisolated func snooze(threadIDs: [Int], until: GoTime) async throws -> Core.SnoozeUndo { try await call("Snooze", [threadIDs, until], zero: Core.SnoozeUndo()) }
 
     /// SnoozeTimes are the times to offer now, soonest first, the same on every
@@ -1239,6 +1240,15 @@ extension Engine {
     /// sends and files the outbox, and fetches new mail. Calls for the same account
     /// run one at a time.
     public nonisolated func syncNow(accountID: Int) async throws { try await send("SyncNow", [accountID]) }
+
+    /// SyncSnoozed has the mail servers take what was put away, brought back or
+    /// undone here, and returns once they have. An interface calls it after Snooze,
+    /// UndoSnooze, Unsnooze and UndoUnsnooze, and on a snoozed.changed of the kind
+    /// returned, when iOS may suspend the app seconds later. It is much less than a
+    /// sync: of each account concerned it reads the snooze folder and pushes the
+    /// waiting changes, and of the others nothing, without a connection. A sync that
+    /// runs already may do it in its place.
+    public nonisolated func syncSnoozed() async throws { try await send("SyncSnoozed", []) }
 
     /// SystemLanguage is the operating system language tag passed in Options.
     public nonisolated func systemLanguage() async throws -> String { try await call("SystemLanguage", [], zero: "") }
@@ -1315,8 +1325,15 @@ extension Engine {
     /// UndoSnooze takes a Snooze back: the mail is where and as it was.
     public nonisolated func undoSnooze(u: Core.SnoozeUndo) async throws { try await send("UndoSnooze", [u]) }
 
-    /// Unsnooze brings conversations back now, unread.
-    public nonisolated func unsnooze(threadIDs: [Int]) async throws { try await send("Unsnooze", [threadIDs]) }
+    /// UndoUnsnooze takes an Unsnooze back: its messages, and no other mail of
+    /// their conversations, wait again until the time they had, read if they were.
+    /// One whose time has come since stays in the inbox, and so does one that the
+    /// user has moved.
+    public nonisolated func undoUnsnooze(u: Core.UnsnoozeUndo) async throws { try await send("UndoUnsnooze", [u]) }
+
+    /// Unsnooze brings conversations back now, unread. What it returns is for
+    /// UndoUnsnooze.
+    public nonisolated func unsnooze(threadIDs: [Int]) async throws -> Core.UnsnoozeUndo { try await call("Unsnooze", [threadIDs], zero: Core.UnsnoozeUndo()) }
 
     /// Unsubscribe unsubscribes from message by its headers, read again (no
     /// address is taken from the caller): a one-click one is audited (its host

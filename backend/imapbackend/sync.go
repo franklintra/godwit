@@ -771,6 +771,9 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 			// A FETCH that omitted the entire first page is not an empty folder.
 			return s.retrySnapshot(f)
 		}
+		if err := s.emptied(ctx, f); err != nil {
+			return err
+		}
 		return s.snapshotDone(f)
 	}
 	var set imap.UIDSet
@@ -826,6 +829,20 @@ func (s *syncer) snapshot(ctx context.Context, f *folder) error {
 		return s.retrySnapshot(f)
 	}
 	return s.snapshotDone(f)
+}
+
+// emptied drops what local storage holds of f, a folder that no message was
+// ever fetched from and that is empty: a message moved there from here, which
+// another client has moved on since.
+func (s *syncer) emptied(ctx context.Context, f *folder) error {
+	if f.exists != 0 {
+		return nil
+	}
+	held, err := s.held(ctx, f)
+	if err != nil || len(held) == 0 {
+		return err
+	}
+	return s.put(f, []backend.Change{backend.FolderSnapshot{Folder: f.fref()}}, false)
 }
 
 // confirmGone asks the server again about the held locations of f that a

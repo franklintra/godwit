@@ -38,8 +38,9 @@ var BackfillPages = 2
 
 // headerFields are the header fields a sync stores of each message. The
 // X-SimpleLogin ones tell mail SimpleLogin forwarded from an alias
-// (mail.SimpleLoginAlias).
-var headerFields = []string{"MESSAGE-ID", "DATE", "SUBJECT", "FROM", "TO", "CC", "REFERENCES", "IN-REPLY-TO", "REPLY-TO", "LIST-UNSUBSCRIBE", "LIST-UNSUBSCRIBE-POST", "LIST-ID", "AUTO-SUBMITTED", "PRECEDENCE", "AUTHENTICATION-RESULTS", "DKIM-SIGNATURE", "RECEIVED", "MIME-VERSION", "CONTENT-TYPE", "X-GODWIT-RULE",
+// (mail.SimpleLoginAlias). All of mail.DeliveryHeaders are here: without them
+// a stranger's mail could pass for a state of mail put away (ADR 0076).
+var headerFields = []string{"MESSAGE-ID", "DATE", "SUBJECT", "FROM", "TO", "CC", "REFERENCES", "IN-REPLY-TO", "REPLY-TO", "LIST-UNSUBSCRIBE", "LIST-UNSUBSCRIBE-POST", "LIST-ID", "AUTO-SUBMITTED", "PRECEDENCE", "AUTHENTICATION-RESULTS", "DKIM-SIGNATURE", "RECEIVED", "RETURN-PATH", "DELIVERED-TO", "MIME-VERSION", "CONTENT-TYPE", "X-GODWIT-RULE",
 	"X-SIMPLELOGIN-TYPE", "X-SIMPLELOGIN-ENVELOPE-TO", "X-SIMPLELOGIN-ORIGINAL-FROM", "X-GODWIT-SNOOZE"}
 
 // account is a sync's view of the account: limit > 0 keeps the newest limit
@@ -230,7 +231,7 @@ func run(ctx context.Context, db *store.DB, recv backend.Receiver, accountID int
 	if err := dropOrphans(ctx, db, accountID, r.orphans, !r.inboxOnly, s.stable, s.allMail, &r); err != nil {
 		return more, err
 	}
-	if s.stable {
+	if !r.inboxOnly {
 		if err := reshow(ctx, db, accountID, &r); err != nil {
 			return more, err
 		}
@@ -761,17 +762,23 @@ func (s *syncRun) Lost(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// reshow shows a stable-identity message again in every folder the server has
-// it in once no move or purge of it waits: a location found while one was
-// pending was added hidden, and nothing else shows it after the move succeeds.
+// reshow shows a message again in every folder the server has it in, and there
+// only, once no move or purge of it waits: a location found while one was
+// pending was added hidden, and nothing else shows it after the move succeeds
+// (Gmail) or was taken back. One the server has nowhere stays as it is.
 func reshow(ctx context.Context, db *store.DB, accountID int64, r *result) error {
-	const hidden = `FROM message_locations l JOIN messages ON messages.id = l.message_id
-		WHERE messages.account_id = ? AND l.server_ref IS NOT NULL AND NOT l.shown AND ` + notMoving
-	rows, err := db.Query(ctx, "SELECT DISTINCT messages.id, messages.thread_id "+hidden, accountID)
+	// By folder, which reads the index of their lists and few messages.
+	const from = `FROM folders f CROSS JOIN message_locations l ON l.folder_id = f.id JOIN messages ON messages.id = l.message_id
+		WHERE f.account_id = ? AND (l.server_ref IS NOT NULL AND NOT l.shown OR l.server_ref IS NULL AND l.shown
+			AND EXISTS (SELECT 1 FROM message_locations o WHERE o.message_id = l.message_id AND o.server_ref IS NOT NULL)) AND ` + notMoving
+	rows, err := db.Query(ctx, "SELECT DISTINCT messages.id, messages.thread_id "+from, accountID)
 	if err != nil || len(rows.Values) == 0 {
 		return err
 	}
-	if _, err := db.Execute(ctx, `UPDATE message_locations SET shown = 1, entered_at = unixepoch() WHERE rowid IN (SELECT l.rowid `+hidden+`)`, accountID); err != nil {
+	if _, err := db.Transaction(ctx, []sqlite.Statement{
+		{SQL: `UPDATE message_locations SET shown = server_ref IS NOT NULL, entered_at = unixepoch() WHERE rowid IN (SELECT l.rowid ` + from + `)`, Args: []any{accountID}},
+		{SQL: "DELETE FROM message_locations WHERE NOT shown AND server_ref IS NULL AND folder_id IN (SELECT id FROM folders WHERE account_id = ?)", Args: []any{accountID}},
+	}); err != nil {
 		return err
 	}
 	var ids, tids []int64
@@ -847,10 +854,15 @@ func resetFolder(ctx context.Context, db *store.DB, stable bool, accountID int64
 	if err != nil {
 		return err
 	}
+	const voided = `account_id = ? AND message_id IN (SELECT id FROM messages WHERE ` + serverIn + `) AND (src_folder_id = ?
+				OR NOT EXISTS (SELECT 1 FROM message_locations WHERE message_id = ops.message_id AND folder_id != ? AND server_ref IS NOT NULL))`
+	voidedArgs := []any{accountID, f.id, f.id, f.id}
+	moving, err := db.Query(ctx, "SELECT DISTINCT message_id FROM ops WHERE kind = 'move' AND state = 'pending' AND "+voided, voidedArgs...)
+	if err != nil {
+		return err
+	}
 	stmts := []sqlite.Statement{
-		opsTo(opConflict, fromPending, "", `account_id = ? AND message_id IN (SELECT id FROM messages WHERE `+serverIn+`) AND (src_folder_id = ?
-				OR NOT EXISTS (SELECT 1 FROM message_locations WHERE message_id = ops.message_id AND folder_id != ? AND server_ref IS NOT NULL))`,
-			accountID, f.id, f.id, f.id),
+		opsTo(opConflict, fromPending, "", voided, voidedArgs...),
 		{SQL: "DELETE FROM message_locations WHERE folder_id = ? AND server_ref IS NOT NULL", Args: []any{f.id}},
 		{SQL: "UPDATE folders SET cursor = NULL, synced = 0, filled_since = NULL, snapshot_needed = 0 WHERE id = ?", Args: []any{f.id}},
 		{SQL: "DELETE FROM snooze_locations WHERE folder_id = ?", Args: []any{f.id}},
@@ -858,6 +870,10 @@ func resetFolder(ctx context.Context, db *store.DB, stable bool, accountID int64
 	if r.inboxOnly { // the mail stays where it shows, with no server location
 		stmts[1] = sqlite.Statement{SQL: "UPDATE message_locations SET server_ref = NULL WHERE folder_id = ?", Args: []any{f.id}}
 		stmts = append(stmts, sqlite.Statement{SQL: "DELETE FROM message_locations WHERE folder_id = ? AND server_ref IS NULL AND NOT shown", Args: []any{f.id}})
+	} else {
+		for _, v := range moving.Values { // it shows where the server still has it, not where it was to go
+			stmts = append(stmts, settle(store.Int(v[0]))...)
+		}
 	}
 	if _, err := db.Transaction(ctx, stmts); err != nil {
 		return err
@@ -1090,7 +1106,7 @@ func toParsed(c *backend.Content) *mail.Parsed {
 		p.ListUnsubscribe, p.ListUnsubscribePost, p.ListID = h.ListUnsubscribe, h.ListUnsubscribePost, h.ListID
 		p.AutoSubmitted, p.Precedence = h.AutoSubmitted, h.Precedence
 		p.AuthenticationResults, p.AuthenticationTrace, p.DKIMSigned = h.AuthenticationResults, h.AuthenticationTrace, h.DKIMSigned
-		p.RuleSent, p.Snooze = h.RuleSent, h.Snooze
+		p.RuleSent, p.Snooze, p.Delivered = h.RuleSent, h.Snooze, h.Delivered
 		p.SimpleLoginAlias, p.SimpleLoginOriginalFrom = h.SimpleLoginAlias, h.SimpleLoginOriginalFrom
 	}
 	dated(p, c)

@@ -29,7 +29,8 @@ func (r *Receiver) Find(ctx context.Context, folder backend.FolderRef, messageID
 		return nil, err
 	}
 	defer wd.stop(&err)
-	return find(c, folder, messageID, size)
+	refs, err := find(c, folder, messageID, size)
+	return refs, uncertain(folder, err)
 }
 
 func find(c *imapclient.Client, folder backend.FolderRef, messageID string, size int64) ([]backend.MessageRef, error) {
@@ -532,9 +533,9 @@ func purge(c *imapclient.Client, op backend.Purge) (backend.Result, error) {
 	return done, nil
 }
 
-// uncertain is a server's NO to a read of folder before any label write as
-// a backend.FolderError, not Failed: the read proves nothing about the move,
-// which a later attempt reads again.
+// uncertain is a server's NO to a read of folder as a backend.FolderError. In
+// an Apply that has written no label yet it is not Failed: the read proves
+// nothing about the move, which a later attempt reads again.
 func uncertain(folder backend.FolderRef, err error) error {
 	var refused *imap.Error
 	if errors.As(err, &refused) {

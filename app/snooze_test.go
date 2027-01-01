@@ -85,6 +85,25 @@ func TestSnoozedList(t *testing.T) {
 	h.waitMail("deleted", func() bool { return len(h.items()) == 0 && h.folderOf(acc, "trash").Total == 1 })
 }
 
+// Where no mail of an inbox shows, the menus and the B key offer no snooze, and
+// say why; a search offers it.
+func TestSnoozeOnlyFromInbox(t *testing.T) {
+	h, acc := snoozeHarness(t)
+	h.post(func() { h.app.mail.doAct("archive", []mailItem{h.app.mail.items[0]}); live.Bump() })
+	h.waitMail("first archived", func() bool { return len(h.items()) == 1 && h.folderOf(acc, "archive").Total == 1 })
+	h.waitMail("snooze in the inbox", func() bool { return h.app.mail.cannotSnooze(h.app.mail.items) == "" })
+	h.click(i18n.T("mail.folder.archive"))
+	h.waitMail("none in the archive", func() bool {
+		return len(h.items()) == 1 && h.items()[0].Subject == "first" && h.app.mail.cannotSnooze(h.app.mail.items) == i18n.T("error.snooze_nothing")
+	})
+	h.post(func() { h.app.mail.doAct("snooze", h.app.mail.items); live.Bump() })
+	h.see(i18n.T("error.snooze_nothing"))
+	h.waitMail("no time offered", func() bool { return !h.app.mail.snoozing.open })
+	// Found in the palette, a mail may be anywhere.
+	h.post(func() { h.app.mail.askSnoozeMessage(h.app.mail.items[0].Msg); live.Bump() })
+	h.waitMail("the times", func() bool { return h.app.mail.snoozing.open })
+}
+
 func TestWaitTime(t *testing.T) {
 	now := time.Date(2027, 1, 6, 9, 0, 0, 0, time.UTC) // a Wednesday
 	for want, at := range map[string]time.Time{
@@ -119,7 +138,7 @@ func TestSnoozeReturnNotifies(t *testing.T) {
 		}
 	}
 	snooze(time.Hour)
-	if err := r.env.Svc.Unsnooze(t.Context(), ids); err != nil {
+	if _, err := r.env.Svc.Unsnooze(t.Context(), ids); err != nil {
 		t.Fatal(err)
 	}
 	snooze(2 * time.Hour)

@@ -1081,12 +1081,15 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 		}
 	}
 	// Mail put away (ADR 0076): what is due comes back, and a new state is on
-	// the server before the mail it names moves.
-	if err := s.returnSnoozes(ctx, accountID); err != nil {
-		return err
+	// the server before the mail it names moves. What goes wrong there never
+	// keeps the account's other mail from syncing: it is tried again after the
+	// fetch, and returned at the end.
+	snoozeErr := s.sendSnoozes(ctx, recv, accountID, false)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if err := s.pushSnoozes(ctx, recv, accountID); err != nil && !errors.Is(err, ErrSnoozeRefused) {
-		return err
+	if snoozeErr != nil {
+		slog.Warn("mail put away not sent", "account", accountID, "err", snoozeErr)
 	}
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushOps); err != nil {
 		return err
@@ -1146,11 +1149,9 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 		return err
 	}
 	// The fetch may have brought states another device wrote.
-	if err := s.returnSnoozes(ctx, accountID); err != nil {
-		return err
-	}
-	if err := s.pushSnoozes(ctx, recv, accountID); err != nil && !errors.Is(err, ErrSnoozeRefused) {
-		return err
+	snoozeErr = s.sendSnoozes(ctx, recv, accountID, true)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	// Ops that waited for a move's claim can go now; ones already tried are not retried.
 	if err := s.pushOps(ctx, recv, accountID, mailsync.PushNewOps); err != nil {
@@ -1172,7 +1173,7 @@ func (s *Service) syncAccount(ctx context.Context, accountID int64, explicit boo
 	if useSMTP && smtpErr == nil && !folders {
 		smtpErr = s.processOutbox(ctx, recv, accountID, explicit)
 	}
-	return smtpErr
+	return cmp.Or(smtpErr, snoozeErr)
 }
 
 // checkSMTP reports whether the outbox may use SMTP: never for a

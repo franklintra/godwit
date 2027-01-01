@@ -11,6 +11,7 @@ import (
 	"mime/quotedprintable"
 	netmail "net/mail"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ type Parsed struct {
 	DKIMSigned            bool
 	RuleSent              bool   // it has RuleHeader: a Godwit rule forwarded it
 	Snooze                string // its SnoozeHeader (ParseSnooze)
+	Delivered             bool   // it has one of DeliveryHeaders: a mail server brought it
 	// SimpleLoginAlias is the alias (lower case) a mail SimpleLogin forwarded
 	// was sent to, by its X-SimpleLogin-Envelope-To; "" for other mail.
 	// SimpleLoginOriginalFrom is its X-SimpleLogin-Original-From, if any.
@@ -216,6 +218,7 @@ func Parse(raw []byte) (*Parsed, error) {
 	p.DKIMSigned = strings.TrimSpace(h.Get("DKIM-Signature")) != ""
 	p.RuleSent = h.Get(RuleHeader) != ""
 	p.Snooze = h.Get(SnoozeHeader)
+	p.Delivered = slices.ContainsFunc(DeliveryHeaders, h.Has)
 	p.simpleLoginForward(h.Get(SimpleLoginTypeHeader), h.Get(SimpleLoginEnvelopeToHeader), headerText(&h, SimpleLoginOriginalFromHeader))
 	fromFields := h.FieldsByKey("From")
 	fromCount := 0
