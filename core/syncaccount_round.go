@@ -729,6 +729,9 @@ const (
 // maxSyncRecord is the most that one record says: the server takes 8 MB sealed.
 var maxSyncRecord = 8<<20 - 1024
 
+// maxSyncFiles is how many files a record may name at the server.
+const maxSyncFiles = 200
+
 // push writes what this device has to tell. again: some of it met another
 // device's, which is to be settled first.
 func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*syncRow) bool) (again bool, err error) {
@@ -759,6 +762,10 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 			news := row.dirty()
 			env, blobs, ok := r.envelope(row)
 			if !ok {
+				continue
+			}
+			if len(blobs) > maxSyncFiles {
+				slog.Warn("too many files for the Godwit account: it stays on this device", "kind", row.kind, "files", len(blobs))
 				continue
 			}
 			if missing, err := r.unsent(ctx, row.scope, blobs); err != nil {

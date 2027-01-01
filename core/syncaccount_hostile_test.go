@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,6 +213,24 @@ func TestSyncAccountRemovedWhileLooking(t *testing.T) {
 	require.NoError(t, r.lookAt(bg, draftKind())) // as were it in the middle of its look
 	settle(ds...)
 	require.Len(t, phone.drafts(), 1)
+}
+
+// A draft with more files than the server takes stays here, and stops nothing else.
+func TestSyncAccountManyFiles(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	dr := mac.write("many", "x")
+	dir := t.TempDir()
+	for i := range 201 {
+		f := filepath.Join(dir, fmt.Sprint(i))
+		require.NoError(t, os.WriteFile(f, []byte(f), 0o600))
+		_, err := mac.s.AddAttachment(bg, dr.ID, f, false)
+		require.NoError(t, err)
+	}
+	mac.write("another", "x")
+	settle(ds...)
+	phone.draft("another")
 }
 
 // A Wit server that does not answer is not asked again and again.
