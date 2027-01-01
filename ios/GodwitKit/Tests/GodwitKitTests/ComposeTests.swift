@@ -221,7 +221,7 @@ private typealias Run = RichText.Run
 
 @MainActor @Test func aFailedSaveKeepsTheEdit() async throws {
     let store = Store()
-    let saver = DraftSaver(revision: 1, delay: .milliseconds(5), save: store.save)
+    let saver = DraftSaver(revision: 1, delay: .milliseconds(60), save: store.save)
     store.error = EngineError(message: "disk full")
     saver.edited()
     #expect(await !saver.flush())
