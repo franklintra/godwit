@@ -58,6 +58,30 @@ func TestSyncAccountLeaveWithOutbox(t *testing.T) {
 	require.Len(t, mac.drafts(), 1, "it keeps the rest")
 }
 
+// A device that leaves tells of a draft that the others have, also when it
+// never heard that they do.
+func TestSyncAccountLeaveUnheard(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	mac.write("hello", "text")
+	settle(ds...)
+	phone.edit(phone.draft("hello"), "<p>text, and more</p>")
+	require.NoError(t, mac.s.DeleteDraft(bg, mac.draft("hello").ID))
+	mac.sync()
+	phone.net.fault = func(r *http.Request) (bool, bool) { return r.URL.Path == "/v1/records", false }
+	require.ErrorIs(t, phone.s.SyncAccountNow(bg), ErrSyncAccountUnreachable)
+	phone.net.fault = nil
+	mac.sync()
+	require.Contains(t, mac.draft("hello").HTML, "more", "it came back")
+	phone.send(phone.draft("hello"))
+	require.NoError(t, phone.s.LeaveSyncAccount(bg))
+	mac.sync()
+	require.Empty(t, mac.drafts())
+	phone.post()
+	require.Len(t, e.inbox.Messages(), 1)
+}
+
 // A device that was removed sends nothing that the others may send.
 func TestSyncAccountRemovedWithOutbox(t *testing.T) {
 	e := newAccountTest(t)

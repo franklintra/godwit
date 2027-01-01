@@ -408,7 +408,7 @@ func (s *Service) dropSyncAccount(ctx context.Context, revoked, told bool) {
 	// Before mayLeave hears that there is no account to ask any more.
 	_, err := s.db.Transaction(ctx, []sqlite.Statement{
 		{SQL: `UPDATE outbox SET state = 'failed', failure = ?, last_error = 'send: no longer in the Godwit account' WHERE ? AND state = 'queued'
-			AND id IN (SELECT outbox_id FROM sync_records WHERE kind = 'draft' AND (version > 0 OR pushes > 0) AND leave != 'forced')`, Args: []any{string(unconfirmed), b2i(!told)}},
+			AND draft_id IN (SELECT local_id FROM sync_records WHERE kind = 'draft' AND (version > 0 OR pushes > 0) AND leave != 'forced')`, Args: []any{string(unconfirmed), b2i(!told)}},
 		row, {SQL: "DELETE FROM sync_records"}, {SQL: "DELETE FROM sync_blobs"}, {SQL: "DELETE FROM sync_files"},
 		{SQL: "UPDATE drafts SET uid = ''"},
 		// Its copies on a mail server are other devices' too: this one makes its own.
@@ -662,34 +662,48 @@ func (s *Service) LeaveSyncAccount(ctx context.Context) error {
 // those in this device's outbox leave with it: it sends them, and nobody else
 // does.
 func (s *Service) takeAlong(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, syncClaimTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 2*syncClaimTimeout)
 	defer cancel()
-	r, err := s.newSyncRound([]*syncKind{draftKind()})
-	if err != nil {
-		return err
-	}
-	if err := r.look(ctx); err != nil {
-		return err
-	}
-	held := map[*syncRow]bool{}
-	for _, row := range r.rows[kindDraft] {
-		if row.outbox == 0 || row.gone || row.version == 0 && row.pushes == 0 {
+	for range 4 {
+		r, err := s.newSyncRound([]*syncKind{draftKind()})
+		if err != nil {
+			return err
+		}
+		if err := r.look(ctx); err != nil {
+			return err
+		}
+		held, waits := map[*syncRow]bool{}, false
+		for _, row := range r.rows[kindDraft] {
+			if row.outbox == 0 || row.local == 0 || row.version == 0 && row.pushes == 0 {
+				continue
+			}
+			waits = waits || !row.applied
+			held[row] = true
+		}
+		if waits { // what another device said of it, or this one without hearing the answer
+			if _, err := r.apply(ctx); err != nil {
+				return err
+			}
+			if err := s.fetchNow(ctx, r); err != nil {
+				return err
+			}
 			continue
 		}
-		if !row.applied { // another device's word on it waits
-			return ErrStaleDraft
+		for row := range held {
+			row.changed, row.changedAt = syncSent, r.now()
 		}
-		row.changed, row.changedAt, held[row] = syncSent, r.now(), true
-	}
-	if _, err = r.push(ctx, syncClaimTimeout, func(row *syncRow) bool { return held[row] || row.outbox == 0 }); err != nil {
-		return err
-	}
-	for row := range held {
-		if row.dirty() { // it met another device's word
-			return ErrStaleDraft
+		if _, err = r.push(ctx, syncClaimTimeout, func(row *syncRow) bool { return held[row] || row.outbox == 0 || row.local == 0 }); err != nil {
+			return err
+		}
+		told := true
+		for row := range held {
+			told = told && !row.dirty()
+		}
+		if told {
+			return nil
 		}
 	}
-	return nil
+	return ErrStaleDraft
 }
 
 // ListSyncDevices are the account's devices, this one first.
