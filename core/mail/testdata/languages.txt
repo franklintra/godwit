@@ -792,3 +792,35 @@ Hi Lars, I think that we should move the launch to the autumn, because the team 
 <div>Thanks, that works for us.</div><div class="gmail_signature"><div>Lukas Brunner</div><div>Leiter Vertrieb und Marketing für die Schweiz und Österreich</div><div>Wir freuen uns auf Ihren Besuch in unserem neuen Geschäft in der Altstadt!</div></div>
 @@ pt html
 <div style="display:none">See what is new this week and what you have missed</div><h2>Novidades da semana</h2><p>Confira as ofertas que preparamos para você. O frete é grátis em todas as compras até domingo.</p>
+@@ -
+Parfait !
+
+Mit freundlichen Grüßen
+Anna Weber
+Leiterin der Abteilung für Einkauf und Logistik
+@@ fr
+Bonjour Luc, c'est bon pour moi.
+
+Freundliche Grüsse
+Anna Weber
+Leiterin der Abteilung für Einkauf und Logistik
+Wir sind vom 1. bis zum 15. August in den Ferien
+@@ -
+Oui.
+
+Kind regards / Mit freundlichen Grüßen
+Jan
+@@ de fr
+Guten Tag
+
+Ihr Konto wird am Montag geschlossen. Bitte überweisen Sie das Guthaben vorher auf ein anderes Konto.
+
+Freundliche Grüsse
+Ihre Bank
+
+Bonjour
+
+Votre compte sera fermé lundi. Nous vous prions de transférer le solde sur un autre compte avant cette date.
+
+Meilleures salutations
+Votre banque

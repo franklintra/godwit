@@ -68,7 +68,9 @@ func TestLanguages(t *testing.T) {
 		}
 		switch {
 		case len(got) == 0:
-			silent++
+			if !reads {
+				silent++
+			}
 			t.Logf("no answer, %s: %.80q", m.head, m.text)
 		case reads: // whatever stands beside it, a name or a quote, there is no offer
 			assert.Subset(t, got, m.want, m.text)
@@ -81,7 +83,7 @@ func TestLanguages(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, readable+foreign, 150)
 	require.GreaterOrEqual(t, len(langs), 20)
-	t.Logf("%d languages; %d mails with French or English, none offered; %d foreign: %d right; %d without an answer", len(langs), readable, foreign, right, silent)
+	t.Logf("%d languages; %d mails with French or English, none offered; %d foreign: %d right, %d without an answer", len(langs), readable, foreign, right, silent)
 	assert.LessOrEqual(t, silent, 2)
 }
 

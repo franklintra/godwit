@@ -23,7 +23,7 @@ const maxLanguageHTML = 256 << 10
 const maxLanguageText = 32 << 10
 
 // ownText is what the sender of a mail wrote in it: no quoted mail, signature
-// after "-- ", legal notice, phone's own line, code or hidden text. A mail
+// (after "-- " or a closing), legal notice, phone's own line, code or hidden text. A mail
 // that is only a forward gives the forwarded text.
 func ownText(text, htmlBody string) string {
 	read := func(quotes bool) string { return text }
@@ -108,6 +108,25 @@ var (
 	}
 )
 
+// closings start the line that ends a mail, in lower case. What follows, a
+// name, a position, a company, is often in another language than the mail.
+var closings = []string{
+	"best regards", "kind regards", "warm regards", "regards", "best wishes", "sincerely", "yours sincerely", "yours faithfully",
+	"cordialement", "bien cordialement", "très cordialement", "bien à", "salutations", "meilleures salutations", "sincères salutations", "amicalement", "bien amicalement",
+	"mit freundlich", "mit besten", "mit herzlich", "freundliche gr", "viele gr", "beste gr", "liebe gr", "herzliche gr", "gruß", "gruss", "mfg",
+	"met vriendelijke", "vriendelijke gr", "hartelijke gr", "groet", "un saludo", "saludos", "atentamente", "un cordial saludo", "atenciosamente", "cumprimentos", "melhores cumprimentos", "com os melhores",
+	"cordiali saluti", "distinti saluti", "saluti", "un cordiale saluto", "med vänlig", "vänliga häls", "vänlig häls", "med venlig", "venlig hilsen", "venlige hilsner", "med vennlig", "vennlig hilsen", "mvh", "hälsningar", "hilsen",
+	"ystävällisin", "terveisin", "pozdrawiam", "z poważaniem", "z wyrazami", "s pozdravem", "s pozdravom", "üdvözlettel", "cu stimă", "saygılar", "с уважением", "з повагою",
+}
+
+// A closing and the lines under it are short; the next part of a mail in two
+// languages has longer ones.
+const (
+	maxClosing   = 45 // bytes
+	maxUnderLine = 70
+	maxUnder     = 10 // lines
+)
+
 // legalNotice reports whether a paragraph is a legal notice.
 func legalNotice(para string) bool {
 	found := 0
@@ -132,6 +151,7 @@ func added(line string) bool {
 // stands around a mail's own words.
 func plainOwn(text string, quotes bool) string {
 	var out, para []string
+	under := 0 // lines since the closing; 0: not below one
 	flush := func() {
 		if !legalNotice(strings.ToLower(strings.Join(para, " "))) {
 			out = append(out, para...)
@@ -155,8 +175,19 @@ func plainOwn(text string, quotes bool) string {
 			!quotes && moreLead(line) {
 			break
 		}
-		if added(strings.ToLower(line)) {
+		low := strings.ToLower(line)
+		if added(low) {
 			continue
+		}
+		if len(line) < maxClosing && len(out)+len(para) > 0 && slices.ContainsFunc(closings, func(c string) bool { return strings.HasPrefix(low, c) }) {
+			under = 1
+			continue
+		}
+		if under > 0 {
+			if under++; len(line) < maxUnderLine && under <= maxUnder {
+				continue
+			}
+			under = 0
 		}
 		para = append(para, line)
 	}

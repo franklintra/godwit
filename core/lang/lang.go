@@ -196,6 +196,10 @@ func (t *tally) best(loose bool, twins [][2]int) int {
 // are no twins here: neither is the likelier one.
 var twins = [][2]string{{"id", "ms"}}
 
+// minWords is the least of a language that is an answer: less is a greeting
+// or a name under a mail in another one.
+const minWords = 5
+
 // maxText is how much of a text is read, in bytes: more tells nothing new.
 const maxText = 16 << 10
 
@@ -405,7 +409,7 @@ func (c *counter) answer() []string {
 			main = l
 		}
 	}
-	if main == "" || c.sure[main] < 3 || c.sure[main] < 0.4*c.total {
+	if main == "" || c.sure[main] < minWords || c.sure[main] < 0.4*c.total {
 		return nil
 	}
 	out := []string{main}
