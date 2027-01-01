@@ -98,8 +98,9 @@ the push key), and a named pasteboard of the team for shared files. The engine's
 - **Snooze** (« Mettre en attente »), on the Mac and the phone. `core/snooze.go`, ADR 0076.
   `SnoozeTimes(zone, "fr")` gives the times to offer with their labels. `Snoozed` is the list « En attente ». The folder
   of role `snoozed` gets no row. In a list, `Returned` marks a conversation that came back, and `LastDate` already
-  sorts it. After `Snooze`, keep the app awake and sync the account: until then the mail is still in the inbox
-  elsewhere.
+  sorts it. After `Snooze`, `UndoSnooze`, `Unsnooze` and `UndoUnsnooze`, and on a `snoozed.changed` of the kind `returned`,
+  call `SyncSnoozed()` inside a background task: until then the mail is still where it was on the other devices. It
+  costs no connection when there is nothing to tell. Keep what `Unsnooze` returns for `UndoUnsnooze`.
 - **Mailboxes screen.** He loves the top. The accounts below stay sections that open in place, but well made: a real
   logo that shows on black and on white, a clear name (not a grey header that looks off), the unread count, and an
   account's trouble in plain words.

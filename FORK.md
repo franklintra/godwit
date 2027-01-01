@@ -48,7 +48,8 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   `backend/imapbackend/claim.go`, `app/snooze.go`). The mail waits in the folder `Godwit En attente` with a state message.
   The sync keeps state messages out of `messages`: when upstream changes what a sync stores or counts of a folder
   (`Held`, `HeldRefs`, `HeldCount`, `KnownIDs`, `applyFlags`, `resetFolder`, `locate`), keep the `snooze_locations` part.
-  The tables are in `store.ForkMigrations`.
+  `mail.DeliveryHeaders` must stay in the `headerFields` of a sync: they tell a state message from a stranger's mail.
+  The tables are in `store.ForkMigrations`. After such a merge, run the storm (`core/snooze_storm_test.go`) with many seeds.
 
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
