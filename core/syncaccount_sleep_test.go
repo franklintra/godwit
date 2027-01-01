@@ -1,6 +1,8 @@
 package core
 
 import (
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -57,4 +59,53 @@ func TestSyncAccountLeaveAfterSleep(t *testing.T) {
 	phone.sleep(time.Hour)
 	require.False(t, may())
 	require.Empty(t, phone.outbox())
+}
+
+// The sync of a background round asks the account too, though the phone thinks
+// that it did a moment ago.
+func TestSyncAccountSoonAfterSleep(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	phone.s.opts.AutoSync = true // without its loop
+	mac.write("hello", "text")
+	mac.sync()
+	phone.s.hearAccountSoon(bg)()
+	require.Empty(t, phone.drafts(), "it asked just now")
+	phone.sleep(time.Hour)
+	phone.s.hearAccountSoon(bg)()
+	require.Len(t, phone.drafts(), 1)
+}
+
+// The request that waits at the server died with the phone's network as it
+// slept, without a word. Coming to the front asks again.
+func TestSyncAccountFrontAfterSleep(t *testing.T) {
+	setFor(t, &syncSettle, 30*time.Millisecond)
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac, phone := ds[0], ds[1]
+	require.NoError(t, phone.s.Close())
+	waits := make(chan struct{}, 10)
+	phone.net.fault = func(r *http.Request) (bool, bool) {
+		if strings.Contains(r.URL.RawQuery, "peek=1") {
+			waits <- struct{}{}
+			<-r.Context().Done()
+			return false, true
+		}
+		return false, false
+	}
+	phone.opts.AutoSync = true
+	phone.start()
+	<-waits
+	mac.write("hello", "text")
+	mac.sync()
+	ui := WithUISession(t.Context(), phone.s)
+	require.NoError(t, phone.s.SetUIForeground(ui, true))
+	time.Sleep(200 * time.Millisecond)
+	require.Empty(t, phone.drafts(), "the last answer is a moment old: nothing is asked")
+	phone.sleep(time.Hour)
+	require.NoError(t, phone.s.SetUIForeground(ui, false))
+	require.NoError(t, phone.s.SetUIForeground(ui, true))
+	require.Eventually(t, func() bool { return len(phone.drafts()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	<-waits // and a request waits again
 }

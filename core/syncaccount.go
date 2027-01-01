@@ -144,8 +144,8 @@ type syncAccountState struct {
 	keys    map[string]*scopeKey
 	token   string
 	problem string
-	round   time.Time // when the server answered last
-	asked   time.Time // when a mail account's sync had it asked last
+	round   time.Time // when the server answered last, by the wall clock: the other one stops while a phone sleeps
+	asked   time.Time // when a mail account's sync had it asked last, by the same
 
 	granted, waiting sync.Map // outbox item → when it got its leave, or was first refused an answer
 	parted           sync.Map // record → when its draft here was last changed (part)
@@ -321,7 +321,7 @@ func (s *Service) newSyncRound(kinds []*syncKind) (*syncRound, error) {
 func (s *Service) heardFromAccount(ctx context.Context) {
 	a := &s.acct
 	a.mu.Lock()
-	now := s.clk().Now()
+	now := s.clk().Now().Round(0)
 	well := a.problem != "" && a.problem != SyncProblemRevoked && a.problem != SyncProblemDamaged
 	if well {
 		a.problem = ""
@@ -970,12 +970,25 @@ func (s *Service) hearAccount() {
 // at most: an app syncs them all at once.
 const syncRoundEvery = 10 * time.Second
 
+// hearAccountAgain has the loop ask anew as the window comes to the front,
+// when the last answer is some seconds old: the request that waits at the
+// server may have died while the device slept, and nothing says so.
+func (s *Service) hearAccountAgain() {
+	a := &s.acct
+	a.mu.Lock()
+	old := a.cfg != nil && s.clk().Now().Round(0).Sub(a.round).Abs() > syncRoundEvery
+	a.mu.Unlock()
+	if old {
+		s.hearAccount()
+	}
+}
+
 // hearAccountSoon exchanges with the account beside an explicit sync, when the
 // last time is some seconds ago. wait waits for it, a little.
 func (s *Service) hearAccountSoon(ctx context.Context) (wait func()) {
 	a := &s.acct
 	a.mu.Lock()
-	now := s.clk().Now()
+	now := s.clk().Now().Round(0)
 	due := s.opts.AutoSync && a.cfg != nil && !a.cfg.Revoked && now.Sub(a.round).Abs() > syncRoundEvery && now.Sub(a.asked).Abs() > syncRoundEvery
 	if due {
 		a.asked = now
