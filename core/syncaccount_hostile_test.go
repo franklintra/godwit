@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/godwit-email/godwit/internal/syncserver"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 )
@@ -117,6 +119,46 @@ func TestSyncAccountDeviceRestored(t *testing.T) {
 		require.Contains(t, all, "saturday", d.name)
 		require.Contains(t, all, "sunday", d.name)
 	}
+}
+
+// other has the devices reach another database at the same address.
+func (d *device) other(h http.Handler) {
+	d.net.mu.Lock()
+	defer d.net.mu.Unlock()
+	d.net.handler = h
+}
+
+// A server put back to before a draft got its file gets the file again.
+func TestSyncAccountServerRestoredFiles(t *testing.T) {
+	e := newAccountTest(t)
+	ds := e.devices(t, "mac", "phone")
+	mac := ds[0]
+	copied := filepath.Join(t.TempDir(), "sync.db")
+	require.NoError(t, e.server.store.Backup(bg, copied))
+	dr := mac.write("with a file", "x")
+	file := filepath.Join(t.TempDir(), "a.txt")
+	require.NoError(t, os.WriteFile(file, []byte("attached"), 0o600))
+	_, err := mac.s.AddAttachment(bg, dr.ID, file, false)
+	require.NoError(t, err)
+	settle(ds...)
+
+	st, err := syncserver.Open(bg, filepath.Dir(copied), 1<<30)
+	require.NoError(t, err)
+	defer st.Close()
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	h := syncserver.NewServer(ctx, st)
+	for _, d := range ds {
+		d.other(h)
+	}
+	settle(ds...)
+	pad := e.device(t, "pad")
+	pad.other(h)
+	inv, err := mac.s.InviteSyncDevice(bg, false)
+	require.NoError(t, err)
+	pad.join(inv.URL, inv.Key)
+	settle(pad)
+	require.Len(t, pad.draft("with a file").Attachments, 1)
 }
 
 // A Wit server that does not answer is not asked again and again.

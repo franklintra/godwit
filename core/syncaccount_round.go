@@ -800,7 +800,10 @@ func (r *syncRound) push(ctx context.Context, timeout time.Duration, only func(*
 				for _, b := range a.Missing {
 					save = append(save, sqlite.Statement{SQL: "DELETE FROM sync_blobs WHERE blob = ?", Args: []any{b}})
 				}
-				again = true
+				// Unless another device alone can send them again.
+				again = again || told[i] || slices.ContainsFunc(r.draftBlobs(row), func(f syncFile) bool {
+					return slices.Contains(a.Missing, f.blob) && (f.path != "" || f.data != nil)
+				})
 			case a.Conflict && a.Current == nil:
 				row.base, again = 0, true
 			case a.Conflict:
@@ -842,7 +845,7 @@ func (r *syncRound) envelope(row *syncRow) (env *syncEnvelope, blobs []syncFile,
 		if row.env == nil {
 			return nil, nil, false
 		}
-		return row.env, r.draftBlobs(row.env.Data), true
+		return row.env, r.draftBlobs(row), true
 	}
 	env = &syncEnvelope{Kind: row.kind, Name: row.name, At: r.serverTime(row.changedAt), By: r.me(), Seen: seen,
 		Weak: onPhone && r.cfg.Fresh && row.seen == ""}

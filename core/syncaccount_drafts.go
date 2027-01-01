@@ -398,10 +398,21 @@ func blobName(name string) bool {
 	return len(name) == draftUIDSize && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz234567") == ""
 }
 
-// draftBlobs are the files that data, a draft's, names.
-func (r *syncRound) draftBlobs(data json.RawMessage) (out []syncFile) {
-	for _, f := range syncData[struct{ Files []syncDraftFile }](data).Files {
-		out = append(out, syncFile{blob: f.Blob})
+// draftBlobs are the files that row's record names, each from where it is
+// here: a server put back to before it had them wants them again.
+func (r *syncRound) draftBlobs(row *syncRow) (out []syncFile) {
+	here := map[string]syncFile{}
+	for _, it := range r.items[row.kind] {
+		if it.draft != nil && it.local == row.local {
+			for _, f := range it.draft.files {
+				here[f.blob] = f
+			}
+		}
+	}
+	for _, f := range syncData[struct{ Files []syncDraftFile }](row.env.Data).Files {
+		file := here[f.Blob]
+		file.blob = f.Blob
+		out = append(out, file)
 	}
 	return out
 }
