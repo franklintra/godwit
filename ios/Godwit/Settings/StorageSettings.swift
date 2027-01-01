@@ -16,6 +16,7 @@ struct StorageSettings: View {
             Section {
                 LabeledContent("Courrier et fichiers") { size(total) }
             } footer: { Text("Tout ce que Godwit garde sur cet \(PairingUI.device).") }
+            KeptMailSection(failure: $failure)
             Section {
                 LabeledContent("Images des messages") { size(images) }
                 Picker("Garder les images", selection: draft.binding(\.imageRetentionDays)) {
@@ -44,6 +45,7 @@ struct StorageSettings: View {
     }
 
     private func measure() async {
+        await KeptRange.shared.measure()
         images = try? await model.engine.imageCacheSize()
         for account in model.accounts { attachments[account.id] = try? await model.engine.attachmentCacheUsage(accountID: account.id) }
         total = await Task.detached(priority: .utility) { Self.usage(of: .applicationSupportDirectory.appending(path: "Godwit")) }.value
@@ -61,7 +63,7 @@ struct StorageSettings: View {
         }
     }
 
-    private nonisolated static func usage(of folder: URL) -> Int {
+    nonisolated static func usage(of folder: URL) -> Int {
         let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
         var sum = 0
         while let file = files?.nextObject() as? URL { sum += (try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0 }

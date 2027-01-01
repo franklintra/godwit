@@ -2,7 +2,7 @@ import GodwitKit
 import SwiftUI
 
 /// Mail's « Boîtes » : every account's mail together, the views, the labels,
-/// then each account with its folders.
+/// then a card for each account, which opens on its folders.
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
@@ -17,12 +17,19 @@ struct SidebarView: View {
             views
             labels
             ForEach(model.accounts.topLevel, id: \.id) { account in
-                Section(isExpanded: isOpen("account:\(account.id)", default: model.accounts.count <= 3)) {
-                    folders(account)
-                    ForEach(model.accounts.children(of: account.id), id: \.id) { child in
-                        DisclosureGroup(isExpanded: isOpen("account:\(child.id)", default: false)) { folders(child) } label: { heading(child) }
+                let open = isOpen("account:\(account.id)", default: model.accounts.count <= 3), children = model.accounts.children(of: account.id)
+                Section {
+                    card(account, open, under: children)
+                    if open.wrappedValue {
+                        folders(account, depth: 1)
+                        ForEach(children, id: \.id) { child in
+                            let open = isOpen("account:\(child.id)", default: false)
+                            card(child, open, depth: 1)
+                            if open.wrappedValue { folders(child, depth: 2) }
+                        }
                     }
-                } header: { heading(account) }
+                }
+                .listSectionSpacing(.compact)
             }
         }
         .listStyle(.sidebar)
@@ -56,18 +63,20 @@ struct SidebarView: View {
     /// The accounts that wait for the user, first: their mail does not come any more.
     @ViewBuilder private var trouble: some View {
         let broken = model.accounts.compactMap { a in if case .broken(let why) = model.sync.health(a) { (account: a, why: why) } else { nil } }
-        if !broken.isEmpty {
+        // Several accounts with one trouble (Tailscale is off) are one line.
+        let groups = Dictionary(grouping: broken, by: \.why).sorted { $0.key < $1.key }
+        if !groups.isEmpty {
             Section {
-                ForEach(broken, id: \.account.id) { item in
-                    Button { router.sheet = .settings(account: item.account.id) } label: {
+                ForEach(groups, id: \.key) { why, items in
+                    Button { router.sheet = .settings(account: items.count == 1 ? items[0].account.id : nil) } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: item.account.shownName).foregroundStyle(Color.primary).lineLimit(1)
-                                Text(verbatim: item.why).font(.footnote).foregroundStyle(.red)
+                                Text(verbatim: items.map(\.account.shownName).joined(separator: ", ")).foregroundStyle(Color.primary).lineLimit(1)
+                                Text(verbatim: why).font(.footnote).foregroundStyle(.red)
                             }
                         } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red) }
                     }
-                    .accessibilityHint("Ouvre les réglages du compte")
+                    .accessibilityHint(items.count == 1 ? "Ouvre les réglages du compte" : "Ouvre les réglages")
                 }
             }
         }
@@ -85,6 +94,7 @@ struct SidebarView: View {
                 }
             }
             line(.unified("starred"), "Suivis", "star", 0)
+            line(.snoozed, "En attente", Mailbox.symbol(role: "snoozed"), Snoozes.shared.waiting.count)
             line(.unified("drafts"), "Tous les brouillons", "doc", counts.drafts)
             if counts.outbox > 0 { line(.outbox, "Boîte d'envoi", "tray.and.arrow.up", counts.outbox) }
             if counts.hasMasked { line(.masked, "Adresses masquées", "theatermasks", counts.masked) }
@@ -125,40 +135,111 @@ struct SidebarView: View {
 
     // MARK: An account
 
-    private func heading(_ account: Core.Account) -> some View {
-        HStack(spacing: 8) {
-            AccountMark(account, size: 22)
-            Text(verbatim: account.shownName).lineLimit(1)
-            switch model.sync.health(account) {
-            case .fine: EmptyView()
-            case .retrying(let why): Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).accessibilityLabel(Text(verbatim: why))
-            case .broken(let why):
-                Button { router.sheet = .settings(account: account.id) } label: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).frame(minWidth: 44, minHeight: 32) }
-                    .buttonStyle(.plain).accessibilityLabel(Text(verbatim: why)).accessibilityHint("Ouvre les réglages du compte")
+    /// The account's own row, and under it what its connection has to say. Closed,
+    /// it counts the unread mail of what it hides.
+    @ViewBuilder private func card(_ account: Core.Account, _ open: Binding<Bool>, under children: [Core.Account] = [], depth: CGFloat = 0) -> some View {
+        let hidden = open.wrappedValue ? 0 : ([account] + children).reduce(0) { $0 + FolderTree(model.folders[$1.id] ?? []).unread }
+        let health = model.sync.health(account)
+        AccountRow(account: account, unread: hidden, progress: health == .fine ? firstSync(account) : nil, isOpen: open)
+            .padding(.leading, depth * Self.step)
+            .selectionDisabled()
+            .contextMenu {
+                if account.kind != "local_archive" {
+                    Button("Synchroniser", systemImage: "arrow.clockwise") { Task { await model.syncNow([account.id]) } }.disabled(model.syncing.contains(account.id))
+                }
+                Button("Réglages du compte", systemImage: "gear") { router.sheet = .settings(account: account.id) }
             }
+        switch health {
+        case .fine: EmptyView()
+        case .retrying(let why): trouble(account, why, .orange, depth)
+        case .broken(let why): trouble(account, why, .red, depth)
         }
     }
 
-    @ViewBuilder private func folders(_ account: Core.Account) -> some View {
+    private func trouble(_ account: Core.Account, _ why: String, _ colour: Color, _ depth: CGFloat) -> some View {
+        Button { router.sheet = .settings(account: account.id) } label: {
+            Label {
+                Text(verbatim: why).font(.subheadline).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+            } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(colour) }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, depth * Self.step)
+        .selectionDisabled()
+        .accessibilityLabel(Text(verbatim: "\(account.shownName) : \(why)")).accessibilityHint("Ouvre les réglages du compte")
+    }
+
+    /// How far the account's first sync is; nil once it had one, or while none runs.
+    private func firstSync(_ account: Core.Account) -> Core.Progress? {
+        guard model.sync.isFirstSync(account), model.syncing.contains(account.id) || model.sync.progress[account.id] != nil else { return nil }
+        return model.sync.progress[account.id] ?? Core.Progress()
+    }
+
+    /// How far a level goes in.
+    private static let step: CGFloat = 16
+
+    @ViewBuilder private func folders(_ account: Core.Account, depth: CGFloat) -> some View {
         let tree = FolderTree(model.folders[account.id] ?? []), drafts = tree.roles.contains { $0.role == "drafts" }
-        // With several accounts, the inboxes are all at the top already.
-        ForEach(tree.roles.filter { $0.role != "inbox" || model.accounts.count == 1 || account.kind == "local_archive" }, id: \.id) { f in
+        ForEach(tree.roles, id: \.id) { f in
             switch f.role {
             // Gmail's Starred is the account's starred mail, wherever it is.
-            case "flagged": line(.unified("starred:\(account.id)"), f.shownName, "star", 0)
-            case "junk", "trash", "sent", "drafts": line(.folder(account: account.id, folder: f.id), f.shownName, Mailbox.symbol(role: f.role), 0)
-            default: line(.folder(account: account.id, folder: f.id), f.shownName, Mailbox.symbol(role: f.role), f.unread)
+            case "flagged": line(.unified("starred:\(account.id)"), f.shownName, "star", 0, depth: depth)
+            case "junk", "trash", "sent", "drafts": line(.folder(account: account.id, folder: f.id), f.shownName, Mailbox.symbol(role: f.role), 0, depth: depth)
+            default: line(.folder(account: account.id, folder: f.id), f.shownName, Mailbox.symbol(role: f.role), f.unread, depth: depth)
             }
         }
         // A server without a drafts folder: they are on this device.
-        if !drafts, account.kind != "local_archive" { line(.unified("drafts:\(account.id)"), "Brouillons", "doc", 0) }
-        ForEach(tree.own) { FolderBranch(node: $0, account: account.id, isOpen: { isOpen("folder:\($0)", default: true) }) }
+        if !drafts, account.kind != "local_archive" { line(.unified("drafts:\(account.id)"), "Brouillons", "doc", 0, depth: depth) }
+        ForEach(tree.own) { FolderBranch(node: $0, account: account.id, inset: depth * Self.step, isOpen: { isOpen("folder:\($0)", default: true) }) }
     }
 
-    private func line(_ mailbox: Mailbox, _ title: String, _ symbol: String, _ count: Int) -> some View {
+    private func line(_ mailbox: Mailbox, _ title: String, _ symbol: String, _ count: Int, depth: CGFloat = 0) -> some View {
         Label { Text(verbatim: title).lineLimit(1) } icon: { Image(systemName: symbol) }
+            .padding(.leading, depth * Self.step)
             .badge(count)
             .tag(mailbox)
+    }
+}
+
+/// An account as a row of its card: its mark, its name, its unread mail. A tap
+/// opens its folders in place.
+private struct AccountRow: View {
+    let account: Core.Account
+    let unread: Int
+    /// Set while its mail comes for the first time.
+    let progress: Core.Progress?
+    @Binding var isOpen: Bool
+    @ScaledMetric(relativeTo: .body) private var mark = 30
+
+    var body: some View {
+        Button { withAnimation(.snappy) { isOpen.toggle() } } label: {
+            HStack(spacing: 12) {
+                AccountMark(account, size: mark)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: account.shownName).font(.body.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+                    if let progress {
+                        Text(verbatim: words(progress)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                        if progress.foldersTotal > 0 {
+                            ProgressView(value: Double(min(progress.foldersDone, progress.foldersTotal)), total: Double(progress.foldersTotal)).accessibilityHidden(true)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if progress != nil, progress?.foldersTotal == 0 { ProgressView().controlSize(.small) }
+                if unread > 0 { Text(unread, format: .number).foregroundStyle(.secondary).monospacedDigit().accessibilityLabel("\(unread) non lus") }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0)).accessibilityHidden(true)
+            }
+            .frame(minHeight: 36).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isOpen ? "Ouvert" : "Fermé")
+        .accessibilityHint(isOpen ? "Cache ses dossiers" : "Montre ses dossiers")
+    }
+
+    private func words(_ p: Core.Progress) -> String {
+        p.messages > 0 ? "Premier chargement : \(p.messages.formatted()) messages" : "Premier chargement…"
     }
 }
 
@@ -166,19 +247,20 @@ struct SidebarView: View {
 private struct FolderBranch: View {
     let node: FolderNode
     let account: Int
+    let inset: CGFloat
     let isOpen: (String) -> Binding<Bool>
 
     var body: some View {
         if node.children.isEmpty { label(node.folder?.unread ?? 0) } else {
             let open = isOpen(node.id)
             DisclosureGroup(isExpanded: open) {
-                ForEach(node.children) { FolderBranch(node: $0, account: account, isOpen: isOpen) }
+                ForEach(node.children) { FolderBranch(node: $0, account: account, inset: inset, isOpen: isOpen) }
             } label: { label(open.wrappedValue ? node.folder?.unread ?? 0 : node.unread) }
         }
     }
 
     @ViewBuilder private func label(_ unread: Int) -> some View {
-        let label = Label { Text(verbatim: node.name).lineLimit(1) } icon: { Image(systemName: "folder") }.badge(unread)
+        let label = Label { Text(verbatim: node.name).lineLimit(1) } icon: { Image(systemName: "folder") }.padding(.leading, inset).badge(unread)
         // A parent that the server only names in its children's paths opens nothing.
         if let folder = node.folder { label.tag(Mailbox.folder(account: account, folder: folder.id)) } else { label.selectionDisabled() }
     }

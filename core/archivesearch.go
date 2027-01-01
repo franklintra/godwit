@@ -83,7 +83,6 @@ type ArchivedFile struct {
 	Size                  int64
 }
 
-var errNextTODO = errors.New("not implemented") // core/snooze.go's
 
 // MaxArchiveText is the longest text SearchArchive takes: it travels in an
 // address, which servers cut or refuse past a few kilobytes.

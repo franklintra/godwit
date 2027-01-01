@@ -67,4 +67,6 @@ enum MailNotification {
     static let sealed = "e"
     /// userInfo: the reply a local notification is about (MailJobs).
     static let job = "job"
+    /// userInfo: the engine's conversation that comes back (Snoozes).
+    static let thread = "thread"
 }

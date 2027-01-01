@@ -24,6 +24,13 @@ enum EngineMessage {
         func says(_ words: String...) -> Bool { words.contains(where: low.contains) }
         for (role, name) in [("archive", "Archives"), ("junk", "Indésirables"), ("trash", "Corbeille"), ("inbox", "Boîte de réception")]
         where says("the account has no \(role) folder") { return "Ce compte n'a pas de dossier « \(name) »." }
+        // core/snooze.go
+        if says("no mail in the inbox to put away") { return "Seul un message de la boîte de réception peut être mis en attente." }
+        if says("time to bring the mail back has passed") { return "Cette heure est déjà passée. Choisissez-en une autre." }
+        if says("account cannot put mail away") { return "Le serveur de ce compte ne permet pas de mettre un message en attente." }
+        if says("refused to put the mail away") { return "Le serveur a refusé de mettre ce message en attente." }
+        if says("first mail put away needs a connection") { return "La première mise en attente d'un compte demande une connexion. Réessayez une fois en ligne." }
+        if says("the mail has no message-id") { return "Ce message n'a pas d'identifiant : il ne peut pas être mis en attente." }
         if low.hasPrefix("unsupported") { return "Le serveur de ce compte ne le permet pas." }
         if says("already an account") { return texts[ErrorCode.accountExists]! }
         if says("authentication failed", "auth_failed", "invalid credentials") { return texts[ErrorCode.authFailed]! }

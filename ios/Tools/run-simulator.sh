@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 app=$1
 bundle=org.tranie.godwit
-screens="inbox sidebar thread bill reply compose settings masked search inbox:dark thread:dark"
+screens="inbox sidebar thread bill reply compose settings masked search snoozed inbox:dark sidebar:dark thread:dark"
 pad_screens="inbox thread bill reply settings thread:wide masked:wide thread:dark"
 mkdir -p build/shots
 rm -f build/shots/*

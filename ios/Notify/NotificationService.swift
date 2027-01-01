@@ -39,7 +39,7 @@ final class NotificationService: UNNotificationServiceExtension {
         var inbox = InboxSnapshot.stored
         let new = InboxMail(
             link: appLink("message", id: mail.messageID), sender: mail.sender, subject: mail.subject,
-            snippet: mail.snippet, date: mail.received, isUnread: true)
+            snippet: mail.snippet, date: mail.received, isUnread: true, account: mail.account)
         // The app has seen it already, or Apple brings the push a second time.
         let isKnown = inbox.mail.contains { $0.link == new.link || $0.subject == new.subject && abs($0.date.timeIntervalSince(new.date)) < 120 }
         guard !isKnown else { return max(unread, 1) }

@@ -14,7 +14,10 @@ enum Demo {
         guard let path = env["GODWIT_DEMO"] else { return }
         do {
             guard model.state == .ready else { return say("failed: \(model.state)") }
-            let inputs = try JSONDecoder().decode([Core.AccountInput].self, from: Data(contentsOf: URL(filePath: path)))
+            struct Servers: Decodable { var accounts: [Core.AccountInput]; var archive: Core.ArchiveServer }
+            let servers = try JSONDecoder().decode(Servers.self, from: Data(contentsOf: URL(filePath: path)))
+            let inputs = servers.accounts
+            try await model.engine.setArchiveServer(a: servers.archive)
             let have = Set(try await model.engine.listAccounts().map(\.email))
             for input in inputs where !have.contains(input.email) { _ = try await model.engine.addAccount(in: input) }
             var inbox = Core.View()
@@ -41,6 +44,7 @@ enum Demo {
             case "compose": router.sheet = .compose(.new())
             case "settings": router.sheet = .settings(account: nil)
             case "masked": router.mailbox = .masked
+            case "snoozed": router.mailbox = .snoozed
             case "search": router.searching = true
             default: break
             }

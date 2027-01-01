@@ -9,12 +9,13 @@ struct SettingsView: View {
 }
 
 private enum SettingsPage: Hashable, CaseIterable {
-    case notifications, reading, compose, views, labels, masked, archive, privacy, storage, about
+    case notifications, reading, swipes, compose, views, labels, masked, archive, privacy, storage, about
 
     var title: String {
         switch self {
         case .notifications: "Notifications"
         case .reading: "Liste et lecture"
+        case .swipes: "Balayages"
         case .compose: "Rédaction et signatures"
         case .views: "Vues"
         case .labels: "Étiquettes"
@@ -30,6 +31,7 @@ private enum SettingsPage: Hashable, CaseIterable {
         switch self {
         case .notifications: ("bell.badge.fill", .red)
         case .reading: ("list.bullet.rectangle.fill", .blue)
+        case .swipes: ("hand.draw.fill", .green)
         case .compose: ("square.and.pencil", .indigo)
         case .views: ("rectangle.stack.fill", .teal)
         case .labels: ("tag.fill", .orange)
@@ -61,7 +63,7 @@ private struct SettingsRoot: View {
         NavigationStack(path: $path) {
             List {
                 accounts
-                Section { row(.notifications); row(.reading); row(.compose) }
+                Section { row(.notifications); row(.reading); row(.swipes); row(.compose) }
                 Section { row(.views); row(.labels); row(.masked); row(.archive) }
                 Section { row(.privacy); row(.storage); row(.about) }
             }
@@ -76,6 +78,7 @@ private struct SettingsRoot: View {
                     switch page {
                     case .notifications: NotificationSettings()
                     case .reading: ReadingSettings()
+                    case .swipes: SwipeSettings()
                     case .compose: ComposeSettings()
                     case .views: ViewSettings()
                     case .labels: LabelSettings()

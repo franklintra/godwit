@@ -23,7 +23,7 @@ struct ReaderView: View {
 enum ReaderSheet: Identifiable {
     case details(ReaderMail), security(ReaderMail), masked(String), source(ReaderMail), whole(ReaderMail)
     case export([URL], save: Bool)
-    case move, labels
+    case move, labels, snooze
 
     var id: String {
         switch self {
@@ -35,6 +35,7 @@ enum ReaderSheet: Identifiable {
         case .export: "export"
         case .move: "move"
         case .labels: "labels"
+        case .snooze: "snooze"
         }
     }
 }
@@ -50,7 +51,7 @@ private struct ReaderPane: View {
     @State private var sheet: ReaderSheet?
     /// A mail to write once the sheet that asked for it has closed.
     @State private var next: ComposeRequest?
-    /// A move to do once its sheet has closed: the reader then goes away.
+    /// A move or a snooze to do once its sheet has closed: the reader then goes away.
     @State private var move: MailOperation?
     @State private var doubt: ReaderDoubt?
     @State private var leaving: ReaderMail?
@@ -199,7 +200,9 @@ private struct ReaderPane: View {
             Group {
                 Button("Supprimer", systemImage: "trash") { trash() }
                 // Out of the archive, the junk and the trash, as the rows of these lists.
-                if ["archive", "junk", "trash"].contains(role) || role.isEmpty && !talk.isInInbox && !talk.isOwn {
+                if waits != nil {
+                    Button("Remettre dans la boîte de réception", systemImage: "tray.and.arrow.down") { bringBack() }
+                } else if ["archive", "junk", "trash"].contains(role) || role.isEmpty && !talk.isInInbox && !talk.isOwn {
                     Button("Déplacer dans la boîte de réception", systemImage: "tray.and.arrow.down") { act(.inbox) }
                 } else if !talk.isOwn {
                     Button("Archiver", systemImage: "archivebox") { act(.archive) }
@@ -234,6 +237,11 @@ private struct ReaderPane: View {
             }
             Button("Étiquettes", systemImage: "tag") { sheet = .labels }
         }
+        if waits != nil {
+            Button("Changer l'heure…", systemImage: "clock") { sheet = .snooze }
+        } else if talk.isInInbox {
+            Button("Mettre en attente…", systemImage: "clock") { sheet = .snooze }
+        }
         if role == "junk" || role.isEmpty && talk.isInJunk {
             Button("Ce n'est pas indésirable", systemImage: "tray.and.arrow.down") { act(.inbox) }
         } else {
@@ -246,6 +254,10 @@ private struct ReaderPane: View {
     }
 
     // MARK: Actions
+
+    /// Until when the conversation waits, when it does.
+    private var waits: Date? { Snoozes.shared.until(talk.id) }
+    private func bringBack() { Task { await model.actions.unsnooze([talk.id]) } }
 
     /// The role of the mailbox on screen, when it shows this mail: "" from a
     /// search or a notification, whose mail can be anywhere.
@@ -260,7 +272,7 @@ private struct ReaderPane: View {
         let actions = model.actions, targets = talk.targets, mailbox = router.mailbox
         let closes = switch op {
         case .read, .star, .label: false
-        case .move: actions.leaves(op, mailbox)
+        case .move, .snooze: actions.leaves(op, mailbox)
         case .archive, .trash, .junk, .inbox, .purge: true
         }
         if closes {
@@ -378,6 +390,7 @@ private struct ReaderPane: View {
         case .whole(let mail): ReaderWhole(mail: mail)
         case .export(let urls, let save): ReaderExport(urls: urls, save: save).ignoresSafeArea().presentationDetents(save ? [.large] : [.medium, .large])
         case .move: MoveSheet(targets: talk.targets, from: router.mailbox) { move = $0 }
+        case .snooze: SnoozeSheet(until: waits) { move = .snooze($0) }
         case .labels:
             let targets = talk.targets
             LabelSheet(targets: targets) { await model.actions.perform($0, on: targets, in: router.mailbox) }

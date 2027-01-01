@@ -87,7 +87,7 @@ struct AccountSettings: View {
 
     private var sync: some View {
         Section {
-            Picker("Courrier à garder ici", selection: Binding { account.sync } set: { v in account.sync = v; patch { $0.sync = v } }) {
+            Picker("Courrier à garder ici", selection: Binding { account.sync } set: { v in account.sync = v; KeptRange.shared.chosen(id); patch { $0.sync = v } }) {
                 ForEach(AddAccountFlow.ranges + (AddAccountFlow.ranges.contains(account.sync) ? [] : [account.sync]), id: \.self) { Text($0.title).tag($0) }
             }
             if account.receiving.protocol != "pop3" {
@@ -220,7 +220,7 @@ private struct PasswordSheet: View {
     }
 }
 
-/// A symbol, a photo, or the account's first letter.
+/// A photo, a provider's mark, a symbol, or what the account shows by itself.
 private struct AccountIconPicker: View {
     let account: Core.Account
     let patch: ((inout Core.AccountPatch) -> Void) -> Void
@@ -232,7 +232,21 @@ private struct AccountIconPicker: View {
         Form {
             Section {
                 PhotosPicker("Choisir une photo", selection: $photo, matching: .images)
-                Button("Revenir à la lettre") { choose("") }.disabled(account.icon.isEmpty)
+                Button("Revenir à l'icône d'origine") { choose("") }.disabled(account.icon.isEmpty)
+            } footer: { Text("Un logo à fond transparent reçoit un fond clair ou sombre, pour rester visible partout.") }
+            Section("Messageries") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 8)], spacing: 8) {
+                    ForEach(AccountBrand.all, id: \.id) { brand in
+                        let on = account.icon == "brand:" + brand.id
+                        Button { choose("brand:" + brand.id) } label: {
+                            BrandMark(id: brand.id).frame(width: 48, height: 48).clipShape(.rect(cornerRadius: 12))
+                                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), lineWidth: on ? 3 : 0.5) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(verbatim: brand.name)).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 4)
             }
             Section("Symboles") {
                 IconGrid(selected: account.icon.hasPrefix("label:") ? String(account.icon.dropFirst(6)) : "", colour: .accentColor) { choose("label:" + $0) }

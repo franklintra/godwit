@@ -75,7 +75,7 @@ private struct SignInForm: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    AccountMark(name: flow.name, email: flow.email)
+                    AccountMark(name: flow.name, email: flow.email, host: flow.receiving.host)
                     Text(verbatim: flow.email)
                 }
                 Picker("Fournisseur", selection: Binding { flow.provider.id } set: { id in choose(id) }) {

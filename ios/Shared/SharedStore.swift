@@ -16,7 +16,7 @@ enum SharedNames {
 /// readable after the first unlock, on this device only. An unsigned build (the
 /// simulator's) has no keychain group, and keeps them in its own defaults.
 enum SharedStore {
-    enum Key: String { case unread, inbox, preferences, pushKey, shares }
+    enum Key: String { case unread, inbox, preferences, pushKey, shares, marks }
 
     static func get<T: Decodable>(_ key: Key, as type: T.Type = T.self) -> T? {
         var query = item(key)
@@ -82,6 +82,8 @@ struct InboxMail: Codable, Hashable, Identifiable {
     var snippet: String
     var date: Date
     var isUnread: Bool
+    /// The address of the account it came to: its picture is in `marks`.
+    var account: String?
     var id: URL { link }
 }
 
@@ -93,6 +95,10 @@ struct InboxSnapshot: Codable, Equatable {
 
     static var stored: InboxSnapshot { SharedStore.get(.inbox) ?? InboxSnapshot() }
 }
+
+/// The accounts' pictures as the app draws them, PNG by address in lower case;
+/// none for a single account. The widgets cannot ask the engine for them.
+typealias AccountMarks = [String: Data]
 
 /// A link of the app's own scheme.
 func appLink(_ host: String, id: String? = nil) -> URL {
