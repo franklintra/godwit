@@ -206,6 +206,7 @@ func TestDeviceTransfer(t *testing.T) {
 	st, err := s.GetSettings(bg)
 	require.NoError(t, err)
 	st.RemoteImages, st.CollapseQuotes, st.NotifyPreview, st.LocalAPI, st.Theme = "ask", true, false, true, "dark"
+	st.NoTranslate, st.TranslateTo, st.TranslateMode = []string{"fr", "es"}, "en", TranslateAuto
 	st.NotifyNewMailDisabledAccounts = map[int64]bool{first.ID: true}
 	st.ProxyMode, st.ProxyURL, st.ProxyBypass, st.ProxyUser, st.ProxyPassword = ProxyCustom, "http://127.0.0.1:9", []string{"127.0.0.1"}, "pu", "proxy-password"
 	_, err = s.SetSettings(bg, st)
@@ -315,6 +316,8 @@ func TestDeviceTransfer(t *testing.T) {
 	pst, err := phone.GetSettings(bg)
 	require.NoError(t, err)
 	assert.Equal(t, []any{"ask", true, false}, []any{pst.RemoteImages, pst.CollapseQuotes, pst.NotifyPreview})
+	assert.Equal(t, []any{[]string{"fr", "es"}, "en", TranslateOffer}, []any{pst.NoTranslate, pst.TranslateTo, pst.TranslateMode},
+		"no transfer turns on AI that runs unasked")
 	assert.Equal(t, []any{"system", false}, []any{pst.Theme, pst.LocalAPI}, "the computer's own settings stay there")
 	assert.Equal(t, map[int64]bool{gotFirst.ID: true}, pst.NotifyNewMailDisabledAccounts)
 	assert.Equal(t, []any{ProxyCustom, "http://127.0.0.1:9", "pu", true}, []any{pst.ProxyMode, pst.ProxyURL, pst.ProxyUser, pst.ProxyPasswordSet})
@@ -1252,4 +1255,20 @@ func TestDeviceTransferAllOrNothing(t *testing.T) {
 	st, err := s.GetSettings(bg)
 	require.NoError(t, err)
 	assert.Equal(t, []any{"ask", "http://proxy.example:8080", "proxy-password"}, []any{st.RemoteImages, st.ProxyURL, secretOf(t, s.proxyKeyringUser())})
+}
+
+// A sender that does not change "auto" itself cannot turn it on either, and
+// the settings compared with the new ones stay as they are.
+func TestDeviceTransferNeverTurnsOnAutoTranslation(t *testing.T) {
+	s := settingsService(t, t.TempDir(), "")
+	st, err := s.GetSettings(t.Context())
+	require.NoError(t, err)
+	st.NoTranslate = []string{"fr", "it"}
+	_, err = s.SetSettings(t.Context(), st)
+	require.NoError(t, err)
+	cur, next, err := s.deviceSettings(t.Context(), devicePayload{Settings: map[string]json.RawMessage{
+		"TranslateMode": json.RawMessage(`"auto"`), "NoTranslate": json.RawMessage(`["es","pt"]`)}})
+	require.NoError(t, err)
+	assert.Equal(t, TranslateOffer, next.TranslateMode)
+	assert.Equal(t, [][]string{{"fr", "it"}, {"es", "pt"}}, [][]string{cur.NoTranslate, next.NoTranslate})
 }

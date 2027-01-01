@@ -581,6 +581,10 @@ func (cl *Client) MCPScope(ctx context.Context) (core.MCPScope, error) {
 	return call[core.MCPScope](cl, ctx, "MCPScope")
 }
 
+func (cl *Client) MailLanguage(ctx context.Context, messageID int64) (core.MailLanguage, error) {
+	return call[core.MailLanguage](cl, ctx, "MailLanguage", messageID)
+}
+
 func (cl *Client) MailboxUnread(ctx context.Context) (map[int64]int, error) {
 	return call[map[int64]int](cl, ctx, "MailboxUnread")
 }

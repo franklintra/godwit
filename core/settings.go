@@ -78,6 +78,13 @@ type Settings struct {
 	// Translator is the reader's translation channel: "" the model, or
 	// "plugin/<name>" a plugin declaring translate (ListTranslators).
 	Translator string
+	// TranslateTo is the language mail is translated into; "" the reading
+	// language. Mail in it needs no translation, as with NoTranslate's.
+	TranslateTo string
+	// TranslateMode is what the reader does with mail in a language the user
+	// does not read (MailLanguage): TranslateOffer (the default; "" too),
+	// TranslateAuto or TranslateOff.
+	TranslateMode string
 	// JudgeService is the slug of the service whose judge answers typed
 	// questions; "" (or one gone or with judge off): the DefaultModel does.
 	JudgeService string
@@ -375,7 +382,7 @@ func defaultSettings() Settings {
 	return Settings{Theme: "system", Density: "standard", DarkTheme: DefaultDarkTheme, FontSize: 14, SettingsVersion: settingsVersion, ReplyLanguage: "match", RemoteImages: "auto",
 		BackgroundReceive: BackgroundReceiveUntilQuit, ShowTrayIcon: true, UnreadOnAppIcon: true, NotifyNewMail: true, NotifyPreview: true, ThreadView: true, BackgroundSync: BackgroundSyncInbox,
 		ThreadCollapse: true, ThreadCollapseThreshold: DefaultThreadCollapse, AutoLabel: true, LabelDisplay: LabelDisplayBoth, JudgeThreshold: 0.8,
-		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, Masking: true, MaskCategories: defaultMaskCategories(),
+		MCPSend: MCPSendConfirm, MCPHTTPPort: DefaultMCPHTTPPort, SummaryMode: SummaryOff, TranslateMode: TranslateOffer, Masking: true, MaskCategories: defaultMaskCategories(),
 		SecurityWarnings: true, VerifiedBadge: true, SecurityAI: false, ProxyMode: ProxySystem,
 		MsgvaultHost: agentmail.DefaultHost, AgentMailFollowups: true,
 		ModelCatalog: true, PluginRegistry: true, Gravatar: true, Favicons: true, BIMI: true, UpdateChecks: true}
@@ -434,6 +441,8 @@ func (st Settings) validate(kept []mask.Rule) error {
 		}
 	}
 	switch {
+	case !in(st.TranslateMode, "", TranslateOffer, TranslateAuto, TranslateOff):
+		return fmt.Errorf("invalid translation mode %q", st.TranslateMode)
 	case !in(st.ReplyLanguage, "match", "reading"):
 		return fmt.Errorf("invalid reply language mode %q", st.ReplyLanguage)
 	case !in(st.LabelDisplay, "", LabelDisplayBoth, LabelDisplayIcon, LabelDisplayText):
@@ -483,7 +492,7 @@ func (st Settings) validate(kept []mask.Rule) error {
 			return fmt.Errorf("invalid plugin model reference %q", r)
 		}
 	}
-	for _, l := range append([]string{st.UILanguage, st.ReadingLanguage}, st.NoTranslate...) {
+	for _, l := range append([]string{st.UILanguage, st.ReadingLanguage, st.TranslateTo}, st.NoTranslate...) {
 		if l != "" && !langRE.MatchString(l) {
 			return fmt.Errorf("invalid language tag %q", l)
 		}
@@ -675,7 +684,8 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 		}
 		stmts = append(stmts, c)
 	}
-	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && (mcpSendRank(st.MCPSend) > mcpSendRank(stored.MCPSend) || aiDeleteRank(st.AIDelete) > aiDeleteRank(stored.AIDelete) || holdDays(st) < holdDays(stored) || arrive || st.MCPHTTP && !stored.MCPHTTP) {
+	if e, ok := apiAudit(ctx, "SetSettings", 0); ok && (mcpSendRank(st.MCPSend) > mcpSendRank(stored.MCPSend) || aiDeleteRank(st.AIDelete) > aiDeleteRank(stored.AIDelete) || holdDays(st) < holdDays(stored) || arrive || st.MCPHTTP && !stored.MCPHTTP ||
+		st.TranslateMode == TranslateAuto && stored.TranslateMode != TranslateAuto) {
 		stmts = append(stmts, gateway.Audit(e, s.secrets.Redact))
 	}
 	if _, err := s.db.Transaction(ctx, stmts); err != nil {
@@ -757,6 +767,10 @@ func (s *Service) ReadingLanguage(ctx context.Context) string { return s.reading
 // readingLanguage is ReadingLanguage, else UILanguage, else the system language, else "en".
 func (s *Service) readingLanguage(ctx context.Context) string {
 	st, _ := s.loadSettings(ctx)
+	return s.readingLanguageOf(st)
+}
+
+func (s *Service) readingLanguageOf(st Settings) string {
 	for _, l := range []string{st.ReadingLanguage, st.UILanguage, s.opts.SystemLanguage, "en"} {
 		if l != "" {
 			return l

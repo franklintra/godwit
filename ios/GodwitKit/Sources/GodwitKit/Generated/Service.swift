@@ -737,6 +737,11 @@ extension Engine {
     /// labels in the order set. Accounts, folders and labels deleted since are gone.
     public nonisolated func mcpScope() async throws -> Core.MCPScope { try await call("MCPScope", [], zero: Core.MCPScope()) }
 
+    /// MailLanguage finds the language of a message from its text, on this device,
+    /// and keeps it with the message. It reads no other message and asks no model.
+    /// It is none of an encrypted message.
+    public nonisolated func mailLanguage(messageID: Int) async throws -> Core.MailLanguage { try await call("MailLanguage", [messageID], zero: Core.MailLanguage()) }
+
     /// MailboxUnread is the unread mail of each identity shown as a mailbox
     /// (Identity.Mailbox also or only), by identity ID: what its sidebar row
     /// counts. An identity with Mailbox off has no entry.
@@ -1531,6 +1536,11 @@ extension Engine {
     /// A slow reader loses the oldest text but never an event that ends a run.
     /// After Close the channel is closed.
     public nonisolated func subscribeConversation(id: Int) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("SubscribeConversation", [id]) }
+
+    /// SuggestReplies is QuickReplies when the user asks for them: whatever
+    /// Settings.QuickReplies says, which is about offering them unasked, and under
+    /// any label. Still none for the account's own message.
+    public nonisolated func suggestReplies(messageID: Int) async throws -> [Core.QuickReply] { try await call("SuggestReplies", [messageID], zero: []) }
 
     /// SummarizeUnreplied queues the conversations CountUnrepliedToSummarize
     /// counts for 收到就总结, which summarizes them as it does new mail, and

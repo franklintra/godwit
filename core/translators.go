@@ -234,6 +234,7 @@ func paragraphs(text string) []string {
 
 // sameLanguage reports whether two language tags name one language in one
 // script: "en-US" is "en", "zh-CN" is "zh-Hans", but "zh-Hant" is not "zh-Hans".
+// Norwegian is one language: "nb" and "nn" are "no".
 func sameLanguage(a, b string) bool {
 	ta, errA := language.Parse(a)
 	tb, errB := language.Parse(b)
@@ -244,7 +245,8 @@ func sameLanguage(a, b string) bool {
 	bb, _ := tb.Base()
 	sa, _ := ta.Script()
 	sb, _ := tb.Script()
-	return ba == bb && sa == sb
+	norwegian := func(b language.Base) bool { return slices.Contains([]string{"no", "nb", "nn"}, b.String()) }
+	return (ba == bb || norwegian(ba) && norwegian(bb)) && sa == sb
 }
 
 // needsNoTranslation reports whether src, a translator's detected language,
@@ -289,7 +291,7 @@ func (s *Service) runPluginTranslate(ctx context.Context, end func(), plugin str
 	if r := []rune(text); len(r) > defaultMailBudget.PerMessage {
 		text = string(r[:defaultMailBudget.PerMessage])
 	}
-	lang := s.readingLanguage(ctx)
+	lang := cmp.Or(t.Lang, s.translateTo(st))
 	keep := slices.Sorted(slices.Values(st.NoTranslate))
 	b, _ := json.Marshal([]mailSource{{MessageID: t.ID}})
 	ctxEvent := ai.Event{Kind: "context", Text: string(b), Model: translatorPrefix + plugin}
@@ -310,7 +312,7 @@ func (s *Service) runPluginTranslate(ctx context.Context, end func(), plugin str
 		key = cacheKey("translate-plugin", plugin, tr.version, t.Kind, t.ID, members, lang, keep)
 		if o, hit, err := s.cacheGet(ctx, key); err != nil {
 			return nil, err
-		} else if hit {
+		} else if hit && !t.Again {
 			return reply(o)
 		}
 	}

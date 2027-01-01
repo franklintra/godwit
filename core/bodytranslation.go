@@ -47,7 +47,7 @@ func (s *Service) runBodyTranslation(ctx context.Context, end func(), sk skills.
 			originals = append(originals, text)
 		}
 	}
-	lang := cmp.Or(t.Lang, s.readingLanguage(ctx))
+	lang := cmp.Or(t.Lang, s.translateTo(st))
 	keep := slices.Sorted(slices.Values(st.NoTranslate))
 	var ref string
 	var version any
@@ -105,6 +105,7 @@ func (s *Service) runBodyTranslation(ctx context.Context, end func(), sk skills.
 	if err != nil {
 		return nil, err
 	}
+	hit = hit && !t.Again
 	var result bodyTranslation
 	if hit {
 		if err := json.Unmarshal([]byte(cached), &result); err != nil {

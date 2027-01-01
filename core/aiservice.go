@@ -40,8 +40,11 @@ type Target struct {
 	Text string
 	// PreserveHTML translates message text nodes for the reader, without rewriting markup.
 	PreserveHTML bool
-	// Lang is the language the skill writes in; "" the reading language.
+	// Lang is the language the skill writes in; "" the reading language, or
+	// for translate Settings.TranslateTo when there is one.
 	Lang string `json:",omitempty"`
+	// Again asks anew, whatever the cache holds, and caches the new answer.
+	Again bool `json:",omitempty"`
 }
 
 const (
@@ -142,8 +145,11 @@ func (s *Service) runSkill(ctx context.Context, end func(), name string, t Targe
 		return nil, err
 	}
 	lang := cmp.Or(t.Lang, s.readingLanguage(ctx))
-	system := sk.Body + "\n\n" + ai.UntrustedSystemNote + "\n\nAnswer in " + lang + "."
 	translate := name == "translate"
+	if translate {
+		lang = cmp.Or(t.Lang, s.translateTo(st))
+	}
+	system := sk.Body + "\n\n" + ai.UntrustedSystemNote + "\n\nAnswer in " + lang + "."
 	var keep []string // translate's own setting, part of its cache key
 	if translate {
 		keep = slices.Sorted(slices.Values(st.NoTranslate))
@@ -177,7 +183,7 @@ func (s *Service) runSkill(ctx context.Context, end func(), name string, t Targe
 		if err != nil {
 			return nil, err
 		}
-		if hit {
+		if hit && !t.Again {
 			out := make(chan ai.Event, 3)
 			out <- ctxEvent
 			if replyAsk != "" {
