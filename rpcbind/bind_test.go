@@ -339,7 +339,7 @@ func TestWireCodesPinned(t *testing.T) {
 		"no_model_list": ai.ErrNoModelList, "model_forbidden": ai.ErrModelForbidden, "key_needs_confirm": core.ErrKeyNeedsConfirm,
 		"unknown_flow": core.ErrUnknownFlow, "invalid_state": core.ErrInvalidState,
 		"skill_disabled": core.ErrSkillDisabled, "skill_not_found": core.ErrSkillNotFound, "closed": core.ErrClosed,
-		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount, "inline_image": core.ErrInlineImage, "network_path": core.ErrNetworkPath,
+		"signature_image": core.ErrSignatureImage, "signature_image_count": core.ErrSignatureImageCount, "inline_image": core.ErrInlineImage, "network_path": core.ErrNetworkPath, "own_file": core.ErrOwnFile,
 		"signature_not_found": core.ErrSignatureNotFound, "signature_name": core.ErrSignatureName,
 		"identity_not_found": core.ErrIdentityNotFound, "identity_exists": core.ErrIdentityExists, "identity_invalid": core.ErrIdentityInvalid,
 		"simplelogin_off": core.ErrSimpleLoginOff, "simplelogin_auth": core.ErrSimpleLoginAuth, "simplelogin_base_url": core.ErrSimpleLoginBaseURL,

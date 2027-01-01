@@ -988,12 +988,38 @@ func networkPath(path string) bool {
 	return runtime.GOOS == "windows" && !(filepath.IsAbs(path) && len(filepath.VolumeName(path)) == len("C:"))
 }
 
+// ErrOwnFile refuses the mcp role the files that Godwit keeps its secrets in.
+var ErrOwnFile = errors.New("this is a file of Godwit's own: its database, its keys and its tokens are never attached")
+
+// ownSecret is whether path, links followed, is one of Godwit's own files: in
+// the data directory itself (a saved attachment is deeper), or the keychain of
+// a server and its key.
+func (s *Service) ownSecret(path string) bool {
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		p, _ = filepath.Abs(p)
+		return p
+	}
+	path = real(path)
+	if filepath.Dir(path) == real(s.opts.DataDir) {
+		return true
+	}
+	return slices.ContainsFunc([]string{"GODWIT_KEYRING_FILE", "GODWIT_KEYRING_KEY_FILE"}, func(env string) bool {
+		f := os.Getenv(env)
+		return f != "" && path == real(f)
+	})
+}
+
 // addAttachmentFile is AddAttachment; a rev >= 0 adds only to that revision
 // (else ErrStaleDraft). It returns the draft's revision after it. For the mcp
 // role a networkPath is ErrNetworkPath, before anything opens it.
 func (s *Service) addAttachmentFile(ctx context.Context, draftID, rev int64, srcPath string, inline bool) (DraftAttachment, int64, error) {
 	if e, _ := apiAudit(ctx, "", 0); e.Source == AuditMCP && networkPath(srcPath) {
 		return DraftAttachment{}, 0, ErrNetworkPath
+	} else if e.Source == AuditMCP && s.ownSecret(srcPath) {
+		return DraftAttachment{}, 0, ErrOwnFile
 	}
 	f, err := os.Open(srcPath)
 	if err != nil {

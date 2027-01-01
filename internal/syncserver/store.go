@@ -34,6 +34,7 @@ var (
 	errKeys    = errors.New("needs_keys")
 	errFull    = errors.New("full")
 	errUnknown = errors.New("unauthorized")
+	errNobody  = errors.New("no device ever joined here")
 	errMissing = errors.New("not_found")
 )
 
@@ -139,6 +140,15 @@ func (s *Store) device(ctx context.Context, bearer string) (Device, error) {
 		return Device{}, err
 	}
 	if len(rows.Values) == 0 {
+		// A device that reads "unauthorized" forgets its keys. A server that never
+		// had one is the wrong one: started on an empty folder, its disk missing.
+		any, err := s.db.Query(ctx, "SELECT 1 FROM devices UNION ALL SELECT 1 FROM meta WHERE key = 'reset' LIMIT 1")
+		if err != nil {
+			return Device{}, err
+		}
+		if len(any.Values) == 0 {
+			return Device{}, errNobody
+		}
 		return Device{}, errUnknown
 	}
 	r, now := rows.Values[0], s.now().Unix()
@@ -300,7 +310,8 @@ func (s *Store) Reset(ctx context.Context) error {
 	for _, t := range []string{"records", "record_blobs", "blobs", "devices", "enrolments", "keys"} {
 		stmts = append(stmts, statement{SQL: "DELETE FROM " + t})
 	}
-	_, err := s.db.Transaction(ctx, append(stmts, statement{SQL: "UPDATE meta SET value = ? WHERE key = 'epoch'", Args: []any{token()}}))
+	_, err := s.db.Transaction(ctx, append(stmts, statement{SQL: "UPDATE meta SET value = ? WHERE key = 'epoch'", Args: []any{token()}},
+		statement{SQL: "INSERT OR REPLACE INTO meta(key, value) VALUES ('reset', '1')"}))
 	return err
 }
 

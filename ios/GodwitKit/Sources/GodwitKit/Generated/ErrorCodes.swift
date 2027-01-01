@@ -254,6 +254,8 @@ public enum ErrorCode {
     public static let inlineImage = "inline_image"
     /// a network path is refused: opening it connects to that computer; give the full path of a file on this one
     public static let networkPath = "network_path"
+    /// this is a file of Godwit's own: its database, its keys and its tokens are never attached
+    public static let ownFile = "own_file"
     /// signature not found
     public static let signatureNotFound = "signature_not_found"
     /// a signature's name is 1 to 64 characters

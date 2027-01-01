@@ -167,3 +167,14 @@ func TestFilesAtOnce(t *testing.T) {
 	}
 	require.Equal(t, 204, <-one)
 }
+
+// A server started on an empty folder must not look like one that took the
+// device out: the device would forget its keys. After a reset it does.
+func TestEmptyServerTakesNobodyOut(t *testing.T) {
+	e := start(t, t.TempDir(), 1<<30)
+	status, _ := e.do("a-token-of-the-real-server", "GET", "/v1/changes?since=0", nil)
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	require.NoError(t, e.store.Reset(context.Background()))
+	status, _ = e.do("a-token-of-the-real-server", "GET", "/v1/changes?since=0", nil)
+	require.Equal(t, http.StatusUnauthorized, status)
+}
