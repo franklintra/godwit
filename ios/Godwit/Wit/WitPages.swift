@@ -44,12 +44,6 @@ struct WitList: View {
         let wit = Wit.shared
         WitConversations(chosen: width == .compact ? nil : wit.page.id) { wit.open($0, router) }
             .navigationTitle("Conversations")
-            // The keyboard's menu and the shortcut search the mail, and there is none here.
-            .onChange(of: router.searching) {
-                guard router.searching else { return }
-                router.mailbox = .inbox
-                router.searching = true
-            }
             .toolbar {
                 if wit.isReady {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -59,6 +53,25 @@ struct WitList: View {
                         }
                     }
                 }
+            }
+    }
+}
+
+/// The column beside the mail, and Wit's key, ⌥⌘N, as on the Mac.
+struct WitColumn: ViewModifier {
+    let isWide: Bool
+    @Environment(Router.self) private var router
+
+    func body(content: Content) -> some View {
+        // The page has Wit already, and a narrow window has the sheet.
+        let fits = isWide && router.mailbox != .wit
+        content
+            .inspector(isPresented: Binding { router.showsWit && fits } set: { if !$0, fits { router.showsWit = false } }) {
+                WitPanel(isColumn: true).inspectorColumnWidth(min: 320, ideal: 380, max: 520)
+            }
+            .background {
+                Button("Nouvelle conversation avec Wit") { if !router.isCovered { Wit.shared.startConversation(router) } }
+                    .keyboardShortcut("n", modifiers: [.command, .option]).opacity(0).accessibilityHidden(true)
             }
     }
 }

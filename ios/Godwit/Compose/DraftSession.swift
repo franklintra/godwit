@@ -44,15 +44,15 @@ final class DraftSession {
     private(set) var senderProblem: String?
     private(set) var isSending = false
     private(set) var isChangingSender = false
-    private(set) var incoming: [Incoming] = []
-    var attachmentProblem: String?
-    private(set) var removedQuote: String?
     /// Wit has the text, or waits for a word on what it made of it: nothing is typed meanwhile.
     var isWithWit = false
     /// The stored revision that Wit's last change made, for its undo.
     private var witRevision: Int?
     /// The program that wrote in this draft is Wit, and the user took each change themselves.
     private(set) var isWitsOnly = false
+    private(set) var incoming: [Incoming] = []
+    var attachmentProblem: String?
+    private(set) var removedQuote: String?
 
     @ObservationIgnored let engine: Engine
     @ObservationIgnored private let model: AppModel

@@ -125,6 +125,7 @@ struct ComposeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 banners(session)
+                WitUndoLine(session: session)
                 fields(session).disabled(session.isLocked)
                 BodyEditor(session: session, focus: $focus)
                     .padding(.horizontal, 11) // the text view's own margin makes it 16
@@ -229,9 +230,8 @@ struct ComposeView: View {
             }
         }
         if !request.warning.isEmpty { banner("Il manque des fichiers", request.warning) {} }
-        WitUndoLine(session: session)
-        if session.draft.fromProgram, !session.isWitsOnly {
-            banner("Brouillon d'un programme", "Vérifiez les destinataires et le texte avant de l'envoyer.") {}
+        if session.draft.fromProgram {
+            if !session.isWitsOnly { banner("Brouillon d'un programme", "Vérifiez les destinataires et le texte avant de l'envoyer.") {} }
         }
     }
 

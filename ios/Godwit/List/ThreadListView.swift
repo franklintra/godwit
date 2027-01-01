@@ -20,7 +20,7 @@ struct ThreadListView: View {
 
     private var hasMail: Bool {
         switch mailbox {
-        case .masked, .unified("outbox"), .unified("snoozed"): false
+        case .masked, .unified("outbox"), .unified("snoozed"), .unified("wit"): false
         case .unified(let role) where role.hasPrefix("drafts"): false
         default: mailbox.role(model) != "drafts"
         }
@@ -40,6 +40,7 @@ struct ThreadListView: View {
         switch mailbox {
         case .unified("outbox"): OutboxListView()
         case .unified("snoozed"): SnoozedListView()
+        case .unified("wit"): WitList()
         case .masked: MaskedListView()
         case .unified("drafts"): DraftListView(mailbox: mailbox, account: nil)
         // An account whose server has no drafts folder keeps them here all the same.

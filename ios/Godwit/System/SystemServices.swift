@@ -22,8 +22,8 @@ final class SystemServices {
 
     func launched() {
         SharedInbox.sweep()
-        model.observers.append { Snoozes.shared.take($0) }
         model.observers.append { Wit.shared.take($0) }
+        model.observers.append { Snoozes.shared.take($0) }
         NewMailIntent.open = { [router] in router.sheet = .compose(.new()) }
         let (model, router) = (model, router)
         watch { model.accounts.map { "\($0.email) \($0.icon)" } } then: { [weak self] _ in self?.publishSoon() }
