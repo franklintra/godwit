@@ -56,12 +56,11 @@ type readerPane struct {
 	prev   *session
 	visits uint64 // the sessions it has shown, numbering each (session.visit)
 
-	ai          map[int64]*msgAI         // by message; kept across switches so a summary runs once
-	skills      fetch[[]core.SkillInfo]  // the skill menu: skills on messages but summarize and translate
-	actions     fetch[[]core.ActionInfo] // and plugin actions on messages
-	languagesAt string                   // the languageSettings that what they offer follows (languagesChanged)
-	barBottom   float32                  // the floating reply bar's height as the last frame laid it out: the messages end above it
-	pane        ui.Rect                  // the messages' scroll box as the last frame laid it out, in the window: the bars float at its top and bottom
+	ai        map[int64]*msgAI         // by message; kept across switches so a summary runs once
+	skills    fetch[[]core.SkillInfo]  // the skill menu: skills on messages but summarize and translate
+	actions   fetch[[]core.ActionInfo] // and plugin actions on messages
+	barBottom float32                  // the floating reply bar's height as the last frame laid it out: the messages end above it
+	pane      ui.Rect                  // the messages' scroll box as the last frame laid it out, in the window: the bars float at its top and bottom
 
 	getThread  func(ctx context.Context, id int64) (core.Thread, error)                       // tests wrap it
 	getMessage func(ctx context.Context, id int64, remote bool) (core.Message, error)         // tests wrap it
@@ -86,6 +85,9 @@ type readerPane struct {
 	// programmatically (core.OpenMessage / godwit://message) so automatic AI
 	// summaries and quick replies do not run on initial display.
 	suppressSummary [2]int64
+	// languagesAt is the languageSettings that what the messages read offer
+	// follows (languagesChanged).
+	languagesAt string
 }
 
 // session is the thread, or message, the pane shows: from the route naming
