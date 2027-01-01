@@ -25,6 +25,7 @@ struct DraftListView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(Router.self) private var router
+    @Environment(\.windowWidth) private var width
     @State private var drafts: [Item] = []
     @State private var elsewhere: [Item] = []
     @State private var isLoaded = false
@@ -48,9 +49,10 @@ struct DraftListView: View {
         }
         .navigationTitle(Text(verbatim: account == nil ? mailbox.title(model) : "Brouillons"))
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            // The iPad has it in the reader's bar.
+            if width == .compact { ToolbarItem(placement: .topBarTrailing) {
                 Button("Nouveau message", systemImage: "square.and.pencil") { router.sheet = .compose(.new(accountID: account ?? 0)) }
-            }
+            } }
         }
         .task(id: [model.draftChanges, model.changes]) { await refresher.run { await read() } }
         .refreshable { await model.syncAll() }
@@ -75,6 +77,7 @@ struct DraftListView: View {
             }
             .padding(.vertical, 2).contentShape(.rect)
         }
+        .rowFrame(leavesDot: true)
         .swipeActions(allowsFullSwipe: false) { remove(item).tint(.red) }
         .contextMenu {
             Button("Continuer", systemImage: "pencil") { open(item) }

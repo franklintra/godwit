@@ -105,6 +105,7 @@ private struct ArchivedPane: View {
             }
             .padding(.top, 8).padding(.bottom, 24)
         }
+        .safeAreaPadding(.horizontal, width == .regular ? 8 : 0)
         // WebKit draws the part of a page in sight, and learns that an outer scroll view moved only when it lays out.
         .onScrollGeometryChange(for: Int.self) { Int($0.contentOffset.y / 100) } action: { _, _ in reading.web?.setNeedsLayout() }
         .navigationTitle("")

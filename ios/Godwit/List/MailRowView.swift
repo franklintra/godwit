@@ -7,14 +7,16 @@ struct MailRowView: View, Equatable {
     let row: MailRow
     @Environment(AppModel.self) private var model
     @Environment(\.showsAccount) private var showsAccount
-    @ScaledMetric(relativeTo: .headline) private var dot = 11
+    /// The dot of unread mail, and what is between it and the text: the other lists line up on them (RowFrame).
+    static let dot: CGFloat = 11, gap: CGFloat = 8
+    @ScaledMetric(relativeTo: .headline) private var dot = MailRowView.dot
     @ScaledMetric(relativeTo: .subheadline) private var mark = 17
     private var subjectFirst: Bool { model.settings.listRowOrder == "subject" }
 
     nonisolated static func == (a: MailRowView, b: MailRowView) -> Bool { a.row == b.row }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Self.gap) {
             Circle().fill(row.unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear)).frame(width: dot, height: dot)
                 .accessibilityLabel("Non lu").accessibilityHidden(row.unread == 0)
             VStack(alignment: .leading, spacing: 2) {

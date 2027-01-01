@@ -61,6 +61,7 @@ struct OutboxListView: View {
             .buttonStyle(.bordered).font(.subheadline)
         }
         .padding(.vertical, 4)
+        .rowFrame(leavesDot: true)
     }
 
     /// The desktop's choices (app/outbox.go, outboxActions).
