@@ -144,6 +144,8 @@ final class Router {
         }
     }
     private var shownSheet: AppSheet?
+    /// The draft in this window's sheet, for Windows: the sheet says nothing when its window goes with it.
+    @ObservationIgnored weak var writes: DraftSession?
     /// Opens a mail to write in a window of its own; false where it stays a sheet. Set by the window.
     @ObservationIgnored var opensWindow: ((ComposeRequest) -> Bool)?
     /// How much of the compose sheet shows: all, or its title over the mail behind it.

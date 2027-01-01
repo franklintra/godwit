@@ -93,6 +93,8 @@ final class Windows {
         let gone = all.filter { $0.scene === scene }
         all.removeAll { $0.scene === scene }
         for window in gone {
+            // Its sheet goes with it, also when iOS only puts the window aside: nothing of a Router is kept.
+            if let session = window.router.writes { Task { await OpenDrafts.shared.leave(session) } }
             guard case .draft(let id) = window.kind else { continue }
             let session = scene.session, awake = Awake()
             Task {
