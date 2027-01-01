@@ -549,6 +549,85 @@ func (s *storm) apart() {
 	s.check()
 }
 
+// doubled has the user deal with a mail of which one waits while another comes, to
+// the inbox or where he never looks. He gives both another time, or has one back,
+// and takes that back once the server knows. Or the time comes, over a bad
+// connection. No copy says anything about another.
+func (s *storm) doubled() {
+	t := s.t
+	d := s.device()
+	s.settle(d)
+	var m *stormMail
+	for _, i := range s.rng.Perm(len(s.mails)) {
+		if c := s.mails[i]; c.mid == c.subject+"@x" && len(c.copies) < 4 && len(c.live()) > 0 && (len(c.live("away")) == 0 || c.until.Sub(s.now()) > time.Hour) {
+			m = c
+			break
+		}
+	}
+	if m == nil {
+		return
+	}
+	later := func() time.Time {
+		return s.now().Add(time.Duration(60+s.rng.IntN(900)) * time.Minute).Truncate(time.Second)
+	}
+	s.note("doubled: %s", m.subject)
+	if len(m.live("away")) == 0 {
+		until := later()
+		s.deed(d, m, "away", until)
+		m.put("away", until)
+		s.settle(d)
+	}
+	raw := m.raw
+	if s.one(3) {
+		raw = s.letter(m, dayAt(1+s.rng.IntN(28)))
+	}
+	s.deliver(m, raw, []string{"inbox", "inbox", "archive", "trash"}[s.rng.IntN(4)])
+	d = s.device()
+	s.settle(d)
+
+	if s.one(2) {
+		was, what, until := m.clone(), "away", later()
+		if s.one(3) {
+			what, until = "inbox", s.now()
+		}
+		undo := s.deed(d, m, what, until)
+		if what == "away" {
+			m.put("away", until)
+		} else {
+			m.put("inbox", until, "away")
+		}
+		s.talk(d)
+		s.pass(time.Minute)
+		if s.one(3) {
+			s.settle(d)
+			return
+		}
+		s.note("  undone")
+		require.NoError(t, undo())
+		*m = was
+		s.settle(d)
+		return
+	}
+	s.pass(m.until.Sub(s.now()) + 6*time.Minute)
+	d = s.device()
+	s.wakes(d)
+	cuts := []struct {
+		name string
+		on   func()
+	}{
+		{"cut before copy", s.im.DropBeforeNextCopy},
+		{"cut after copy", s.im.DropAfterNextCopy},
+		{"cut at expunge", s.im.DropOnNextUIDExpunge},
+		{"cut before move", s.im.DropBeforeNextMove},
+		{"cut after move", s.im.DropAfterNextMove},
+	}
+	cut := cuts[s.rng.IntN(len(cuts))]
+	s.note("  fault: %s", cut.name)
+	cut.on()
+	s.talk(d)
+	s.settle(d)
+}
+
 // snoozes has the user put m away on d, and perhaps take that back.
 func (s *storm) snoozes(d *snoozeDevice, m *stormMail, thread int64, until time.Time) {
 	was := m.clone()
@@ -1008,8 +1087,11 @@ func TestSnoozeStormInOrder(t *testing.T) {
 				}
 				s.settle(d)
 			}
-			if s.one(5) {
+			switch s.rng.IntN(10) {
+			case 0, 1:
 				s.apart()
+			case 2, 3:
+				s.doubled()
 			}
 			d := s.device()
 			s.settle(d)
