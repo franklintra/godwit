@@ -12,7 +12,7 @@ bundle=org.tranie.godwit
 # wit wit-answer wit-approval wit-cleanup wit-panel wit-summary wit-compose wit-settings wit-setup account prepared hermes connect.
 # Each costs about 7 s of a paid machine: at most 14 here and 8 for the iPad, each new screen in light and in dark on one of them.
 screens="inbox"
-pad_screens="thread thread:dark wit-panel inbox"
+pad_screens="wit-panel wit-panel:dark thread"
 mkdir -p build/shots
 rm -f build/shots/*
 # A debug app also looks for its frameworks where it was built, and would load

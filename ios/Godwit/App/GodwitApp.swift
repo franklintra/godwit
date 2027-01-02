@@ -136,12 +136,15 @@ struct MailView: View {
     /// A list is as wide as its window lets it, so that a subject can be read.
     private var listWidth: CGFloat { min(max(space * 0.3, 340), 400) }
 
+    /// Wit's column is open. Not Router.hasWitColumn, which nothing observes.
+    private var isBesideWit: Bool { router.showsWit && width == .regular && router.mailbox != .wit }
+
     /// Says it again once the split view has laid out, which can show other columns than the binding has:
     /// the same value again would change nothing, so another one goes in between, for a turn of the run loop.
     private func settle() async {
         try? await Task.sleep(for: .milliseconds(400))
         guard width == .regular, !isWide else { return }
-        let wanted: NavigationSplitViewVisibility = router.hasWitColumn ? .detailOnly : .doubleColumn
+        let wanted: NavigationSplitViewVisibility = isBesideWit ? .detailOnly : .doubleColumn
         router.columns = wanted == .detailOnly ? .doubleColumn : .all
         try? await Task.sleep(for: .milliseconds(30))
         arrange()
@@ -149,7 +152,7 @@ struct MailView: View {
 
     private func arrange() {
         guard space > 0, width == .regular else { return }
-        if router.hasWitColumn { router.columns = isWide ? .doubleColumn : .detailOnly } else { router.columns = isWide && wantsSidebar ? .all : .doubleColumn }
+        if isBesideWit { router.columns = isWide ? .doubleColumn : .detailOnly } else { router.columns = isWide && wantsSidebar ? .all : .doubleColumn }
     }
 
     var body: some View {
@@ -183,11 +186,11 @@ struct MailView: View {
         // The split view opens the sidebar by itself as it first lays out, whatever the binding says.
         .task { await settle() }
         // Wit takes its place from the sidebar, then from the list, and never from the mail.
-        .onChange(of: router.hasWitColumn) {
+        .onChange(of: isBesideWit) {
             arrange()
             Task { await settle() }
         }
-        .onChange(of: router.columns) { _, now in if isWide, !router.hasWitColumn, MailDrag.shared.load == nil { wantsSidebar = now == .all } }
+        .onChange(of: router.columns) { _, now in if isWide, !isBesideWit, MailDrag.shared.load == nil { wantsSidebar = now == .all } }
         .onChange(of: [router.mailbox.hashValue, router.thread ?? 0, router.message ?? 0], initial: true) { router.moved() }
     }
 }
