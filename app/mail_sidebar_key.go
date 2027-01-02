@@ -26,6 +26,10 @@ func (p *mailPage) sidebarKey() uint64 {
 	h.bool(p.viewEdit != nil)
 	h.int(int64(p.inboxUnread()))
 	h.int(int64(p.draftCount))
+	for _, by := range p.byProgram {
+		h.str(by.Program)
+		h.int(int64(by.Count))
+	}
 	h.int(int64(p.snoozed))
 	h.int(int64(len(p.outbox)))
 	h.int(int64(len(p.scheduled)))

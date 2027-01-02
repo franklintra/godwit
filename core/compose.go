@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"mime"
 	netmail "net/mail"
 	"os"
@@ -53,6 +54,18 @@ type Draft struct {
 	// created or changed it, so the interface labels it and offers
 	// ApproveDraft. Local only; the user's own edits keep it (ADR 0043).
 	FromProgram bool
+	// Program is the program that wrote it, as it calls itself ("Hermes"): ""
+	// for the user's, and for what gives no name (Wit, a plugin, a script).
+	// SaveDraft ignores this field.
+	Program string
+	// SendingFrom names the user's device that is sending the draft, "" for
+	// none: it is read-only here (ErrDraftElsewhere) until that one is done or
+	// TakeDraftBack. SendingAt is when it will, zero for at once, and
+	// SendingStarted that it may have left already. SaveDraft ignores these
+	// fields (ADR 0078).
+	SendingFrom    string
+	SendingAt      time.Time
+	SendingStarted bool
 	// ScheduledFor is the original send time of a scheduled message taken back
 	// from the outbox, or zero if none. SaveDraft ignores this field.
 	ScheduledFor time.Time
@@ -146,8 +159,9 @@ var afterDraftLoad func()
 // (CancelOutbox), or gone once the message may have gone out.
 var ErrStaleDraft = errors.New("draft changed since it was loaded")
 
-// checkWritable is ErrStaleDraft while an outbox item holds the draft. The
-// caller holds editMu, so no Send queues the draft until it unlocks.
+// checkWritable is ErrStaleDraft while an outbox item holds the draft, and
+// ErrDraftElsewhere while another device's does (ADR 0078). The caller holds
+// editMu, so no Send queues the draft until it unlocks.
 func (s *Service) checkWritable(ctx context.Context, draftID int64) error {
 	rows, err := s.db.Query(ctx, "SELECT 1 FROM outbox WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts d WHERE d.id = outbox.draft_id AND "+
 		s.accessScope(ctx).drafts("d")+") LIMIT 1", draftID)
@@ -156,6 +170,9 @@ func (s *Service) checkWritable(ctx context.Context, draftID int64) error {
 	}
 	if len(rows.Values) > 0 {
 		return ErrStaleDraft
+	}
+	if h, err := s.heldDraft(ctx, draftID); err != nil || h != nil {
+		return cmp.Or(err, ErrDraftElsewhere)
 	}
 	return nil
 }
@@ -604,11 +621,30 @@ func fromProgram(ctx context.Context) int {
 	return 0
 }
 
+type programNameKey struct{}
+
+// WithProgramName says which program writes, as it calls itself (Draft.Program).
+func WithProgramName(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, programNameKey{}, name)
+}
+
+// programName is the name of the program that writes with ctx, "" when it gave none.
+func (s *Service) programName(ctx context.Context) string {
+	name, _ := ctx.Value(programNameKey{}).(string)
+	return cleanProgram(cmp.Or(s.opts.Program, name))
+}
+
 // programChanged tells the interface a program's write to draftID succeeded
 // (err nil), so an open thread shows the draft as it is now (GetThread) and
-// the draft's open compose window reloads it.
+// the draft's open compose window reloads it. The first program that writes
+// in a draft gives it its name.
 func (s *Service) programChanged(ctx context.Context, draftID int64, err error) {
 	if err == nil && fromProgram(ctx) == 1 {
+		if name := s.programName(ctx); name != "" {
+			if err := s.exec(ctx, sqlite.Statement{SQL: "UPDATE drafts SET program = ? WHERE id = ? AND program = ''", Args: []any{name, draftID}}); err != nil {
+				slog.Warn("a draft's program is not noted", "err", err)
+			}
+		}
 		s.bus.Publish(events.Event{Type: events.DraftsChanged, DraftID: draftID})
 	}
 }
@@ -666,10 +702,14 @@ func (s *Service) saveDraft(ctx context.Context, d Draft) (out Draft, err error)
 				return Draft{}, err
 			}
 		}
+		program := ""
+		if fromProgram(ctx) == 1 {
+			program = s.programName(ctx)
+		}
 		stmts := []sqlite.Statement{{SQL: `INSERT INTO drafts(account_id, mode, source_message_id, to_addrs, cc_addrs, bcc_addrs,
-			reply_to, subject, body_html, updated_at, from_program, identity_id, headers, read_receipt, format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?)`,
+			reply_to, subject, body_html, updated_at, from_program, identity_id, headers, read_receipt, format, program) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, '[]'), ?, ?, ?)`,
 			Args: []any{d.AccountID, d.Mode, nullID(d.SourceMessageID), encodeList(d.To), encodeList(d.Cc), encodeList(d.Bcc),
-				d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt, d.Format}}}
+				d.ReplyTo, d.Subject, d.HTML, now, fromProgram(ctx), nullID(d.IdentityID), headers, d.ReadReceipt, d.Format, program}}}
 		if d.keepSender { // with the draft: a copy is never on its account's address when the original was not
 			stmts = append(stmts, copiedSenderStmts(d)...)
 		}
@@ -752,6 +792,9 @@ func (s *Service) ListDrafts(ctx context.Context, accountID int64) ([]Draft, err
 	out := make([]Draft, 0, len(rows.Values))
 	for _, r := range rows.Values {
 		d, err := s.GetDraft(ctx, store.Int(r[0]))
+		if errors.Is(err, errDraftNotFound) {
+			continue // another device deleted or sent it meanwhile (ADR 0078)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -794,12 +837,16 @@ func (s *Service) ListDraftsPage(ctx context.Context, accountID int64, cursor st
 		return DraftPage{}, err
 	}
 	var page DraftPage
-	size := 0
+	size, read := 0, 0
 	for i, r := range rows.Values {
 		if i == limit {
 			break
 		}
 		d, err := s.GetDraft(ctx, store.Int(r[0]))
+		if errors.Is(err, errDraftNotFound) {
+			read = i + 1 // as in ListDrafts
+			continue
+		}
 		if err != nil {
 			return DraftPage{}, err
 		}
@@ -811,10 +858,10 @@ func (s *Service) ListDraftsPage(ctx context.Context, accountID int64, cursor st
 		if size += len(b) + 1; size > draftPageBytes && len(page.Drafts) > 0 {
 			break
 		}
-		page.Drafts = append(page.Drafts, d)
+		page.Drafts, read = append(page.Drafts, d), i+1
 	}
-	if n := len(page.Drafts); n < len(rows.Values) {
-		r := rows.Values[n-1]
+	if read < len(rows.Values) {
+		r := rows.Values[read-1]
 		page.NextCursor = encodeCursor(store.Int(r[1]), store.Int(r[0]))
 	}
 	return page, nil
@@ -863,7 +910,7 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	rows, err := s.db.Query(ctx, `SELECT d.account_id, d.mode, d.source_message_id, d.to_addrs, d.cc_addrs, d.bcc_addrs, d.reply_to,
 		d.subject, d.body_html, d.updated_at, d.revision, d.from_program, d.scheduled_for, COALESCE(i.id, 0),
 		COALESCE(a.name, ''), COALESCE(a.email, ''), COALESCE(i.name, ''), COALESCE(i.email, ''), d.headers, d.read_receipt,
-		d.openpgp_sign, d.openpgp_encrypt, d.format
+		d.openpgp_sign, d.openpgp_encrypt, d.format, d.program
 		FROM drafts d LEFT JOIN accounts a ON a.id = d.account_id LEFT JOIN identities i ON i.id = d.identity_id AND i.account_id = d.account_id
 		WHERE d.id = ? AND `+s.accessScope(ctx).drafts("d"), id)
 	if err != nil {
@@ -876,7 +923,7 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	d := Draft{ID: id, AccountID: store.Int(r[0]), Mode: store.Str(r[1]), SourceMessageID: store.Int(r[2]),
 		To: jsonList(store.Str(r[3])), Cc: jsonList(store.Str(r[4])), Bcc: jsonList(store.Str(r[5])),
 		ReplyTo: store.Str(r[6]), Subject: store.Str(r[7]), UpdatedAt: time.Unix(store.Int(r[9]), 0), Revision: store.Int(r[10]),
-		FromProgram: store.Int(r[11]) != 0, ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
+		FromProgram: store.Int(r[11]) != 0, Program: store.Str(r[23]), ScheduledFor: unixMilli(r[12]), IdentityID: store.Int(r[13]),
 		From:    fromHeader(store.Str(r[14]), store.Str(r[15]), store.Str(r[16]), store.Str(r[17])),
 		Headers: decodeHeaders(store.Str(r[18])), ReadReceipt: store.Int(r[19]) != 0, Format: cmp.Or(store.Str(r[22]), FormatHTML)}
 	if d.HTML, err = s.sanitizeDraft(ctx, id, store.Str(r[8])); err != nil {
@@ -890,6 +937,14 @@ func (s *Service) GetDraft(ctx context.Context, id int64) (Draft, error) {
 	}
 	if err := s.appleRelayDraft(ctx, &d); err != nil {
 		return Draft{}, err
+	}
+	if h, err := s.heldDraft(ctx, id); err != nil {
+		return Draft{}, err
+	} else if h != nil {
+		d.SendingFrom, d.SendingAt, d.SendingStarted = h.Name, time.Time{}, h.Started
+		if h.At != 0 {
+			d.SendingAt = time.UnixMilli(h.At)
+		}
 	}
 	ar, err := s.db.Query(ctx, "SELECT id, filename, content_type, size, cid FROM draft_attachments WHERE draft_id = ? ORDER BY id", id)
 	if err != nil {
@@ -933,12 +988,38 @@ func networkPath(path string) bool {
 	return runtime.GOOS == "windows" && !(filepath.IsAbs(path) && len(filepath.VolumeName(path)) == len("C:"))
 }
 
+// ErrOwnFile refuses the mcp role the files that Godwit keeps its secrets in.
+var ErrOwnFile = errors.New("this is a file of Godwit's own: its database, its keys and its tokens are never attached")
+
+// ownSecret is whether path, links followed, is one of Godwit's own files: in
+// the data directory itself (a saved attachment is deeper), or the keychain of
+// a server and its key.
+func (s *Service) ownSecret(path string) bool {
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		p, _ = filepath.Abs(p)
+		return p
+	}
+	path = real(path)
+	if filepath.Dir(path) == real(s.opts.DataDir) {
+		return true
+	}
+	return slices.ContainsFunc([]string{"GODWIT_KEYRING_FILE", "GODWIT_KEYRING_KEY_FILE"}, func(env string) bool {
+		f := os.Getenv(env)
+		return f != "" && path == real(f)
+	})
+}
+
 // addAttachmentFile is AddAttachment; a rev >= 0 adds only to that revision
 // (else ErrStaleDraft). It returns the draft's revision after it. For the mcp
 // role a networkPath is ErrNetworkPath, before anything opens it.
 func (s *Service) addAttachmentFile(ctx context.Context, draftID, rev int64, srcPath string, inline bool) (DraftAttachment, int64, error) {
 	if e, _ := apiAudit(ctx, "", 0); e.Source == AuditMCP && networkPath(srcPath) {
 		return DraftAttachment{}, 0, ErrNetworkPath
+	} else if e.Source == AuditMCP && s.ownSecret(srcPath) {
+		return DraftAttachment{}, 0, ErrOwnFile
 	}
 	f, err := os.Open(srcPath)
 	if err != nil {
@@ -1466,6 +1547,9 @@ func (s *Service) prepareOutgoing(ctx context.Context, draftID int64, d Draft, r
 // queued already is ErrStaleDraft. A rule's send (rs) carries its marker
 // header and writes rs.stmts with the item, in one transaction.
 func (s *Service) enqueue(ctx context.Context, draftID, rev int64, checked []string, rs *ruleSend) error {
+	if s.opts.Peer {
+		return ErrPeer
+	}
 	if err := s.prepareSimpleLoginSend(ctx, draftID, rev); err != nil { // its network before the locks
 		return err
 	}

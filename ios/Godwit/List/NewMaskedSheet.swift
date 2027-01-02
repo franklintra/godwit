@@ -70,7 +70,7 @@ struct NewMaskedSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
         .interactiveDismissDisabled(isCreating)
         .onAppear { typesSite = true }
         .task(id: site) { await follow() }

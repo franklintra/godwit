@@ -292,6 +292,35 @@ func TestFollowConversationInterruptedDuringRead(t *testing.T) {
 	assert.Equal(t, "done", kinds[len(kinds)-1])
 }
 
+// The interrupt is saved, and its event not out yet: what is read has it, so
+// neither it nor what came before is sent again.
+func TestFollowConversationBeforeTheInterruptIsTold(t *testing.T) {
+	e := newApprovalEnv(t)
+	conv := e.newConv(t, "ask", 0)
+	e.srv.Script(testllm.Turn{Text: []string{"Let me see."}, Calls: []testllm.Call{{Name: "fake_draft", Args: `{"Subject":"One"}`}}}, testllm.Turn{Text: []string{"Finished."}})
+	var c Conversation
+	var ch <-chan WitEvent
+	e.s.ledger.beforeTell = func(int64) {
+		e.s.ledger.beforeTell = nil
+		got, evs, stop, err := e.s.FollowConversation(t.Context(), conv.ID)
+		if assert.NoError(t, err) {
+			c, ch = got, evs
+			t.Cleanup(stop)
+		}
+	}
+	evs := e.start(t, conv, "draft it")
+	require.Equal(t, "interrupted", evs[len(evs)-1].Kind)
+	require.True(t, c.Awaiting)
+	require.NoError(t, e.s.ResolveApproval(t.Context(), evs[len(evs)-1].Approvals[0].ID, true))
+	var kinds []string
+	for ev := range ch {
+		if kinds = append(kinds, ev.Kind); ev.Ends {
+			break
+		}
+	}
+	assert.Equal(t, []string{"text", "done"}, kinds)
+}
+
 // A run that starts and ends while FollowConversation reads is in what it
 // read: none of its events is sent after.
 func TestFollowConversationRunWithinRead(t *testing.T) {

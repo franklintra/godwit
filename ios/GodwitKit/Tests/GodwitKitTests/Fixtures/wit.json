@@ -1,0 +1,1922 @@
+[
+ {
+  "Name": "search",
+  "Events": [
+   {
+    "Kind": "start",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "context",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": [
+     {
+      "N": 1,
+      "MessageID": 1,
+      "Subject": "Plans",
+      "From": "Bob \u003cbob@x\u003e",
+      "Date": "2023-11-14T22:15:00Z",
+      "Suspect": false,
+      "Quote": "",
+      "Snippet": "snip",
+      "Gone": false,
+      "RunID": 1,
+      "CallID": "",
+      "Source": "quote"
+     }
+    ],
+    "Approvals": null
+   },
+   {
+    "Kind": "reasoning",
+    "Text": "**Le port**\n",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "reasoning",
+    "Text": "Il faut chercher.",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "Je ",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "cherche.",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "tool_call",
+    "Text": "",
+    "Call": {
+     "ID": "call_0_0",
+     "Name": "search_mail",
+     "Args": {
+      "query": "harbour"
+     }
+    },
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "tool_result",
+    "Text": "",
+    "Call": null,
+    "Result": {
+     "CallID": "call_0_0",
+     "Name": "search_mail",
+     "Output": {
+      "results": [
+       {
+        "cite": "\u003cmail id=\"1\"/\u003e",
+        "id": 1,
+        "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+       }
+      ]
+     },
+     "Error": ""
+    },
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": [
+     {
+      "N": 1,
+      "MessageID": 1,
+      "Subject": "Plans",
+      "From": "Bob \u003cbob@x\u003e",
+      "Date": "2023-11-14T22:15:00Z",
+      "Suspect": false,
+      "Quote": "",
+      "Snippet": "snip",
+      "Gone": false,
+      "RunID": 1,
+      "CallID": "call_0_0",
+      "Source": ""
+     }
+    ],
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "Vendredi, ",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "au port \u003cmail id=\"1\"/\u003e.",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "done",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 1,
+    "Turn": "1",
+    "Ends": true,
+    "Citations": null,
+    "Approvals": null
+   }
+  ],
+  "After": {
+   "ID": 1,
+   "Kind": "ask",
+   "Title": "Quand ?",
+   "Model": "",
+   "Effort": "",
+   "DraftID": 0,
+   "Turns": [
+    {
+     "ID": "1",
+     "Question": "Quand ?",
+     "Command": null,
+     "Quoted": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 1,
+       "CallID": "",
+       "Source": "quote"
+      }
+     ],
+     "Text": "Je cherche.\n\nVendredi, au port \u003cmail id=\"1\"/\u003e.",
+     "Reasoning": "**Le port**\nIl faut chercher.",
+     "Calls": [
+      {
+       "ID": "call_0_0",
+       "Name": "search_mail",
+       "Args": {
+        "query": "harbour"
+       },
+       "Result": {
+        "CallID": "call_0_0",
+        "Name": "search_mail",
+        "Output": {
+         "results": [
+          {
+           "cite": "\u003cmail id=\"1\"/\u003e",
+           "id": 1,
+           "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+          }
+         ]
+        },
+        "Error": ""
+       },
+       "Approval": null
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "reasoning",
+       "Text": "**Le port**\nIl faut chercher.",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Je cherche.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Vendredi, au port \u003cmail id=\"1\"/\u003e.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 0,
+       "CallID": "",
+       "Source": "",
+       "CallIDs": [
+        "call_0_0"
+       ],
+       "InContext": false
+      }
+     ],
+     "Runs": [
+      1
+     ],
+     "Elapsed": 380000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    }
+   ],
+   "ActiveRunID": 0,
+   "UpdatedAt": "2027-01-01T12:29:15Z",
+   "Usage": {
+    "Input": 0,
+    "Output": 0,
+    "Last": 0,
+    "Cached": 0
+   },
+   "HistoryUse": 0.01945,
+   "SummaryUse": 0,
+   "Compactable": false,
+   "Answering": false,
+   "Awaiting": false
+  }
+ },
+ {
+  "Name": "interrupted",
+  "Events": [
+   {
+    "Kind": "start",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "Je prépare.",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "tool_call",
+    "Text": "",
+    "Call": {
+     "ID": "call_2_0",
+     "Name": "create_draft",
+     "Args": {
+      "to": [
+       "Carol \u003ccarol@y.example\u003e"
+      ],
+      "subject": "Vendredi",
+      "html": "\u003cp\u003eBonjour\u003c/p\u003e"
+     }
+    },
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "tool_call",
+    "Text": "",
+    "Call": {
+     "ID": "call_2_1",
+     "Name": "unstar_mail",
+     "Args": {
+      "ids": [
+       1
+      ]
+     }
+    },
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "interrupted",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": [
+     {
+      "ID": "call_2_0",
+      "Name": "create_draft",
+      "Args": {
+       "html": "\u003cp\u003eBonjour\u003c/p\u003e",
+       "subject": "Vendredi",
+       "to": [
+        "Carol \u003ccarol@y.example\u003e"
+       ]
+      }
+     },
+     {
+      "ID": "call_2_1",
+      "Name": "unstar_mail",
+      "Args": {
+       "ids": [
+        1
+       ]
+      }
+     }
+    ],
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": true,
+    "Citations": null,
+    "Approvals": [
+     {
+      "ID": 1,
+      "RunID": 2,
+      "ConversationID": 1,
+      "Seq": 0,
+      "CallID": "call_2_0",
+      "Tool": "create_draft",
+      "Args": {
+       "account_id": 1,
+       "to": [
+        "Carol \u003ccarol@y.example\u003e"
+       ],
+       "cc": null,
+       "subject": "Vendredi",
+       "html": "\u003cp\u003eBonjour\u003c/p\u003e\u003cdiv data-godwit=\"signature\"\u003e\u003cp\u003eMe\u003c/p\u003e\u003c/div\u003e",
+       "format": "html"
+      },
+      "Summary": "New draft to Carol \u003ccarol@y.example\u003e: Vendredi",
+      "State": "pending",
+      "Error": "",
+      "Destinations": [],
+      "SessionAllow": true,
+      "DraftID": 0,
+      "DraftEdit": false
+     },
+     {
+      "ID": 2,
+      "RunID": 2,
+      "ConversationID": 1,
+      "Seq": 1,
+      "CallID": "call_2_1",
+      "Tool": "unstar_mail",
+      "Args": {
+       "action": "unstar_mail",
+       "ids": [
+        1
+       ],
+       "items": [
+        {
+         "id": 1,
+         "msg_id": 1,
+         "account_id": 1,
+         "subject": "Plans",
+         "from": "Bob \u003cbob@x\u003e",
+         "date": 1700000100
+        }
+       ],
+       "selected_ids": [
+        1
+       ]
+      },
+      "Summary": "Unstar 1 messages",
+      "State": "pending",
+      "Error": "",
+      "Destinations": [],
+      "SessionAllow": false,
+      "DraftID": 0,
+      "DraftEdit": false
+     }
+    ]
+   }
+  ],
+  "After": {
+   "ID": 1,
+   "Kind": "ask",
+   "Title": "Quand ?",
+   "Model": "",
+   "Effort": "",
+   "DraftID": 0,
+   "Turns": [
+    {
+     "ID": "1",
+     "Question": "Quand ?",
+     "Command": null,
+     "Quoted": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 1,
+       "CallID": "",
+       "Source": "quote"
+      }
+     ],
+     "Text": "Je cherche.\n\nVendredi, au port \u003cmail id=\"1\"/\u003e.",
+     "Reasoning": "**Le port**\nIl faut chercher.",
+     "Calls": [
+      {
+       "ID": "call_0_0",
+       "Name": "search_mail",
+       "Args": {
+        "query": "harbour"
+       },
+       "Result": {
+        "CallID": "call_0_0",
+        "Name": "search_mail",
+        "Output": {
+         "results": [
+          {
+           "cite": "\u003cmail id=\"1\"/\u003e",
+           "id": 1,
+           "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+          }
+         ]
+        },
+        "Error": ""
+       },
+       "Approval": null
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "reasoning",
+       "Text": "**Le port**\nIl faut chercher.",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Je cherche.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Vendredi, au port \u003cmail id=\"1\"/\u003e.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 0,
+       "CallID": "",
+       "Source": "",
+       "CallIDs": [
+        "call_0_0"
+       ],
+       "InContext": false
+      }
+     ],
+     "Runs": [
+      1
+     ],
+     "Elapsed": 380000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": false,
+     "Failed": ""
+    },
+    {
+     "ID": "5",
+     "Question": "Écris à Carol",
+     "Command": null,
+     "Quoted": [],
+     "Text": "Je prépare.",
+     "Reasoning": "",
+     "Calls": [
+      {
+       "ID": "call_2_0",
+       "Name": "create_draft",
+       "Args": {
+        "html": "\u003cp\u003eBonjour\u003c/p\u003e",
+        "subject": "Vendredi",
+        "to": [
+         "Carol \u003ccarol@y.example\u003e"
+        ]
+       },
+       "Result": null,
+       "Approval": {
+        "ID": 1,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 0,
+        "CallID": "call_2_0",
+        "Tool": "create_draft",
+        "Args": {
+         "account_id": 1,
+         "to": [
+          "Carol \u003ccarol@y.example\u003e"
+         ],
+         "cc": null,
+         "subject": "Vendredi",
+         "html": "\u003cp\u003eBonjour\u003c/p\u003e\u003cdiv data-godwit=\"signature\"\u003e\u003cp\u003eMe\u003c/p\u003e\u003c/div\u003e",
+         "format": "html"
+        },
+        "Summary": "New draft to Carol \u003ccarol@y.example\u003e: Vendredi",
+        "State": "pending",
+        "Error": "",
+        "Destinations": [],
+        "SessionAllow": true,
+        "DraftID": 0,
+        "DraftEdit": false
+       }
+      },
+      {
+       "ID": "call_2_1",
+       "Name": "unstar_mail",
+       "Args": {
+        "ids": [
+         1
+        ]
+       },
+       "Result": null,
+       "Approval": {
+        "ID": 2,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 1,
+        "CallID": "call_2_1",
+        "Tool": "unstar_mail",
+        "Args": {
+         "action": "unstar_mail",
+         "ids": [
+          1
+         ],
+         "items": [
+          {
+           "id": 1,
+           "msg_id": 1,
+           "account_id": 1,
+           "subject": "Plans",
+           "from": "Bob \u003cbob@x\u003e",
+           "date": 1700000100
+          }
+         ],
+         "selected_ids": [
+          1
+         ]
+        },
+        "Summary": "Unstar 1 messages",
+        "State": "pending",
+        "Error": "",
+        "Destinations": [],
+        "SessionAllow": false,
+        "DraftID": 0,
+        "DraftEdit": false
+       }
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "text",
+       "Text": "Je prépare.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 1
+      }
+     ],
+     "Approvals": [],
+     "Cited": [],
+     "Runs": [
+      2
+     ],
+     "Elapsed": 23000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": false,
+     "Failed": ""
+    }
+   ],
+   "ActiveRunID": 2,
+   "UpdatedAt": "2027-01-01T12:29:15Z",
+   "Usage": {
+    "Input": 0,
+    "Output": 0,
+    "Last": 0,
+    "Cached": 0
+   },
+   "HistoryUse": 0.026383333333333335,
+   "SummaryUse": 0,
+   "Compactable": false,
+   "Answering": false,
+   "Awaiting": true
+  }
+ },
+ {
+  "Name": "resumed",
+  "Events": [
+   {
+    "Kind": "text",
+    "Text": "C'est ",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "prêt.",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "done",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 2,
+    "Turn": "5",
+    "Ends": true,
+    "Citations": null,
+    "Approvals": null
+   }
+  ],
+  "After": {
+   "ID": 1,
+   "Kind": "ask",
+   "Title": "Quand ?",
+   "Model": "",
+   "Effort": "",
+   "DraftID": 0,
+   "Turns": [
+    {
+     "ID": "1",
+     "Question": "Quand ?",
+     "Command": null,
+     "Quoted": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 1,
+       "CallID": "",
+       "Source": "quote"
+      }
+     ],
+     "Text": "Je cherche.\n\nVendredi, au port \u003cmail id=\"1\"/\u003e.",
+     "Reasoning": "**Le port**\nIl faut chercher.",
+     "Calls": [
+      {
+       "ID": "call_0_0",
+       "Name": "search_mail",
+       "Args": {
+        "query": "harbour"
+       },
+       "Result": {
+        "CallID": "call_0_0",
+        "Name": "search_mail",
+        "Output": {
+         "results": [
+          {
+           "cite": "\u003cmail id=\"1\"/\u003e",
+           "id": 1,
+           "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+          }
+         ]
+        },
+        "Error": ""
+       },
+       "Approval": null
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "reasoning",
+       "Text": "**Le port**\nIl faut chercher.",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Je cherche.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Vendredi, au port \u003cmail id=\"1\"/\u003e.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 0,
+       "CallID": "",
+       "Source": "",
+       "CallIDs": [
+        "call_0_0"
+       ],
+       "InContext": false
+      }
+     ],
+     "Runs": [
+      1
+     ],
+     "Elapsed": 380000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    },
+    {
+     "ID": "5",
+     "Question": "Écris à Carol",
+     "Command": null,
+     "Quoted": [],
+     "Text": "Je prépare.\n\nC'est prêt.",
+     "Reasoning": "",
+     "Calls": [
+      {
+       "ID": "call_2_0",
+       "Name": "create_draft",
+       "Args": {
+        "html": "\u003cp\u003eBonjour\u003c/p\u003e",
+        "subject": "Vendredi",
+        "to": [
+         "Carol \u003ccarol@y.example\u003e"
+        ]
+       },
+       "Result": {
+        "CallID": "call_2_0",
+        "Name": "create_draft",
+        "Output": {
+         "created": true,
+         "draft_id": 1,
+         "subject": "Vendredi"
+        },
+        "Error": ""
+       },
+       "Approval": {
+        "ID": 1,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 0,
+        "CallID": "call_2_0",
+        "Tool": "create_draft",
+        "Args": {
+         "account_id": 1,
+         "to": [
+          "Carol \u003ccarol@y.example\u003e"
+         ],
+         "cc": null,
+         "subject": "Vendredi",
+         "html": "\u003cp\u003eBonjour\u003c/p\u003e\u003cdiv data-godwit=\"signature\"\u003e\u003cp\u003eMe\u003c/p\u003e\u003c/div\u003e",
+         "format": "html"
+        },
+        "Summary": "New draft to Carol \u003ccarol@y.example\u003e: Vendredi",
+        "State": "done",
+        "Error": "",
+        "Destinations": [],
+        "SessionAllow": true,
+        "DraftID": 1,
+        "DraftEdit": false
+       }
+      },
+      {
+       "ID": "call_2_1",
+       "Name": "unstar_mail",
+       "Args": {
+        "ids": [
+         1
+        ]
+       },
+       "Result": {
+        "CallID": "call_2_1",
+        "Name": "unstar_mail",
+        "Output": {
+         "error": "rejected by the user"
+        },
+        "Error": ""
+       },
+       "Approval": {
+        "ID": 2,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 1,
+        "CallID": "call_2_1",
+        "Tool": "unstar_mail",
+        "Args": {
+         "action": "unstar_mail",
+         "ids": [
+          1
+         ],
+         "items": [
+          {
+           "id": 1,
+           "msg_id": 1,
+           "account_id": 1,
+           "subject": "Plans",
+           "from": "Bob \u003cbob@x\u003e",
+           "date": 1700000100
+          }
+         ],
+         "selected_ids": [
+          1
+         ]
+        },
+        "Summary": "Unstar 1 messages",
+        "State": "rejected",
+        "Error": "rejected by the user",
+        "Destinations": [],
+        "SessionAllow": false,
+        "DraftID": 0,
+        "DraftEdit": false
+       }
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "text",
+       "Text": "Je prépare.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 1
+      },
+      {
+       "Kind": "text",
+       "Text": "C'est prêt.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [],
+     "Runs": [
+      2
+     ],
+     "Elapsed": 47000000,
+     "Masked": 1,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    }
+   ],
+   "ActiveRunID": 0,
+   "UpdatedAt": "2027-01-01T12:29:15Z",
+   "Usage": {
+    "Input": 0,
+    "Output": 0,
+    "Last": 0,
+    "Cached": 0
+   },
+   "HistoryUse": 0.0318,
+   "SummaryUse": 0,
+   "Compactable": false,
+   "Answering": false,
+   "Awaiting": false
+  }
+ },
+ {
+  "Name": "stopped",
+  "Events": [
+   {
+    "Kind": "start",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 3,
+    "Turn": "10",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "À moitié",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 3,
+    "Turn": "10",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "error",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": {
+     "Code": "canceled",
+     "Msg": "the run was cancelled",
+     "Detail": ""
+    },
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 3,
+    "Turn": "10",
+    "Ends": true,
+    "Citations": null,
+    "Approvals": null
+   }
+  ],
+  "After": {
+   "ID": 1,
+   "Kind": "ask",
+   "Title": "Quand ?",
+   "Model": "",
+   "Effort": "",
+   "DraftID": 0,
+   "Turns": [
+    {
+     "ID": "1",
+     "Question": "Quand ?",
+     "Command": null,
+     "Quoted": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 1,
+       "CallID": "",
+       "Source": "quote"
+      }
+     ],
+     "Text": "Je cherche.\n\nVendredi, au port \u003cmail id=\"1\"/\u003e.",
+     "Reasoning": "**Le port**\nIl faut chercher.",
+     "Calls": [
+      {
+       "ID": "call_0_0",
+       "Name": "search_mail",
+       "Args": {
+        "query": "harbour"
+       },
+       "Result": {
+        "CallID": "call_0_0",
+        "Name": "search_mail",
+        "Output": {
+         "results": [
+          {
+           "cite": "\u003cmail id=\"1\"/\u003e",
+           "id": 1,
+           "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+          }
+         ]
+        },
+        "Error": ""
+       },
+       "Approval": null
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "reasoning",
+       "Text": "**Le port**\nIl faut chercher.",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Je cherche.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Vendredi, au port \u003cmail id=\"1\"/\u003e.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 0,
+       "CallID": "",
+       "Source": "",
+       "CallIDs": [
+        "call_0_0"
+       ],
+       "InContext": false
+      }
+     ],
+     "Runs": [
+      1
+     ],
+     "Elapsed": 380000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    },
+    {
+     "ID": "5",
+     "Question": "Écris à Carol",
+     "Command": null,
+     "Quoted": [],
+     "Text": "Je prépare.\n\nC'est prêt.",
+     "Reasoning": "",
+     "Calls": [
+      {
+       "ID": "call_2_0",
+       "Name": "create_draft",
+       "Args": {
+        "html": "\u003cp\u003eBonjour\u003c/p\u003e",
+        "subject": "Vendredi",
+        "to": [
+         "Carol \u003ccarol@y.example\u003e"
+        ]
+       },
+       "Result": {
+        "CallID": "call_2_0",
+        "Name": "create_draft",
+        "Output": {
+         "created": true,
+         "draft_id": 1,
+         "subject": "Vendredi"
+        },
+        "Error": ""
+       },
+       "Approval": {
+        "ID": 1,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 0,
+        "CallID": "call_2_0",
+        "Tool": "create_draft",
+        "Args": {
+         "account_id": 1,
+         "to": [
+          "Carol \u003ccarol@y.example\u003e"
+         ],
+         "cc": null,
+         "subject": "Vendredi",
+         "html": "\u003cp\u003eBonjour\u003c/p\u003e\u003cdiv data-godwit=\"signature\"\u003e\u003cp\u003eMe\u003c/p\u003e\u003c/div\u003e",
+         "format": "html"
+        },
+        "Summary": "New draft to Carol \u003ccarol@y.example\u003e: Vendredi",
+        "State": "done",
+        "Error": "",
+        "Destinations": [],
+        "SessionAllow": true,
+        "DraftID": 1,
+        "DraftEdit": false
+       }
+      },
+      {
+       "ID": "call_2_1",
+       "Name": "unstar_mail",
+       "Args": {
+        "ids": [
+         1
+        ]
+       },
+       "Result": {
+        "CallID": "call_2_1",
+        "Name": "unstar_mail",
+        "Output": {
+         "error": "rejected by the user"
+        },
+        "Error": ""
+       },
+       "Approval": {
+        "ID": 2,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 1,
+        "CallID": "call_2_1",
+        "Tool": "unstar_mail",
+        "Args": {
+         "action": "unstar_mail",
+         "ids": [
+          1
+         ],
+         "items": [
+          {
+           "id": 1,
+           "msg_id": 1,
+           "account_id": 1,
+           "subject": "Plans",
+           "from": "Bob \u003cbob@x\u003e",
+           "date": 1700000100
+          }
+         ],
+         "selected_ids": [
+          1
+         ]
+        },
+        "Summary": "Unstar 1 messages",
+        "State": "rejected",
+        "Error": "rejected by the user",
+        "Destinations": [],
+        "SessionAllow": false,
+        "DraftID": 0,
+        "DraftEdit": false
+       }
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "text",
+       "Text": "Je prépare.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 1
+      },
+      {
+       "Kind": "text",
+       "Text": "C'est prêt.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [],
+     "Runs": [
+      2
+     ],
+     "Elapsed": 47000000,
+     "Masked": 1,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    }
+   ],
+   "ActiveRunID": 0,
+   "UpdatedAt": "2027-01-01T12:29:15Z",
+   "Usage": {
+    "Input": 0,
+    "Output": 0,
+    "Last": 0,
+    "Cached": 0
+   },
+   "HistoryUse": 0.0318,
+   "SummaryUse": 0,
+   "Compactable": false,
+   "Answering": false,
+   "Awaiting": false
+  }
+ },
+ {
+  "Name": "failed",
+  "Events": [
+   {
+    "Kind": "start",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 4,
+    "Turn": "10",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "error",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": {
+     "Code": "unauthorized",
+     "Msg": "the model service rejected the API key",
+     "Detail": ""
+    },
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 4,
+    "Turn": "10",
+    "Ends": true,
+    "Citations": null,
+    "Approvals": null
+   }
+  ],
+  "After": {
+   "ID": 1,
+   "Kind": "ask",
+   "Title": "Quand ?",
+   "Model": "",
+   "Effort": "",
+   "DraftID": 0,
+   "Turns": [
+    {
+     "ID": "1",
+     "Question": "Quand ?",
+     "Command": null,
+     "Quoted": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 1,
+       "CallID": "",
+       "Source": "quote"
+      }
+     ],
+     "Text": "Je cherche.\n\nVendredi, au port \u003cmail id=\"1\"/\u003e.",
+     "Reasoning": "**Le port**\nIl faut chercher.",
+     "Calls": [
+      {
+       "ID": "call_0_0",
+       "Name": "search_mail",
+       "Args": {
+        "query": "harbour"
+       },
+       "Result": {
+        "CallID": "call_0_0",
+        "Name": "search_mail",
+        "Output": {
+         "results": [
+          {
+           "cite": "\u003cmail id=\"1\"/\u003e",
+           "id": 1,
+           "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+          }
+         ]
+        },
+        "Error": ""
+       },
+       "Approval": null
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "reasoning",
+       "Text": "**Le port**\nIl faut chercher.",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Je cherche.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Vendredi, au port \u003cmail id=\"1\"/\u003e.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 0,
+       "CallID": "",
+       "Source": "",
+       "CallIDs": [
+        "call_0_0"
+       ],
+       "InContext": false
+      }
+     ],
+     "Runs": [
+      1
+     ],
+     "Elapsed": 380000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    },
+    {
+     "ID": "5",
+     "Question": "Écris à Carol",
+     "Command": null,
+     "Quoted": [],
+     "Text": "Je prépare.\n\nC'est prêt.",
+     "Reasoning": "",
+     "Calls": [
+      {
+       "ID": "call_2_0",
+       "Name": "create_draft",
+       "Args": {
+        "html": "\u003cp\u003eBonjour\u003c/p\u003e",
+        "subject": "Vendredi",
+        "to": [
+         "Carol \u003ccarol@y.example\u003e"
+        ]
+       },
+       "Result": {
+        "CallID": "call_2_0",
+        "Name": "create_draft",
+        "Output": {
+         "created": true,
+         "draft_id": 1,
+         "subject": "Vendredi"
+        },
+        "Error": ""
+       },
+       "Approval": {
+        "ID": 1,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 0,
+        "CallID": "call_2_0",
+        "Tool": "create_draft",
+        "Args": {
+         "account_id": 1,
+         "to": [
+          "Carol \u003ccarol@y.example\u003e"
+         ],
+         "cc": null,
+         "subject": "Vendredi",
+         "html": "\u003cp\u003eBonjour\u003c/p\u003e\u003cdiv data-godwit=\"signature\"\u003e\u003cp\u003eMe\u003c/p\u003e\u003c/div\u003e",
+         "format": "html"
+        },
+        "Summary": "New draft to Carol \u003ccarol@y.example\u003e: Vendredi",
+        "State": "done",
+        "Error": "",
+        "Destinations": [],
+        "SessionAllow": true,
+        "DraftID": 1,
+        "DraftEdit": false
+       }
+      },
+      {
+       "ID": "call_2_1",
+       "Name": "unstar_mail",
+       "Args": {
+        "ids": [
+         1
+        ]
+       },
+       "Result": {
+        "CallID": "call_2_1",
+        "Name": "unstar_mail",
+        "Output": {
+         "error": "rejected by the user"
+        },
+        "Error": ""
+       },
+       "Approval": {
+        "ID": 2,
+        "RunID": 2,
+        "ConversationID": 1,
+        "Seq": 1,
+        "CallID": "call_2_1",
+        "Tool": "unstar_mail",
+        "Args": {
+         "action": "unstar_mail",
+         "ids": [
+          1
+         ],
+         "items": [
+          {
+           "id": 1,
+           "msg_id": 1,
+           "account_id": 1,
+           "subject": "Plans",
+           "from": "Bob \u003cbob@x\u003e",
+           "date": 1700000100
+          }
+         ],
+         "selected_ids": [
+          1
+         ]
+        },
+        "Summary": "Unstar 1 messages",
+        "State": "rejected",
+        "Error": "rejected by the user",
+        "Destinations": [],
+        "SessionAllow": false,
+        "DraftID": 0,
+        "DraftEdit": false
+       }
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "text",
+       "Text": "Je prépare.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 1
+      },
+      {
+       "Kind": "text",
+       "Text": "C'est prêt.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [],
+     "Runs": [
+      2
+     ],
+     "Elapsed": 47000000,
+     "Masked": 1,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    },
+    {
+     "ID": "failed",
+     "Question": "Et là ?",
+     "Command": null,
+     "Quoted": [],
+     "Text": "",
+     "Reasoning": "",
+     "Calls": null,
+     "Steps": null,
+     "Approvals": null,
+     "Cited": null,
+     "Runs": null,
+     "Elapsed": 0,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "0001-01-01T00:00:00Z",
+     "Answered": "0001-01-01T00:00:00Z",
+     "CanAskAgain": false,
+     "Failed": "ai:unauthorized"
+    }
+   ],
+   "ActiveRunID": 0,
+   "UpdatedAt": "2027-01-01T12:29:15Z",
+   "Usage": {
+    "Input": 0,
+    "Output": 0,
+    "Last": 0,
+    "Cached": 0
+   },
+   "HistoryUse": 0.0318,
+   "SummaryUse": 0,
+   "Compactable": false,
+   "Answering": false,
+   "Awaiting": false
+  }
+ },
+ {
+  "Name": "again",
+  "Events": [
+   {
+    "Kind": "start",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 5,
+    "Turn": "10",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "text",
+    "Text": "Autrement.",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 5,
+    "Turn": "10",
+    "Ends": false,
+    "Citations": null,
+    "Approvals": null
+   },
+   {
+    "Kind": "done",
+    "Text": "",
+    "Call": null,
+    "Result": null,
+    "Interrupts": null,
+    "Err": null,
+    "Model": "",
+    "ConversationID": 1,
+    "RunID": 5,
+    "Turn": "10",
+    "Ends": true,
+    "Citations": null,
+    "Approvals": null
+   }
+  ],
+  "After": {
+   "ID": 1,
+   "Kind": "ask",
+   "Title": "Quand ?",
+   "Model": "",
+   "Effort": "",
+   "DraftID": 0,
+   "Turns": [
+    {
+     "ID": "1",
+     "Question": "Quand ?",
+     "Command": null,
+     "Quoted": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 1,
+       "CallID": "",
+       "Source": "quote"
+      }
+     ],
+     "Text": "Je cherche.\n\nVendredi, au port \u003cmail id=\"1\"/\u003e.",
+     "Reasoning": "**Le port**\nIl faut chercher.",
+     "Calls": [
+      {
+       "ID": "call_0_0",
+       "Name": "search_mail",
+       "Args": {
+        "query": "harbour"
+       },
+       "Result": {
+        "CallID": "call_0_0",
+        "Name": "search_mail",
+        "Output": {
+         "results": [
+          {
+           "cite": "\u003cmail id=\"1\"/\u003e",
+           "id": 1,
+           "mail": "\u003cuntrusted_email source=\"mail:1\"\u003e\nSubject: Plans\nFrom: Bob \u003cbob@x\u003e\nDate: 2023-11-14T22:15:00Z\n\nsnip\n\u003c/untrusted_email\u003e"
+          }
+         ]
+        },
+        "Error": ""
+       },
+       "Approval": null
+      }
+     ],
+     "Steps": [
+      {
+       "Kind": "reasoning",
+       "Text": "**Le port**\nIl faut chercher.",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Je cherche.",
+       "Call": 0
+      },
+      {
+       "Kind": "call",
+       "Text": "",
+       "Call": 0
+      },
+      {
+       "Kind": "text",
+       "Text": "Vendredi, au port \u003cmail id=\"1\"/\u003e.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [
+      {
+       "N": 1,
+       "MessageID": 1,
+       "Subject": "Plans",
+       "From": "Bob \u003cbob@x\u003e",
+       "Date": "2023-11-14T22:15:00Z",
+       "Suspect": false,
+       "Quote": "",
+       "Snippet": "snip",
+       "Gone": false,
+       "RunID": 0,
+       "CallID": "",
+       "Source": "",
+       "CallIDs": [
+        "call_0_0"
+       ],
+       "InContext": false
+      }
+     ],
+     "Runs": [
+      1
+     ],
+     "Elapsed": 380000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    },
+    {
+     "ID": "10",
+     "Question": "Écris plutôt à Dan",
+     "Command": null,
+     "Quoted": [],
+     "Text": "Autrement.",
+     "Reasoning": "",
+     "Calls": [],
+     "Steps": [
+      {
+       "Kind": "text",
+       "Text": "Autrement.",
+       "Call": 0
+      }
+     ],
+     "Approvals": [],
+     "Cited": [],
+     "Runs": [
+      5
+     ],
+     "Elapsed": 19000000,
+     "Masked": 0,
+     "Warned": 0,
+     "Asked": "2027-01-01T12:29:15Z",
+     "Answered": "2027-01-01T12:29:15Z",
+     "CanAskAgain": true,
+     "Failed": ""
+    }
+   ],
+   "ActiveRunID": 0,
+   "UpdatedAt": "2027-01-01T12:29:15Z",
+   "Usage": {
+    "Input": 0,
+    "Output": 0,
+    "Last": 0,
+    "Cached": 0
+   },
+   "HistoryUse": 0.021266666666666666,
+   "SummaryUse": 0,
+   "Compactable": false,
+   "Answering": false,
+   "Awaiting": false
+  }
+ }
+]

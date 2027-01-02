@@ -54,7 +54,7 @@ struct SnoozeSheet: View {
             .navigationTitle(until == nil ? "Mettre en attente" : "Changer l'heure").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annuler", role: .cancel) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .choiceFrame()
         .onAppear { picked = until.flatMap { $0 > now ? $0 : nil } ?? now.addingTimeInterval(24 * 3600) }
         .task { await offer() }
         .task { isSilent = await Snoozes.areRefused() }

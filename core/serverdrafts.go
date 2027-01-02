@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -54,10 +54,23 @@ const ServerDraftIdle = 30 * time.Second
 // Drafts folder on its account's server.
 var ErrNotServerDraft = errors.New("the message is not a draft on the server")
 
+// draftCopyID starts the Message-ID of a draft's server copy, its uid and a
+// dot follow: the user's other Godwits tell from it that it is a draft they
+// have (ADR 0078).
+const draftCopyID = "godwit-draft."
+
+// draftUIDSize is how long a draft's uid is.
+const draftUIDSize = 26
+
+// knownCopy is the condition on messages alias m that it is the copy that one
+// of the user's devices made of a draft the Godwit account has, or had.
+const knownCopy = `(m.message_id >= '` + draftCopyID + `' AND m.message_id < 'godwit-draft/'
+	AND substr(m.message_id, 14, 26) IN (SELECT name FROM sync_records WHERE kind = 'draft'))` // after draftCopyID, draftUIDSize long
+
 // notServerDraft is the condition on messages alias m that it is not the
 // server copy of a draft (its Message-ID or local row a server_drafts row's).
-const notServerDraft = `NOT EXISTS (SELECT 1 FROM server_drafts sd WHERE sd.account_id = m.account_id
-	AND (sd.message_id = m.id OR sd.message_id_hdr != '' AND sd.message_id_hdr = m.message_id))`
+const notServerDraft = `(NOT EXISTS (SELECT 1 FROM server_drafts sd WHERE sd.account_id = m.account_id
+	AND (sd.message_id = m.id OR sd.message_id_hdr != '' AND sd.message_id_hdr = m.message_id)) AND IFNULL(NOT ` + knownCopy + `, 1))`
 
 // serverCopyHere is the condition on server_drafts alias sd that local
 // storage holds its copy at a server location in the folder it was stored in.
@@ -93,6 +106,7 @@ func (sd serverDraft) at(ref string) backend.Location {
 // unchanged for ServerDraftIdle, and remove the copy an account it left
 // holds. It changes nothing for an account that keeps drafts local.
 func (s *Service) draftChanged(ctx context.Context, draftID int64) {
+	s.touchAccount()
 	rows, err := s.db.Query(ctx, `SELECT a.id FROM accounts a WHERE a.id IN (SELECT account_id FROM drafts WHERE id = ?) AND a.server_drafts = 1
 		UNION SELECT account_id FROM server_drafts WHERE draft_id = ?`, draftID, draftID)
 	if err != nil {
@@ -172,6 +186,11 @@ func (s *Service) syncServerDrafts(ctx context.Context, recv backend.Receiver, a
 	if err != nil || !acc.ServerDrafts && len(held.Values) == 0 {
 		return err
 	}
+	keep, err := s.keepsCopies(ctx, acc)
+	if err != nil || !keep && len(held.Values) == 0 {
+		return err
+	}
+	acc.ServerDrafts = acc.ServerDrafts && keep
 	if err := s.settleAppends(ctx, recv, accountID); err != nil {
 		return err
 	}
@@ -193,6 +212,34 @@ func (s *Service) syncServerDrafts(ctx context.Context, recv backend.Receiver, a
 		OR sd.state = 'failed' AND (sd.draft_id IS NULL OR EXISTS (SELECT 1 FROM server_drafts n WHERE n.draft_id = sd.draft_id
 			AND n.account_id = sd.account_id AND n.state = 'stored' AND n.id > sd.id)))`, accountID)
 	return err
+}
+
+// keepsCopies is whether this device keeps acc's drafts on its server. Of the
+// devices of a Godwit account one does (ADR 0078), so that a draft has one
+// copy there: this one then also removes those that another left behind, and
+// gives its own the Message-ID that the others know them by. A device that no
+// longer does takes its copies away. Until the account says who, no one does.
+func (s *Service) keepsCopies(ctx context.Context, acc Account) (bool, error) {
+	owner, me, err := s.copiesOwner(ctx, acc.Email)
+	if err != nil || me == "" {
+		return err == nil, err
+	}
+	if owner != me {
+		if owner != "" {
+			_, err = s.db.Execute(ctx, "UPDATE server_drafts SET draft_id = NULL WHERE account_id = ? AND state IN ('stored', 'failed', 'gone')", acc.ID)
+		}
+		return false, err
+	}
+	// One that came within the hour may be from a device that has not heard yet.
+	_, err = s.db.Transaction(ctx, []sqlite.Statement{
+		{SQL: "UPDATE server_drafts SET revision = 0 WHERE account_id = ? AND state = 'stored' AND revision > 0 AND message_id_hdr NOT LIKE ? || '%'", Args: []any{acc.ID, draftCopyID}},
+		{SQL: `INSERT INTO server_drafts(account_id, draft_id, token, message_id_hdr, message_id, revision, folder, server_ref, state, seen, created_at)
+			SELECT m.account_id, NULL, substr(m.message_id, ?, ?), m.message_id, m.id, 0, f.server_ref, l.server_ref, 'stored', 1, ?
+			FROM messages m JOIN message_locations l ON l.message_id = m.id JOIN folders f ON f.id = l.folder_id
+			WHERE m.account_id = ? AND f.role = 'drafts' AND f.server_ref IS NOT NULL AND l.server_ref IS NOT NULL AND m.date < ? AND ` + knownCopy + `
+			AND NOT EXISTS (SELECT 1 FROM server_drafts sd WHERE sd.account_id = m.account_id AND sd.message_id_hdr = m.message_id)`,
+			Args: []any{len(draftCopyID) + 1, draftUIDSize, s.clk().Now().Unix(), acc.ID, s.clk().Now().Add(-time.Hour).Unix()}}})
+	return true, err
 }
 
 // settleAppends looks for the copies whose APPEND was cut off: one the
@@ -255,19 +302,6 @@ func (s *Service) storeDueDrafts(ctx context.Context, recv backend.Receiver, acc
 	return nil
 }
 
-// draftToken is the X-Godwit-Draft-ID of the draft's copies, a new one if it
-// has none yet.
-func (s *Service) draftToken(ctx context.Context, draftID int64) (string, error) {
-	rows, err := s.db.Query(ctx, "SELECT token FROM server_drafts WHERE draft_id = ? ORDER BY id DESC LIMIT 1", draftID)
-	if err != nil {
-		return "", err
-	}
-	if len(rows.Values) > 0 {
-		return store.Str(rows.Values[0][0]), nil
-	}
-	return strings.ToLower(rand.Text()), nil
-}
-
 // storeDraft APPENDs the draft as it is now to folder. The row is written
 // first, as appending: a crash during the APPEND leaves it for
 // settleAppends, and the copy is hidden from the lists from the start. A
@@ -280,7 +314,7 @@ func (s *Service) storeDraft(ctx context.Context, recv backend.Receiver, acc Acc
 	if err != nil {
 		return err
 	}
-	token, err := s.draftToken(ctx, draftID)
+	token, err := s.draftUID(ctx, draftID)
 	if err != nil {
 		return err
 	}
@@ -347,7 +381,7 @@ func (s *Service) serverDraftRaw(ctx context.Context, d Draft, token string) ([]
 	// From as enqueue sends it: the account's or its 发件身份's (GetDraft).
 	o := mail.Outgoing{From: d.From, ReplyTo: d.ReplyTo,
 		To: d.To, Cc: d.Cc, Bcc: d.Bcc, Subject: d.Subject, HTML: d.HTML, Draft: true,
-		Header: map[string]string{DraftIDHeader: token}}
+		IDPrefix: draftCopyID + token + ".", Header: map[string]string{DraftIDHeader: token}}
 	files, err := s.draftFiles(ctx, d.ID)
 	if err != nil {
 		return nil, "", err
@@ -977,11 +1011,19 @@ func (s *Service) OpenServerDraft(ctx context.Context, messageID int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
+	uid, err := s.openedUID(ctx, accountID, mid, raw)
+	if err != nil {
+		return 0, err
+	}
 	d, err = s.createDraft(ctx, d, files, false)
 	if err != nil {
 		return 0, err
 	}
-	token, err := s.draftToken(ctx, d.ID)
+	_, err = s.db.Execute(ctx, "UPDATE drafts SET uid = ? WHERE id = ? AND uid = ''", uid, d.ID)
+	token := ""
+	if err == nil {
+		token, err = s.draftUID(ctx, d.ID)
+	}
 	if err == nil {
 		_, err = s.db.Execute(ctx, `INSERT INTO server_drafts(account_id, draft_id, token, message_id_hdr, message_id, revision, folder, server_ref, state, seen, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stored', 1, ?)`, accountID, d.ID, token, mid, messageID, d.Revision, string(folder), ref, s.clk().Now().Unix())
@@ -991,6 +1033,38 @@ func (s *Service) OpenServerDraft(ctx context.Context, messageID int64) (int64, 
 	}
 	s.bus.Publish(events.Event{Type: events.MessagesChanged, AccountID: accountID}) // the message leaves the lists
 	return d.ID, nil
+}
+
+// openedUID is what the draft made of message mid is called: what the message
+// says, or what follows from it, so that two devices that open the same one
+// have one draft. A name that means another draft already is not taken.
+func (s *Service) openedUID(ctx context.Context, accountID int64, mid string, raw []byte) (string, error) {
+	uid := headerValue(headerBlock(raw), DraftIDHeader)
+	if len(uid) != draftUIDSize || strings.ContainsFunc(uid, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
+		acc, err := s.account(ctx, accountID)
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256([]byte("draft\n" + emailKey(acc.Email) + "\n" + mid))
+		uid = syncName(sum[:])
+	}
+	rows, err := s.db.Query(ctx, "SELECT 1 FROM drafts WHERE uid = ? UNION ALL SELECT 1 FROM sync_records WHERE kind = 'draft' AND name = ? AND (local_id != 0 OR gone = 1) LIMIT 1", uid, uid)
+	if err != nil {
+		return "", err
+	}
+	if mid == "" || len(rows.Values) > 0 {
+		uid = strings.ToLower(randText())
+	}
+	return uid, nil
+}
+
+// headerBlock is raw's header fields.
+func headerBlock(raw []byte) []byte {
+	if i := bytes.Index(raw, []byte("\r\n\r\n")); i >= 0 {
+		return raw[:i]
+	}
+	head, _, _ := bytes.Cut(raw, []byte("\n\n"))
+	return head
 }
 
 // serverDraftOf is the draft whose copy the message is, 0 for none.

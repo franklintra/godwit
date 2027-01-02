@@ -61,6 +61,7 @@ struct OutboxListView: View {
             .buttonStyle(.bordered).font(.subheadline)
         }
         .padding(.vertical, 4)
+        .rowFrame(leavesDot: true)
     }
 
     /// The desktop's choices (app/outbox.go, outboxActions).
@@ -69,7 +70,7 @@ struct OutboxListView: View {
         switch item.state {
         case "queued":
             if item.nextAttempt.date > now { Button("Réessayer") { resolve(entry, "retry_now") } }
-            if item.draftID != 0 {
+            if item.draftID != 0 || item.invitation {
                 if Self.isScheduled(item) { Button("Modifier") { cancel(entry, edit: true) } }
                 Button("Annuler l'envoi") { cancel(entry, edit: false) }
             }
@@ -96,7 +97,7 @@ struct OutboxListView: View {
         var said = switch item.state {
         case "queued" where item.nextAttempt.date > now: "Nouvel essai à \(text.time(item.nextAttempt.date))"
         case "queued" where Self.isScheduled(item) && item.sendAt.date > now: "Envoi prévu le \(text.moment(item.sendAt.date))"
-        case "queued" where item.draftID != 0 && item.attempts == 0 && item.sendAfter.date > now: "Envoi imminent, encore annulable"
+        case "queued" where (item.draftID != 0 || item.invitation) && item.attempts == 0 && item.sendAfter.date > now: "Envoi imminent, encore annulable"
         case "queued": "En attente d'envoi"
         case "sending": "Envoi en cours"
         case "sent", "archiving": "Envoyé, classement dans Envoyés"
@@ -113,6 +114,8 @@ struct OutboxListView: View {
     private func failure(_ item: Core.OutboxItem) -> String {
         guard let f = item.failure else { return item.lastError.isEmpty ? "Échec de l'envoi" : item.lastError }
         if f.reason == "expired" { return "Non envoyé : il a attendu trop longtemps" }
+        // The engine asks before a mail leaves that another device may have sent too (ADR 0078).
+        if f.reason == "unconfirmed" { return "Non envoyé : le compte Godwit ne répond pas, et un autre appareil l'a peut-être déjà envoyé. « Renvoyer » l'envoie quand même." }
         if f.message == Self.noSubmission { return "La connexion de ce compte ne permet pas d'envoyer. Dans ses réglages, mettez un jeton d'API qui autorise l'envoi." }
         let why = if ["5.3.4", "5.2.3"].contains(f.enhanced) || f.code == 552 && f.stage == "DATA" { "Le message est trop volumineux" }
         else if f.stage == "RCPT", !f.recipient.isEmpty { "Le serveur a refusé le destinataire \(f.recipient)" }
@@ -128,7 +131,7 @@ struct OutboxListView: View {
     private func cancel(_ entry: Entry, edit: Bool) {
         change { try await model.engine.cancelOutbox(id: entry.id) } then: {
             if edit { router.sheet = .compose(.init(start: .draft(entry.item.draftID))) }
-            else { model.actions.show(.init(text: "Envoi annulé : le message est dans les brouillons")) }
+            else { model.actions.show(.init(text: entry.item.invitation ? "Réponse annulée" : "Envoi annulé : le message est dans les brouillons")) }
         }
     }
 

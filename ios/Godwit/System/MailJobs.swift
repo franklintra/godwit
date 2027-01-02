@@ -82,7 +82,10 @@ final class MailJobs {
             // No draft could be made: the sheet starts from the words themselves.
             (request.to, request.subject, request.text) = (job.mail.from.isEmpty ? [] : [job.mail.from], job.mail.subject, job.text)
         }
-        Router.shared.sheet = .compose(request)
+        let router = Router.shared
+        router.sheet = .compose(request)
+        // Nothing there: the draft has a window of its own.
+        if router.sheet != nil { Windows.shared.raise(router) }
     }
 
     // MARK: Doing it
@@ -192,8 +195,8 @@ final class MailJobs {
             if let items = try? await engine.listOutbox(accountID: job.accountID) {
                 let item = items.first { job.outboxID == nil ? $0.draftID == job.draftID : $0.id == job.outboxID }
                 switch item?.state {
-                case nil where job.outboxID == nil:
-                    // Never queued, unless the draft is gone: then it went out.
+                case nil:
+                    // Never queued, or taken back on another device; unless the draft is gone: then it went out.
                     if let id = job.draftID, (try? await engine.getDraft(id: id)) != nil { await leave(job) } else { finish(job) }
                     return
                 case "queued", "sending":
@@ -206,7 +209,7 @@ final class MailJobs {
                 case "send_uncertain":
                     finish(job)
                     return await tell("Réponse peut-être envoyée", "La connexion a été coupée pendant l'envoi de votre réponse\(who(job)). Vérifiez la boîte d'envoi de Godwit.")
-                default: return finish(job)
+                default: return finish(job) // sent: its copy is being filed
                 }
             }
             guard timeLeft > 4, Date.now < end else { return BackgroundRefresh.schedule(after: 60) }

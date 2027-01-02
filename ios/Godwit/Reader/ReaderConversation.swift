@@ -10,6 +10,8 @@ final class ReaderConversation {
     /// The one mail of it that the list's row was: the reader opens it and acts on it alone.
     let messageID: Int?
     @ObservationIgnored let model: AppModel
+    /// What Wit made of it, when asked.
+    @ObservationIgnored let wit: WitReading
     private(set) var thread: Core.Thread?
     private(set) var labels: [Core.AppliedLabel] = []
     /// Oldest first.
@@ -28,7 +30,7 @@ final class ReaderConversation {
 
     var engine: Engine { model.engine }
 
-    init(id: Int, messageID: Int?, model: AppModel) { (self.id, self.messageID, self.model) = (id, messageID, model) }
+    init(id: Int, messageID: Int?, model: AppModel) { (self.id, self.messageID, self.model, wit) = (id, messageID, model, Wit.shared.reading(of: id)) }
 
     // MARK: Reading
 

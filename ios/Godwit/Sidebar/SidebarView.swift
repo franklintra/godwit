@@ -8,11 +8,13 @@ struct SidebarView: View {
     @Environment(Router.self) private var router
     @Environment(\.windowWidth) private var width
     @State private var counts = SidebarCounts()
+    @FocusState private var isFocused: Bool
     @AppStorage("sidebarOpen") private var folds = Folds()
 
     var body: some View {
         List(selection: choice) {
             trouble
+            Section { line(.wit, "Wit", "sparkles", 0) }
             unified
             views
             labels
@@ -31,14 +33,31 @@ struct SidebarView: View {
                 }
                 .listSectionSpacing(.compact)
             }
+            // Those of the user's other devices: their passwords come by the code, never by the Godwit account.
+            ForEach(GodwitAccount.shared.state.toConnect, id: \.email) { account in
+                Section { ToConnectRow(account: account).selectionDisabled() }.listSectionSpacing(.compact)
+            }
         }
         .listStyle(.sidebar)
+        .focused($isFocused)
+        // The arrows cross to the list and back, as on the Mac.
+        .onKeyPress(.rightArrow) {
+            guard width == .regular else { return .ignored }
+            router.focusNext = .list
+            return .handled
+        }
+        .onChange(of: router.focusNext) { _, next in
+            guard next == .sidebar else { return }
+            (router.focusNext, isFocused) = (nil, true)
+        }
         .navigationTitle("Boîtes")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { Button("Réglages", systemImage: "gear") { router.sheet = .settings(account: nil) } }
             ToolbarItem(placement: .bottomBar) { SyncLine() }.sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) { Button("Nouveau message", systemImage: "square.and.pencil") { router.sheet = .compose(.new()) } }
+            if width == .compact {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { Button("Nouveau message", systemImage: "square.and.pencil") { router.sheet = .compose(.new()) } }
+            }
         }
         .refreshable { await model.syncAll() }
         .task(id: [model.changes, model.draftChanges, model.accounts.count]) { await counts.read(model) }
@@ -49,6 +68,7 @@ struct SidebarView: View {
     private var choice: Binding<Mailbox?> {
         Binding { width == .compact ? nil : router.mailbox } set: { mailbox in
             guard let mailbox else { return }
+            if mailbox == .wit { return Wit.shared.openPage(router) }
             router.mailbox = mailbox
             router.compactColumn = .content
         }
@@ -96,6 +116,7 @@ struct SidebarView: View {
             line(.unified("starred"), "Suivis", "star", 0)
             line(.snoozed, "En attente", Mailbox.symbol(role: "snoozed"), Snoozes.shared.waiting.count)
             line(.unified("drafts"), "Tous les brouillons", "doc", counts.drafts)
+            ForEach(GodwitAccount.shared.prepared, id: \.program) { line(.prepared(by: $0.program), "Préparés par \($0.program)", "pencil.and.scribble", $0.count) }
             if counts.outbox > 0 { line(.outbox, "Boîte d'envoi", "tray.and.arrow.up", counts.outbox) }
             if counts.hasMasked { line(.masked, "Adresses masquées", "theatermasks", counts.masked) }
             if several {
@@ -110,6 +131,7 @@ struct SidebarView: View {
         if account.kind != "local_archive", let folder = inboxes.first(where: { $0.accountID == account.id }) {
             Label { Text(verbatim: account.shownName).lineLimit(1) } icon: { AccountMark(account, size: 24) }
                 .padding(.leading, 12 + depth * 16)
+                .takesMail(.folder(account: account.id, folder: folder.id))
                 .badge(folder.unread)
                 .tag(Mailbox.folder(account: account.id, folder: folder.id))
         }
@@ -127,8 +149,11 @@ struct SidebarView: View {
     @ViewBuilder private var labels: some View {
         let used = model.labels.filter { $0.count > 0 }
         if !used.isEmpty {
-            Section("Étiquettes", isExpanded: isOpen("labels", default: true)) {
+            let open = isOpen("labels", default: true)
+            Section(isExpanded: open) {
                 ForEach(used, id: \.id) { line(.label($0.id), $0.name, SettingsPalette.symbol($0.icon) ?? "folder", $0.unread).listItemTint(SettingsPalette.colour($0.color)) }
+            } header: {
+                Text("Étiquettes").takesMail(nil, spring: ("labels", open))
             }
         }
     }
@@ -142,6 +167,7 @@ struct SidebarView: View {
         let health = model.sync.health(account)
         AccountRow(account: account, unread: hidden, progress: health == .fine ? firstSync(account) : nil, isOpen: open)
             .padding(.leading, depth * Self.step)
+            .takesMail(nil, spring: ("account:\(account.id)", open))
             .selectionDisabled()
             .contextMenu {
                 if account.kind != "local_archive" {
@@ -196,6 +222,7 @@ struct SidebarView: View {
     private func line(_ mailbox: Mailbox, _ title: String, _ symbol: String, _ count: Int, depth: CGFloat = 0) -> some View {
         Label { Text(verbatim: title).lineLimit(1) } icon: { Image(systemName: symbol) }
             .padding(.leading, depth * Self.step)
+            .takesMail(mailbox, title)
             .badge(count)
             .tag(mailbox)
     }
@@ -233,6 +260,7 @@ private struct AccountRow: View {
             .frame(minHeight: 36).contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
         .accessibilityValue(isOpen ? "Ouvert" : "Fermé")
         .accessibilityHint(isOpen ? "Cache ses dossiers" : "Montre ses dossiers")
@@ -251,16 +279,18 @@ private struct FolderBranch: View {
     let isOpen: (String) -> Binding<Bool>
 
     var body: some View {
-        if node.children.isEmpty { label(node.folder?.unread ?? 0) } else {
+        if node.children.isEmpty { label(node.folder?.unread ?? 0, nil) } else {
             let open = isOpen(node.id)
             DisclosureGroup(isExpanded: open) {
                 ForEach(node.children) { FolderBranch(node: $0, account: account, inset: inset, isOpen: isOpen) }
-            } label: { label(open.wrappedValue ? node.folder?.unread ?? 0 : node.unread) }
+            } label: { label(open.wrappedValue ? node.folder?.unread ?? 0 : node.unread, open) }
         }
     }
 
-    @ViewBuilder private func label(_ unread: Int) -> some View {
-        let label = Label { Text(verbatim: node.name).lineLimit(1) } icon: { Image(systemName: "folder") }.padding(.leading, inset).badge(unread)
+    @ViewBuilder private func label(_ unread: Int, _ open: Binding<Bool>?) -> some View {
+        let label = Label { Text(verbatim: node.name).lineLimit(1) } icon: { Image(systemName: "folder") }.padding(.leading, inset)
+            .takesMail(node.folder.map { .folder(account: account, folder: $0.id) }, node.name, spring: open.map { ("folder:\(node.id)", $0) })
+            .badge(unread)
         // A parent that the server only names in its children's paths opens nothing.
         if let folder = node.folder { label.tag(Mailbox.folder(account: account, folder: folder.id)) } else { label.selectionDisabled() }
     }

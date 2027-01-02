@@ -34,6 +34,7 @@ struct ReaderFolded: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Affiche le message")
     }
@@ -65,6 +66,7 @@ struct ReaderMessage: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 notices
+                WitTranslationLine(mail: mail, wit: talk.wit)
             }
             .padding(.horizontal)
             if let attachments = mail.message?.attachments, !attachments.isEmpty {
@@ -161,6 +163,7 @@ struct ReaderMessage: View {
                 Button("Modifier") { editDraft() }.font(.subheadline)
             }
         }
+        if mail.summary.invitation { ReaderInvitation(mail: mail) { actions.openLink($0, mail) } }
         ForEach(model.codes.filter { $0.messageID == mail.id }, id: \.self) { ReaderCode(code: $0, openLink: { actions.openLink($0, nil) }) }
         if mail.hasBlockedImages {
             ReaderNotice(icon: "photo", color: .secondary) {
@@ -202,7 +205,7 @@ struct ReaderMessage: View {
 
     @ViewBuilder private var page: some View {
         if let body = mail.body {
-            ReaderBodyView(mail: mail, content: body) { actions.openLink($0, mail) }
+            ReaderBodyView(mail: mail, content: body, translation: talk.wit.texts(of: mail.id)) { actions.openLink($0, mail) }
         } else if let failure = mail.failure {
             ReaderNotice(icon: "exclamationmark.triangle", color: .orange) {
                 Text(verbatim: failure).font(.subheadline)

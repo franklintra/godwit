@@ -23,7 +23,9 @@ struct WriteMailIntent: AppIntent {
         request.to = recipients.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         request.subject = subject ?? ""
         request.text = text ?? ""
-        Router.shared.sheet = .compose(request)
+        let router = Router.shared
+        router.sheet = .compose(request)
+        Windows.shared.raise(router)
         return .result()
     }
 }
@@ -38,8 +40,9 @@ struct OpenMailboxIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Ouvrir \(\.$mailbox)") }
 
     @MainActor func perform() async throws -> some IntentResult {
-        Router.shared.sheet = nil
-        if let mailbox = mailbox.mailbox { Router.shared.show(mailbox) }
+        let router = Router.shared
+        router.sheet = nil
+        if let mailbox = mailbox.mailbox { router.show(mailbox) }
         return .result()
     }
 }
@@ -149,5 +152,26 @@ struct GodwitShortcuts: AppShortcutsProvider {
             intent: SearchMailIntent(),
             phrases: ["Rechercher dans \(.applicationName)", "Chercher un mail dans \(.applicationName)"],
             shortTitle: "Rechercher", systemImageName: "magnifyingglass")
+        // No phrase names a mail: iOS would keep the subjects of some for Siri. It asks which one.
+        AppShortcut(
+            intent: AskWitIntent(),
+            phrases: ["Demander à Wit dans \(.applicationName)", "Demander à \(.applicationName)", "Poser une question à \(.applicationName)"],
+            shortTitle: "Demander à Wit", systemImageName: "sparkles")
+        AppShortcut(
+            intent: SummarizeMailIntent(),
+            phrases: ["Résumer un mail avec \(.applicationName)", "Résumer un mail dans \(.applicationName)"],
+            shortTitle: "Résumer un mail", systemImageName: "text.append")
+        AppShortcut(
+            intent: ArchiveMailIntent(),
+            phrases: ["Archiver un mail avec \(.applicationName)", "Archiver un mail dans \(.applicationName)"],
+            shortTitle: "Archiver", systemImageName: "archivebox")
+        AppShortcut(
+            intent: SnoozeMailIntent(),
+            phrases: ["Mettre un mail en attente avec \(.applicationName)", "Mettre un mail en attente dans \(.applicationName)"],
+            shortTitle: "Mettre en attente", systemImageName: "clock")
+        AppShortcut(
+            intent: FindMailIntent(),
+            phrases: ["Trouver un mail avec \(.applicationName)", "Trouver un mail dans \(.applicationName)"],
+            shortTitle: "Chercher un mail", systemImageName: "text.magnifyingglass")
     }
 }

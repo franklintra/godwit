@@ -40,6 +40,14 @@ extension Engine {
     /// with a local inbox and trash. It is never the default and has no worker.
     public nonisolated func addLocalArchive(name: String) async throws -> Core.Account { try await call("AddLocalArchive", [name], zero: Core.Account()) }
 
+    /// AddMCPServer adds a server, disabled and not granted.
+    public nonisolated func addMCPServer(`in`: Core.MCPServerInput) async throws -> Core.MCPServer { try await call("AddMCPServer", [`in`], zero: Core.MCPServer()) }
+
+    /// AddModelService stores the service, then its key in the keychain (entry 1);
+    /// if the keychain fails the row is removed again. A crash between the two
+    /// leaves a service without a key.
+    public nonisolated func addModelService(`in`: Core.ModelServiceInput) async throws -> Core.ModelService { try await call("AddModelService", [`in`], zero: Core.ModelService()) }
+
     /// AllAccountLabels returns labels with their counts and unread counts grouped by account ID.
     public nonisolated func allAccountLabels() async throws -> [Int: [Core.Label]] { try await call("AllAccountLabels", [], zero: [:]) }
 
@@ -49,6 +57,23 @@ extension Engine {
     /// A forward takes the attachments along. When this device holds the mail,
     /// it is that one that is answered.
     public nonisolated func answerArchived(id: Int, mode: String) async throws -> Core.Draft { try await call("AnswerArchived", [id, mode], zero: Core.Draft()) }
+
+    /// AnswerInvitation sends the user's answer to the organizer of message's
+    /// invitation, and to nobody else: answer is "accepted", "tentative" or
+    /// "declined", note a word with it ("" none). It leaves by the outbox after
+    /// UndoSendWindow; CancelOutbox takes it back until then, and the invitation
+    /// asks again. The same answer twice is one mail, and another one replaces
+    /// what has not left yet. With a Warning, organizer must be the address that
+    /// the user confirmed (ErrInvitationUnconfirmed); it is ignored otherwise.
+    public nonisolated func answerInvitation(messageID: Int, answer: String, note: String, organizer: String) async throws -> Core.InvitationAnswer { try await call("AnswerInvitation", [messageID, answer, note, organizer], zero: Core.InvitationAnswer()) }
+
+    /// AnswerQuestion accepts pending question id with answers, one list per
+    /// question: one answer each, several where it is multiSelect, none where the
+    /// user skipped it. An answer is an option's label or the user's own words.
+    /// Every question skipped skips the call (rejects it). round is the round of
+    /// the MCP form the user answered (Form's); an answer to another round, which
+    /// the call asked since, is ErrInvalidState. ask_user_question has no rounds.
+    public nonisolated func answerQuestion(id: Int, round: Int, answers: [[String]]) async throws { try await send("AnswerQuestion", [id, round, answers]) }
 
     /// AppleRelay is how Godwit shows the mail Apple's relay forwarded.
     public nonisolated func appleRelay() async throws -> Core.AppleRelayState { try await call("AppleRelay", [], zero: Core.AppleRelayState()) }
@@ -66,16 +91,32 @@ extension Engine {
     /// has already is skipped. A device with no account yet takes over the other
     /// one's labels, views and settings; one that has accounts keeps its own and
     /// only gets the labels, views and SimpleLogin it does not have. The other
-    /// one's push relay and mail archive replace this one's. When any of what accounts share
+    /// one's push relay, mail archive and Wit server replace this one's, and what
+    /// Wit follows there (deviceWit) comes with its server. When any of what accounts share
     /// cannot be saved, no account is added and the settings are as they were.
     /// An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
     /// everything asked for was added) is ErrDeviceTransferCode.
     public nonisolated func applyDeviceTransfer(id: String, emails: [String]) async throws -> Core.DeviceTransferResult { try await call("ApplyDeviceTransfer", [id, emails], zero: Core.DeviceTransferResult()) }
 
+    /// ApplyEditedProposal accepts a pending draft proposal with html, the editable
+    /// part the user settled on in the GUI, in place of the proposed one: markers
+    /// removed, sanitized, then applied like ResolveApproval (same revision check:
+    /// a changed draft makes it stale, ErrStaleDraft).
+    public nonisolated func applyEditedProposal(approvalID: Int, edited: String) async throws { try await send("ApplyEditedProposal", [approvalID, edited]) }
+
     /// ApproveDeviceTransfer hands everything to the device that asks for it, whose
     /// Check the user read on both. ErrDeviceTransferCode: that device went away,
     /// which ended the offer.
     public nonisolated func approveDeviceTransfer(check: String) async throws { try await send("ApproveDeviceTransfer", [check]) }
+
+    /// ApproveDraft is the user's 批准并发送 on a draft a program wrote
+    /// (FromProgram, ADR 0043): Send for exactly the revision the interface
+    /// showed, else ErrStaleDraft, so a program's change after the user looked
+    /// voids it; any other draft is ErrNotProgramDraft. Plugins' message.beforeSend
+    /// checks run as for Send (warnings: SendAcknowledgedRevision, same revision),
+    /// and the send is audited with its outbox item. Only the interface may call
+    /// it (uiOnly): the approval stands for the user's click.
+    public nonisolated func approveDraft(draftID: Int, revision: Int) async throws { try await send("ApproveDraft", [draftID, revision]) }
 
     /// ArchiveMessages moves the messages to folderID, the archive folder of their
     /// account, and marks the conversations whose newest message is among them, so
@@ -100,6 +141,50 @@ extension Engine {
     /// path, where the file has its own name. ErrTooLarge: it is over
     /// MaxDownloadBytes; the other errors are GetArchivedMail's.
     public nonisolated func archivedAttachment(id: Int, file: String) async throws -> String { try await call("ArchivedAttachment", [id, file], zero: "") }
+
+    /// Ask runs input in the "ask" conversation with the mailbox tools. Mail the
+    /// tools show the model comes back as Citations on their tool_result events;
+    /// create_draft calls become approvals. The first input titles the
+    /// conversation. The channel ends with done, error or interrupted (see startRun).
+    public nonisolated func ask(conversationID: Int, input: String) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("Ask", [conversationID, input]) }
+
+    /// AskAgain is AskWith asked in place of the question of turn (Turn.ID) and
+    /// what followed it: they are replaced once the run is done (launch), so a
+    /// refused question, or a run that fails or is stopped, leaves the
+    /// conversation as it was.
+    public nonisolated func askAgain(conversationID: Int, turn: String, input: String, quoted: [Int]) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("AskAgain", [conversationID, turn, input, quoted]) }
+
+    /// AskWith is Ask with the mail the user quoted (message IDs, at most
+    /// maxQuoted after dedupe): the run reads it through mailContext, in its scope,
+    /// and the model gets it before the question, cited like the tools' mail (a
+    /// "context" event first). An ID that does not exist fails AskWith.
+    public nonisolated func askWith(conversationID: Int, input: String, quoted: [Int]) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("AskWith", [conversationID, input, quoted]) }
+
+    /// Assist runs input in the draft's assist conversation. The model sees the
+    /// draft's editable part, the email it replies to or forwards, the names of its
+    /// attachments and the latest mail with its recipients; it can read mail and
+    /// propose a new editable part (update_draft). A proposal for an empty draft
+    /// is applied at once (see applyInitial); the others wait for the user. The
+    /// channel ends with done, error or interrupted, as Ask's.
+    public nonisolated func assist(draftID: Int, input: String) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("Assist", [draftID, input]) }
+
+    /// AssistConversation is the ID of the draft's assist conversation, the one
+    /// Assist and AssistSkill run in; with create, one is made if it has none,
+    /// else it is 0.
+    public nonisolated func assistConversation(draftID: Int, create: Bool) async throws -> Int { try await call("AssistConversation", [draftID, create], zero: 0) }
+
+    /// AssistSkill runs a replace-draft skill (tone, length, proofreading,
+    /// translate-draft) on the draft's editable part, or on opts.Selection of it if
+    /// the skill runs on selections; the model sees that and the draft account's
+    /// sender block, nothing else. The skill has no tools, as every skill: the host turns its
+    /// output into an update_draft proposal in the draft's assist conversation,
+    /// which the user decides like any other (an empty draft's is applied at
+    /// once). The conversation's history is left as it is. The channel streams
+    /// the skill's text and ends with interrupted (the proposal) or error.
+    public nonisolated func assistSkill(draftID: Int, skill: String, opts: Core.SkillOptions) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("AssistSkill", [draftID, skill, opts]) }
+
+    /// AssistWith is Assist with the mail the user quoted, as AskWith.
+    public nonisolated func assistWith(draftID: Int, input: String, quoted: [Int]) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("AssistWith", [draftID, input, quoted]) }
 
     /// AttachmentCacheUsage is the bytes the account's downloaded attachments take
     /// on disk, with the copies programs made of them (SaveAttachmentCopy).
@@ -148,7 +233,8 @@ extension Engine {
     public nonisolated func cancelOAuth(flowID: String) async throws { try await send("CancelOAuth", [flowID]) }
 
     /// CancelOutbox takes a queued message back before it is sent: the item and its
-    /// raw copy go, and its draft is listed and writable again. An item no longer
+    /// raw copy go, and its draft is listed and writable again; an answer to an
+    /// invitation is forgotten, and the invitation asks again. An item no longer
     /// queued (sending started, or later) is ErrInvalidState, one without a draft
     /// ErrNoOutboxDraft. It does not wait for a running sync: the sync claims the
     /// item for sending, or CancelOutbox deletes it, never both.
@@ -179,6 +265,16 @@ extension Engine {
         return (try r.value(0, zero: [] as [Core.AddressBookCollection]), try r.value(1, zero: "" as String))
     }
 
+    /// CheckModelService probes in as service id (0: a new one) would be saved,
+    /// without saving: the key action decides the key, and a kept key never goes
+    /// to a changed address or protocol (ErrKeyNeedsConfirm, no request).
+    public nonisolated func checkModelService(id: Int, `in`: Core.ModelServiceInput) async throws -> Core.ServiceCheck { try await call("CheckModelService", [id, `in`], zero: Core.ServiceCheck()) }
+
+    /// CheckWitServer asks the saved Wit server now, keeps what it lists, and
+    /// returns it: its errors are SetWitServer's, or ErrWitOff. On a phone it also
+    /// connects to its tools again.
+    public nonisolated func checkWitServer() async throws -> Core.WitServer { try await call("CheckWitServer", [], zero: Core.WitServer()) }
+
     /// CleanupBatches is the cleanup record, newest first: batches of the last
     /// 30 days after their mail is gone. For the mcp role only the mail in its
     /// access scope counts, and a batch with none is left out.
@@ -194,6 +290,14 @@ extension Engine {
 
     /// ClearImageCache deletes the cached remote images.
     public nonisolated func clearImageCache() async throws { try await send("ClearImageCache", []) }
+
+    /// ClearMaskingLog deletes the masking log (清空记录).
+    public nonisolated func clearMaskingLog() async throws { try await send("ClearMaskingLog", []) }
+
+    /// CompactConversation summarizes conversation id's turns before its last two
+    /// now, whatever its size: ErrNothingToCompact when its summary already reaches
+    /// them (Conversation.Compactable false), ErrCompacting while one is under way.
+    public nonisolated func compactConversation(id: Int) async throws { try await send("CompactConversation", [id]) }
 
     /// CompleteContacts expands matching contacts into single-address candidates for
     /// recipient completion, with preferred and recent-mail addresses first. A blank
@@ -234,6 +338,11 @@ extension Engine {
     /// contacts, contacts with mail first (most mail first) followed by zero-mail contacts.
     public nonisolated func contacts() async throws -> [Core.Contact] { try await call("Contacts", [], zero: []) }
 
+    /// CountUnrepliedToSummarize counts the conversations SummarizeUnreplied
+    /// would send: those whose 回复状态 is 未回复 (so active in the last 30
+    /// days) and whose newest message was never summarized on arrival.
+    public nonisolated func countUnrepliedToSummarize() async throws -> Int { try await call("CountUnrepliedToSummarize", [], zero: 0) }
+
     /// CreateLabel adds a label at the end; its slug is "u" and its id.
     public nonisolated func createLabel(`in`: Core.LabelInput) async throws -> Core.Label { try await call("CreateLabel", [`in`], zero: Core.Label()) }
 
@@ -253,6 +362,10 @@ extension Engine {
 
     /// Delete moves the messages to their account's Trash; ones already there stay.
     public nonisolated func delete(ids: [Int]) async throws { try await send("Delete", [ids]) }
+
+    /// DeleteConversation deletes the conversation with its runs and approvals. A
+    /// run in flight or an approval executing makes it ErrRunActive; cancel first.
+    public nonisolated func deleteConversation(id: Int) async throws { try await send("DeleteConversation", [id]) }
 
     /// DeleteDraft deletes the draft and its attachment files, cancelling the
     /// Wit runs of its conversations first. A draft in the outbox stays
@@ -313,6 +426,10 @@ extension Engine {
         return (try r.value(0, zero: Core.Provider() as Core.Provider), try r.value(1, zero: Core.Source() as Core.Source))
     }
 
+    /// DeviceIndexed writes down that the device's search has the mail of added, in
+    /// those versions, and no longer has removed.
+    public nonisolated func deviceIndexed(added: [Core.IndexedRef], removed: [Int]) async throws { try await send("DeviceIndexed", [added, removed]) }
+
     /// DeviceRoutes are the routes the user set.
     public nonisolated func deviceRoutes() async throws -> [Core.DeviceRoute] { try await call("DeviceRoutes", [], zero: []) }
 
@@ -327,9 +444,26 @@ extension Engine {
     /// DraftCounts returns how many drafts ListDrafts lists, by account ID.
     public nonisolated func draftCounts() async throws -> [Int: Int] { try await call("DraftCounts", [], zero: [:]) }
 
+    /// DraftForApproval is the draft approval approvalID made (a create_draft the
+    /// user allowed) or changed (an edit_draft done), to open from where it was
+    /// asked for.
+    public nonisolated func draftForApproval(approvalID: Int) async throws -> Int { try await call("DraftForApproval", [approvalID], zero: 0) }
+
+    /// DraftFromQuickReply starts a reply draft to messageID with r's HTML,
+    /// sanitized again, at the start of the editable part, above the quote and
+    /// signature.
+    public nonisolated func draftFromQuickReply(messageID: Int, r: Core.QuickReply) async throws -> Core.Draft { try await call("DraftFromQuickReply", [messageID, r], zero: Core.Draft()) }
+
     /// DraftImageFiles returns the stored files for the requested inline images
     /// belonging to this draft. The native interface reads them locally (ADR 0038).
     public nonisolated func draftImageFiles(draftID: Int, cids: [String]) async throws -> [Core.InlineImage] { try await call("DraftImageFiles", [draftID, cids], zero: []) }
+
+    /// EditProposedRule returns pending propose_rule approval id's rule for the
+    /// editor (在编辑器里修改), turned on. The proposal stays pending, its card
+    /// in the conversation too: the rule is saved only if the user saves it in
+    /// the editor, confirming any forward recipient (ProposedRuleSaved), or
+    /// back in the conversation from its card.
+    public nonisolated func editProposedRule(id: Int) async throws -> Core.Rule { try await call("EditProposedRule", [id], zero: Core.Rule()) }
 
     /// EmptyFolder permanently deletes every message in a trash or junk folder, as
     /// DeleteForever, and returns the IDs it queued for an UndoPurge; mail already
@@ -350,9 +484,18 @@ extension Engine {
     /// once per account, can outgrow one Local API response. The caller removes it.
     public nonisolated func exportAccountsFile() async throws -> String { try await call("ExportAccountsFile", [], zero: "") }
 
+    /// FailQuestion keeps question, which a run of conv never answered (refused,
+    /// or failed before any reply), with the mail it quoted (message IDs) as
+    /// conv's last turn with reason, what the user is shown (opaque here); an
+    /// untitled conv takes its title from it. The next run claimed in conv drops it.
+    public nonisolated func failQuestion(conv: Int, question: String, quoted: [Int], reason: String) async throws { try await send("FailQuestion", [conv, question, quoted, reason]) }
+
     /// FetchAttachmentsStream streams each attachment's cached file path and info in
     /// order over one connection, downloading first if needed.
     public nonisolated func fetchAttachmentsStream(attachmentIDs: [Int]) -> AsyncThrowingStream<Core.FetchedAttachment, any Error> { stream("FetchAttachmentsStream", [attachmentIDs]) }
+
+    /// FetchModels lists the service's models, sorted. It saves nothing.
+    public nonisolated func fetchModels(id: Int) async throws -> [String] { try await call("FetchModels", [id], zero: []) }
 
     /// FinalizeDelete deletes batch id's held mail for good now: 立即释放, the
     /// user's alone (uiOnly). AI cannot end a hold early.
@@ -381,9 +524,18 @@ extension Engine {
     /// the server already has this revision.
     public nonisolated func flushServerDraft(draftID: Int) async throws { try await send("FlushServerDraft", [draftID]) }
 
+    /// FollowConversationStream is FollowConversation as one stream, for an
+    /// interface in another language: the conversation first, then each event of
+    /// its runs, none missed and none twice. It ends with the Service, or as ctx does.
+    public nonisolated func followConversationStream(id: Int) -> AsyncThrowingStream<Core.WitFollow, any Error> { stream("FollowConversationStream", [id]) }
+
     /// ForgetImageFailure clears cached download failures for urls so the next
     /// CachedImage call retries them at once.
     public nonisolated func forgetImageFailure(urls: [String]) async throws { try await send("ForgetImageFailure", [urls]) }
+
+    /// ForgetSyncMailAccount has this device no longer offer to connect email
+    /// (SyncAccount.ToConnect). The other devices keep it.
+    public nonisolated func forgetSyncMailAccount(email: String) async throws { try await send("ForgetSyncMailAccount", [email]) }
 
     /// FullBodyFile writes message's whole body, sanitized and without remote
     /// images, to a new file (0600) as HTML and returns its path, for the
@@ -419,8 +571,16 @@ extension Engine {
     /// row only whole, so the window shows all that its 删除 deletes.
     public nonisolated func getCleanupList(id: Int) async throws -> Core.CleanupList { try await call("GetCleanupList", [id], zero: Core.CleanupList()) }
 
+    /// GetConversation returns the conversation with its messages.
+    public nonisolated func getConversation(id: Int) async throws -> Core.Conversation { try await call("GetConversation", [id], zero: Core.Conversation()) }
+
     /// read, covering rows stored before SaveDraft sanitized.
     public nonisolated func getDraft(id: Int) async throws -> Core.Draft { try await call("GetDraft", [id], zero: Core.Draft()) }
+
+    /// GetInvitation reads the calendar part of a message, in the words of lang;
+    /// nil for a message without one. The first call downloads the part, and those
+    /// of the same conversation that could say more of the event.
+    public nonisolated func getInvitation(messageID: Int, lang: String) async throws -> Core.Invitation? { try await call("GetInvitation", [messageID, lang], zero: nil) }
 
     /// GetMessage returns the message with sanitized HTML. Inline images are
     /// downloaded first if needed and embedded.
@@ -450,8 +610,21 @@ extension Engine {
     /// data.
     public nonisolated func getSimpleLoginForward(messageID: Int) async throws -> Core.SimpleLoginForward { try await call("GetSimpleLoginForward", [messageID], zero: Core.SimpleLoginForward()) }
 
+    /// GetSyncAccount is the Godwit account of this device. syncaccount.changed
+    /// announces a change of it or of its devices.
+    public nonisolated func getSyncAccount() async throws -> Core.SyncAccount { try await call("GetSyncAccount", [], zero: Core.SyncAccount()) }
+
     /// GetThread returns the thread's messages by date ascending.
     public nonisolated func getThread(id: Int) async throws -> Core.Thread { try await call("GetThread", [id], zero: Core.Thread()) }
+
+    /// GetWitServer is the Wit server this device knows, zero for none.
+    public nonisolated func getWitServer() async throws -> Core.WitServer { try await call("GetWitServer", [], zero: Core.WitServer()) }
+
+    /// GrantMCPServer grants the server's current version: it may then be started.
+    public nonisolated func grantMCPServer(id: Int) async throws { try await send("GrantMCPServer", [id]) }
+
+    /// GrantPermission grants the plugin's current permissions.
+    public nonisolated func grantPermission(name: String) async throws { try await send("GrantPermission", [name]) }
 
     /// ImageCache is the shared disk cache of remote mail images, which the
     /// reader's image proxy serves from and prefetch fills.
@@ -499,9 +672,34 @@ extension Engine {
     /// never save it as a draft, as saving drops data: sources.
     public nonisolated func inlineSignatureImages(html: String) async throws -> String { try await call("InlineSignatureImages", [html], zero: "") }
 
+    /// InvitationFile is the invitation of a message as a file for a calendar app:
+    /// what the sender wrote, with the user's answer in it, and without the alarms
+    /// and attachments, which such an app would play or fetch.
+    public nonisolated func invitationFile(messageID: Int) async throws -> String { try await call("InvitationFile", [messageID], zero: "") }
+
+    /// InviteSyncDevice makes a key for another device to join with, by hand; the
+    /// set-up code (StartDeviceTransfer) carries one by itself. With program, the
+    /// key is for a program's own Godwit, which gets the accounts' names, the
+    /// signatures and the drafts, and no more.
+    public nonisolated func inviteSyncDevice(program: Bool) async throws -> Core.SyncInvite { try await call("InviteSyncDevice", [program], zero: Core.SyncInvite()) }
+
+    /// JoinSyncAccount puts this device in the account at url. key is the one that
+    /// the server's own command gave, for the first device, or a device's
+    /// (InviteSyncDevice). What both have is matched, so nothing doubles, and a
+    /// computer's own settings are kept over those that a phone began with.
+    /// ErrSyncAccountAddress, ErrSyncAccountKey, ErrSyncAccountKeys,
+    /// ErrSyncAccountUnreachable, ErrSyncAccountServer and ErrSyncAccountOn say why not.
+    /// It returns once the device is in; what both have is exchanged from then on.
+    public nonisolated func joinSyncAccount(url: String, key: String, deviceName: String) async throws -> Core.SyncAccount { try await call("JoinSyncAccount", [url, key, deviceName], zero: Core.SyncAccount()) }
+
     /// KeychainStatus writes, reads back and deletes a fresh probe entry; any failure is
     /// ErrKeychainUnavailable. Onboarding calls it before showing the account form.
     public nonisolated func keychainStatus() async throws { try await send("KeychainStatus", []) }
+
+    /// LeaveSyncAccount takes this device out of the account. It keeps all it has.
+    /// Without an answer from the server the device leaves all the same, and stays
+    /// in the others' list until one of them removes it.
+    public nonisolated func leaveSyncAccount() async throws { try await send("LeaveSyncAccount", []) }
 
     /// ListAccountLabels returns the labels with their counts and unread counts for one account.
     public nonisolated func listAccountLabels(accountID: Int) async throws -> [Core.Label] { try await call("ListAccountLabels", [accountID], zero: []) }
@@ -510,12 +708,23 @@ extension Engine {
     /// last; for the mcp role, those in its scope (ADR 0045).
     public nonisolated func listAccounts() async throws -> [Core.Account] { try await call("ListAccounts", [], zero: []) }
 
+    /// ListActions lists the running plugins' actions that run on kind (message,
+    /// thread, selection or draft; "" for all), by ID.
+    public nonisolated func listActions(kind: String) async throws -> [Core.ActionInfo] { try await call("ListActions", [kind], zero: []) }
+
     /// ListAddressBookPresets returns the built-in CardDAV presets and custom option.
     public nonisolated func listAddressBookPresets() async throws -> [Core.AddressBookPreset] { try await call("ListAddressBookPresets", [], zero: []) }
 
     /// ListAddressBooks returns all configured CardDAV address books in priority
     /// order: the accounts list's (ReorderAccountEntries).
     public nonisolated func listAddressBooks() async throws -> [Core.AddressBook] { try await call("ListAddressBooks", [], zero: []) }
+
+    /// ListApprovals returns the conversation's approvals by run and seq, so the
+    /// cards survive a restart.
+    public nonisolated func listApprovals(conversationID: Int) async throws -> [Core.Approval] { try await call("ListApprovals", [conversationID], zero: []) }
+
+    /// ListConversations returns the conversations of kind, most recent first.
+    public nonisolated func listConversations(kind: String) async throws -> [Core.Conversation] { try await call("ListConversations", [kind], zero: []) }
 
     /// ListDrafts returns the account's drafts, most recently saved first. Drafts
     /// in the outbox are not listed. Over the Local API, ListDraftsPage: this one
@@ -546,8 +755,14 @@ extension Engine {
     /// ListLabels returns the labels in the user's order.
     public nonisolated func listLabels() async throws -> [Core.Label] { try await call("ListLabels", [], zero: []) }
 
+    /// ListMCPServers lists the configured servers by ID.
+    public nonisolated func listMCPServers() async throws -> [Core.MCPServer] { try await call("ListMCPServers", [], zero: []) }
+
     /// ListMessages lists the view's messages as flat rows, newest first.
     public nonisolated func listMessages(v: Core.View, cursor: String, limit: Int) async throws -> Core.MessagePage { try await call("ListMessages", [v, cursor, limit], zero: Core.MessagePage()) }
+
+    /// ListModelServices lists the services in the order they were added.
+    public nonisolated func listModelServices() async throws -> [Core.ModelService] { try await call("ListModelServices", [], zero: []) }
 
     /// ListOutbox returns the account's unfinished outbox items, oldest first.
     public nonisolated func listOutbox(accountID: Int) async throws -> [Core.OutboxItem] { try await call("ListOutbox", [accountID], zero: []) }
@@ -563,8 +778,18 @@ extension Engine {
     /// asked of SimpleLogin.
     public nonisolated func listSimpleLoginAliases(accountID: Int) async throws -> [Core.SimpleLoginAlias] { try await call("ListSimpleLoginAliases", [accountID], zero: []) }
 
+    /// ListSkills lists built-in and user skills, including user skills that failed to load.
+    public nonisolated func listSkills() async throws -> [Core.SkillInfo] { try await call("ListSkills", [], zero: []) }
+
+    /// ListSyncDevices are the account's devices, this one first.
+    public nonisolated func listSyncDevices() async throws -> [Core.SyncDevice] { try await call("ListSyncDevices", [], zero: []) }
+
     /// ListThreads lists threads with at least one message in the view, newest first.
     public nonisolated func listThreads(v: Core.View, cursor: String, limit: Int) async throws -> Core.ThreadPage { try await call("ListThreads", [v, cursor, limit], zero: Core.ThreadPage()) }
+
+    /// ListTranslators lists the model, the built-in translating plugins, and the
+    /// installed plugins declaring translate, by name.
+    public nonisolated func listTranslators() async throws -> [Core.TranslatorInfo] { try await call("ListTranslators", [], zero: []) }
 
     /// LoadFullBody completes the stored body of a Truncated message from its
     /// original: the reader's own read then shows all of it, offline too. A body
@@ -576,6 +801,15 @@ extension Engine {
     /// holds nothing more the folder lacks. It takes the account's sync lock, so a
     /// sync runs before or after it, never alongside; cancelling ctx stops it.
     public nonisolated func loadOlder(folderID: Int) async throws -> Bool { try await call("LoadOlder", [folderID], zero: false) }
+
+    /// MCPScope is the mcp role's access scope: accounts by ID, their folders and
+    /// labels in the order set. Accounts, folders and labels deleted since are gone.
+    public nonisolated func mcpScope() async throws -> Core.MCPScope { try await call("MCPScope", [], zero: Core.MCPScope()) }
+
+    /// MailLanguage finds the language of a message from its text, on this device,
+    /// and keeps it with the message. It reads no other message and asks no model.
+    /// It is none of an encrypted message.
+    public nonisolated func mailLanguage(messageID: Int) async throws -> Core.MailLanguage { try await call("MailLanguage", [messageID], zero: Core.MailLanguage()) }
 
     /// MailboxUnread is the unread mail of each identity shown as a mailbox
     /// (Identity.Mailbox also or only), by identity ID: what its sidebar row
@@ -611,12 +845,32 @@ extension Engine {
     /// verified mail names.
     public nonisolated func maskedSites() async throws -> [Core.MaskedSite] { try await call("MaskedSites", [], zero: []) }
 
+    /// MaskingLog is the masking log of the last 30 days, newest first.
+    public nonisolated func maskingLog() async throws -> [Core.MaskRecord] { try await call("MaskingLog", [], zero: []) }
+
     /// MessageExists says whether message id is still stored: a row lookup, nothing loaded.
     public nonisolated func messageExists(id: Int) async throws -> Bool { try await call("MessageExists", [id], zero: false) }
+
+    /// MessageGist is a message's one-line gist, which its folded row in a thread
+    /// shows in place of the start of its text: by the small model (resolveTask),
+    /// in the reading language, cached by the message's content and the model as
+    /// RunSkill's outputs are. "" when the model wrote nothing.
+    public nonisolated func messageGist(messageID: Int) async throws -> String { try await call("MessageGist", [messageID], zero: "") }
 
     /// MessageLabels returns the labels on each of the messages, in the labels' order.
     /// A merged-away ID gets the labels of the message it went into.
     public nonisolated func messageLabels(ids: [Int]) async throws -> [Int: [Core.AppliedLabel]] { try await call("MessageLabels", [ids], zero: [:]) }
+
+    /// ModelName is the display name for a "slug/model" ref's model (its gateway's,
+    /// else models.dev's); ""
+    /// when it lists none.
+    public nonisolated func modelName(ref: String) async throws -> String { try await call("ModelName", [ref], zero: "") }
+
+    /// ModelServiceAvatar is the favicon of the site a model service talks to;
+    /// empty Data when it has none, or the service signs in with a subscription
+    /// (those have a mark of their own) or runs on a local host, or site icons
+    /// are off in 网络隐私 (Settings.Favicons).
+    public nonisolated func modelServiceAvatar(id: Int) async throws -> Core.Avatar { try await call("ModelServiceAvatar", [id], zero: Core.Avatar()) }
 
     /// Move moves the messages to folderID, which must belong to their account, as
     /// MoveFrom does from a view with no single folder. The local message IDs stay
@@ -637,6 +891,10 @@ extension Engine {
     /// conversations as ArchiveMessages does.
     public nonisolated func moveToRole(ids: [Int], role: String) async throws { try await send("MoveToRole", [ids, role]) }
 
+    /// NewConversation starts an empty conversation: kind "ask" without a draft,
+    /// or "assist" on draftID.
+    public nonisolated func newConversation(kind: String, draftID: Int) async throws -> Core.Conversation { try await call("NewConversation", [kind, draftID], zero: Core.Conversation()) }
+
     /// NewDraft starts and saves a draft. reply and reply_all address the source's
     /// sender (and everyone, for reply_all) and quote it; forward quotes it and copies
     /// its non-inline attachments, downloading them if needed. The account signature
@@ -647,6 +905,15 @@ extension Engine {
     /// addresses, with its subject, (as plain text) body and the header fields
     /// mail.MailtoHeader keeps; it is never sent.
     public nonisolated func newMailtoDraft(accountID: Int, link: String) async throws -> Core.Draft { try await call("NewMailtoDraft", [accountID, link], zero: Core.Draft()) }
+
+    /// NextDeviceIndex compares the mail held here with what the device's search was
+    /// given, and returns the next step of the difference, the newest mail first.
+    /// threadIDs limits it to these conversations (Delta.Threads), empty for all
+    /// mail; before is 0, then the last step's Next. The caller changes the system's
+    /// index, then says so with DeviceIndexed: a step that it did not say comes again.
+    ///
+    /// Mail that holds a sign-in code is never in a step's Add.
+    public nonisolated func nextDeviceIndex(threadIDs: [Int], before: Int, limit: Int) async throws -> Core.DeviceIndexStep { try await call("NextDeviceIndex", [threadIDs, before, limit], zero: Core.DeviceIndexStep()) }
 
     /// OpenServerDraft makes the message, a draft another app saved in its
     /// account's Drafts folder, a Godwit draft and returns its ID, so it opens in
@@ -677,6 +944,11 @@ extension Engine {
     /// message. Its Digest binds ImportAccountsFile to these bytes.
     public nonisolated func previewAccountImportFile(path: String) async throws -> Core.AccountImportPreview { try await call("PreviewAccountImportFile", [path], zero: Core.AccountImportPreview()) }
 
+    /// PreviewMasking is text as it would go to a model off this device under
+    /// st's 脱敏 settings, saved or not (实时预览). It stores nothing and leaves
+    /// the Service's masker alone: its placeholders are a throwaway key's.
+    public nonisolated func previewMasking(st: Core.Settings, text: String) async throws -> String { try await call("PreviewMasking", [st, text], zero: "") }
+
     /// PreviewRule is the existing mail, Sent and Drafts aside, that d's trigger
     /// and conditions match: how many (all of it, as RunRuleOnExisting runs on),
     /// and the newest limit of it of the last RulePreviewDays days. It gives what
@@ -688,16 +960,35 @@ extension Engine {
     /// with viewID (0: a new one), that view's exceptions apply.
     public nonisolated func previewView(d: Core.SavedViewDoc, viewID: Int, limit: Int) async throws -> Core.ViewContents { try await call("PreviewView", [d, viewID, limit], zero: Core.ViewContents()) }
 
+    /// ProgramDraftCounts counts the drafts that programs wrote (Draft.FromProgram),
+    /// by the program's name, those with the most first. Drafts in the outbox do
+    /// not count.
+    public nonisolated func programDraftCounts() async throws -> [Core.ProgramDrafts] { try await call("ProgramDraftCounts", [], zero: []) }
+
     /// ProposeCleanup makes a cleanup list (ADR 0071): the mail picked, by
     /// sender, the suggested checked and Maybe and the protected not. Nothing is
     /// deleted until the user confirms it in Godwit (ConfirmCleanup).
     public nonisolated func proposeCleanup(req: Core.ProposeRequest) async throws -> Core.CleanupList { try await call("ProposeCleanup", [req], zero: Core.CleanupList()) }
+
+    /// ProposedRuleSaved ends pending propose_rule approval id as saved, with r,
+    /// the rule the user saved for it in the editor (SaveRule): its card shows r
+    /// saved, and the model is told. A proposal no longer pending, saved from
+    /// its card meanwhile, say, is left as it is.
+    public nonisolated func proposedRuleSaved(id: Int, r: Core.Rule) async throws { try await send("ProposedRuleSaved", [id, r]) }
 
     /// Purges returns the account's junk and trash purges by role.
     public nonisolated func purges(accountID: Int) async throws -> [String: Core.Purge] { try await call("Purges", [accountID], zero: [:]) }
 
     /// PushRelay is the relay this device knows, zero for none.
     public nonisolated func pushRelay() async throws -> Core.PushRelay { try await call("PushRelay", [], zero: Core.PushRelay()) }
+
+    /// QuickReplies suggests up to three replies to a message with the small
+    /// model, which reads the message's thread up to it. It returns none, without
+    /// asking the model, when Settings.QuickReplies is off, the message is from the
+    /// account itself or under the Newsletters, Notices or Codes label. Results are
+    /// cached like RunSkill's, by the thread's content; an answer that is not the
+    /// requested JSON is an error.
+    public nonisolated func quickReplies(messageID: Int) async throws -> [Core.QuickReply] { try await call("QuickReplies", [messageID], zero: []) }
 
     /// Quotas are the quotas of the accounts whose servers report one, as last
     /// read (a sync round reads them, at most every storageQuotaFresh): it asks
@@ -762,6 +1053,10 @@ extension Engine {
     /// what service id now is at version: the dialog tests before it saves.
     public nonisolated func recordCapStatus(id: Int, version: Int, c: String, st: Core.CapStatus) async throws { try await send("RecordCapStatus", [id, version, c, st]) }
 
+    /// RefreshMCPTools connects to the server again and lists its tools; a
+    /// disabled server is disconnected afterwards. Needs the current version granted.
+    public nonisolated func refreshMCPTools(id: Int) async throws { try await send("RefreshMCPTools", [id]) }
+
     /// RefreshSimpleLogin reads the mailboxes and aliases from SimpleLogin now.
     /// Over the Local API it is audited with the instance's host.
     public nonisolated func refreshSimpleLogin() async throws -> Core.SimpleLoginState { try await call("RefreshSimpleLogin", [], zero: Core.SimpleLoginState()) }
@@ -792,9 +1087,19 @@ extension Engine {
     /// in the outbox goes as it was built.
     public nonisolated func removeIdentity(id: Int) async throws { try await send("RemoveIdentity", [id]) }
 
+    /// RemoveMCPServer stops a server and deletes it with its keychain entries;
+    /// its pending approvals become stale.
+    public nonisolated func removeMCPServer(id: Int) async throws { try await send("RemoveMCPServer", [id]) }
+
     /// RemoveModelFiles deletes plugin model ref's own files, keeping those other
     /// models share; a model the plugin has loaded is in use and stays.
     public nonisolated func removeModelFiles(ref: String) async throws { try await send("RemoveModelFiles", [ref]) }
+
+    public nonisolated func removeModelService(id: Int) async throws { try await send("RemoveModelService", [id]) }
+
+    /// RemoveSyncDevice takes another device out of the account: it stops at once,
+    /// and keeps what it had.
+    public nonisolated func removeSyncDevice(id: String) async throws { try await send("RemoveSyncDevice", [id]) }
 
     /// RenameAddressBook sets the name the address book shows under; blank names are refused.
     public nonisolated func renameAddressBook(id: Int, name: String) async throws { try await send("RenameAddressBook", [id, name]) }
@@ -839,6 +1144,36 @@ extension Engine {
     /// The fixed cutoff and highest ID are reused by SecurityProgress.
     public nonisolated func rescanSecurity(days: Int, all: Bool) async throws -> Int { try await call("RescanSecurity", [days, all], zero: 0) }
 
+    /// ResetDeviceIndex forgets what the device's search has: the user turned it
+    /// off, or the system lost or emptied its index.
+    public nonisolated func resetDeviceIndex() async throws { try await send("ResetDeviceIndex", []) }
+
+    /// ResolveAll resolves the run's pending approvals one by one in seq order;
+    /// accepting leaves its questions pending: only AnswerQuestion accepts them.
+    public nonisolated func resolveAll(runID: Int, accept: Bool) async throws { try await send("ResolveAll", [runID, accept]) }
+
+    /// ResolveApproval accepts or rejects a pending approval, exactly once: the
+    /// call that claims it (pending → executing) decides it; any other gets
+    /// ErrInvalidState. Accepting applies the recorded arguments and marks it done
+    /// in one transaction, after checking the target draft's revision (changed →
+    /// stale, ErrStaleDraft). An external tool's approval runs outside the lock
+    /// instead and records its outcome afterwards (see decideExternal; a changed
+    /// binding makes it stale, ErrStaleApproval). The call that ends the run's last
+    /// open approval resumes the run in the background; SubscribeConversation streams it.
+    public nonisolated func resolveApproval(id: Int, accept: Bool) async throws { try await send("ResolveApproval", [id, accept]) }
+
+    /// ResolveApprovalForConversation accepts pending approval id and allows its
+    /// tool for the rest of its conversation (本次对话都允许): the run's other
+    /// pending calls of the tool are accepted too, and later ones as soon as they
+    /// come (applyInitial), audited auto:session. The tool and the conversation
+    /// come from the approval. Only sessionTools qualify, else ErrNotGrantable.
+    public nonisolated func resolveApprovalForConversation(id: Int) async throws { try await send("ResolveApprovalForConversation", [id]) }
+
+    /// ResolveApprovalWithArgs accepts or rejects pending approval id with edited
+    /// arguments args; none (empty or null, as nil crosses the Local API) is
+    /// ResolveApproval's.
+    public nonisolated func resolveApprovalWithArgs(id: Int, accept: Bool, args: JSONValue) async throws { try await send("ResolveApprovalWithArgs", [id, accept, args]) }
+
     /// ResolveOutbox decides an item in send_uncertain, archive_uncertain or failed,
     /// or retries a queued one now:
     /// confirm_sent treats a send_uncertain or failed item as sent (it is archived
@@ -861,6 +1196,14 @@ extension Engine {
     /// with the instance's host.
     public nonisolated func reverseAliasFor(aliasID: Int, contact: String) async throws -> Core.SimpleLoginContact { try await call("ReverseAliasFor", [aliasID, contact], zero: Core.SimpleLoginContact()) }
 
+    /// RewriteSelection rewrites sel of the draft's editable part as instruction
+    /// says, in a new assist conversation of its own. The model gets only the
+    /// selected HTML and up to 500 characters of read-only context on each side,
+    /// and answers with update_selection; the proposal splices its HTML into the
+    /// range, so nothing outside it can change. A sel made on another revision is
+    /// ErrStaleDraft.
+    public nonisolated func rewriteSelection(draftID: Int, sel: Core.Selection, instruction: String) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("RewriteSelection", [draftID, sel, instruction]) }
+
     /// RuleHitCounts is each rule's number of runs in the last RuleHitDays days;
     /// a rule with none is absent.
     public nonisolated func ruleHitCounts() async throws -> [Int: Int] { try await call("RuleHitCounts", [], zero: [:]) }
@@ -874,6 +1217,33 @@ extension Engine {
     /// RulesInBackground reports whether an enabled rule runs in the background,
     /// so closing the window keeps Godwit running.
     public nonisolated func rulesInBackground() async throws -> Bool { try await call("RulesInBackground", [], zero: false) }
+
+    /// RunAction runs action id (<plugin>/<id>) on t. The plugin gets {kind, id}
+    /// and, for a selection, text: never other mail content (it reads that itself
+    /// with mail:read). A plugin holding net that may hold mail content (mail:read,
+    /// or a selection) returns *EgressApprovalRequired unless opts approves, and
+    /// ErrNoUI over the Local API while no Godwit window is open. A
+    /// failed run or an invalid result counts as a plugin failure.
+    public nonisolated func runAction(id: String, t: Core.Target, opts: Core.RunActionOptions) async throws -> Core.ActionResult { try await call("RunAction", [id, t, opts], zero: Core.ActionResult()) }
+
+    /// RunConversation is the conversation runID is a run of.
+    public nonisolated func runConversation(runID: Int) async throws -> Int { try await call("RunConversation", [runID], zero: 0) }
+
+    /// RunRuleOnExisting runs the stored rule once over the mail PreviewRule
+    /// counts for it, with only the actions that RunsOnExisting, and returns how
+    /// many messages it ran on. A message the rule already ran on is skipped.
+    public nonisolated func runRuleOnExisting(ruleID: Int) async throws -> Int { try await call("RunRuleOnExisting", [ruleID], zero: 0) }
+
+    /// RunSkill runs an enabled skill on t with no tools. The first event is
+    /// "context": Text is a JSON list of {message_id, suspect} for the mail the
+    /// model sees, so the UI can flag suspected prompt injection, and Model is the
+    /// "slug/model" the run uses (skill godwit-model, else SmallModel for the small
+    /// tier, else DefaultModel). message and
+    /// thread runs are cached by everything that changes their output; a hit
+    /// replays context, one text event and done without asking the model. The
+    /// channel ends with exactly one of done or error and is closed after it;
+    /// cancel ctx to stop early.
+    public nonisolated func runSkill(name: String, t: Core.Target) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("RunSkill", [name, t]) }
 
     /// SaveAttachmentCopy writes a copy of an attachment for a program over the
     /// Local API to work with, and returns its path. The caller chooses neither
@@ -996,6 +1366,13 @@ extension Engine {
     /// session it changes nothing.
     public nonisolated func setComposeOpen(draftIDs: [Int]) async throws { try await send("SetComposeOpen", [draftIDs]) }
 
+    /// SetConversationModel makes the conversation's next runs use ref ("slug/model"
+    /// or a plugin's; "" goes back to Settings.DefaultModel) and ask for effort
+    /// ("low", "medium" or "high"; "" asks for none, as non-reasoning models need).
+    /// Both are checked before either is kept: a ref that does not resolve or an
+    /// unknown effort changes nothing. A run going on keeps what it started with.
+    public nonisolated func setConversationModel(id: Int, ref: String, effort: String) async throws { try await send("SetConversationModel", [id, ref, effort]) }
+
     /// SetDeviceRoute sets r's account's route; one with no host removes it. The
     /// route is not tried: this computer may not reach it. The servers' protocols
     /// and sign-ins are the account's. A route no other device could use is
@@ -1042,6 +1419,10 @@ extension Engine {
     /// must be the stored one (ErrStaleDraft).
     public nonisolated func setDraftMasked(draftID: Int, on: Bool, revision: Int) async throws -> Core.Draft { try await call("SetDraftMasked", [draftID, on, revision], zero: Core.Draft()) }
 
+    /// SetDraftModel sets the model of draftID's assist conversation, keeping
+    /// its effort, as picked before its next question asks on it.
+    public nonisolated func setDraftModel(draftID: Int, model: String) async throws { try await send("SetDraftModel", [draftID, model]) }
+
     /// SetDraftSignature puts signature signatureID in the body in place of the
     /// one it has, whatever the account sends it: 0 leaves the draft without one.
     /// The account, its 发件身份 and the rest stay, and the revision grows by one.
@@ -1070,6 +1451,20 @@ extension Engine {
     /// SetLabel puts the label on the messages (on) or takes it off, by hand: the
     /// classifier leaves these rows alone from then on. All or none are written.
     public nonisolated func setLabel(messageIDs: [Int], labelID: Int, on: Bool) async throws { try await send("SetLabel", [messageIDs, labelID, on]) }
+
+    /// SetMCPScope replaces the mcp role's access scope, switch and accounts in
+    /// one transaction. The Local API's full role widening it (lifting the limit,
+    /// or adding an account, a whole account, a folder or a label) writes an audit
+    /// row in that transaction (ADR 0045); narrowing, and Godwit's interface, do not.
+    public nonisolated func setMCPScope(sc: Core.MCPScope) async throws { try await send("SetMCPScope", [sc]) }
+
+    /// SetMCPServerEnabled starts (connects and lists tools) or stops a server.
+    /// Starting needs its current version granted (ErrNeedsGrant).
+    public nonisolated func setMCPServerEnabled(id: Int, enabled: Bool) async throws { try await send("SetMCPServerEnabled", [id, enabled]) }
+
+    /// SetMCPToolTrusted trusts (or stops trusting) a tool as listed now: trust
+    /// is bound to its definition hash, so any change to the definition ends it.
+    public nonisolated func setMCPToolTrusted(id: Int, tool: String, trusted: Bool) async throws { try await send("SetMCPToolTrusted", [id, tool, trusted]) }
 
     /// SetMessageSecurity sets the user's classification of the messages: reason is
     /// manual_safe, manual_suspicious or manual_warning, stored under the status
@@ -1113,6 +1508,9 @@ extension Engine {
     /// It reaches no server.
     public nonisolated func setSimpleLoginMailbox(mode: String) async throws -> Core.SimpleLoginState { try await call("SetSimpleLoginMailbox", [mode], zero: Core.SimpleLoginState()) }
 
+    /// SetSkillEnabled turns a skill on or off.
+    public nonisolated func setSkillEnabled(name: String, enabled: Bool) async throws { try await send("SetSkillEnabled", [name, enabled]) }
+
     /// SetThreadDeadline sets or (with d.Date "") clears a conversation's 期限, and
     /// returns the row it replaced (Source "": none) for UndoSetThreadDeadline. The
     /// caller decides its source: Godwit's interface (RoleUI) writes manual, every
@@ -1143,6 +1541,19 @@ extension Engine {
     /// SetViewException adds a conversation to a view or removes it by
     /// hand; kind "" takes that back.
     public nonisolated func setViewException(id: Int, threadID: Int, kind: String) async throws { try await send("SetViewException", [id, threadID, kind]) }
+
+    /// SetWitServer checks and saves the Wit server; one with no URL forgets it.
+    /// Without a Key it keeps the saved one, for the saved address only. Models
+    /// and Tools are what the server answers, whatever w says. DefaultModel "" is
+    /// the model this device uses by default when the server has it, else its
+    /// first; SmallModel "" likewise, else DefaultModel does the short tasks too.
+    /// The server is asked first, unless only the choice of models changes, and
+    /// nothing is saved when it does not answer or refuses: ErrWitServer (the
+    /// address or the key as typed), ErrWitUnreachable, ErrWitTimeout, ErrWitKey,
+    /// ErrWitBusy, ErrWitUnavailable, ErrWitAnswer (something else answers there)
+    /// or ErrModelNotFound (it has no such model). On a phone Wit uses it from
+    /// then on; models.changed, mcp.changed and settings.changed announce it.
+    public nonisolated func setWitServer(w: Core.WitServer) async throws { try await send("SetWitServer", [w]) }
 
     /// SignatureCode is signature id as stored, for the editor's HTML mode:
     /// sanitized, its images as cid:, one block per line.
@@ -1234,6 +1645,26 @@ extension Engine {
     /// Subscribe returns UI notifications and a func that unsubscribes.
     public nonisolated func subscribe() -> AsyncThrowingStream<Core.Event, any Error> { stream("Subscribe", []) }
 
+    /// SubscribeConversation streams the events of the conversation's runs,
+    /// including resumes after approvals, until the returned func is called or the
+    /// Service closes; either closes the channel and discards what is still queued.
+    /// A slow reader loses the oldest text but never an event that ends a run.
+    /// After Close the channel is closed.
+    public nonisolated func subscribeConversation(id: Int) -> AsyncThrowingStream<Core.WitEvent, any Error> { stream("SubscribeConversation", [id]) }
+
+    /// SuggestReplies is QuickReplies as the user asks for them, whatever
+    /// Settings.QuickReplies says and under any label: both are about replies that
+    /// come by themselves as mail opens (ADR 0010).
+    public nonisolated func suggestReplies(messageID: Int) async throws -> [Core.QuickReply] { try await call("SuggestReplies", [messageID], zero: []) }
+
+    /// SummarizeUnreplied queues the conversations CountUnrepliedToSummarize
+    /// counts for 收到就总结, which summarizes them as it does new mail, and
+    /// returns how many. It needs 收到就总结 chosen.
+    public nonisolated func summarizeUnreplied() async throws -> Int { try await call("SummarizeUnreplied", [], zero: 0) }
+
+    /// SummaryArrivalState is 收到就总结's state for the settings page.
+    public nonisolated func summaryArrivalState() async throws -> Core.SummaryArrival { try await call("SummaryArrivalState", [], zero: Core.SummaryArrival()) }
+
     /// SwitchToGraph moves an Outlook account that receives over IMAP with OAuth
     /// to Microsoft Graph in place: its row, folders, messages, drafts and outbox
     /// stay. Its stored sign-in must allow Graph's Mail.ReadWrite and Mail.Send
@@ -1246,6 +1677,10 @@ extension Engine {
     /// A refused sign-in (reauth_required) clears. An account on Graph already is
     /// returned as it is.
     public nonisolated func switchToGraph(id: Int) async throws -> Core.Account { try await call("SwitchToGraph", [id], zero: Core.Account()) }
+
+    /// SyncAccountNow exchanges what changed, now. With nothing new it is one small
+    /// request.
+    public nonisolated func syncAccountNow() async throws { try await send("SyncAccountNow", []) }
 
     /// SyncAddressBook immediately syncs one address book (id > 0) or all address books
     /// that have at least one enabled collection (id == 0).
@@ -1268,8 +1703,29 @@ extension Engine {
     /// SystemLanguage is the operating system language tag passed in Options.
     public nonisolated func systemLanguage() async throws -> String { try await call("SystemLanguage", [], zero: "") }
 
+    /// TakeDraftBack makes a draft that another device is sending
+    /// (Draft.SendingFrom) the user's to edit and send here, and stops that other
+    /// one. When it had begun (Draft.SendingStarted) the mail may have left: ask
+    /// the user first. ErrStaleDraft: it was sent, began to be, or changed since
+    /// this device heard last, so read it again.
+    public nonisolated func takeDraftBack(draftID: Int) async throws { try await send("TakeDraftBack", [draftID]) }
+
+    /// TaskModel is the "slug/model" skill runs on (quick replies when skill is
+    /// ""), resolved as RunSkill and QuickReplies resolve it, without running it.
+    /// ErrAINotConfigured, ErrModelServiceNotFound or ErrModelNotFound: it has none.
+    public nonisolated func taskModel(skill: String) async throws -> String { try await call("TaskModel", [skill], zero: "") }
+
     /// TestAccount runs the connection check; a failure is a *CheckError.
     public nonisolated func testAccount(`in`: Core.AccountInput) async throws { try await send("TestAccount", [`in`]) }
+
+    /// TestCapability tests capability c (CapGen, CapJudge) of in as service id
+    /// (0: a new one) would be saved, without saving it: generate runs the
+    /// shortest real generation on its first model (or the first one it lists),
+    /// judge asks a yes/no about a fixed sample. A failed test returns its status
+    /// and the error; an invalid in returns no status. When in is service id as
+    /// saved (same address, stored key, and format), the status is stored, unless
+    /// the service changed while the test ran.
+    public nonisolated func testCapability(id: Int, `in`: Core.ModelServiceInput, c: String) async throws -> Core.CapStatus { try await call("TestCapability", [id, `in`, c], zero: Core.CapStatus()) }
 
     /// ThreadDeadline is the conversation's dated 期限 in effect, in a view or
     /// not, however long overdue, and its 回复状态: what the reader shows.
@@ -1316,6 +1772,11 @@ extension Engine {
     /// the user changed since is left as it is (Changed). Anyone may undo; the
     /// mcp role only mail in its access scope.
     public nonisolated func undoCleanup(id: Int, ids: [Int]) async throws -> Core.UndoReceipt { try await call("UndoCleanup", [id, ids], zero: Core.UndoReceipt()) }
+
+    /// UndoLastAssist puts back the editable part the draft's latest applied
+    /// proposal (by approval ID, not by clock) replaced. ErrInvalidState: there is none, or the draft changed
+    /// since it was written (an undo counts as a change).
+    public nonisolated func undoLastAssist(draftID: Int) async throws { try await send("UndoLastAssist", [draftID]) }
 
     /// UndoPurge takes back DeleteForever and EmptyFolder for the messages: their
     /// permanent deletes still waiting are cancelled and they show again. gone counts
@@ -1384,6 +1845,19 @@ extension Engine {
 
     /// UpdateLabel changes a label's name, description, color and icon; its slug stays.
     public nonisolated func updateLabel(id: Int, `in`: Core.LabelInput) async throws -> Core.Label { try await call("UpdateLabel", [id, `in`], zero: Core.Label()) }
+
+    /// UpdateMCPServer changes a server: its version goes up, its connection
+    /// closes, its grant and tool trust are cleared, it is disabled, and its
+    /// pending approvals become stale.
+    public nonisolated func updateMCPServer(id: Int, `in`: Core.MCPServerInput) async throws -> Core.MCPServer { try await call("UpdateMCPServer", [id, `in`], zero: Core.MCPServer()) }
+
+    /// UpdateModelService replaces the service's fields, applies the key action and
+    /// bumps its version. A new key goes to a new keychain entry first; then one
+    /// transaction switches the address and the entry together; then the old entry
+    /// is deleted. A crash at any point never pairs a key with an address it was
+    /// not saved for: the row names the old entry or the new one, never a
+    /// half-written one, and the next start deletes the other (sweepModelKeys).
+    public nonisolated func updateModelService(id: Int, `in`: Core.ModelServiceInput) async throws -> Core.ModelService { try await call("UpdateModelService", [id, `in`], zero: Core.ModelService()) }
 
     /// UpdatePassword checks password (an API token for a receiving slot that signs
     /// in with one) against the account's servers and, if both accept it, saves it

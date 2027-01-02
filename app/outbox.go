@@ -133,7 +133,7 @@ func (p *mailPage) outboxActions(it core.OutboxItem, now time.Time) []outboxActi
 		if it.DraftID != 0 && isScheduled(it) {
 			add("edit", kit.Outline, func() { p.cancel(it.ID, func() { p.a.plat.OpenCompose(it.DraftID) }) })
 		}
-		if it.DraftID != 0 {
+		if it.DraftID != 0 || it.Invitation {
 			add("cancel", kit.Outline, func() { p.cancel(it.ID, nil) })
 		}
 	case "failed":
@@ -167,9 +167,10 @@ func outboxStatus(it core.OutboxItem, now time.Time) string {
 	return i18n.T("outbox.state." + it.State)
 }
 
-// inUndoWindow: it is queued, untried, with its draft, not scheduled, and not due yet.
+// inUndoWindow: it is queued, untried, with its draft (or an invitation's
+// answer, which has none), not scheduled, and not due yet.
 func inUndoWindow(it core.OutboxItem, now time.Time) bool {
-	return it.State == "queued" && it.DraftID != 0 && it.Attempts == 0 && it.SendAt.IsZero() && it.SendAfter.After(now)
+	return it.State == "queued" && (it.DraftID != 0 || it.Invitation) && it.Attempts == 0 && it.SendAt.IsZero() && it.SendAfter.After(now)
 }
 
 // isScheduled: Send later queued it, and it has not started sending; it is
@@ -189,6 +190,8 @@ func failureText(it core.OutboxItem) (why, server string) {
 		return it.LastError, ""
 	case f.Reason == "expired":
 		return i18n.T("outbox.failure.expired"), ""
+	case f.Reason == core.OutboxUnconfirmed: // another of the user's devices may have sent it
+		return i18n.T("outbox.failure.unconfirmed"), ""
 	case f.Message == jmap.ReasonNoSubmission: // JMAP's sign-in may not send: the user can fix that
 		return i18n.T("outbox.failure.jmap_no_submission"), ""
 	case f.Enhanced == "5.3.4" || f.Enhanced == "5.2.3" || f.Code == 552 && f.Stage == "DATA":
@@ -295,10 +298,11 @@ func (a *App) offerUndo() {
 	})
 }
 
-// undoSend takes e back and opens its draft again.
+// undoSend takes e back and opens its draft again; an invitation's answer has
+// none, and its card asks again.
 func (a *App) undoSend(e outboxEntry) {
 	a.writes.Chain(fmt.Sprintf("outbox:%d", e.ID), func(ctx context.Context) error { return a.svc.CancelOutbox(ctx, e.ID) }, func(err error) {
-		if err == nil {
+		if err == nil && e.DraftID != 0 {
 			a.plat.OpenCompose(e.DraftID)
 		}
 		a.toastUndoErr(err)

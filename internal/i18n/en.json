@@ -1042,6 +1042,32 @@
   },
   "reader_ai_quick": "Quick replies · pick one, then edit it in the composer",
   "reader_ai_show_original": "Show original",
+  "reader_language": "This mail is in {arg1}.",
+  "@reader_language": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_language_never": "Don''t offer for {arg1} again",
+  "@reader_language_never": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_language_never_done": "Godwit no longer offers to translate mail in {arg1}",
+  "@reader_language_never_done": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "reader_translate_again": "Translate again",
+  "reader_translate_no_model": "Set up a model to translate this mail.",
   "reader_ai_summarize": "Summary",
   "reader_ai_summary": "Summary",
   "reader_ai_thinking": "Thinking",
@@ -1125,6 +1151,7 @@
   "reader_lang_ja": "Japanese",
   "reader_lang_ko": "Korean",
   "reader_lang_nl": "Dutch",
+  "reader_lang_no": "Norwegian",
   "reader_lang_pl": "Polish",
   "reader_lang_pt": "Portuguese",
   "reader_lang_ru": "Russian",
@@ -2511,6 +2538,16 @@
   "settings_no_translate": "Languages not to translate",
   "settings_no_translate_help": "Mail in these languages shows no translation offer",
   "settings_no_translate_none": "None",
+  "settings_translate_to": "Translate into",
+  "settings_translate_to_help": "The language mail is translated into",
+  "settings_translate_to_reading": "Same as the reading language",
+  "settings_translate_mode": "Mail in other languages",
+  "settings_translate_mode_offer": "Offer to translate",
+  "settings_translate_mode_offer_help": "Godwit finds the language of a mail on this computer. The text of a mail goes to the translator chosen above only when you ask for its translation.",
+  "settings_translate_mode_auto": "Translate when opened",
+  "settings_translate_mode_auto_help": "The text of each mail in a language you do not read goes to the translator chosen above as soon as you open the mail, except in Junk.",
+  "settings_translate_mode_off": "Off",
+  "settings_translate_mode_off_help": "No button over the mail. Translate at the top of the mail stays.",
   "settings_notifications": "Notifications",
   "settings_notify_new_mail": "Notify about new mail",
   "settings_notify_preview": "Show a preview in notifications",
@@ -5277,5 +5314,448 @@
   "error_snooze_unsupported": "This account cannot snooze email.",
   "error_snooze_refused": "The server refused to snooze the email. It did not move.",
   "error_snooze_offline": "To snooze email of this account the first time, Godwit needs a connection to its server.",
-  "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed."
+  "error_snooze_no_id": "This email has no identifier, so your other devices could not find it. It cannot be snoozed.",
+  "settings_sync": "Godwit account",
+  "settings_sync_help": "Your drafts, signatures, labels, views and settings, the same on all your devices. They go to your own server, encrypted; your passwords never do.",
+  "settings_sync_address": "Address",
+  "settings_sync_key_help": "From one of your devices that is in the account. For the first device, the server’s godwit-sync enrol command gives it.",
+  "settings_sync_name": "This device’s name",
+  "settings_sync_join": "Join",
+  "settings_sync_pending": "Waiting to be sent: {arg1}",
+  "@settings_sync_pending": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_problem_unreachable": "The Godwit account does not answer. Check the connection, and Tailscale if your server is on it. Your changes wait here.",
+  "settings_sync_problem_revoked": "This device is no longer in the account. It keeps all it had. To come back, use a new key.",
+  "settings_sync_problem_server": "No Godwit account answers at this address.",
+  "settings_sync_problem_full": "Your server has no room left for the Godwit account. Your changes wait here.",
+  "settings_sync_problem_damaged": "Something on your server was changed by another hand, or damaged. Your devices put back what they have.",
+  "settings_sync_leave": "Leave the account",
+  "settings_sync_leave_help": "This device keeps all it has, and no longer follows the others.",
+  "settings_sync_devices": "Devices",
+  "settings_sync_this": "This device",
+  "settings_sync_seen": "Last seen {arg1}",
+  "@settings_sync_seen": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_program": "A program, drafts only",
+  "settings_sync_remove": "Remove",
+  "settings_sync_remove_help": "{arg1} stops at once. It keeps what it has; if you lost it, also change the passwords of your mail accounts.",
+  "@settings_sync_remove_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_connect": "To connect",
+  "settings_sync_connect_help": "Your other devices have these mail accounts. Passwords never go through the account: add them here, or scan a set-up code on an iPhone or iPad.",
+  "settings_sync_connect_hide": "Don’t suggest",
+  "settings_sync_add": "Add a device",
+  "settings_sync_add_phone": "The set-up code puts it in the account too.",
+  "settings_sync_add_computer": "Another computer",
+  "settings_sync_add_program": "A program, such as Hermes",
+  "settings_sync_add_program_help": "It sees your drafts, your signatures and your accounts’ names, and writes drafts that you send yourself.",
+  "settings_sync_add_make": "Make a key",
+  "settings_sync_add_once": "Good once, until {arg1}. Whoever has it can read what the account holds: give it to your device only.",
+  "@settings_sync_add_once": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_sync_copy": "Copy",
+  "settings_sync_copied": "Copied",
+  "settings_device_sync": "It also joins your Godwit account.",
+  "settings_device_sync_problem": "Your Godwit account does not answer, so this code does not put the device in it.",
+  "mail_draft_by_program": "Prepared by {arg1}",
+  "@mail_draft_by_program": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_written_by": "Prepared by {arg1}",
+  "@mail_draft_written_by": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_others": "Other drafts",
+  "mail_draft_sending_from": "Being sent from {arg1}",
+  "@mail_draft_sending_from": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_sending_at": "Will be sent from {arg1}: {arg2}",
+  "@mail_draft_sending_at": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_take_back": "Take it back here",
+  "mail_draft_take_back_help": "{arg1} may have sent it already. If you send it from here too, it may arrive twice.",
+  "@mail_draft_take_back_help": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "mail_draft_conflict_device_newer": "A draft was also changed on another of your devices. Both versions are kept, as two drafts.",
+  "mail_draft_conflict_sent_elsewhere": "Another of your devices sends this draft, so it does not leave from here. What you wrote since is kept in Drafts.",
+  "mail_draft_conflict_taken_back": "You took a draft back on another device, so it does not leave from here.",
+  "outbox_failure_unconfirmed": "Not sent: this device could not ask the Godwit account, and another of your devices may have sent it already. Resend to send it all the same.",
+  "error_sync_account_address": "Enter the https address of your Godwit account’s server.",
+  "error_sync_account_key": "This key is wrong, used or expired. Make a new one.",
+  "error_sync_account_keys": "This account already has devices: make the key on one of them.",
+  "error_sync_account_on": "This device is already in a Godwit account.",
+  "error_sync_account_off": "This device is in no Godwit account.",
+  "error_draft_elsewhere": "Another of your devices is sending this draft. Take it back to change it here.",
+  "invite_reply_subject_accepted": "Accepted: {arg1}",
+  "@invite_reply_subject_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_subject_tentative": "Tentative: {arg1}",
+  "@invite_reply_subject_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_subject_declined": "Declined: {arg1}",
+  "@invite_reply_subject_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_text_accepted": "{arg1} accepted this invitation.",
+  "@invite_reply_text_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_text_tentative": "{arg1} may attend.",
+  "@invite_reply_text_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_reply_text_declined": "{arg1} declined this invitation.",
+  "@invite_reply_text_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_untitled": "Untitled event",
+  "invite_accept": "Accept",
+  "invite_maybe": "Maybe",
+  "invite_decline": "Decline",
+  "invite_add": "Add to Calendar",
+  "invite_join": "Join",
+  "invite_organizer": "Organizer: {arg1}",
+  "@invite_organizer": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_organizer_you": "You are the organizer",
+  "invite_guests": "{arg1, plural, one {{arg1, number} guest} other {{arg1, number} guests}}",
+  "@invite_guests": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_accepted": "{arg1, number} yes",
+  "@invite_count_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_tentative": "{arg1, number} maybe",
+  "@invite_count_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_declined": "{arg1, number} no",
+  "@invite_count_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_count_waiting": "{arg1, number} no reply",
+  "@invite_count_waiting": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_answered_accepted": "You accepted",
+  "invite_answered_tentative": "You answered maybe",
+  "invite_answered_declined": "You declined",
+  "invite_note_add": "Add a note…",
+  "invite_note_hint": "A note for the organizer, sent with your answer",
+  "invite_cancelled": "Cancelled by the organizer",
+  "invite_outdated": "A newer version of this invitation has arrived.",
+  "invite_changed": "The event has changed: answer again.",
+  "invite_answer_failed": "Your answer was not sent: see the outbox.",
+  "invite_warn_organizer": "{arg1}, the organizer, is not who sent this email.",
+  "@invite_warn_organizer": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_warn_auth": "This email may not come from who it says.",
+  "invite_warn_junk": "This email is in junk: you cannot answer from here.",
+  "invite_confirm_title": "Answer this invitation?",
+  "invite_confirm_body": "Your answer goes to {arg1}, who will know that you read this email.",
+  "@invite_confirm_body": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_confirm_send": "Send Answer",
+  "invite_by_accepted": "{arg1} accepted",
+  "@invite_by_accepted": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_by_tentative": "{arg1} answered maybe",
+  "@invite_by_tentative": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_by_declined": "{arg1} declined",
+  "@invite_by_declined": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_by_counter": "{arg1} suggests another time",
+  "@invite_by_counter": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_more_events": "{arg1, plural, one {And {arg1, number} other event} other {And {arg1, number} other events}}",
+  "@invite_more_events": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_zone_unknown": "Unknown time zone: check the time.",
+  "invite_all_day": "all day",
+  "invite_failed": "The invitation could not be loaded.",
+  "invite_repeats": "Repeats",
+  "invite_repeats_daily": "{arg1, plural, one {Every day} other {Every {arg1, number} days}}",
+  "@invite_repeats_daily": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      }
+    }
+  },
+  "invite_repeats_weekdays": "Every weekday",
+  "invite_repeats_weekly": "{arg1, plural, one {Every week on {arg2}} other {Every {arg1, number} weeks on {arg2}}}",
+  "@invite_repeats_weekly": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_monthly": "{arg1, plural, one {Every month on day {arg2}} other {Every {arg1, number} months on day {arg2}}}",
+  "@invite_repeats_monthly": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_monthly_weekday": "{arg1, plural, one {Every month on {arg2}} other {Every {arg1, number} months on {arg2}}}",
+  "@invite_repeats_monthly_weekday": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_1": "the first {arg1}",
+  "@invite_repeats_nth_1": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_2": "the second {arg1}",
+  "@invite_repeats_nth_2": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_3": "the third {arg1}",
+  "@invite_repeats_nth_3": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_4": "the fourth {arg1}",
+  "@invite_repeats_nth_4": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_nth_last": "the last {arg1}",
+  "@invite_repeats_nth_last": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_yearly": "{arg1, plural, one {Every year on {arg2}} other {Every {arg1, number} years on {arg2}}}",
+  "@invite_repeats_yearly": {
+    "placeholders": {
+      "arg1": {
+        "type": "int"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_until": "{arg1}, until {arg2}",
+  "@invite_repeats_until": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "String"
+      }
+    }
+  },
+  "invite_repeats_count": "{arg2, plural, one {{arg1}, once} other {{arg1}, {arg2, number} times}}",
+  "@invite_repeats_count": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      },
+      "arg2": {
+        "type": "int"
+      }
+    }
+  },
+  "error_invitation_closed": "This invitation can no longer be answered.",
+  "error_invitation_none": "This email holds no invitation that Godwit can read.",
+  "error_invitation_unconfirmed": "Check the address your answer goes to, then confirm.",
+  "settings_device_wit": "Wit on the iPhone and iPad",
+  "settings_device_wit_help": "There, your own server gives Wit its models and its tools. This computer only passes its address and key on.",
+  "settings_device_wit_models": "Models: {arg1}",
+  "@settings_device_wit_models": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_wit_tools": "Context tools: {arg1}",
+  "@settings_device_wit_tools": {
+    "placeholders": {
+      "arg1": {
+        "type": "String"
+      }
+    }
+  },
+  "settings_device_wit_gets": "The next code also passes on your instructions, your profiles, your skills, what masking hides and the tools you trust. On the iPhone, nothing sends mail to a model unless you ask.",
+  "settings_device_wit_check": "Check",
+  "settings_device_wit_ok": "The server answers.",
+  "settings_device_wit_also": "Wit goes along too: its server’s address and key, your instructions and your skills.",
+  "error_wit_server": "Enter the https address of Wit’s server and its key.",
+  "error_wit_off": "No server is set for Wit. Add it in Settings › iPhone and iPad.",
+  "error_wit_key": "Wit’s server refuses the key. Check it in Settings › iPhone and iPad.",
+  "error_wit_model": "Wit’s server does not allow this model. Choose another one.",
+  "error_wit_unreachable": "Wit’s server does not answer. Check your connection and Tailscale.",
+  "error_wit_timeout": "Wit’s server took too long to answer. Try again.",
+  "error_wit_busy": "Wit’s server is busy. Try again in a moment.",
+  "error_wit_unavailable": "Wit’s server is not available right now. Try again later.",
+  "error_wit_answer": "The answer is not the one of a Wit server. Check the address.",
+  "error_ai_cut": "The answer was cut off before the end. Try again."
 }

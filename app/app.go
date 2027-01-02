@@ -977,6 +977,7 @@ func (a *App) refreshTasks() {
 		return nil
 	}, func(error) {
 		a.arrival = arrival
+		a.mail.reader.languagesChanged()
 		if maps.Equal(a.taskModels, got) {
 			return
 		}

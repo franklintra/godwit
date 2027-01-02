@@ -46,6 +46,9 @@ const (
 	// DeviceTransferChanged: the offer to set up another device moved
 	// (core.Service.DeviceTransferStatus, ADR 0074).
 	DeviceTransferChanged = "device_transfer.changed"
+	// SyncAccountChanged: the Godwit account, what it waits for or its devices
+	// changed (core.Service.GetSyncAccount, ADR 0078).
+	SyncAccountChanged = "syncaccount.changed"
 	// SnoozedChanged: mail of AccountID was put away until a time, came back,
 	// got another time, or another device did one of these (ADR 0076). Kind is
 	// core.SnoozeReturned for the messages this device brought back as their
@@ -55,7 +58,13 @@ const (
 	SnoozedChanged = "snoozed.changed"
 	// DraftConflict: a server draft of AccountID changed both here and in
 	// another app, or another app removed it (ADR 0050); Kind says which:
-	// server_newer, local_newer or server_gone.
+	// server_newer, local_newer or server_gone. Or a draft changed on two of
+	// the user's devices (ADR 0078), and DraftID is the other version, kept as
+	// a draft of its own: device_newer and device_older say whether the version
+	// that stayed in its place is the other device's. sent_elsewhere: another
+	// device sent it first, so this one did not; DraftID is what was written
+	// here since, 0 for nothing. taken_back: the user took it back on another
+	// device while it waited here to be sent.
 	DraftConflict = "drafts.conflict"
 	// NotificationClicked: the backend got a click on notification Notification
 	// while a ui client is connected; the interface opens what it shows. With
@@ -133,8 +142,11 @@ type Event struct {
 	// DraftID is set on a drafts.changed that changed one draft's content
 	// outside its compose window (Wit's edit_draft, or a program's write):
 	// one open on it reloads, or closes when Kind is "deleted".
-	DraftID  int64
-	Progress *Progress `json:",omitempty"`
+	DraftID int64
+	// OwnDraftID is set on a drafts.conflict of two devices: the version that
+	// was written here, beside the other one in DraftID.
+	OwnDraftID int64
+	Progress   *Progress `json:",omitempty"`
 }
 
 // Bus fans events out to subscribers. Publish never blocks.

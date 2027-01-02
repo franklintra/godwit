@@ -155,6 +155,16 @@ func (s *Service) FailQuestion(ctx context.Context, conv int64, question string,
 	return s.exec(ctx, failQuestion(conv, question, quoted, reason))
 }
 
+// failReason is FailQuestion's reason for a run that ended with e: "ai:" and
+// its code, then ":" and its detail where the Wit server failed it.
+func failReason(e *ai.Error) string {
+	r := "ai:" + string(e.Code)
+	if strings.HasPrefix(e.Detail, "wit_") {
+		r += ":" + e.Detail
+	}
+	return r
+}
+
 func failQuestion(conv int64, question string, quoted []int64, reason string) sqlite.Statement {
 	ids, _ := json.Marshal(append([]int64{}, quoted...)) // [] for none
 	return sqlite.Statement{SQL: `UPDATE conversations SET failed_question = ?, failed_quoted = ?, failed_reason = ?,
@@ -637,12 +647,12 @@ type witStream struct {
 	end     <-chan struct{} // the Service's close; nil for none
 	mu      sync.Mutex
 	q       []WitEvent
-	waiting int                  // events in q that do not end a run
-	closing bool                 // no more pushes; ch closes once q is delivered
-	held    bool                 // q waits for release (FollowConversation)
-	skip    func(run int64) bool // runs whose events are not pushed (nil: none)
-	wake    chan struct{}        // 1 slot: q, closing or held changed
-	quit    chan struct{}        // closed by stop
+	waiting int                 // events in q that do not end a run
+	closing bool                // no more pushes; ch closes once q is delivered
+	held    bool                // q waits for release (FollowConversation)
+	skip    func(WitEvent) bool // events not pushed (nil: none)
+	wake    chan struct{}       // 1 slot: q, closing or held changed
+	quit    chan struct{}       // closed by stop
 	stopped sync.Once
 }
 
@@ -683,7 +693,7 @@ func (ev WitEvent) Terminal() bool { return terminal(ev) }
 
 func (w *witStream) push(ev WitEvent) {
 	w.mu.Lock()
-	if w.closing || w.skip != nil && w.skip(ev.RunID) {
+	if w.closing || w.skip != nil && w.skip(ev) {
 		w.mu.Unlock()
 		return
 	}
@@ -718,8 +728,8 @@ func (w *witStream) close() {
 func (w *witStream) stop() { w.stopped.Do(func() { close(w.quit) }) }
 
 // release delivers what keep keeps of what was held back, then the rest but
-// the events of runs skip drops.
-func (w *witStream) release(keep func([]WitEvent) []WitEvent, skip func(run int64) bool) {
+// the events skip drops.
+func (w *witStream) release(keep func([]WitEvent) []WitEvent, skip func(WitEvent) bool) {
 	w.mu.Lock()
 	w.q, w.skip = keep(w.q), skip
 	w.waiting = 0
@@ -821,19 +831,41 @@ func (s *Service) FollowConversation(ctx context.Context, id int64) (Conversatio
 		stop()
 		return Conversation{}, nil, nil, err
 	}
-	read := map[int64]bool{} // runs whose saved history is in c
+	// Its interrupt is saved, and on its way still: what the run sent up to now is in c.
+	_, telling := s.telling.Load(c.ActiveRunID)
+	telling = telling && c.Awaiting
+	read := map[int64]bool{}    // runs whose saved history is in c
+	shown := map[int64]string{} // the calls in c, by their form
 	for _, t := range c.Turns {
 		for _, r := range t.Runs {
 			read[r] = true
 		}
+		for _, call := range t.Calls {
+			if call.Approval != nil {
+				shown[call.Approval.ID] = string(call.Approval.Form)
+			}
+		}
+		for _, a := range t.Approvals {
+			shown[a.ID] = string(a.Form)
+		}
+	}
+	// the interrupt c shows; one that asks again has another form
+	old := func(ev WitEvent) bool {
+		if !c.Awaiting || ev.RunID != c.ActiveRunID || ev.Kind != "interrupted" || len(ev.Approvals) == 0 {
+			return false
+		}
+		form, ok := shown[ev.Approvals[0].ID]
+		return ok && form == string(ev.Approvals[0].Form)
 	}
 	w.release(func(q []WitEvent) []WitEvent {
-		// a run waiting on the user was read with its interrupt: what it sent up to that is in c
 		last := -1
 		for i, ev := range q {
-			if c.Awaiting && ev.RunID == c.ActiveRunID && ev.Kind == "interrupted" {
+			if old(ev) {
 				last = i
 			}
+		}
+		if last < 0 && telling {
+			last = len(q)
 		}
 		out := q[:0]
 		for i, ev := range q {
@@ -842,8 +874,50 @@ func (s *Service) FollowConversation(ctx context.Context, id int64) (Conversatio
 			}
 		}
 		return out
-	}, func(run int64) bool { return run != c.ActiveRunID && read[run] })
+	}, func(ev WitEvent) bool { return old(ev) || ev.RunID != c.ActiveRunID && read[ev.RunID] })
 	return c, w.ch, stop, nil
+}
+
+// WitFollow is an item of FollowConversationStream: the conversation as it is
+// when the stream starts, or an event of its runs since.
+type WitFollow struct {
+	Conversation *Conversation `json:",omitempty"`
+	Event        *WitEvent     `json:",omitempty"`
+}
+
+// FollowConversationStream is FollowConversation as one stream, for an
+// interface in another language: the conversation first, then each event of
+// its runs, none missed and none twice. It ends with the Service, or as ctx does.
+func (s *Service) FollowConversationStream(ctx context.Context, id int64) (<-chan WitFollow, error) {
+	c, events, stop, err := s.FollowConversation(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan WitFollow)
+	go func() {
+		defer close(out)
+		defer stop()
+		next := WitFollow{Conversation: &c}
+		for {
+			select {
+			case out <- next:
+			case <-ctx.Done():
+				return
+			case <-s.streamsEnd:
+				return
+			}
+			select {
+			case ev, ok := <-events:
+				if !ok {
+					return
+				}
+				next = WitFollow{Event: &ev}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
 }
 
 // runStates is where conversation id's runs stand, to tell whether one
@@ -1018,6 +1092,10 @@ type snapshot struct {
 	// MailIDs: the run's tools know a mail by its citation number, its id (blocks);
 	// a run from before took message IDs
 	MailIDs bool `json:"mail_ids,omitempty"`
+	// Question and Quoted are an ask run's question until it first stops: a run
+	// cut off with the app keeps it as a failed one (runLedger.recover).
+	Question string  `json:"question,omitempty"`
+	Quoted   []int64 `json:"quoted,omitempty"`
 }
 
 type runKey struct{}
@@ -1132,12 +1210,20 @@ func (s *Service) launch(ctx context.Context, end func(), conv Conversation, pro
 		if err == nil && len(quoted) > 0 {
 			quote, err = s.quote(ctx, job, quoted)
 		}
-		if err == nil && job.rewind != nil {
-			if err = s.exec(ctx, claimRewind(job.id, *job.rewind)); err == nil { // claimed: only then are they set aside
+		if err == nil {
+			if job.rewind != nil {
+				claimed = []sqlite.Statement{claimRewind(job.id, *job.rewind)}
+			}
+			if conv.Kind == "ask" {
+				snap, _ := json.Marshal(snapshot{MailIDs: true, Question: prompt, Quoted: quoted})
+				claimed = append(claimed, sqlite.Statement{SQL: "UPDATE runs SET snapshot = ? WHERE id = ?", Args: []any{snap, job.id}})
+			}
+			if len(claimed) > 0 {
+				_, err = s.db.Transaction(ctx, claimed)
+			}
+			if err == nil && job.rewind != nil { // claimed: only then are they set aside
 				s.setGrantsAside(conv.ID, job.id)
 			}
-		} else if err == nil && len(claimed) > 0 {
-			_, err = s.db.Transaction(ctx, claimed)
 		}
 		if err != nil {
 			return err
@@ -1372,6 +1458,7 @@ func (s *Service) drive(job *runJob, end func(), run runFunc, req ai.Request, ou
 		}
 		res.Usage = used
 	}
+	s.telling.Store(job.id, true)
 	fin, err := s.settleRun(ctx, job, req, res)
 	applied := false
 	if err == nil && fin.Kind == "interrupted" {
@@ -1388,6 +1475,7 @@ func (s *Service) drive(job *runJob, end func(), run runFunc, req ai.Request, ou
 		s.ledger.beforeTell(job.id)
 	}
 	emit(fin)
+	s.telling.Delete(job.id)
 	if out != nil {
 		out.close()
 	}
@@ -1418,6 +1506,10 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 			return WitEvent{}, err
 		}
 	}
+	quit := res.Err != nil && res.Err.Code == ai.CodeCanceled && len(req.Responses) == 0 && s.closing()
+	if quit { // the app ends, not the user's patience: the question stays, to ask again
+		res.Err = &ai.Error{Code: ai.CodeCut, Msg: msgQuit}
+	}
 	switch {
 	case res.Err != nil:
 		if job.rewind != nil && len(req.Responses) == 0 { // it replaced nothing: the grants set aside come back
@@ -1432,13 +1524,14 @@ func (s *Service) settleRun(ctx context.Context, job *runJob, req ai.Request, re
 			_, err = s.ledger.close(ctx, job.id, state, msgCancelled)
 		} else {
 			err = s.ledger.settle(ctx, job.id, state)
-			// nothing of it was saved: the question stays, with why, unless the user stopped it
-			if err == nil && state == "failed" && job.conv.Kind == "ask" && job.rewind == nil && job.host == nil && job.question != "" {
+			// nothing of it was saved: the question stays, with why, unless the user stopped it, or
+			// has it back in the field as one asked in place (not once the app is gone)
+			if err == nil && state == "failed" && job.conv.Kind == "ask" && (job.rewind == nil || quit) && job.host == nil && job.question != "" {
 				ids := make([]int64, 0, len(job.quoted))
 				for _, q := range job.quoted {
 					ids = append(ids, q.MessageID)
 				}
-				err = s.exec(ctx, failQuestion(job.conv.ID, job.question, ids, "ai:"+string(res.Err.Code)))
+				err = s.exec(ctx, failQuestion(job.conv.ID, job.question, ids, failReason(res.Err)))
 			}
 		}
 		// a failed or cut-off call may still have taken tokens

@@ -29,7 +29,7 @@ jobs:
     if: github.repository != 'godwit-email/godwit'
     # MAC_RUNNER set: an Avrea Mac, as in fork-macos.yml. The one with macOS 27, for
     # Xcode 27: the SDK that Tools/typecheck.sh checks against and the devices run.
-    runs-on: ${{ vars.MAC_RUNNER && 'avrea-macos-27-8-vcpu' || 'macos-26' }}
+    runs-on: ${{ vars.MAC_RUNNER && 'avrea-macos-27-8-vcpu' || 'xcode-27' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -43,7 +43,8 @@ jobs:
           restore-keys: fork-ios-gocache-27-
       - name: Select the newest Xcode
         run: |
-          latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          # Not a release candidate or a beta, which GitHub's image has too.
+          latest=$(for x in /Applications/Xcode_*.app; do readlink -f "$x"; done | grep -vi 'candidate\|beta' | sort -uV | tail -1)
           if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
           xcodebuild -version
           xcrun simctl list runtimes
@@ -79,7 +80,7 @@ jobs:
 
   device:
     if: github.repository != 'godwit-email/godwit'
-    runs-on: ${{ vars.MAC_RUNNER && 'avrea-macos-27-8-vcpu' || 'macos-26' }}
+    runs-on: ${{ vars.MAC_RUNNER && 'avrea-macos-27-8-vcpu' || 'xcode-27' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -93,7 +94,8 @@ jobs:
           restore-keys: fork-ios-device-gocache-${{ vars.MAC_RUNNER }}-
       - name: Select the newest Xcode
         run: |
-          latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          # Not a release candidate or a beta, which GitHub's image has too.
+          latest=$(for x in /Applications/Xcode_*.app; do readlink -f "$x"; done | grep -vi 'candidate\|beta' | sort -uV | tail -1)
           if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
           xcodebuild -version
       - run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen

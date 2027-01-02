@@ -122,7 +122,7 @@ func TestSettingsSearchFilter(t *testing.T) {
 	if m := p.matching("语言"); !slices.Equal(m.apps, []string{"general", "features"}) || m.accounts { // 界面语言; 阅读语言 on the AI 功能 page
 		t.Errorf("语言: %+v", m)
 	}
-	if m := p.matching("签名"); !m.accounts || !slices.Equal(m.apps, []string{"devices", "signatures"}) {
+	if m := p.matching("签名"); !m.accounts || !slices.Equal(m.apps, []string{"sync", "devices", "signatures"}) {
 		t.Errorf("签名: %+v", m)
 	}
 	if m := p.matching(acc.Email[:3]); !m.accounts {

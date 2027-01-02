@@ -70,6 +70,11 @@ final class MailActions {
 
     /// Shows an action done elsewhere (a send with its undo).
     func show(_ done: Done) { withAnimation { (failure, last) = (nil, done) } }
+    /// Waits until no sheet hides the toast, and until the last one is over: the « Annuler » of a send.
+    func untilFree() async {
+        let router = Router.shared
+        for await isFree in Observations({ !router.isCovered && self.last == nil && self.failure == nil }) where isFree { break }
+    }
     func dismiss(_ id: UUID) { if last?.id == id { withAnimation { last = nil } } }
     func fail(_ error: any Error) { if let text = Self.explain(error) { withAnimation { failure = text } } }
 
@@ -500,6 +505,27 @@ final class MailActions {
                     if gone > 0 { throw Refusal(text: "Une partie était déjà supprimée définitivement. Le reste est rétabli.") }
                 } catch { fail(error) }
             }
+        }
+    }
+
+    /// Empties the trash or the junk that the mailbox shows, in each of its accounts.
+    func empty(_ mailbox: Mailbox) async {
+        let folders: [Core.Folder] = switch mailbox {
+        case .folder(let account, let id): model.folders[account]?.filter { $0.id == id } ?? []
+        case .unified(let role): model.accounts.compactMap { a in model.folders[a.id]?.first { $0.role == role } }
+        default: []
+        }
+        var out = Outcome()
+        for folder in folders where folder.role == "trash" || folder.role == "junk" {
+            do {
+                try check(.purge, folder.accountID)
+                out.purged += try await engine.emptyFolder(folderID: folder.id)
+            } catch { note(error, folder.accountID, &out) }
+        }
+        withAnimation {
+            if !out.problems.isEmpty { failure = out.problems.formatted(.list(type: .and, width: .narrow)) }
+            if !out.purged.isEmpty { last = Done(text: out.purged.count > 1 ? "\(out.purged.count) supprimés définitivement" : "Supprimé définitivement", undo: back([], out)) }
+            else if out.problems.isEmpty { last = Done(text: "Il n'y a rien à supprimer") }
         }
     }
 

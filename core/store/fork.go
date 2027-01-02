@@ -374,6 +374,131 @@ var ForkMigrations = []ForkMigration{{
 			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
 			since INTEGER NOT NULL)`,
 	},
+}, {
+	Name: "invitations",
+	Stmts: []string{
+		// What the calendar parts read so far say (ADR 0079), so that an older
+		// mail of an event knows that a newer one, or a cancellation, came.
+		// organizer and attendee are addresses in lower case, recurrence the
+		// date of a series ('' none), stamp Unix seconds. attendee is the user as
+		// it was invited, or who answers, status his answer. trusted: the mail came
+		// from its organizer, as far as anyone can tell, or for a REPLY from the
+		// user. Without an event, uid is ''.
+		`CREATE TABLE invitation_mail (
+			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			uid TEXT NOT NULL,
+			recurrence TEXT NOT NULL DEFAULT '',
+			organizer TEXT NOT NULL DEFAULT '',
+			method TEXT NOT NULL DEFAULT '',
+			sequence INTEGER NOT NULL DEFAULT 0,
+			stamp INTEGER NOT NULL DEFAULT 0,
+			starts INTEGER NOT NULL DEFAULT 0,
+			ends INTEGER NOT NULL DEFAULT 0,
+			attendee TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT '',
+			trusted INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE INDEX invitation_mail_uid ON invitation_mail(uid)`,
+		// The answers the user gave here, each with the outbox item that carries
+		// it: outbox_id is no reference, as a done item may go. sequence, starts
+		// and ends are those of the invitation answered, stamp the answer's own
+		// DTSTAMP. An answer taken back, or replaced before it left, is deleted.
+		`CREATE TABLE invitation_answers (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			uid TEXT NOT NULL,
+			recurrence TEXT NOT NULL DEFAULT '',
+			organizer TEXT NOT NULL,
+			attendee TEXT NOT NULL,
+			status TEXT NOT NULL,
+			note TEXT NOT NULL DEFAULT '',
+			sequence INTEGER NOT NULL DEFAULT 0,
+			starts INTEGER NOT NULL DEFAULT 0,
+			ends INTEGER NOT NULL DEFAULT 0,
+			stamp INTEGER NOT NULL,
+			outbox_id INTEGER NOT NULL)`,
+		`CREATE INDEX invitation_answers_uid ON invitation_answers(uid)`,
+		`CREATE INDEX invitation_answers_outbox ON invitation_answers(outbox_id)`,
+	},
+}, {
+	Name: "message-languages",
+	Stmts: []string{
+		// The languages a message is written in, found on this device as it
+		// first opens (core.MailLanguage): tags by size with a space between,
+		// '' when that is not clear. version is the detector's: a row of an
+		// older one is found again.
+		`CREATE TABLE message_languages (
+			message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+			languages TEXT NOT NULL,
+			version INTEGER NOT NULL)`,
+	},
+}, {
+	Name: "device-index",
+	Stmts: []string{
+		// What the device's own search was given (core/deviceindex.go), one row
+		// per message, without a reference: the row of a deleted message says
+		// what to take back. stamp is the version given. given 0: the mail holds
+		// a sign-in code and was kept out.
+		`CREATE TABLE device_index (
+			message_id INTEGER PRIMARY KEY,
+			thread_id INTEGER NOT NULL,
+			stamp INTEGER NOT NULL,
+			given INTEGER NOT NULL)`,
+		`CREATE INDEX device_index_thread ON device_index(thread_id)`,
+	},
+}, {
+	Name: "sync-account",
+	Stmts: []string{
+		// The Godwit account (ADR 0078): a row for each thing that travels, by
+		// its name on the server. local_id is its row here (0: none, or a kind
+		// that has none, known by its name). version is the newest this device
+		// knows, base the one the server has; they differ once the server lost
+		// some. data is that version, opened; applied 0 while it still has to be
+		// put in place here; gone: it says that the thing was deleted.
+		// The rest is about what this device has of it: changed is the hash of
+		// that now ('-' deleted, '' nothing), since changed_at (this clock's
+		// milliseconds), and seen what it was when it and data said the same, so
+		// the two differ while there is something to tell. pushes counts the
+		// times this device wrote it and pushed is changed at the last one: with
+		// them an answer that got lost is no conflict.
+		`CREATE TABLE sync_records (
+			scope TEXT NOT NULL,
+			id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			local_id INTEGER NOT NULL DEFAULT 0,
+			version INTEGER NOT NULL DEFAULT 0,
+			base INTEGER NOT NULL DEFAULT 0,
+			data TEXT NOT NULL DEFAULT '',
+			gone INTEGER NOT NULL DEFAULT 0,
+			applied INTEGER NOT NULL DEFAULT 1,
+			seen TEXT NOT NULL DEFAULT '',
+			changed TEXT NOT NULL DEFAULT '',
+			changed_at INTEGER NOT NULL DEFAULT 0,
+			pushes INTEGER NOT NULL DEFAULT 0,
+			pushed TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY(scope, id))`,
+		`CREATE UNIQUE INDEX sync_records_local ON sync_records(kind, local_id) WHERE local_id != 0`,
+		// A draft's row has more. text is the hash of what its reader would read.
+		// While this device's outbox holds it: the item, a nonce of its own and
+		// leave, whether it may be sent: '' not asked, 'free' (no other device
+		// ever had it), 'asked', 'granted', or 'forced' (the user said so).
+		// held: another device is sending it, and who (JSON).
+		`ALTER TABLE sync_records ADD COLUMN text TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sync_records ADD COLUMN outbox_id INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE sync_records ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sync_records ADD COLUMN leave TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sync_records ADD COLUMN held TEXT NOT NULL DEFAULT ''`,
+		// The name on the server of a draft's file, and the files it has.
+		`CREATE TABLE sync_files (
+			attachment_id INTEGER PRIMARY KEY REFERENCES draft_attachments(id) ON DELETE CASCADE,
+			blob TEXT NOT NULL)`,
+		`CREATE TABLE sync_blobs (blob TEXT PRIMARY KEY)`,
+		// The program that wrote a draft, as it calls itself ('' none, or none given).
+		`ALTER TABLE drafts ADD COLUMN program TEXT NOT NULL DEFAULT ''`,
+		// What the draft is called on every device and on its copies on a mail
+		// server (X-Godwit-Draft-ID), '' until something asks.
+		`ALTER TABLE drafts ADD COLUMN uid TEXT NOT NULL DEFAULT ''`,
+	},
 }}
 
 // schemaObject is what an additive statement creates.

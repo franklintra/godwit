@@ -89,9 +89,13 @@ func Locale() string { return locale.Load().(string) }
 func T(key string) string { return Tf(key) }
 
 // Tf formats positional callers through the catalog's named ICU arguments.
-func Tf(key string, args ...any) string {
+func Tf(key string, args ...any) string { return TfIn(Language(), key, args...) }
+
+// TfIn is Tf in lang, whatever the UI's language, for text that leaves for
+// someone else or for a device with a language of its own.
+func TfIn(lang, key string, args ...any) string {
 	k := messageKey.Replace(key)
-	if _, _, ok := Catalog.Message(Language(), k); !ok {
+	if _, _, ok := Catalog.Message(lang, k); !ok {
 		return key
 	}
 	var values map[string]any
@@ -111,7 +115,7 @@ func Tf(key string, args ...any) string {
 			back = append(back, mark, s)
 		}
 	}
-	s := localizePlatform(Language(), Catalog.Format(Language(), k, values))
+	s := localizePlatform(lang, Catalog.Format(lang, k, values))
 	if len(back) > 0 {
 		s = strings.NewReplacer(back...).Replace(s)
 	}
@@ -166,6 +170,22 @@ func formatTimeIn(t time.Time, lang string, r mygoi18n.Region) string {
 		return t.Format("15:04")
 	}
 	return mygoi18n.FormatDate(r.FormatLocale(lang), t, mygoi18n.DateOptions{Skeleton: "jm"})
+}
+
+// DateRange writes start to end in words, in start's zone, with the fields
+// of a CLDR skeleton ("yMMMMEEEEdjm"), in the interface's language and the
+// system's hour cycle: "jeudi 14 janvier 2027, 14:00 – 15:00". One time is
+// written once.
+func DateRange(start, end time.Time, skeleton string) string {
+	r, _ := region.Load().(mygoi18n.Region)
+	o := mygoi18n.DateOptions{Skeleton: skeleton, HourCycle: 24} // as FormatTime
+	if r.HourCycle == 12 {
+		o.HourCycle = 12
+	}
+	if !end.After(start) {
+		return mygoi18n.FormatDate(Locale(), start, o)
+	}
+	return mygoi18n.FormatDateRange(Locale(), start, end, o)
 }
 
 // FullDate is FullDateIn in the locale SetLanguage was given.

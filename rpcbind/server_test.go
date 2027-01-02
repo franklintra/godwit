@@ -76,7 +76,7 @@ func cacheFiles(dataDir string) int {
 
 // The mcp role's whole surface, compared with every method of *core.Service.
 func TestMCPAllowlistContents(t *testing.T) {
-	want := []string{"AgentMailAccounts", "AgentMailDeleteDraft", "AgentMailEditDraft", "AgentMailForward", "AgentMailReply", "AgentMailSend", "AttachmentText", "CleanupBatches", "CleanupRecord", "DeleteMail",
+	want := []string{"AgentMailAccounts", "AgentMailDeleteDraft", "AgentMailEditDraft", "AgentMailForward", "AgentMailReply", "AgentMailSend", "AttachmentText", "CleanupBatches", "CleanupRecord", "DeleteMail", "DraftArchivedAnswer",
 		"FindMessagesByMessageID", "GetCleanupList", "GetDraft", "GetMessageText", "GetThread", "ListAccounts", "ListDrafts", "ListDraftsPage", "ListFolders", "ListIdentities",
 		"ListMessages", "ListSimpleLoginAliases", "ListThreads", "NewDraft", "OpenCleanup", "OpenDraft", "OpenMessage", "ProposeCleanup", "RequestMCPSend", "SaveAttachmentCopy",
 		"SaveDraft", "SavedViews", "Search", "SearchContacts", "SetDraftFrom", "SetDraftOpenPGP", "SetDraftSimpleLoginAlias", "SetThreadDeadline", "StorageUsage", "UndoCleanup",

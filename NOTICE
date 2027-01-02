@@ -3,3 +3,6 @@ Copyright 2026 The Godwit Authors
 
 This product includes software developed by The Godwit Authors
 (https://github.com/godwit-email/godwit).
+
+core/lang holds word lists counted on sentences of Tatoeba (https://tatoeba.org),
+used under CC BY 2.0 FR (https://creativecommons.org/licenses/by/2.0/fr/).

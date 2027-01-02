@@ -78,6 +78,7 @@ DeleteRule
 DeleteSignature
 DeleteView
 DetectProvider
+DraftArchivedAnswer
 DraftCounts
 DraftForApproval
 DraftFromQuickReply
@@ -89,6 +90,7 @@ FetchModels
 Find
 FindMessagesByMessageID
 FirstTimeRecipients
+FollowConversationStream
 GetAppleRelayForward
 GetAttachment
 GetCleanupList
@@ -141,6 +143,7 @@ ListTranslators
 LoadOlder
 MCPHTTPStatus
 MCPScope
+MailLanguage
 MailboxUnread
 MarkAllAsRead
 MarkViewRead
@@ -180,6 +183,7 @@ PreviewAccountImport
 PreviewMasking
 PreviewRule
 PreviewView
+ProgramDraftCounts
 ProposeCleanup
 ProposedRuleSaved
 Purges
@@ -293,6 +297,7 @@ StorageUsage
 StoredHTML
 Subscribe
 SubscribeConversation
+SuggestReplies
 SwitchToGraph
 SyncAddressBook
 SyncNow

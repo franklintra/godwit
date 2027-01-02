@@ -34,6 +34,9 @@ type DeviceTransfer struct {
 	// Accounts are the accounts it hands over, in the user's order. One with
 	// a Problem is named to the other device, without credentials.
 	Accounts []DeviceTransferAccount
+	// SyncProblem: this device has a Godwit account (ADR 0078) and the code
+	// cannot hand it over: a SyncProblem…. "" when it can, or there is none.
+	SyncProblem string
 }
 
 // DeviceTransferAccount is one account of a transfer, without its credentials.
@@ -125,8 +128,19 @@ type DeviceTransferPreview struct {
 	// are the relay and the archive it would forget.
 	ProxyHost, SimpleLoginHost, PushHost, PushReplaces string
 	ArchiveHost, ArchiveReplaces                       string
+	// WitHost is the server that would answer for Wit, its models and its
+	// context tools (ADR 0077), and WitReplaces the one it has now. With it come
+	// the user's instructions, WitSkills skills of theirs, what masking hides and
+	// what Wit may delete. Nothing that runs by itself is turned on.
+	WitHost, WitReplaces string
+	WitInstructions      bool
+	WitSkills            int
+	// SyncHost is the server of the Godwit account that this device would
+	// join, SyncReplaces that of the one it would leave.
+	SyncHost, SyncReplaces string
 	// Lowered names the Settings that would protect less than this device's
-	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders).
+	// do now: "SecurityWarnings" (off), "RemoteImages" (load for more senders),
+	// "Masking" (hides less from the models), "AIDelete" (Wit deletes more, or sooner).
 	Lowered []string
 }
 
@@ -135,6 +149,10 @@ type DeviceTransferResult struct {
 	Added   []Account
 	Skipped []string // addresses this device had already
 	Failed  []DeviceTransferFailure
+	// SyncJoined: the device is in the Godwit account now. SyncProblem is why
+	// not, when the code held one: it tries again for a while by itself.
+	SyncJoined  bool
+	SyncProblem string
 }
 
 // DeviceTransferFailure is an account that was not added.
@@ -179,6 +197,7 @@ type deviceSetup struct {
 // receivedTransfer is a payload waiting for ApplyDeviceTransfer.
 type receivedTransfer struct {
 	id      string
+	name    string // what this device called itself to the other
 	payload devicePayload
 	stop    func() bool // the timer that forgets it
 }
@@ -209,6 +228,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context, deviceName string) (D
 		return DeviceTransfer{}, err
 	}
 	p.From = cmp.Or(cleanDeviceName(deviceName), p.From)
+	syncProblem := s.inviteByTransfer(ctx, &p)
 	payload, err := json.Marshal(p)
 	if err != nil {
 		return DeviceTransfer{}, err
@@ -228,7 +248,7 @@ func (s *Service) StartDeviceTransfer(ctx context.Context, deviceName string) (D
 	key := make([]byte, deviceKeySize)
 	rand.Read(key)
 	keychainValues.Add(base64.RawURLEncoding.EncodeToString(key)) // for Redact, before anything can print it
-	out := DeviceTransfer{URL: deviceLink{hosts: on, port: port, key: key}.String(), ExpiresAt: s.clk().Now().Add(deviceTransferTTL), Accounts: accounts}
+	out := DeviceTransfer{URL: deviceLink{hosts: on, port: port, key: key}.String(), ExpiresAt: s.clk().Now().Add(deviceTransferTTL), Accounts: accounts, SyncProblem: syncProblem}
 
 	// The offer outlives the call and ends with the Service.
 	octx, oend, err := s.begin(context.Background(), 0)
@@ -389,7 +409,7 @@ func (s *Service) ReceiveDeviceTransfer(ctx context.Context, url, deviceName str
 	if err != nil {
 		return DeviceTransferPreview{}, err
 	}
-	r := &receivedTransfer{id: rand.Text()}
+	r := &receivedTransfer{id: rand.Text(), name: cleanDeviceName(deviceName)}
 	if err := json.Unmarshal(raw, &r.payload); err != nil {
 		return DeviceTransferPreview{}, fmt.Errorf("%w: its payload cannot be read", ErrDeviceTransferVersion)
 	}

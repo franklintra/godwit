@@ -204,6 +204,16 @@ func (m Mail) score(words []string, wordsOnly bool) int {
 }
 
 func (s *Server) search(w http.ResponseWriter, q url.Values, wordsOnly bool) {
+	if id := q.Get("messageID"); id != "" {
+		hits := []map[string]any{}
+		for _, m := range s.Mails {
+			if strings.Trim(m.MessageID, "<>") == id {
+				hits = append(hits, m.hit())
+			}
+		}
+		answer(w, map[string]any{"hits": hits, "next": 0, "meaning": false})
+		return
+	}
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	day := func(k string) (time.Time, bool) {
 		if q.Get(k) == "" {

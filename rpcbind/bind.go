@@ -84,6 +84,28 @@ var table = []Error{
 	{Code: "archive_answer", Err: core.ErrArchiveAnswer},
 	{Code: "archive_gone", Err: core.ErrArchiveGone},
 	{Code: "archive_query", Err: core.ErrArchiveQuery},
+	{Code: "wit_server", Err: core.ErrWitServer},
+	{Code: "wit_off", Err: core.ErrWitOff},
+	{Code: "wit_key", Err: core.ErrWitKey},
+	{Code: "wit_model", Err: core.ErrWitModel},
+	{Code: "wit_unreachable", Err: core.ErrWitUnreachable}, // as the archive's, before "deadline"
+	{Code: "wit_timeout", Err: core.ErrWitTimeout},
+	{Code: "wit_busy", Err: core.ErrWitBusy},
+	{Code: "wit_unavailable", Err: core.ErrWitUnavailable},
+	{Code: "wit_answer", Err: core.ErrWitAnswer},
+	{Code: "sync_account_off", Err: core.ErrSyncAccountOff},
+	{Code: "sync_account_on", Err: core.ErrSyncAccountOn},
+	{Code: "sync_account_address", Err: core.ErrSyncAccountAddress},
+	{Code: "sync_account_key", Err: core.ErrSyncAccountKey},
+	{Code: "sync_account_keys", Err: core.ErrSyncAccountKeys},
+	{Code: "sync_account_revoked", Err: core.ErrSyncAccountRevoked, Key: "settings.sync.problem.revoked"},
+	{Code: "sync_account_unreachable", Err: core.ErrSyncAccountUnreachable, Key: "settings.sync.problem.unreachable"}, // before "deadline", which it can be as well
+	{Code: "sync_account_server", Err: core.ErrSyncAccountServer, Key: "settings.sync.problem.server"},
+	{Code: "sync_account_full", Err: core.ErrSyncAccountFull, Key: "settings.sync.problem.full"},
+	{Code: "draft_elsewhere", Err: core.ErrDraftElsewhere},
+	{Code: "peer", Err: core.ErrPeer},
+	{Code: "peer_only", Err: core.ErrPeerOnly},
+	{Code: "archive_message_id", Err: core.ErrArchiveMessageID},
 	{Code: "address_book_not_found", Err: core.ErrAddressBookNotFound},
 	{Code: "no_address_books", Err: core.ErrNoAddressBooks},
 	{Code: "local_archive", Err: core.ErrLocalArchive},
@@ -132,6 +154,7 @@ var table = []Error{
 	{Code: "signature_image_count", Err: core.ErrSignatureImageCount},
 	{Code: "inline_image", Err: core.ErrInlineImage},
 	{Code: "network_path", Err: core.ErrNetworkPath},
+	{Code: "own_file", Err: core.ErrOwnFile},
 	{Code: "signature_not_found", Err: core.ErrSignatureNotFound},
 	{Code: "signature_name", Err: core.ErrSignatureName},
 	{Code: "identity_not_found", Err: core.ErrIdentityNotFound},
@@ -177,6 +200,9 @@ var table = []Error{
 	{Code: "snooze_refused", Err: core.ErrSnoozeRefused},
 	{Code: "snooze_offline", Err: core.ErrSnoozeOffline},
 	{Code: "snooze_no_id", Err: core.ErrSnoozeNoID},
+	{Code: "invitation_none", Err: core.ErrNoInvitation},
+	{Code: "invitation_closed", Err: core.ErrInvitationClosed},
+	{Code: "invitation_unconfirmed", Err: core.ErrInvitationUnconfirmed},
 	{Code: "ai_delete_off", Err: core.ErrAIDeleteOff},
 	{Code: "cleanup_not_found", Err: core.ErrCleanupNotFound},
 	{Code: "cleanup_expired", Err: core.ErrCleanupExpired},
@@ -298,7 +324,7 @@ var hidden = map[string]bool{
 	"UIConnected": true, "UIForeground": true, "UIReady": true, "IsComposeOpen": true,
 	// The owner tray's 退出并停止收信 (a stop func).
 	"StopWhenUIQuits": true,
-	// A channel and a stop func; RPC clients have SubscribeConversation.
+	// A channel and a stop func; RPC clients have FollowConversationStream.
 	"FollowConversation": true,
 	// In-process callback forms; RoleUI has the *Stream counterparts in uiOnly.
 	"InstallPluginFromRegistryWithProgress": true, "PrepareModelWithProgress": true, "DownloadRecognitionModel": true,
@@ -318,6 +344,18 @@ var uiOnly = map[string]bool{
 	// The user's archive (ADR 0075): a search leaves this device for their own server.
 	"GetArchiveServer": true, "SetArchiveServer": true, "SearchArchive": true, "GetArchivedMail": true,
 	"ArchivedAttachment": true, "AnswerArchived": true,
+	// The user's Wit server (ADR 0077): on a phone every model request and tool call goes to
+	// it, and its tools are granted with it.
+	"GetWitServer": true, "SetWitServer": true, "CheckWitServer": true,
+	// Calendar invitations (ADR 0079): an answer is a mail that leaves on the user's tap, so no
+	// program, plugin or agent may give one; the other two only serve the card.
+	"GetInvitation": true, "AnswerInvitation": true, "InvitationFile": true,
+	// The Godwit account (ADR 0078): joining sends the user's drafts and settings to a server and
+	// a key lets another device read them, so only the user's click gives either.
+	"GetSyncAccount": true, "JoinSyncAccount": true, "LeaveSyncAccount": true, "SyncAccountNow": true,
+	"ListSyncDevices": true, "RemoveSyncDevice": true, "InviteSyncDevice": true, "ForgetSyncMailAccount": true,
+	// A draft that another device may have sent becomes the user's to send again.
+	"TakeDraftBack": true,
 	// Remote fetches for the interface's avatars and directory dialog.
 	"SenderAvatar": true, "ContactAvatar": true, "ContactAvatars": true, "ModelServiceAvatar": true, "PluginReadme": true,
 	// Progress streams for the interface's downloads and directory installs.
@@ -399,6 +437,8 @@ var uiOnly = map[string]bool{
 	// mail's protection; 立即释放 ends a batch's hold (ADR 0071). Only the user's click gives them:
 	// programs and mcp delete through DeleteMail's hold, and OpenCleanup asks the user here.
 	"ConfirmCleanup": true, "FinalizeDelete": true,
+	// What the device's own search shows (Spotlight): it is the interface's to hand over.
+	"NextDeviceIndex": true, "DeviceIndexed": true, "ResetDeviceIndex": true,
 	// The quotas as last read, for 邮箱快满了; programs read StorageUsage.
 	"Quotas": true,
 }
@@ -470,6 +510,7 @@ func serverOptions(svc *core.Service, opts ListenOptions) (*rpc.Dispatcher, rpc.
 		Redact:          svc.Redact,
 		UIDispatcher:    ui,
 		CallContext:     callContext,
+		Program:         core.WithProgramName,
 		Context: func(ctx context.Context, role string) context.Context {
 			switch role {
 			case rpc.RoleFull:

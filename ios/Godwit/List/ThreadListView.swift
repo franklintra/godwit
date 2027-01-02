@@ -16,11 +16,19 @@ struct ThreadListView: View {
                 router.mailbox = .inbox
                 router.searching = true
             }
+            // No row is chosen in these lists: next and previous go by what they show, and the rest is for mail.
+            .onChange(of: router.listCommand) { _, command in
+                guard let command, !hasMail else { return }
+                router.listCommand = nil
+                let by = command == .next ? 1 : command == .previous ? -1 : 0
+                guard by != 0, let place = router.place, let at = router.listed.firstIndex(of: place), router.listed.indices.contains(at + by) else { return }
+                router.open(router.listed[at + by])
+            }
     }
 
     private var hasMail: Bool {
         switch mailbox {
-        case .masked, .unified("outbox"), .unified("snoozed"): false
+        case .masked, .unified("outbox"), .unified("snoozed"), .unified("wit"): false
         case .unified(let role) where role.hasPrefix("drafts"): false
         default: mailbox.role(model) != "drafts"
         }
@@ -40,8 +48,10 @@ struct ThreadListView: View {
         switch mailbox {
         case .unified("outbox"): OutboxListView()
         case .unified("snoozed"): SnoozedListView()
+        case .unified("wit"): WitList()
         case .masked: MaskedListView()
         case .unified("drafts"): DraftListView(mailbox: mailbox, account: nil)
+        case .unified(let role) where role.hasPrefix(Mailbox.byProgram): DraftListView(mailbox: mailbox, account: nil, program: String(role.dropFirst(Mailbox.byProgram.count)))
         // An account whose server has no drafts folder keeps them here all the same.
         case .unified(let role) where role.hasPrefix("drafts:"): DraftListView(mailbox: mailbox, account: Int(role.dropFirst(7)))
         case .folder(let account, _) where mailbox.role(model) == "drafts": DraftListView(mailbox: mailbox, account: account)
@@ -58,16 +68,22 @@ struct MailListView: View {
     @Environment(Router.self) private var router
     @Environment(\.windowWidth) private var width
     @Environment(\.scenePhase) private var phase
+    @Environment(\.supportsMultipleWindows) private var hasWindows
+    @Environment(\.openWindow) private var openWindow
     @State private var list: MailList
     @State private var search = MailSearch()
     @AppStorage("recentSearches") private var recents = RecentSearches()
     @State private var selection: Set<MailRowID> = []
+    /// The arrows' place in it.
+    @State private var cursor = ListSelection<MailRowID>()
     @State private var editing = EditMode.inactive
     @State private var sheet: Sheet?
     /// The row whose « Plus » is open.
     @State private var more: MailRow?
     /// Rows to delete for good, once confirmed.
     @State private var purging: [MailRow] = []
+    /// The trash or the junk is to be emptied, once confirmed.
+    @State private var isEmptying = false
     /// The row whose conversation another part of the app has just closed.
     @State private var closed: MailRowID?
     @FocusState private var focused: Bool
@@ -76,6 +92,7 @@ struct MailListView: View {
     private enum Sheet: Identifiable {
         case move([MailRow]), labels([MailRow]), snooze([MailRow])
         var id: String { switch self { case .move: "move"; case .labels: "labels"; case .snooze: "snooze" } }
+        var rows: [MailRow] { switch self { case .move(let rows), .labels(let rows), .snooze(let rows): rows } }
     }
 
     init(mailbox: Mailbox) {
@@ -105,6 +122,16 @@ struct MailListView: View {
         isSearching ? search.mail : shown(list.groups.isEmpty ? list.rows : list.groups.flatMap(\.rows))
     }
     private var chosen: [MailRow] { visible.filter { selection.contains($0.id) } }
+    /// Several rows are chosen: with the circles of « Sélectionner », or on the iPad with ⌘, Shift and the pointer alone.
+    private var hasSeveral: Bool { selection.count > 1 }
+
+    /// What the menu bar says and offers for the rows chosen.
+    private var told: Router.Chosen {
+        let rows = chosen, accounts = Set(rows.map(\.target.accountID))
+        return .init(
+            count: rows.count, hasUnread: rows.contains { $0.unread > 0 }, hasPlain: rows.contains { $0.starred == 0 },
+            account: accounts.count == 1 ? accounts.first.flatMap { $0 == 0 ? nil : $0 } : nil, canSnooze: canSnooze)
+    }
 
     var body: some View {
         @Bindable var router = router
@@ -128,7 +155,7 @@ struct MailListView: View {
         }
         .environment(\.showsAccount, mixesAccounts)
         .environment(\.editMode, $editing)
-        .navigationTitle(Text(verbatim: editing.isEditing && !selection.isEmpty ? "\(selection.count) sélectionnés" : mailbox.title(model)))
+        .navigationTitle(Text(verbatim: editing.isEditing && !selection.isEmpty || hasSeveral ? "\(selection.count) sélectionnés" : mailbox.title(model)))
         .navigationSubtitle(Text(verbatim: subtitle))
         .toolbar { toolbar }
         .navigationBarBackButtonHidden(editing.isEditing)
@@ -157,6 +184,7 @@ struct MailListView: View {
         }
         .onChange(of: visible.compactMap(\.opens), initial: true) { _, now in router.listed = now }
         .onChange(of: selection) { _, now in if !editing.isEditing { open(now) } }
+        .onChange(of: told, initial: true) { _, now in router.chosen = now }
         .onChange(of: editing.isEditing) { selection = []; follow(router.place) }
         .onChange(of: router.place) { _, now in follow(now) }
         .onChange(of: model.actions.leaving) { _, leaving in
@@ -167,30 +195,49 @@ struct MailListView: View {
             // Back on the iPhone: nothing is open, and the row can be tapped again.
             if width == .compact, column != .detail { selection = editing.isEditing ? selection : []; router.thread = nil }
         }
-        .sheet(item: $sheet) { sheet in
-            Group {
-                switch sheet {
-                case .move(let rows): MoveSheet(targets: rows.map(\.target), from: place) { act($0, rows) }
-                case .labels(let rows): LabelSheet(targets: rows.map(\.target)) { await perform($0, rows) }
-                case .snooze(let rows):
-                    let waits = rows.count == 1 ? rows.first.flatMap { Snoozes.shared.until($0.target.threadID) } : nil
-                    SnoozeSheet(until: waits) { act(.snooze($0), rows) }
-                }
+        .sheet(item: Binding { sheet.flatMap { anchor($0.rows) == nil ? $0 : nil } } set: { sheet = $0 }) { choice($0) }
+        .modifier(MoreDialog(row: Binding { anchor([more].compactMap(\.self)) == nil ? more : nil } set: { more = $0 }, buttons: moreButtons))
+        .modifier(PurgeDialog(rows: Binding { anchor(purging) == nil ? purging : [] } set: { purging = $0 }) { act(.purge, $0) })
+        .confirmationDialog(role == "junk" ? "Vider les indésirables ?" : "Vider la corbeille ?", isPresented: $isEmptying, titleVisibility: .visible) {
+            Button("Vider", role: .destructive) { Task { await model.actions.empty(mailbox) } }
+            Button("Annuler", role: .cancel) {}
+        } message: { Text("Les messages de cette boîte gardés sur cet \(PairingUI.device) seront aussi supprimés du serveur.") }
+    }
+
+    /// The row that a choice or a question is about shows it beside itself on the
+    /// iPad. nil where it is a sheet: on the iPhone, and for several rows.
+    private func anchor(_ rows: [MailRow]) -> MailRowID? { width == .regular && rows.count == 1 ? rows[0].id : nil }
+
+    private func choice(_ sheet: Sheet) -> some View {
+        Group {
+            switch sheet {
+            case .move(let rows): MoveSheet(targets: rows.map(\.target), from: place) { act($0, rows) }
+            case .labels(let rows): LabelSheet(targets: rows.map(\.target)) { await perform($0, rows) }
+            case .snooze(let rows):
+                let waits = rows.count == 1 ? rows.first.flatMap { Snoozes.shared.until($0.target.threadID) } : nil
+                SnoozeSheet(until: waits) { act(.snooze($0), rows) }
             }
-            .showsFailures()
         }
-        .confirmationDialog(Text(verbatim: more?.subject ?? ""), isPresented: Binding { more != nil } set: { if !$0 { more = nil } }, titleVisibility: .visible, presenting: more) { row in
-            Button(row.starred > 0 ? "Retirer le suivi" : "Suivre") { act(.star(row.starred == 0), [row]) }
-            if canSnooze { Button("Mettre en attente…") { sheet = .snooze([row]) } }
-            Button("Déplacer…") { sheet = .move([row]) }
-            Button("Étiquettes…") { sheet = .labels([row]) }
-            if role != "junk" { Button("Déplacer dans les indésirables") { act(.junk, [row]) } }
-            Button("Annuler", role: .cancel) {}
-        }
-        .confirmationDialog("Supprimer définitivement ?", isPresented: Binding { !purging.isEmpty } set: { if !$0 { purging = [] } }, titleVisibility: .visible) {
-            Button("Supprimer définitivement", role: .destructive) { act(.purge, purging) }
-            Button("Annuler", role: .cancel) {}
-        } message: { Text("Les messages choisis seront aussi supprimés du serveur.") }
+        .showsFailures()
+    }
+
+    @ViewBuilder private func moreButtons(_ row: MailRow) -> some View {
+        Button(row.starred > 0 ? "Retirer le suivi" : "Suivre") { act(.star(row.starred == 0), [row]) }
+        if canSnooze { Button("Mettre en attente…") { sheet = .snooze([row]) } }
+        Button("Déplacer…") { sheet = .move([row]) }
+        Button("Étiquettes…") { sheet = .labels([row]) }
+        if role != "junk" { Button("Déplacer dans les indésirables") { act(.junk, [row]) } }
+        Button("Annuler", role: .cancel) {}
+    }
+
+    /// The questions about one row, by the row.
+    @ViewBuilder private func asking(_ row: MailRow, _ content: some View) -> some View {
+        if width == .regular {
+            content
+                .popover(isPresented: Binding { sheet.map { anchor($0.rows) == row.id } ?? false } set: { if !$0 { sheet = nil } }) { if let sheet { choice(sheet) } }
+                .modifier(MoreDialog(row: Binding { more?.id == row.id ? more : nil } set: { more = $0 }, buttons: moreButtons))
+                .modifier(PurgeDialog(rows: Binding { anchor(purging) == row.id ? purging : [] } set: { purging = $0 }) { act(.purge, $0) })
+        } else { content }
     }
 
     // MARK: The list
@@ -223,19 +270,41 @@ struct MailListView: View {
         .listStyle(.plain)
         .overlay { if visible.isEmpty, !isSearching { empty } }
         .focused($focused)
-        .onKeyPress(.downArrow) { step(1, scroll) }
-        .onKeyPress(.upArrow) { step(-1, scroll) }
+        .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+            return step(press.key == .downArrow ? 1 : -1, extending: press.modifiers.contains(.shift), scroll)
+        }
+        .onKeyPress(phases: .down) { key($0) }
+        .onChange(of: router.listCommand) { _, command in
+            guard let command else { return }
+            router.listCommand = nil
+            perform(command, scroll)
+        }
+        .onChange(of: router.focusNext) { _, next in
+            guard next == .list else { return }
+            (router.focusNext, focused) = (nil, true)
+        }
+        // A hidden sidebar comes out for mail that is held against its edge.
+        .overlay(alignment: .leading) {
+            if MailDrag.shared.load != nil, router.columns != .all, width == .regular {
+                Color.clear.takesMail(nil, spring: ("sidebar", Binding { router.columns == .all } set: { router.columns = $0 ? .all : .doubleColumn }))
+                    .frame(width: 28)
+            }
+        }
         .onAppear {
             if width == .regular { focused = true }
             #if DEBUG
             Demo.list = (search, { sheet = .snooze(Array(visible.prefix(1))) })
+            Demo.choose = { selection = Set(visible.prefix($0).map(\.id)) }
             #endif
         }
     }
 
     private func row(_ row: MailRow) -> some View {
         let right = swipes.buttons(left: false, role: role), left = swipes.buttons(left: true, role: role)
-        return MailRowView(row: row).equatable()
+        return asking(row, MailRowView(row: row).equatable())
+            .rowFrame(isSelected: selection.contains(row.id))
+            .dragsMail({ acted(row) }, from: place) { act($0, $1) }
             .tag(row.id)
             .onAppear { if row.id == list.pagingRow { Task { await list.loadMore() } } }
             .swipeActions(edge: .leading, allowsFullSwipe: right.full) { ForEach(right.buttons, id: \.self) { swipe($0, row) } }
@@ -244,6 +313,13 @@ struct MailListView: View {
                 Button("Plus", systemImage: "ellipsis") { more = row }.tint(.gray)
             }
             .contextMenu { menu(row) } preview: { MailPreview(row: row).environment(model) }
+    }
+
+    /// On one of several chosen rows, a menu or a drag is for all of them.
+    private func acted(_ row: MailRow) -> [MailRow] { hasSeveral && selection.contains(row.id) ? chosen : [row] }
+
+    private func openInWindow(_ row: MailRow) {
+        if let place = row.opens { openWindow(id: WindowID.mail, value: MailWindow(thread: place.thread, message: place.message, mailbox: mailbox)) }
     }
 
     private func swipe(_ button: SwipeButton, _ row: MailRow) -> some View {
@@ -265,13 +341,16 @@ struct MailListView: View {
     }
 
     @ViewBuilder private func menu(_ row: MailRow) -> some View {
-        // On one of several chosen rows, the menu is for all of them.
-        let rows = editing.isEditing && selection.contains(row.id) && selection.count > 1 ? chosen : [row]
+        let rows = acted(row)
         let unread = rows.contains { $0.unread > 0 }, plain = rows.contains { $0.starred == 0 }
         if rows.count == 1, role != "trash", role != "junk" {
             Button("Répondre", systemImage: "arrowshape.turn.up.left") { answer("reply", row) }
             Button("Répondre à tous", systemImage: "arrowshape.turn.up.left.2") { answer("reply_all", row) }
             Button("Transférer", systemImage: "arrowshape.turn.up.right") { answer("forward", row) }
+            Divider()
+        }
+        if hasWindows, rows.count == 1, row.opens != nil {
+            Button("Ouvrir dans une nouvelle fenêtre", systemImage: "macwindow.badge.plus") { openInWindow(row) }
             Divider()
         }
         Button(unread ? "Marquer comme lu" : "Marquer comme non lu", systemImage: unread ? "envelope.open" : "envelope.badge") { act(.read(unread), rows) }
@@ -405,17 +484,9 @@ struct MailListView: View {
             if width == .compact {
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.fixed, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) { compose }
-            } else {
-                ToolbarItem(placement: .topBarTrailing) { compose }
+                // On the iPad it is at the end of the reader's bar, once.
+                ToolbarItem(placement: .bottomBar) { ComposeButton() }
             }
-        }
-    }
-
-    private var compose: some View {
-        Button("Nouveau message", systemImage: "square.and.pencil") {
-            let account = if case .folder(let id, _) = mailbox { id } else { 0 }
-            router.sheet = .compose(.new(accountID: account))
         }
     }
 
@@ -473,15 +544,75 @@ struct MailListView: View {
         }
     }
 
-    private func step(_ by: Int, _ scroll: ScrollViewProxy) -> KeyPress.Result {
+    private func step(_ by: Int, extending: Bool = false, _ scroll: ScrollViewProxy) -> KeyPress.Result {
         let rows = visible
         guard !editing.isEditing, !rows.isEmpty else { return .ignored }
-        let at = rows.firstIndex { selection.contains($0.id) }.map { $0 + by } ?? 0
-        let next = rows[min(max(at, 0), rows.count - 1)].id
-        selection = [next]
-        scroll.scrollTo(next)
+        selection = cursor.move(by: by, extending: extending, in: rows.map(\.id), chosen: selection)
+        if let row = cursor.cursor { scroll.scrollTo(row) }
         return .handled
     }
+
+    // MARK: The keyboard
+
+    /// The Mac's single keys (app/mail_list.go): a menu cannot show them.
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        if press.key == "a", press.modifiers == .command, width == .regular {
+            selection = Set(visible.map(\.id))
+            return .handled
+        }
+        guard press.modifiers.isSubset(of: [.shift, .numericPad]), !editing.isEditing else { return .ignored }
+        switch press.key {
+        case .space: router.perform(.page(!press.modifiers.contains(.shift)))
+        case .escape: return escape()
+        case .leftArrow where width == .regular:
+            withAnimation { router.columns = .all }
+            router.focusNext = .sidebar
+        case .delete, .deleteForward: router.perform(.trash)
+        default:
+            switch press.characters.lowercased() {
+            case "e": router.perform(.archive)
+            case "u": router.perform(.read)
+            case "s": router.perform(.star)
+            case "#": router.perform(.trash)
+            default: return .ignored
+            }
+        }
+        return .handled
+    }
+
+    /// One thing at a time: the rows chosen with the first, then the search, then the open mail.
+    private func escape() -> KeyPress.Result {
+        if hasSeveral { selection = chosen.first { $0.opens == router.place }.map { [$0.id] } ?? [] }
+        else if router.searching { router.searching = false }
+        else if router.thread != nil || router.archived != nil { router.thread = nil }
+        else { return .ignored }
+        return .handled
+    }
+
+    /// What the menu bar, a key or the panel of several asks of the rows chosen.
+    private func perform(_ command: Router.Command, _ scroll: ScrollViewProxy) {
+        let rows = chosen
+        switch command {
+        case .next: _ = step(1, scroll)
+        case .previous: _ = step(-1, scroll)
+        case .readAll: readAll()
+        case .empty: if ["trash", "junk"].contains(role) { isEmptying = true }
+        case .archive: if !["archive", "junk", "trash", "sent"].contains(role) { act(.archive, rows) }
+        case .trash: remove(rows)
+        case .junk: if role != "junk" { act(.junk, rows) }
+        case .inbox: if role != "inbox" { act(.inbox, rows) }
+        case .snooze: if canSnooze { show(.snooze(rows)) }
+        case .move: show(.move(rows))
+        case .labels: show(.labels(rows))
+        case .moveTo(let folder): act(.move(folder), rows)
+        case .read: act(.read(rows.contains { $0.unread > 0 }), rows)
+        case .star: act(.star(rows.contains { $0.starred == 0 }), rows)
+        case .window: if let row = rows.first, hasWindows { openInWindow(row) }
+        case .save, .print, .page: break // the reader's
+        }
+    }
+
+    private func show(_ next: Sheet) { if !chosen.isEmpty { sheet = next } }
 
     private func answer(_ mode: String, _ row: MailRow) {
         Task {
@@ -500,11 +631,18 @@ struct MailListView: View {
     // MARK: Acting
 
     private func remove(_ rows: [MailRow]) {
+        guard !rows.isEmpty else { return }
         if role == "trash" || role == "junk" { purging = rows } else { act(.trash, rows) }
     }
 
     private func act(_ op: MailOperation, _ rows: [MailRow]) {
         guard !rows.isEmpty else { return }
+        let leaves = model.actions.leaves(op, place)
+        // Of several, those that stay are no longer chosen with those that leave.
+        if leaves, hasSeveral, !editing.isEditing {
+            selection.subtract(rows.map(\.id))
+            if selection.isEmpty, !rows.contains(where: { $0.opens == router.place }) { follow(router.place) }
+        }
         advance(past: rows, op)
         Task { await perform(op, rows) }
         if editing.isEditing { withAnimation { editing = .inactive } }
@@ -558,6 +696,36 @@ struct MailListView: View {
             await list.refresh(model, everything: true)
         }
     }
+}
+
+/// What « Plus » offers for a row.
+private struct MoreDialog<Buttons: View>: ViewModifier {
+    @Binding var row: MailRow?
+    @ViewBuilder let buttons: (MailRow) -> Buttons
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            Text(verbatim: row?.subject ?? ""), isPresented: Binding { row != nil } set: { if !$0 { row = nil } }, titleVisibility: .visible, presenting: row, actions: buttons)
+    }
+}
+
+/// A delete for good asks first.
+private struct PurgeDialog: ViewModifier {
+    @Binding var rows: [MailRow]
+    let purge: ([MailRow]) -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Supprimer définitivement ?", isPresented: Binding { !rows.isEmpty } set: { if !$0 { rows = [] } }, titleVisibility: .visible) {
+            Button("Supprimer définitivement", role: .destructive) { purge(rows) }
+            Button("Annuler", role: .cancel) {}
+        } message: { Text("Les messages choisis seront aussi supprimés du serveur.") }
+    }
+}
+
+/// « Nouveau message », from the account of the folder on screen.
+struct ComposeButton: View {
+    @Environment(Router.self) private var router
+    var body: some View { Button("Nouveau message", systemImage: "square.and.pencil") { router.sheet = .compose(.new(accountID: router.writer)) } }
 }
 
 /// Under the last row of a list that no server continues.

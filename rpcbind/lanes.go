@@ -35,11 +35,13 @@ var interactiveMethods = map[string]bool{
 	"Find": true, "SignatureShown": true,
 	// The compose page's Load also reads the Wit panel's state (webui
 	// witInfo): on B these queued behind badge scans.
-	"ListTranslators": true, "ReadingLanguage": true, "ListConversations": true, "GetConversation": true,
+	"ListTranslators": true, "ReadingLanguage": true, "ListConversations": true, "GetConversation": true, "FollowConversationStream": true,
 	"ListApprovals": true,
 	// Clicks that change a mail.
 	"SetFlags": true, "Move": true, "MoveFrom": true, "MoveToRole": true, "ArchiveThreads": true,
 	"ArchiveMessages": true, "Snooze": true, "UndoSnooze": true, "Unsnooze": true, "UndoUnsnooze": true, "Delete": true, "DeleteConversation": true, "SetLabel": true,
+	// The card of an invitation, and its answer.
+	"GetInvitation": true, "AnswerInvitation": true,
 }
 
 // laneFor is a call's lane: by the connection's role and the method, then

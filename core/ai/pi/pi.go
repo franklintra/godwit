@@ -55,8 +55,9 @@ type Request struct {
 // one it ended early for another reason. Code is the error code the service
 // last answered with (an HTTP error body's or a failed response's), Status
 // the last HTTP status a request got, 0 if none answered; Transport the error
-// a request failed with before any answer. Cached is the part of Input the
-// service read from its prompt cache.
+// a request failed with before any answer. Broken: the last answer stopped as
+// it was read. Cached is the part of Input the service read from its prompt
+// cache.
 type Result struct {
 	StopReason    string `json:"stopReason"`
 	Error         string `json:"error"`
@@ -65,6 +66,7 @@ type Result struct {
 	Cached        int
 	Status        int   `json:"-"`
 	Transport     error `json:"-"`
+	Broken        bool  `json:"-"`
 }
 
 // Generate streams one reply: hooks.Emit gets each text and reasoning delta
@@ -77,7 +79,7 @@ func Generate(ctx context.Context, client *http.Client, req Request, hooks Hooks
 		return Result{}, err
 	}
 	h.mu.Lock()
-	res.Status, res.Transport = h.status, h.transport
+	res.Status, res.Transport, res.Broken = h.status, h.transport, h.broken
 	h.mu.Unlock()
 	return res, nil
 }
@@ -205,7 +207,7 @@ func Agent(ctx context.Context, client *http.Client, req AgentRequest, hooks Hoo
 	}
 	res.Raw = ""
 	h.mu.Lock()
-	res.Status, res.Transport = h.status, h.transport
+	res.Status, res.Transport, res.Broken = h.status, h.transport, h.broken
 	h.mu.Unlock()
 	return res, nil
 }
@@ -297,6 +299,7 @@ type host struct {
 	bodies    map[int64]*body
 	status    int
 	transport error
+	broken    bool  // the last answer's body failed to read
 	unmasked  error // the first Mask failure, which ended the run
 }
 
@@ -465,7 +468,7 @@ func (h *host) fetch(url, method, hdrs, payload string, settle settleFunc) {
 	h.next++
 	id := h.next
 	h.bodies[id] = &body{rc: resp.Body, cancel: cancel}
-	h.status, h.transport = resp.StatusCode, nil
+	h.status, h.transport, h.broken = resp.StatusCode, nil, false
 	h.mu.Unlock()
 	out := map[string]string{}
 	for k := range resp.Header {
@@ -509,6 +512,9 @@ func (h *host) read(id int64, settle settleFunc) {
 			if err == io.EOF {
 				settle(func(*moejs.Runtime) (moejs.Value, error) { return moejs.Null(), nil })
 			} else {
+				h.mu.Lock()
+				h.broken = true
+				h.mu.Unlock()
 				settle(func(*moejs.Runtime) (moejs.Value, error) {
 					return moejs.Undefined(), errors.New("reading the response failed")
 				})

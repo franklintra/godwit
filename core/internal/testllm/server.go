@@ -30,6 +30,7 @@ type Server struct {
 	release    chan struct{}
 	stuck      bool        // the head turn is a Status that keeps answering
 	emitted    [][]outItem // the output of every finished turn with reasoning
+	reply      func(Request) Turn
 	Mux        *http.ServeMux
 }
 
@@ -91,7 +92,7 @@ type Request struct {
 }
 
 // Start serves the endpoints of kind ("openai", "openai-responses" or "anthropic").
-func Start(t *testing.T, kind string) *Server {
+func Start(t testing.TB, kind string) *Server {
 	t.Helper()
 	s := &Server{Mux: http.NewServeMux(), release: make(chan struct{})}
 	list, chat := "/models", "/chat/completions"
@@ -181,7 +182,11 @@ func (s *Server) RequireKey(k string)                 { s.mu.Lock(); s.key = k; 
 // SetListStatus makes the model list answer with that HTTP status; 0 restores it.
 func (s *Server) SetListStatus(code int) { s.mu.Lock(); s.listStatus = code; s.mu.Unlock() }
 
-// Script appends turns; once they run out every request gets the text "ok".
+// Reply answers the requests no scripted turn is left for.
+func (s *Server) Reply(f func(Request) Turn) { s.mu.Lock(); s.reply = f; s.mu.Unlock() }
+
+// Script appends turns; once they run out every request gets Reply's, or the
+// text "ok".
 func (s *Server) Script(turns ...Turn) {
 	s.mu.Lock()
 	if s.stuck {
@@ -255,6 +260,9 @@ func (s *Server) chat(kind string, w http.ResponseWriter, r *http.Request) {
 	req := Request{System: in.System, Messages: in.Messages, Tools: in.Tools, Header: r.Header.Clone(),
 		Model: in.Model, Path: r.URL.Path, Body: body, Invalid: s.validate(kind, body)}
 	s.requests = append(s.requests, req)
+	if req.Invalid == "" && len(s.turns) == 0 && s.reply != nil {
+		turn = s.reply(req)
+	}
 	if req.Invalid == "" && len(s.turns) > 0 {
 		if kind == "openai-responses" && turn.Status != 0 {
 			s.stuck = true

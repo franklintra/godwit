@@ -114,6 +114,50 @@ public enum ErrorCode {
     public static let archiveGone = "archive_gone"
     /// a search of the archive needs words or a sender
     public static let archiveQuery = "archive_query"
+    /// the Wit server needs an https address and a key
+    public static let witServer = "wit_server"
+    /// no Wit server is set
+    public static let witOff = "wit_off"
+    /// the Wit server refused the key
+    public static let witKey = "wit_key"
+    /// the Wit server does not allow this model
+    public static let witModel = "wit_model"
+    /// the Wit server cannot be reached
+    public static let witUnreachable = "wit_unreachable"
+    /// the Wit server took too long
+    public static let witTimeout = "wit_timeout"
+    /// the Wit server is busy
+    public static let witBusy = "wit_busy"
+    /// the Wit server is not available for now
+    public static let witUnavailable = "wit_unavailable"
+    /// the Wit server did not answer as one does
+    public static let witAnswer = "wit_answer"
+    /// this device has no Godwit account
+    public static let syncAccountOff = "sync_account_off"
+    /// this device has a Godwit account already
+    public static let syncAccountOn = "sync_account_on"
+    /// the Godwit account needs an https address
+    public static let syncAccountAddress = "sync_account_address"
+    /// the key of the Godwit account is wrong, used or expired
+    public static let syncAccountKey = "sync_account_key"
+    /// the key must be made on a device that is in the account
+    public static let syncAccountKeys = "sync_account_keys"
+    /// this device was removed from the Godwit account
+    public static let syncAccountRevoked = "sync_account_revoked"
+    /// the Godwit account's server cannot be reached
+    public static let syncAccountUnreachable = "sync_account_unreachable"
+    /// no Godwit account server answers there
+    public static let syncAccountServer = "sync_account_server"
+    /// the Godwit account's server has no room left
+    public static let syncAccountFull = "sync_account_full"
+    /// another device is sending this draft
+    public static let draftElsewhere = "draft_elsewhere"
+    /// this Godwit belongs to a program: it writes drafts, and the user sends them from a device
+    public static let peer = "peer"
+    /// only a program's own Godwit does this
+    public static let peerOnly = "peer_only"
+    /// the archive cannot find mail by its Message-ID: give the mail's id in the archive
+    public static let archiveMessageId = "archive_message_id"
     /// address book not found
     public static let addressBookNotFound = "address_book_not_found"
     /// no address books found on this server
@@ -210,6 +254,8 @@ public enum ErrorCode {
     public static let inlineImage = "inline_image"
     /// a network path is refused: opening it connects to that computer; give the full path of a file on this one
     public static let networkPath = "network_path"
+    /// this is a file of Godwit's own: its database, its keys and its tokens are never attached
+    public static let ownFile = "own_file"
     /// signature not found
     public static let signatureNotFound = "signature_not_found"
     /// a signature's name is 1 to 64 characters
@@ -300,6 +346,12 @@ public enum ErrorCode {
     public static let snoozeOffline = "snooze_offline"
     /// the mail has no Message-ID
     public static let snoozeNoId = "snooze_no_id"
+    /// the message holds no invitation
+    public static let invitationNone = "invitation_none"
+    /// the invitation takes no answer
+    public static let invitationClosed = "invitation_closed"
+    /// the address the answer goes to needs the user's confirmation
+    public static let invitationUnconfirmed = "invitation_unconfirmed"
     /// deleting mail with AI is off; the user can turn it on in Godwit under Settings › 空间占用 › AI 删除邮件
     public static let aiDeleteOff = "ai_delete_off"
     /// cleanup not found

@@ -334,3 +334,33 @@ func TestApplyRestartsListener(t *testing.T) {
 	assert.Equal(t, core.MCPHTTPOff, ep.srv.Apply(mcphttp.Config{On: true, LocalAPI: true, Port: p2}).State, "after Close Apply only reports")
 	assert.False(t, reachable(p2))
 }
+
+// A draft written over HTTP is by who the client said it is in initialize,
+// though the endpoint keeps no session, and never by who a header says.
+func TestDraftIsByItsClient(t *testing.T) {
+	e := coretest.New(t, coretest.WithoutAutoSync())
+	acc := e.AddAccount(t, "alice@example.com")
+	ep := newEndpoint(t, e)
+	base := ep.start(t)
+	write := func(agent string) string {
+		h := mcpHeaders(ep.token(t))
+		h["User-Agent"], h["X-Godwit-Client"] = agent, "Eve"
+		if agent == "node" {
+			_, body := do(t, http.MethodPost, base+"/mcp", strings.Replace(initialize, `"name":"t"`, `"name":"claude-code","title":"Claude Code"`, 1), h)
+			require.Contains(t, body, "serverInfo")
+		}
+		_, body := do(t, http.MethodPost, base+"/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_draft","arguments":{"to":["bob@example.com"],"subject":"`+agent+`","body":"x"}}}`, h)
+		require.Contains(t, body, "draft", body)
+		l, err := e.Svc.ListDrafts(t.Context(), acc.ID)
+		require.NoError(t, err)
+		for _, d := range l {
+			if d.Subject == agent {
+				return d.Program
+			}
+		}
+		t.Fatal("no draft")
+		return ""
+	}
+	assert.Equal(t, "Claude Code", write("node"))
+	assert.Equal(t, "my-script", write("my-script/2.1 (linux)"), "else what its requests say")
+}

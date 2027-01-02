@@ -42,7 +42,7 @@ struct SnoozedListView: View {
     private func row(_ row: MailRow) -> some View {
         Button { if let place = row.opens { router.open(place) } } label: { MailRowView(row: row).equatable().contentShape(.rect) }
             .buttonStyle(.plain)
-            .listRowBackground(router.thread == row.target.threadID && width == .regular ? Color.accentColor.opacity(0.15) : nil)
+            .rowFrame(isSelected: router.thread == row.target.threadID)
             .swipeActions(edge: .leading) { back(row).tint(.indigo) }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) { change(row).tint(.teal) }
             .contextMenu { change(row); back(row) }

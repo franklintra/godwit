@@ -41,6 +41,20 @@ func TestBodyTranslationIncludesSubject(t *testing.T) {
 	assert.Equal(t, "计划", evs[1].Translations["Plans"])
 }
 
+// The language asked for, not the reading language, and a cache of its own.
+func TestBodyTranslationLanguage(t *testing.T) {
+	e := newSkillEnv(t)
+	e.srv.Script(testllm.Turn{Text: []string{`{"texts":["Projets","Bonjour"],"source":"en"}`}}, testllm.Turn{Text: []string{`{"texts":["计划","你好"],"source":"en"}`}})
+	tg := Target{Kind: "message", ID: e.msg, PreserveHTML: true}
+	fr := tg
+	fr.Lang = "fr"
+	assert.Equal(t, "Projets", e.run(t, "translate", fr)[1].Subject)
+	assert.Contains(t, string(e.srv.Requests()[0].System), "Target language: fr.")
+	assert.Equal(t, "计划", e.run(t, "translate", tg)[1].Subject)
+	assert.Equal(t, "Projets", e.run(t, "translate", fr)[1].Subject)
+	assert.Len(t, e.srv.Requests(), 2)
+}
+
 func TestBodyTranslationBatchesWithoutTruncation(t *testing.T) {
 	original := "  " + strings.Repeat("Hello 世界\n", 6000) + "  "
 	calls := 0

@@ -218,6 +218,7 @@ func (s *Service) saveArchiveServer(ctx context.Context, a ArchiveServer) error 
 	}); err != nil {
 		return err
 	}
+	s.hearAccount() // the user's other devices get it too (ADR 0078)
 	return s.dropArchived()
 }
 
@@ -227,7 +228,11 @@ func (s *Service) forgetArchive(ctx context.Context) error {
 	if err := s.exec(ctx, sqlite.Statement{SQL: "DELETE FROM settings WHERE key = 'archive_server'"}); err != nil {
 		return err
 	}
-	return errors.Join(deleteSecret(s.archiveUser()), s.dropArchived())
+	err := errors.Join(deleteSecret(s.archiveUser()), s.dropArchived())
+	if err == nil {
+		s.hearAccount()
+	}
+	return err
 }
 
 // dropArchived deletes what was downloaded from the archive: another one

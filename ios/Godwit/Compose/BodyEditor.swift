@@ -76,12 +76,14 @@ struct BodyEditor: View {
     @State private var selection = AttributedTextSelection()
     @State private var link: String?
     @State private var linked = AttributedTextSelection()
+    @State private var wit: WitWriter?
 
     var body: some View {
         Group {
             if session.isPlain {
                 TextEditor(text: Binding { String(session.text.characters) } set: { session.text = AttributedString($0) })
                     .font(.body.monospaced())
+                    .toolbar { if focus.wrappedValue == .body { ToolbarItemGroup(placement: .keyboard) { witButton; Spacer(); hide } } }
             } else {
                 TextEditor(text: $session.text, selection: $selection)
                     .attributedTextFormattingDefinition(MailFormat())
@@ -90,11 +92,22 @@ struct BodyEditor: View {
             }
         }
         .focused(focus, equals: .body)
+        // The menu bar's Format acts on the text that has the keyboard.
+        .focusedValue(session)
+        .onChange(of: session.styleAsked) { _, asked in
+            guard let asked else { return }
+            session.styleAsked = nil
+            apply(asked)
+        }
         .scrollDisabled(true)
         .scrollContentBackground(.hidden)
         .fixedSize(horizontal: false, vertical: true)
         .frame(minHeight: 160, alignment: .top)
         .accessibilityLabel("Message")
+        .sheet(item: $wit) { WitWriteSheet(writer: $0) }
+        #if DEBUG
+        .onAppear { if let demo = WitDemo.writer { wit = demo(session) } }
+        #endif
         .onChange(of: fonts, initial: true) { session.fonts = fonts }
         .alert("Ajouter un lien", isPresented: Binding { link != nil } set: { if !$0 { link = nil } }) {
             TextField("https://", text: Binding { link ?? "" } set: { link = $0 }).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -106,7 +119,18 @@ struct BodyEditor: View {
 
     // MARK: Styles
 
+    /// On the selected text, or on all of it.
+    private var witButton: some View {
+        Button("Écrire avec Wit", systemImage: "sparkles") { wit = WitWriter(session, selection: session.isPlain ? nil : selected) }
+            .labelStyle(.iconOnly)
+            // A file that joins the draft meanwhile makes a new revision, and Wit's text is for the one before.
+            .disabled(session.isLocked || !session.incoming.isEmpty)
+    }
+
+    private var hide: some View { button("Masquer le clavier", "keyboard.chevron.compact.down", on: false) { focus.wrappedValue = nil } }
+
     @ViewBuilder private var styles: some View {
+        witButton
         let typing = selection.typingAttributes(in: session.text)
         let traits = MailFont.traits(typing.font, fonts)
         style("Gras", "bold", on: traits.bold) { $0.font = MailFont.font(bold: !traits.bold, italic: MailFont.traits($0.font, fonts).italic) }
@@ -115,15 +139,39 @@ struct BodyEditor: View {
         style("Souligné", "underline", on: underlined) { $0[MailFont.Underline.self] = underlined ? nil : .single }
         let struck = typing[MailFont.Strikethrough.self] != nil
         style("Barré", "strikethrough", on: struck) { $0[MailFont.Strikethrough.self] = struck ? nil : .single }
-        button("Liste à puces", "list.bullet", on: false) { toggle(.bullet) }
-        button("Liste numérotée", "list.number", on: false) { toggle(.number) }
+        // One button for both: nine of 44 points are wider than most iPhones.
+        Menu("Listes", systemImage: "list.bullet") {
+            Button("Liste à puces", systemImage: "list.bullet") { toggle(.bullet) }
+            Button("Liste numérotée", systemImage: "list.number") { toggle(.number) }
+        }
+        .labelStyle(.iconOnly).foregroundStyle(.primary)
         button("Lien", "link", on: typing.link != nil) {
             linked = selection // the alert takes the focus, and the selection with it
             link = typing.link?.absoluteString ?? ""
         }
         .keyboardShortcut("k")
         Spacer()
-        button("Masquer le clavier", "keyboard.chevron.compact.down", on: false) { focus.wrappedValue = nil }
+        hide
+    }
+
+    private func apply(_ style: DraftSession.Style) {
+        guard !session.isPlain else { return }
+        let typing = selection.typingAttributes(in: session.text), traits = MailFont.traits(typing.font, fonts)
+        let (underlined, struck) = (typing[MailFont.Underline.self] != nil, typing[MailFont.Strikethrough.self] != nil)
+        switch style {
+        case .bullets: toggle(.bullet)
+        case .numbers: toggle(.number)
+        case .bold, .italic, .underline, .strikethrough:
+            session.text.transformAttributes(in: &selection) { a in
+                let now = MailFont.traits(a.font, fonts)
+                switch style {
+                case .bold: a.font = MailFont.font(bold: !traits.bold, italic: now.italic)
+                case .italic: a.font = MailFont.font(bold: now.bold, italic: !traits.italic)
+                case .underline: a[MailFont.Underline.self] = underlined ? nil : .single
+                default: a[MailFont.Strikethrough.self] = struck ? nil : .single
+                }
+            }
+        }
     }
 
     private func style(_ label: LocalizedStringKey, _ image: String, on: Bool, _ change: @escaping (inout AttributeContainer) -> Void) -> some View {
@@ -164,13 +212,18 @@ struct BodyEditor: View {
     // MARK: Lists
 
     private func toggle(_ style: ListEditing.Style) {
+        let range = selected
+        apply(ListEditing.toggle(style, in: String(session.text.characters), selection: range), caret: range.isEmpty ? range.lowerBound : nil)
+    }
+
+    /// The selection in characters, from its first to its last.
+    private var selected: Range<Int> {
         let text = session.text.characters
         func offset(_ i: AttributedString.Index) -> Int { text.distance(from: text.startIndex, to: i) }
-        let range: Range<Int> = switch selection.indices(in: session.text) {
+        return switch selection.indices(in: session.text) {
         case .insertionPoint(let i): offset(i)..<offset(i)
         case .ranges(let r): r.ranges.first.map { offset($0.lowerBound)..<offset(r.ranges.last!.upperBound) } ?? text.count..<text.count
         }
-        apply(ListEditing.toggle(style, in: String(text), selection: range), caret: range.isEmpty ? range.lowerBound : nil)
     }
 
     /// Return and Backspace in a list, and the fonts of what was pasted.

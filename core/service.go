@@ -136,6 +136,13 @@ type Options struct {
 	// services, MCP servers, skills and instructions Godwit mirrors (ADR 0041);
 	// "" turns that off. The apps set ~/.godwit/external.
 	ExternalDir string
+	// Peer makes this the Godwit of a program (ADR 0078): its mail accounts
+	// come from the Godwit account, with no servers and no passwords, so it
+	// fetches and sends nothing.
+	Peer bool
+	// Program is what the drafts that programs write here say wrote them
+	// (Draft.Program), whatever they call themselves; "" leaves it to them.
+	Program string
 	// StopWithUI runs StopUIBackend once the last interface's connection
 	// ends, however it ended and whatever 后台收信 says: the backend of a
 	// mygo dev session goes with its interface (ADR 0038).
@@ -229,6 +236,7 @@ type Service struct {
 	subsMu     sync.Mutex
 	subs       map[int64]map[*witStream]bool // SubscribeConversation streams by conversation
 	subsClosed bool
+	telling    sync.Map       // run ID -> true: its drive's end is saved, or being saved, and its event not out (FollowConversation)
 	streamsEnd chan struct{}  // closed by Close: every witStream stops delivering
 	streams    sync.WaitGroup // witStream goroutines
 
@@ -326,6 +334,11 @@ type Service struct {
 
 	arch archiveState // the user's mail archive (archiveserver.go)
 
+	wit      witState         // the user's server for Wit (witserver.go)
+	phone    bool             // tests: this Service is a phone's (isPhone)
+	inviteMu sync.Mutex       // one answer to an invitation at a time (AnswerInvitation)
+	acct     syncAccountState // the Godwit account (syncaccount.go)
+
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -343,7 +356,9 @@ func ownerProxy(u *url.URL) *url.URL { return proxyOwner.Load().Proxy(u) }
 // fail or answer from the wrong region, e.g. HTTP 451 (#1021).
 // http.DefaultTransport follows *_PROXY only, which an app started from the
 // Dock or Start menu does not have.
-func modelTransport() *http.Transport { return conn.HTTPTransport() }
+//
+// The user's Wit server has a connection of its own (witDoor, ADR 0077).
+func (s *Service) modelTransport() http.RoundTripper { return witTransport{s, conn.HTTPTransport()} }
 
 // New creates DataDir if needed and opens DataDir/godwit.db.
 func New(ctx context.Context, opts Options) (*Service, error) {
@@ -370,6 +385,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		clock: testClock, hookClock: testHookClock, pluginClock: testPluginClock, labelWake: make(chan struct{}, 1), summaryWake: make(chan struct{}, 1), securityWake: make(chan struct{}, 1), reclaimWake: make(chan struct{}, 1), abWake: make(chan struct{}, 1)}
 	perftrace.Mark("core.install_id")
 	s.extWake = make(chan struct{}, 1)
+	s.initSyncAccount()
 	s.journal = newServiceJournal()
 	s.bus.Tap(s.journal.record)
 	s.ledger = &runLedger{db: db, host: s}
@@ -412,7 +428,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	// set once and read the owner atomically, as an earlier Service's dial may still run
 	proxyOwner.Store(s)
 	proxyHooks.Do(func() { conn.SystemProxy, imagefetch.SystemProxy = ownerProxy, ownerProxy })
-	s.modelHTTP = &http.Client{Transport: modelTransport(), CheckRedirect: ai.NoRedirectClient.CheckRedirect}
+	s.modelHTTP = &http.Client{Transport: s.modelTransport(), CheckRedirect: ai.NoRedirectClient.CheckRedirect}
 	if opts.ImageClient == nil {
 		s.opts.ImageClient = imagefetch.NewClient(false)
 		if opts.LookupTXT == nil {
@@ -505,6 +521,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 		return nil, err
 	}
 	perftrace.Mark("core.mcp_secrets")
+	s.openWit(ctx)
 	s.startJanitor()
 	s.startExternalSync()
 	s.startReclaim()
@@ -547,6 +564,7 @@ func New(ctx context.Context, opts Options) (*Service, error) {
 	perftrace.Mark("core.start_workers")
 	s.startAddressBookSync()
 	perftrace.Mark("core.address_books")
+	s.startSyncAccount(ctx)
 	s.startSimpleLogin()
 	s.startAppleRelay()
 	if err := s.ledger.recover(ctx); err != nil {
@@ -566,6 +584,7 @@ func (s *Service) Close() error {
 		s.callsClosed = true
 		s.callsMu.Unlock()
 		s.stopCalls(func(int64) bool { return true })
+		s.stopSyncAccount()
 		s.stopPlugins()
 		s.localHoldMu.Lock()
 		if s.localHoldStop != nil {
@@ -602,6 +621,13 @@ func (s *Service) Close() error {
 		s.closeErr = s.db.Close()
 	})
 	return s.closeErr
+}
+
+// closing is whether Close has begun.
+func (s *Service) closing() bool {
+	s.callsMu.Lock()
+	defer s.callsMu.Unlock()
+	return s.callsClosed
 }
 
 // call is an explicit network call in flight.
@@ -905,6 +931,13 @@ func (s *Service) SyncNow(ctx context.Context, accountID int64) error {
 	if local, err := s.localArchive(ctx, accountID); local || err != nil {
 		return err
 	}
+	if s.opts.Peer {
+		return ErrPeer
+	}
+	// The Godwit account goes along: a phone in the background gets no other
+	// moment. It holds nobody up for long.
+	account := s.hearAccountSoon(ctx)
+	defer account()
 	return s.syncNow(ctx, accountID, true, nil)
 }
 

@@ -24,19 +24,19 @@ import (
 	"unicode"
 
 	"github.com/godwit-email/godwit/core"
+	"github.com/godwit-email/godwit/core/ai"
 	"github.com/godwit-email/godwit/core/mail"
 	"github.com/godwit-email/godwit/rpcbind"
 )
 
 const outDir = "ios/GodwitKit/Sources/GodwitKit/Generated"
 
-// skipped are methods this app has no use for: AI, Wit, plugins, MCP, agents,
-// GnuPG and the desktop's window, tray and process.
-var skipped = regexp.MustCompile(`Plugin|MCP|AgentMail|ModelService|Conversation|Skill|OpenPGP|GPG|Masking|RecognitionModel|` +
-	`^(Ask|Assist|AnswerQuestion|FailQuestion|Run|Grant|ResolveApproval|ResolveAll|ListApprovals|ApplyEdited|QuickReplies|DraftFromQuickReply|` +
-	`MessageGist|RewriteSelection|UndoLastAssist|SystemTranslator|ListTranslators|TaskModel|ModelName|FetchModels|PrepareModel|Summar|CountUnreplied|` +
-	`ConfirmSummary|StopUIBackend|ReplaceUIBackend|TrayShown|CancelTrayQuit|DevPreview|StoreLatest|TestCapability|ListActions|DownloadRecog|LabelModelReady|` +
-	`NewProgram|OpenDraft|OpenMessage$|OpenCleanup|ArchiveUsage|EditProposedRule|ProposedRuleSaved|DraftForApproval|ApproveDraft|SetDraftModel|CountAppAndWit|RemoveAppAndWit|UndoRemoveAppAndWit|PendingSecurity)`)
+// skipped are methods this app has no use for: plugins, agents, GnuPG, models
+// that run on the computer, a program's own Godwit and the desktop's window,
+// tray and process.
+var skipped = regexp.MustCompile(`Plugin|MCPHTTP|MCPSend|AgentMail|OpenPGP|GPG|RecognitionModel|` +
+	`^(SystemTranslator|PrepareModel|ConfirmSummary|StopUIBackend|ReplaceUIBackend|TrayShown|CancelTrayQuit|DevPreview|StoreLatest|` +
+	`DraftArchivedAnswer|DownloadRecog|LabelModelReady|NewProgram|OpenDraft|OpenMessage$|OpenCleanup|ArchiveUsage|CountAppAndWit|RemoveAppAndWit|UndoRemoveAppAndWit|PendingSecurity)`)
 
 type gen struct {
 	names  map[reflect.Type]string
@@ -411,7 +411,11 @@ func (g *gen) service() string {
 		call := strconv.Quote(m.Name) + ", [" + strings.Join(as, ", ") + "]"
 		fn := "    public nonisolated func " + ident(lower(m.Name)) + "(" + strings.Join(ps, ", ") + ")"
 		if m.Type.NumOut() == 2 && m.Type.Out(0).Kind() == reflect.Chan {
-			el := g.swift(m.Type.Out(0).Elem(), m.Name+"Event")
+			of := m.Type.Out(0).Elem()
+			if of == reflect.TypeFor[ai.Event]() { // a skill's: what a WitEvent holds, and its own name is the bus's Event
+				of = reflect.TypeFor[core.WitEvent]()
+			}
+			el := g.swift(of, m.Name+"Event")
 			fmt.Fprintf(&b, "%s -> AsyncThrowingStream<%s, any Error> { stream(%s) }\n\n", fn, el, call)
 			continue
 		}

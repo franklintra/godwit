@@ -20,6 +20,10 @@ var RemixIcons = map[string]string{
 	"brain-4":                        "node_modules/remixicon/icons/Health & Medical/brain-4-line.svg",
 	"brain-4-fill":                   "node_modules/remixicon/icons/Health & Medical/brain-4-fill.svg",
 	"calendar":                       "node_modules/remixicon/icons/Business/calendar-line.svg",
+	"map-pin":                        "node_modules/remixicon/icons/Map/map-pin-2-line.svg",
+	"video":                          "node_modules/remixicon/icons/Media/vidicon-line.svg",
+	"repeat":                         "node_modules/remixicon/icons/Media/repeat-line.svg",
+	"guests":                         "node_modules/remixicon/icons/User & Faces/group-line.svg",
 	"calendar-close":                 "node_modules/remixicon/icons/Business/calendar-close-line.svg",
 	"check":                          "node_modules/remixicon/icons/System/check-line.svg",
 	"chevron-down":                   "node_modules/remixicon/icons/Arrows/arrow-down-s-line.svg",
@@ -271,6 +275,10 @@ var BrandIcons = map[string]string{
 //go:embed node_modules/remixicon/icons/Buildings/home-4-line.svg
 //go:embed node_modules/remixicon/icons/Business/archive-fill.svg
 //go:embed node_modules/remixicon/icons/Business/archive-line.svg
+//go:embed node_modules/remixicon/icons/Map/map-pin-2-line.svg
+//go:embed node_modules/remixicon/icons/Media/vidicon-line.svg
+//go:embed node_modules/remixicon/icons/Media/repeat-line.svg
+//go:embed "node_modules/remixicon/icons/User & Faces/group-line.svg"
 //go:embed node_modules/remixicon/icons/Business/calendar-line.svg
 //go:embed node_modules/remixicon/icons/Business/calendar-close-line.svg
 //go:embed node_modules/remixicon/icons/Business/bar-chart-box-line.svg

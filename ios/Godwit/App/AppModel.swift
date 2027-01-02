@@ -70,7 +70,7 @@ final class AppModel {
             }.value
             try await engine.hello(token: token)
             try await engine.setTimeZone(name: TimeZone.current.identifier)
-            await DraftSession.sweep(engine)
+            await DraftSession.sweep(engine, keeping: Windows.restoredDrafts())
             listen()
             await reload([.accounts, .folders, .views, .labels, .codes, .settings, .mail])
             state = .ready
@@ -92,6 +92,8 @@ final class AppModel {
         switch phase {
         case .active:
             Task {
+                // The user can have travelled: a time without a zone is read in his.
+                try? await engine.setTimeZone(name: TimeZone.current.identifier)
                 try? await engine.setUIForeground(on: true)
                 await syncAll()
             }

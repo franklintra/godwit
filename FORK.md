@@ -53,6 +53,40 @@ from here. A `build/**` branch at the same commit starts the macOS build.
   `claim`, `unclaimable`) or `QueueMove`, keep `movePayload.Asked`, `After`, `follow`, `leftInbox`, `putAway` and `rejoin`.
   The tables are in `store.ForkMigrations`. After such a merge, run the storm (`core/snooze_storm_test.go`) with many seeds.
 
+- Fork only: Wit on the phone (ADR 0077; `core/witserver.go`, `core/witnet.go`, `core/devicetransfer_wit.go`, `app/settings_wit_server.go`,
+  `core/wittest`). The phone's model service and MCP server are ADR 0041's managed rows with `witManager`, which `syncExternal` leaves alone:
+  when upstream changes what it drops or takes over, keep that. `modelTransport` is a method, so that the Wit server has its own connection.
+  `externalInstructionsBlock` is `instructionsBlock` here. `snapshot` keeps an ask run's question, and `runLedger.recover` turns it into a
+  failed one. `decideAs` connects an MCP server before its call is decided (`reachMCP`).
+
+- Fork only: calendar invitations (ADR 0079; `core/mail/ical.go`, `core/mail/invite.go`, `core/invitations*.go`,
+  `app/reader_invitation.go`). An answer is an outbox item without a draft, known by its row in `invitation_answers`: when
+  upstream changes `takeBack`, `ResolveOutbox`'s discard, `processOutbox` or `inUndoWindow`, keep the `isAnswer` and
+  `answerReplaced` parts. `mail.Outgoing.Reply` adds the calendar part to `Build`. The tables are in `store.ForkMigrations`.
+
+- Fork only: the offer to translate mail in a language the user does not read (`core/lang`, `core/mail/languages.go`,
+  `core/maillanguage.go`, `app/reader_language.go`). The language is found on the device. `translationLine` replaces the
+  reader's line for a translation: when upstream changes that part of `aiArea`, change it there. `RunSkill("translate")`
+  goes to `Settings.TranslateTo`, and `Target.Again` passes over the cache. After a change of what `mail.Languages`
+  answers, raise `languageVersion`. The table `message_languages` is in `store.ForkMigrations`.
+
+- Fork only: the mail that Spotlight shows on an iPhone or iPad (`core/deviceindex.go`, `core/mail/codeshown.go`; docs/ios.md). Its condition
+  (`indexable`) is made of `notPurgedCond`, `notBinnedCond` and `msgInJunk`: when upstream changes what hides a mail from the lists, it
+  follows. The table `device_index` is in `store.ForkMigrations`.
+
+- Fork only: the Godwit account (ADR 0078; `core/syncaccount*.go`, `core/peer.go`, `internal/syncserver`, `cmd/godwit-sync`,
+  `cmd/godwit/peercli.go`, `mcpserver/peer.go`, `app/settings_sync.go`). It finds changes by comparing what is stored, so upstream code that
+  writes drafts, labels, views, signatures or settings needs no call. Keep, when upstream changes the code around:
+  - a new column of `drafts`, or a table of a draft's: add it to `syncDraft`, `draftNow` and `putDraft`, else it does not travel, and a draft that comes
+    back from another device loses it. `TestSyncAccountDraftColumns` fails until someone decided.
+  - `mayLeave` before `sendItem` in `processOutbox`, and `failOutbox`'s `granted.Delete`: without them two devices send one draft.
+  - `checkWritable` in every write of a draft, which is what keeps a draft read-only while another device sends it.
+  - `knownCopy` in `notServerDraft`, and `keepsCopies` in the upload of `core/serverdrafts.go`: one device keeps the copies.
+  - `SetUIForeground` (`core/ui_state.go`) also asks the account again: the request that waits at the server dies while a phone sleeps.
+  - a new setting: `deviceSettingNames` is the list of those that travel, `syncSettingNames` leaves out a device's own.
+  The tables are in `store.ForkMigrations`. After such a merge, run its three storms with many seeds, under -race:
+  `GODWIT_SYNC_STORM=1-1500 go test -race ./core -run 'TestSyncAccount\w*Storm'`.
+
 Each `up/*` branch stays based on upstream, so it can become an upstream PR on its own. To add one:
 
 1. Merge it with `git merge --no-ff up/<name>`.

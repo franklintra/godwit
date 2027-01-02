@@ -24,6 +24,24 @@ enum Outgoing {
         if time == nil { follow(item, account: draft.accountID, saidOffline: offline, model: model) }
     }
 
+    /// The same for the answer to an invitation, which has no draft: Annuler
+    /// takes it back, and its card asks again.
+    static func answered(_ answer: Core.InvitationAnswer, model: AppModel) async {
+        guard let item = try? await model.engine.listOutbox(accountID: answer.accountID).first(where: { $0.id == answer.outboxID }) else { return }
+        let offline = await isOffline()
+        let text: LocalizedStringKey = if offline { "Hors ligne : la réponse partira au retour du réseau" } else {
+            switch answer.status {
+            case "accepted": "Invitation acceptée"
+            case "declined": "Invitation refusée"
+            default: "Réponse envoyée : « peut-être »"
+            }
+        }
+        model.actions.show(.init(text: text, undo: {
+            do { try await model.engine.cancelOutbox(id: item.id) } catch { model.actions.show(.init(text: "\(ComposeError.text(error))")) }
+        }, seconds: min(10, max(3, item.sendAfter.seconds - Date.now.timeIntervalSince1970))))
+        follow(item, account: answer.accountID, saidOffline: offline, model: model)
+    }
+
     private static func day(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "aujourd'hui" }
         return Calendar.current.isDateInTomorrow(date) ? "demain" : "le \(date.formatted(.dateTime.day().month(.wide)))"
@@ -71,6 +89,7 @@ enum Outgoing {
     private static func reason(_ item: Core.OutboxItem) -> String {
         guard let f = item.failure else { return item.lastError }
         if f.reason == "expired" { return "il a attendu plus de trois jours." }
+        if f.reason == "unconfirmed" { return "un autre appareil l'a peut-être déjà envoyé. Voyez la boîte d'envoi." }
         if f.stage == "RCPT", !f.recipient.isEmpty { return "le serveur refuse \(f.recipient)." }
         if f.stage == "MAIL" { return "le serveur refuse l'adresse d'expéditeur." }
         return f.message.isEmpty ? "le serveur l'a refusé." : f.message

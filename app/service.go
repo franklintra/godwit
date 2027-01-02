@@ -28,6 +28,21 @@ type Service interface {
 	GetArchivedMail(ctx context.Context, id int64) (core.ArchivedMail, error)
 	SearchArchive(ctx context.Context, q core.ArchiveQuery) (core.ArchivePage, error)
 	SetArchiveServer(ctx context.Context, a core.ArchiveServer) error
+	// The user's Wit server (ADR 0077), which a phone uses and this computer hands over.
+	GetWitServer(ctx context.Context) (core.WitServer, error)
+	SetWitServer(ctx context.Context, w core.WitServer) error
+	CheckWitServer(ctx context.Context) (core.WitServer, error)
+	// The Godwit account (ADR 0078).
+	ForgetSyncMailAccount(ctx context.Context, email string) error
+	GetSyncAccount(ctx context.Context) (core.SyncAccount, error)
+	InviteSyncDevice(ctx context.Context, program bool) (core.SyncInvite, error)
+	JoinSyncAccount(ctx context.Context, url, key, deviceName string) (core.SyncAccount, error)
+	LeaveSyncAccount(ctx context.Context) error
+	ListSyncDevices(ctx context.Context) ([]core.SyncDevice, error)
+	ProgramDraftCounts(ctx context.Context) ([]core.ProgramDrafts, error)
+	RemoveSyncDevice(ctx context.Context, id string) error
+	SyncAccountNow(ctx context.Context) error
+	TakeDraftBack(ctx context.Context, draftID int64) error
 	AddAccount(ctx context.Context, in core.AccountInput) (core.Account, error)
 	AddIdentity(ctx context.Context, accountID int64, in core.IdentityInput) (core.Identity, error)
 	AddLocalArchive(ctx context.Context, name string) (core.Account, error)
@@ -159,6 +174,7 @@ type Service interface {
 	MCPHTTPToken(ctx context.Context) (string, error)
 	MCPScope(ctx context.Context) (core.MCPScope, error)
 	MessageGist(ctx context.Context, messageID int64) (string, error)
+	MailLanguage(ctx context.Context, messageID int64) (core.MailLanguage, error)
 	MessageLabels(ctx context.Context, ids []int64) (map[int64][]core.AppliedLabel, error)
 	ModelServiceAvatar(ctx context.Context, id int64) (core.Avatar, error)
 	MoveFrom(ctx context.Context, ids []int64, from, folderID int64) error
@@ -316,6 +332,9 @@ type Service interface {
 	UpdateAddressBookAuth(ctx context.Context, id int64, password, oauthFlowID string, client core.OAuthClient) (core.AddressBook, error)
 	CancelTrayQuit(ctx context.Context) error
 	DevPreviewSignInCode(ctx context.Context, messageID int64, link bool) error
+	GetInvitation(ctx context.Context, messageID int64, lang string) (*core.Invitation, error)
+	AnswerInvitation(ctx context.Context, messageID int64, answer, note, organizer string) (core.InvitationAnswer, error)
+	InvitationFile(ctx context.Context, messageID int64) (string, error)
 }
 
 var _ Service = (*core.Service)(nil)

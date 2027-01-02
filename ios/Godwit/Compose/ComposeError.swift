@@ -32,6 +32,8 @@ enum ComposeError {
         (ErrorCode.appleRelayRecipient, "Cette réponse passe par le relais d'Apple et ne peut aller qu'à ses adresses : les autres verraient votre vraie adresse."),
         (ErrorCode.appleRelayOpenpgp, "Une réponse par le relais d'Apple ne peut être ni signée ni chiffrée : la clé contient votre vraie adresse."),
         (ErrorCode.gpgNotFound, pgp), (ErrorCode.openpgpNoKey, pgp),
+        (ErrorCode.draftElsewhere, "Un autre appareil envoie ce brouillon. Reprenez-le ici pour le modifier."),
+        (ErrorCode.syncAccountUnreachable, "Le compte Godwit ne répond pas. Vérifiez la connexion et Tailscale, puis réessayez."),
         (ErrorCode.staleDraft, "Ce brouillon a été modifié ailleurs, ou il est déjà parti."),
         (ErrorCode.tooLarge, "Un message ne peut pas dépasser 25 Mo avec ses pièces jointes."),
         (ErrorCode.messageTooLarge, "Le texte de ce message est trop long."),

@@ -56,6 +56,8 @@ type devicePayload struct {
 	SimpleLogin    *deviceSimpleLogin         `json:"simplelogin,omitempty"`
 	Push           *PushRelay                 `json:"push,omitempty"`
 	Archive        *deviceArchive             `json:"archive,omitempty"`
+	Wit            *deviceWit                 `json:"wit,omitempty"`
+	Sync           *deviceSync                `json:"sync,omitempty"`
 }
 
 // deviceAccount is an account and its credentials. One with a Problem has
@@ -132,6 +134,13 @@ type deviceArchive struct {
 	Key string `json:"key"`
 }
 
+// deviceSync lets the other device into the Godwit account (ADR 0078): a key of
+// its own, good once and for a quarter of an hour.
+type deviceSync struct {
+	URL string `json:"url"`
+	Key string `json:"key"`
+}
+
 func (a deviceArchive) server() ArchiveServer { return ArchiveServer{URL: a.URL, Key: a.Key} }
 
 // deviceSettingNames are the settings a phone takes over: how mail is read,
@@ -141,9 +150,20 @@ func (a deviceArchive) server() ArchiveServer { return ArchiveServer{URL: a.URL,
 var (
 	deviceSettingNames = []string{"UILanguage", "ReadingLanguage", "ThreadView", "ThreadCollapse", "ThreadCollapseThreshold", "CollapseQuotes",
 		"LabelDisplay", "ListRowOrder", "NotifyNewMail", "NotifyPreview", "RemoteImages", "ImageRetentionDays", "Gravatar", "Favicons", "BIMI",
-		"SecurityWarnings", "VerifiedBadge", "SignatureDelimiter", "ComposeFormat", "ReplyInKind"}
+		"SecurityWarnings", "VerifiedBadge", "SignatureDelimiter", "ComposeFormat", "ReplyInKind",
+		"NoTranslate", "TranslateTo", "TranslateMode"}
 	deviceProxyNames = []string{"ProxyMode", "ProxyURL", "ProxyBypass", "ProxyUser"}
 )
+
+// portableSetting is the value of a setting as another device takes it: an AI
+// feature that runs unasked is only ever turned on by hand (ADR 0010), so mail
+// translated as it opens is offered there.
+func portableSetting(name string, v json.RawMessage) json.RawMessage {
+	if name == "TranslateMode" && string(v) == `"`+TranslateAuto+`"` {
+		return json.RawMessage(`"` + TranslateOffer + `"`)
+	}
+	return v
+}
 
 // redact has Redact hide every secret of p.
 func (p *devicePayload) redact() {
@@ -166,6 +186,12 @@ func (p *devicePayload) redact() {
 	}
 	if p.Archive != nil {
 		add(p.Archive.Key)
+	}
+	if p.Wit != nil {
+		add(p.Wit.Key)
+	}
+	if p.Sync != nil {
+		add(p.Sync.Key)
 	}
 }
 
@@ -311,7 +337,7 @@ func (s *Service) gatherDevicePayload(ctx context.Context) (devicePayload, []Dev
 	p.Settings = map[string]json.RawMessage{}
 	take := func(names []string) {
 		for _, n := range names {
-			p.Settings[n] = all[n]
+			p.Settings[n] = portableSetting(n, all[n])
 		}
 	}
 	take(deviceSettingNames)
@@ -357,6 +383,9 @@ func (s *Service) gatherDevicePayload(ctx context.Context) (devicePayload, []Dev
 	}
 	if u, err := url.Parse(archive.URL); err == nil && archive.KeySet && !deviceLoopback(u.Hostname()) {
 		p.Archive = &deviceArchive{URL: archive.URL, Key: archive.Key}
+	}
+	if p.Wit, err = s.gatherWit(ctx, st, p.Accounts); err != nil {
+		return fail(err)
 	}
 	return p, shown, nil
 }
@@ -503,6 +532,24 @@ func (s *Service) fitDevicePayload(ctx context.Context, p *devicePayload) (lower
 			p.Archive = nil
 		}
 	}
+	if p.Wit != nil {
+		var less []string
+		if p.Wit, less, err = s.fitWit(ctx, p.Wit); err != nil {
+			return nil, bad(err)
+		}
+		lowered = append(lowered, less...)
+	}
+	if p.Sync != nil {
+		if p.Sync.URL, err = cleanArchiveURL(p.Sync.URL); err != nil {
+			return nil, bad(err)
+		}
+		if _, err := parseJoinKey(p.Sync.Key); err != nil {
+			return nil, bad(err)
+		}
+		if cfg, _, _, err := s.syncIdentity(); err == nil && cfg.URL == p.Sync.URL { // in it already
+			p.Sync = nil
+		}
+	}
 	return lowered, nil
 }
 
@@ -559,6 +606,20 @@ func (s *Service) previewDevicePayload(ctx context.Context, r *receivedTransfer,
 		}
 		out.ArchiveHost, out.ArchiveReplaces = urlHost(p.Archive.URL), urlHost(cur.URL)
 	}
+	if p.Wit != nil {
+		cur, err := s.witStored(ctx)
+		if err != nil {
+			return DeviceTransferPreview{}, err
+		}
+		out.WitHost, out.WitReplaces = urlHost(p.Wit.URL), urlHost(cur.URL)
+		out.WitInstructions, out.WitSkills = p.Wit.Instructions != "", len(p.Wit.Skills)
+	}
+	if p.Sync != nil {
+		out.SyncHost = urlHost(p.Sync.URL)
+		if cfg, _, _, err := s.syncIdentity(); err == nil {
+			out.SyncReplaces = urlHost(cfg.URL)
+		}
+	}
 	for _, a := range p.Accounts {
 		acc := a.shown(0)
 		_, acc.Exists = have[emailKey(a.Account.Email)]
@@ -582,7 +643,8 @@ var (
 // has already is skipped. A device with no account yet takes over the other
 // one's labels, views and settings; one that has accounts keeps its own and
 // only gets the labels, views and SimpleLogin it does not have. The other
-// one's push relay and mail archive replace this one's. When any of what accounts share
+// one's push relay, mail archive and Wit server replace this one's, and what
+// Wit follows there (deviceWit) comes with its server. When any of what accounts share
 // cannot be saved, no account is added and the settings are as they were.
 // An id that is gone (ten minutes after ReceiveDeviceTransfer, or once
 // everything asked for was added) is ErrDeviceTransferCode.
@@ -655,6 +717,12 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 	if p.Archive != nil {
 		hosts = append(hosts, p.Archive.URL)
 	}
+	if p.Wit != nil {
+		hosts = append(hosts, p.Wit.URL)
+	}
+	if p.Sync != nil {
+		hosts = append(hosts, p.Sync.URL)
+	}
 	slices.Sort(hosts)
 	// From now on this device signs in to them by itself (ADR 0003).
 	if err := s.auditAPI(ctx, "ApplyDeviceTransfer", 0, slices.Compact(hosts)...); err != nil {
@@ -700,6 +768,9 @@ func (s *Service) ApplyDeviceTransfer(ctx context.Context, id string, emails []s
 		}
 		res.Added = append(res.Added, acc)
 	}
+	if p.Sync != nil { // last: what the account has is matched with what was just added
+		res.SyncJoined, res.SyncProblem = s.joinFromTransfer(ctx, *p.Sync, r.name)
+	}
 	if len(res.Failed) == 0 {
 		s.forgetReceived(r)
 	}
@@ -744,8 +815,8 @@ type deviceMap struct {
 }
 
 // shared adds what accounts share, before them: settings, SimpleLogin, the
-// push relay, the archive, signatures and labels. When it fails, the settings
-// and the three services are as they were.
+// push relay, the archive, Wit, signatures and labels. When it fails, the
+// settings and the four services are as they were.
 func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []deviceAccount) (err error) {
 	s := m.s
 	undo, err := s.keepShared(ctx)
@@ -777,6 +848,11 @@ func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []device
 			return err
 		}
 	}
+	if p.Wit != nil {
+		if err := s.adoptWit(ctx, *p.Wit); err != nil {
+			return err
+		}
+	}
 	if err := m.addSignatures(ctx, p, chosen); err != nil {
 		return err
 	}
@@ -789,20 +865,20 @@ func (m *deviceMap) shared(ctx context.Context, p devicePayload, chosen []device
 	return nil
 }
 
-// keepShared remembers the settings, SimpleLogin, the push relay and the
-// archive, with their secrets. undo puts them back.
+// keepShared remembers the settings, SimpleLogin, the push relay, the archive
+// and Wit, with their secrets. undo puts them back.
 func (s *Service) keepShared(ctx context.Context) (undo func() error, err error) {
 	st, err := s.storedSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	const keys = "(?, ?, 'apple_relay', 'simplelogin', 'push_relay', 'archive_server')"
+	const keys = "(?, ?, 'apple_relay', 'simplelogin', 'push_relay', 'archive_server', 'wit_server', '" + witInstructionsRow + "')"
 	rows, err := s.db.Query(ctx, "SELECT key, value FROM settings WHERE key IN "+keys, trustedSenders, blockedSenders)
 	if err != nil {
 		return nil, err
 	}
 	secrets := map[string]string{} // "" is none
-	for _, user := range []string{s.proxyKeyringUser(), s.simpleLoginKeyUser(), s.pushRelayUser(), s.archiveUser()} {
+	for _, user := range []string{s.proxyKeyringUser(), s.simpleLoginKeyUser(), s.pushRelayUser(), s.archiveUser(), s.witUser()} {
 		if secrets[user], err = keychainGet(user); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			return nil, err
 		}
@@ -828,7 +904,7 @@ func (s *Service) keepShared(ctx context.Context) (undo func() error, err error)
 			}
 		}
 		s.publishSimpleLogin()
-		return err
+		return errors.Join(err, s.restoreWit(ctx))
 	}, nil
 }
 
@@ -837,27 +913,37 @@ func (s *Service) deviceSettings(ctx context.Context, p devicePayload) (cur, nex
 	if cur, err = s.storedSettings(ctx); err != nil {
 		return cur, next, err
 	}
-	all, err := settingsMap(cur)
-	if err != nil {
+	if next, err = mergeSettings(cur, p.Settings, slices.Concat(deviceSettingNames, deviceProxyNames)); err != nil {
 		return cur, next, err
-	}
-	for _, n := range slices.Concat(deviceSettingNames, deviceProxyNames) {
-		if v, ok := p.Settings[n]; ok {
-			all[n] = v
-		}
-	}
-	b, err := json.Marshal(all)
-	if err != nil {
-		return cur, next, err
-	}
-	next = cur
-	if err := json.Unmarshal(b, &next); err != nil {
-		return cur, next, fmt.Errorf("settings of the other device: %w", err)
 	}
 	if p.Settings["ProxyURL"] != nil { // never this device's password to the other one's proxy
 		next.ProxyPassword, next.ProxyPasswordSet = p.ProxyPassword, p.ProxyPassword != ""
 	}
 	return cur, next, nil
+}
+
+// mergeSettings is cur with the settings of names that from holds.
+func mergeSettings(cur Settings, from map[string]json.RawMessage, names []string) (Settings, error) {
+	all, err := settingsMap(cur)
+	if err != nil {
+		return cur, err
+	}
+	for _, n := range names {
+		if v, ok := from[n]; ok {
+			all[n] = portableSetting(n, v)
+		}
+	}
+	b, err := json.Marshal(all)
+	if err != nil {
+		return cur, err
+	}
+	next := cur
+	// Else Unmarshal writes into cur's own lists.
+	next.NoTranslate, next.MaskAllow, next.MaskRules, next.MaskWords = nil, nil, nil, nil
+	if err := json.Unmarshal(b, &next); err != nil {
+		return cur, fmt.Errorf("settings of the other device: %w", err)
+	}
+	return next, nil
 }
 
 func (m *deviceMap) settings(ctx context.Context, p devicePayload) error {
@@ -1105,7 +1191,8 @@ func (m *deviceMap) add(ctx context.Context, p devicePayload, a deviceAccount) (
 }
 
 // link sets what refers to accounts and folders, once they exist: the parent
-// accounts, the views and the accounts whose mail is not announced.
+// accounts, the views, the accounts whose mail is not announced and what Wit
+// knows of their user.
 func (m *deviceMap) link(ctx context.Context, p devicePayload, added []int64) error {
 	s := m.s
 	accs, err := s.ListAccounts(ctx)
@@ -1169,19 +1256,15 @@ func (m *deviceMap) link(ctx context.Context, p devicePayload, added []int64) er
 		if !ok {
 			continue
 		}
-		where, arg := "server_ref = ?", f.Ref
-		if f.Ref == "" {
-			where, arg = "server_ref IS NULL AND name = ?", f.Name
-		}
-		rows, err := s.db.Query(ctx, "SELECT id FROM folders WHERE account_id = ? AND "+where, aid, arg)
+		id, err := s.deviceFolderHere(ctx, aid, f)
 		if err != nil {
 			return err
 		}
-		if len(rows.Values) > 0 {
-			m.folders[f.ID] = store.Int(rows.Values[0][0])
+		if id != 0 {
+			m.folders[f.ID] = id
 		}
 	}
-	return m.addViews(ctx, p.Views)
+	return errors.Join(m.addViews(ctx, p.Views), m.witParts(ctx, p, added))
 }
 
 // addViews makes the device's views the other's when it is fresh, else adds

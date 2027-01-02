@@ -9,6 +9,9 @@ struct NotificationSettings: View {
     @State private var busy = false
     @State private var forgets = false
     @State private var failure = ""
+    @State private var refused = false
+    @AppStorage(GodwitAccount.announces) private var announces = true
+    @Environment(\.scenePhase) private var phase
     private var push: PushRegistration { .shared }
 
     private var isOn: Bool { if case .on = push.state { true } else { false } }
@@ -57,9 +60,22 @@ struct NotificationSettings: View {
                     } header: { Text("Votre serveur") } footer: { Text("Il surveille vos comptes et prévient cet \(PairingUI.device).") }
                 }
             }
+            if account.state.on || !account.prepared.isEmpty { prepared }
         }
+        .task(id: phase) { refused = await GodwitAccount.isRefused() }
         .task { relay = (try? await model.engine.pushRelay()) ?? Core.PushRelay() }
         .failureAlert($failure)
+    }
+
+    private var account: GodwitAccount { .shared }
+
+    /// What Hermes writes: this device says so itself, without the relay.
+    private var prepared: some View {
+        Section {
+            Toggle("Brouillons préparés", isOn: $announces)
+                .onChange(of: announces) { _, on in if on { Task { refused = await !GodwitAccount.allow() } } }
+            if announces, refused { Button("Autoriser dans les réglages") { PairingUI.openSystemSettings() } }
+        } footer: { Text("Quand un programme comme Hermes prépare un brouillon pour vous. Si Godwit est fermé, iOS peut l'annoncer plus tard.") }
     }
 
     private func forget() {

@@ -7,21 +7,24 @@ struct MailRowView: View, Equatable {
     let row: MailRow
     @Environment(AppModel.self) private var model
     @Environment(\.showsAccount) private var showsAccount
-    @ScaledMetric(relativeTo: .headline) private var dot = 11
+    /// The dot of unread mail, and what is between it and the text: the other lists line up on them (RowFrame).
+    static let dot: CGFloat = 11, gap: CGFloat = 8
+    @ScaledMetric(relativeTo: .headline) private var dot = MailRowView.dot
     @ScaledMetric(relativeTo: .subheadline) private var mark = 17
     private var subjectFirst: Bool { model.settings.listRowOrder == "subject" }
 
     nonisolated static func == (a: MailRowView, b: MailRowView) -> Bool { a.row == b.row }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Self.gap) {
             Circle().fill(row.unread > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear)).frame(width: dot, height: dot)
                 .accessibilityLabel("Non lu").accessibilityHidden(row.unread == 0)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(verbatim: subjectFirst ? row.subject : row.who).font(.headline).fontWeight(row.unread > 0 ? .bold : .semibold).lineLimit(1)
                     Spacer(minLength: 4)
-                    if row.hasAttachments { Image(systemName: "paperclip").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Pièce jointe") }
+                    if row.isInvitation { Image(systemName: "calendar").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Invitation") }
+                    else if row.hasAttachments { Image(systemName: "paperclip").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Pièce jointe") }
                     Text(verbatim: row.time).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -94,6 +97,9 @@ extension EnvironmentValues {
 extension Mailbox {
     /// The outbox and the mail to send later: the engine lists them apart from mail (Engine.listOutbox).
     static let outbox = Mailbox.unified("outbox")
+    /// Every account's drafts that one program prepared (Core.Draft.Program).
+    static func prepared(by program: String) -> Mailbox { .unified(byProgram + program) }
+    static let byProgram = "drafts-by:"
 
     /// The name over its list, as Mail words it.
     @MainActor func title(_ model: AppModel) -> String {
@@ -108,6 +114,8 @@ extension Mailbox {
             case "trash": "Toute la corbeille"
             case "outbox": "Boîte d'envoi"
             case "snoozed": "En attente"
+            case "wit": "Wit"
+            case _ where role.hasPrefix(Self.byProgram): "Préparés par \(role.dropFirst(Self.byProgram.count))"
             default: "Suivis"
             }
         case .view(let id): model.views.first { $0.id == id }?.name ?? "Vue"

@@ -99,7 +99,8 @@ func (s *Service) loadTailnetHosts(ctx context.Context) {
 
 // onTailnet reports whether host is named or numbered as on a Tailscale
 // network. Only a server the user set may go around the proxy for it (see
-// loadTailnetHosts): the accounts' and the archive's (archiveClient).
+// loadTailnetHosts): the accounts', the archive's (archiveClient) and Wit's
+// (witHTTP).
 func onTailnet(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	ip, err := netip.ParseAddr(host)

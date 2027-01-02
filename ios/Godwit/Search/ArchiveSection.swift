@@ -17,7 +17,7 @@ struct ArchiveSection: View {
                 let isOpen = width == .regular && isOpen(hit)
                 Button { open(hit) } label: { MailRowView(row: MailRow(hit, model, text)).equatable().contentShape(.rect) }
                     .buttonStyle(.plain)
-                    .listRowBackground(isOpen ? Color(.secondarySystemFill) : nil)
+                    .rowFrame(isSelected: isOpen)
                     .accessibilityAddTraits(isOpen ? .isSelected : [])
             }
             foot(hits.isEmpty)

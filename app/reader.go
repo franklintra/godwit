@@ -69,6 +69,7 @@ type readerPane struct {
 	cardsFn    func(ctx context.Context, messageID int64) ([]core.Card, error)                // tests wrap it
 	tagsFn     func(ctx context.Context, messageID int64) ([]core.Tag, error)
 	quickFn    func(ctx context.Context, messageID int64) ([]core.QuickReply, error) // tests wrap it
+	languageFn func(ctx context.Context, messageID int64) (core.MailLanguage, error) // tests wrap it
 	gistFn     func(ctx context.Context, messageID int64) (string, error)            // tests wrap it
 	skillsFn   func(ctx context.Context) ([]core.SkillInfo, error)                   // tests wrap it
 	actionsFn  func(ctx context.Context, kind string) ([]core.ActionInfo, error)     // tests wrap it
@@ -84,6 +85,9 @@ type readerPane struct {
 	// programmatically (core.OpenMessage / godwit://message) so automatic AI
 	// summaries and quick replies do not run on initial display.
 	suppressSummary [2]int64
+	// languagesAt is the languageSettings that what the messages read offer
+	// follows (languagesChanged).
+	languagesAt string
 }
 
 // session is the thread, or message, the pane shows: from the route naming
@@ -137,6 +141,8 @@ type session struct {
 	egressDlg      bool               // its dialog shows
 	unsubAsk       int64              // the message whose one-click unsubscribe waits to be confirmed
 	unsubDlg       bool               // its dialog shows
+	inviteAsk      inviteAsk          // the answer that waits for a look at where it goes
+	inviteDlg      bool               // its dialog shows
 	attConflict    attConflictAsk     // batch attachment save waiting on same-name conflict choice
 	attConflictDlg bool               // its dialog shows
 	maskedOpen     bool               // the masked address's card shows, on message maskedID
@@ -217,6 +223,7 @@ type msgBody struct {
 	// no avatar read has used it yet: the avatar then asks no second time.
 	allowed, allowedFresh bool
 	openpgp               openpgpState // what the user's gpg said of it (reader_openpgp.go)
+	invite                inviteState  // its calendar invitation (reader_invitation.go)
 
 	unsub     core.Unsubscribe // how it unsubscribes, by its headers; none until asked
 	unsubbing bool             // its unsubscribe is under way
@@ -229,7 +236,7 @@ type msgBody struct {
 func newReader(p *mailPage) *reader {
 	r := &reader{readerPane: &readerPane{p: p, ai: map[int64]*msgAI{},
 		getThread: p.a.svc.GetThread, openThread: p.a.svc.OpenThread, deadlineFn: p.a.svc.ThreadDeadline, getMessage: p.a.svc.GetMessageLazyImages, getAvatar: p.a.svc.SenderAvatar, runSkill: p.a.svc.RunSkill,
-		cardsFn: p.a.svc.PluginCards, tagsFn: p.a.svc.PluginTags, quickFn: p.a.svc.QuickReplies, gistFn: p.a.svc.MessageGist, skillsFn: p.a.svc.ListSkills, actionsFn: p.a.svc.ListActions}}
+		cardsFn: p.a.svc.PluginCards, tagsFn: p.a.svc.PluginTags, quickFn: p.a.svc.QuickReplies, gistFn: p.a.svc.MessageGist, languageFn: p.a.svc.MailLanguage, skillsFn: p.a.svc.ListSkills, actionsFn: p.a.svc.ListActions}}
 	r.session = r.newSession([2]int64{})
 	return r
 }
@@ -637,6 +644,7 @@ func (r *reader) bodyRead(b *msgBody, id int64, m core.Message, trusted bool) {
 	b.allowed, b.allowedFresh = trusted, true
 	b.timing.readDone()
 	b.avatarBlocked = !trusted
+	r.loadLanguage(id, false) // before the page paints, so that its line moves nothing
 	r.openView(id, &m)
 	r.whenPainted(b, func() {
 		if !r.has(s) || r.bodies[id] != b {
@@ -645,6 +653,7 @@ func (r *reader) bodyRead(b *msgBody, id int64, m core.Message, trusted bool) {
 		r.loadAvatar(id, b.avatarAllow)
 		r.loadUnsubscribe(id)
 		r.loadOpenPGP(id)
+		r.loadInvitation(id)
 		a.stageCached(b.msg.Attachments)
 	})
 }
@@ -2900,6 +2909,7 @@ func (r *reader) messageNotices(m core.MessageSummary) {
 		})
 	}
 	r.translationState(m)
+	r.invitation(m.ID, b)
 	// Every attachment sits in one place above the body, as in MailMate
 	// or Outlook, so a long mail does not hide them.
 	r.attachments(b)
@@ -3021,6 +3031,8 @@ func (r *reader) loadRest(id int64) {
 			b.restState = restTooLong
 		default: // loading until BodyBuilt tells the whole body is in
 			b.msg.RemoteImagesBlocked, b.msg.TrackersBlocked = got.RemoteImagesBlocked, got.TrackersBlocked
+			r.state(id).language.restart()
+			r.loadLanguage(id, true)
 			if b.view != nil {
 				a.plat.ReloadImages(id, b.manualImages)
 			}

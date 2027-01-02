@@ -15,11 +15,14 @@
 package mcphttp
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -51,6 +54,8 @@ type Options struct {
 	// Dial connects to the Local API as rpc.RoleMCP, as godwit mcp does. The
 	// connection is kept and dialled again once it ends.
 	Dial func() (*rpc.Client, error)
+	// Peer serves the tools of a program's own Godwit (mcpserver.NewPeer).
+	Peer bool
 	// Logf logs what fails out of sight (nil: nothing). Lines carry no token
 	// and no mail.
 	Logf func(format string, args ...any)
@@ -71,6 +76,9 @@ type Handler struct {
 	mu  sync.Mutex
 	c   *rpc.Client
 	srv *mcp.Server
+	// names is what each client said it is in initialize, by its User-Agent:
+	// its calls come without, as the endpoint keeps no session.
+	names map[string]string
 }
 
 type serverKey struct{}
@@ -117,7 +125,37 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"error": map[string]any{"code": -32000, "message": "Godwit's Local API is not answering; is it on in Settings › AI apps?"}})
 		return
 	}
+	h.name(r)
 	h.mcp.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), serverKey{}, s)))
+}
+
+// name puts the client's own name on r, for the drafts it writes.
+func (h *Handler) name(r *http.Request) {
+	agent := r.UserAgent()
+	r.Header.Del(mcpserver.ClientHeader)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
+	var m struct {
+		Method string
+		Params struct {
+			ClientInfo struct{ Name, Title string }
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err == nil && bytes.Contains(body, []byte(`"initialize"`)) && json.Unmarshal(body, &m) == nil && m.Method == "initialize" {
+		if len(h.names) >= 64 || h.names == nil {
+			h.names = map[string]string{}
+		}
+		h.names[agent] = cmp.Or(m.Params.ClientInfo.Title, m.Params.ClientInfo.Name)
+	}
+	product, _, _ := strings.Cut(agent, "/")
+	if name := cmp.Or(h.names[agent], product); !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' }) {
+		r.Header.Set(mcpserver.ClientHeader, name)
+	}
 }
 
 // authorized reports whether r carries the current token, compared in
@@ -154,6 +192,9 @@ func (h *Handler) server() (*mcp.Server, error) {
 		return nil, err
 	}
 	h.c, h.srv = c, mcpserver.New(c, h.opts.Version)
+	if h.opts.Peer {
+		h.srv = mcpserver.NewPeer(c, h.opts.Version)
+	}
 	return h.srv, nil
 }
 

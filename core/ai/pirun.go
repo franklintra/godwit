@@ -76,7 +76,7 @@ func (r *runner) runPi(req Request) Result {
 	r.mu.Lock()
 	r.usage = Usage{Input: res.Input, Output: res.Output, Last: res.Input, Cached: res.Cached}
 	r.mu.Unlock()
-	if e := piError(res, preq.API == "openai-codex-responses"); e != nil {
+	if e := piError(res, req.Model, preq.API == "openai-codex-responses"); e != nil {
 		return Result{Err: e}
 	}
 	text := reply.String()
@@ -251,7 +251,7 @@ func (r *runner) agentPi(ctx context.Context, req Request, preq pi.Request, emit
 		if res.Messages, err = heldRound(res.Messages, res.Held, res.Deferred); err != nil {
 			return Result{Err: &Error{Code: CodeInternal, Msg: r.redact(err.Error())}}
 		}
-	} else if e := piError(res.Result, preq.API == "openai-codex-responses"); e != nil {
+	} else if e := piError(res.Result, req.Model, preq.API == "openai-codex-responses"); e != nil {
 		return Result{Err: e} // the history stays as it was: a failed run leaves no half turn behind
 	}
 	// The view as sent, then what the turn added from its question on (a
@@ -441,7 +441,7 @@ func (r *runner) runTool(ctx context.Context, s ToolSpec, id string, args json.R
 // piError is the Error of how a pi reply ended, nil for a whole one. The
 // messages are classify's, and the subscription codes respError's, so a run
 // reads the same on either engine. codex: ChatGPT's Codex backend.
-func piError(res pi.Result, codex bool) *Error {
+func piError(res pi.Result, m ResolvedModel, codex bool) *Error {
 	switch res.StopReason {
 	case "stop":
 		return nil
@@ -463,15 +463,25 @@ func piError(res pi.Result, codex bool) *Error {
 	if codex && res.Status == http.StatusTooManyRequests {
 		return usage
 	}
+	detail := func(d string) string { // the server's own refusals have no error code of a model service's
+		if !m.WitServer || res.Code != "" {
+			return ""
+		}
+		return d
+	}
 	switch s := res.Status; {
+	case res.Broken:
+		return &Error{Code: CodeCut, Msg: "the connection to the model service broke before the reply ended"}
+	case res.Transport != nil && (s == 0 || m.WitServer):
+		return &Error{Code: CodeUnavailable, Msg: "could not reach the model service", Detail: detail(DetailWitUnreachable)}
+	case s == http.StatusForbidden && m.WitServer:
+		return &Error{Code: CodeUnauthorized, Msg: "the server does not allow this model", Detail: detail(DetailWitModel)}
 	case s == http.StatusUnauthorized || s == http.StatusForbidden:
-		return &Error{Code: CodeUnauthorized, Msg: "the model service rejected the API key"}
+		return &Error{Code: CodeUnauthorized, Msg: "the model service rejected the API key", Detail: detail(DetailWitKey)}
 	case s == http.StatusTooManyRequests:
-		return &Error{Code: CodeRateLimited, Msg: "the model service is rate limiting requests"}
+		return &Error{Code: CodeRateLimited, Msg: "the model service is rate limiting requests", Detail: detail(DetailWitBusy)}
 	case s == http.StatusRequestTimeout || s >= 500:
-		return &Error{Code: CodeUnavailable, Msg: "the model service is unavailable"}
-	case s == 0 && res.Transport != nil:
-		return &Error{Code: CodeUnavailable, Msg: "could not reach the model service"}
+		return &Error{Code: CodeUnavailable, Msg: "the model service is unavailable", Detail: detail(DetailWitUnavailable)}
 	}
 	return &Error{Code: CodeBadResponse, Msg: "the model service returned an unusable response"}
 }
