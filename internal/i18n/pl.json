@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Program, na przykład Hermes",
   "settings_sync_add_program_help": "Widzi szkice, podpisy i nazwy kont oraz przygotowuje szkice, które wysyłasz samodzielnie.",
   "settings_sync_add_make": "Utwórz klucz",
+  "settings_sync_auth": "udostępnić Twoje szkice i ustawienia innym urządzeniom",
   "settings_sync_add_once": "Ważny raz, do {arg1}. Kto go ma, może odczytać zawartość konta: podaj go tylko swojemu urządzeniu.",
   "settings_sync_copy": "Kopiuj",
   "settings_sync_copied": "Skopiowano",

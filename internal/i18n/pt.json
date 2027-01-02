@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Um programa, como o Hermes",
   "settings_sync_add_program_help": "Vê seus rascunhos, assinaturas e os nomes das contas, e prepara rascunhos que você mesmo envia.",
   "settings_sync_add_make": "Criar uma chave",
+  "settings_sync_auth": "compartilhar seus rascunhos e ajustes com outros dispositivos",
   "settings_sync_add_once": "Vale uma vez, até {arg1}. Quem a tiver pode ler o conteúdo da conta: dê-a só ao seu dispositivo.",
   "settings_sync_copy": "Copiar",
   "settings_sync_copied": "Copiado",

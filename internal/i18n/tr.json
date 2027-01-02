@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Hermes gibi bir program",
   "settings_sync_add_program_help": "Taslaklarınızı, imzalarınızı ve hesap adlarınızı görür; sizin göndereceğiniz taslaklar yazar.",
   "settings_sync_add_make": "Anahtar oluştur",
+  "settings_sync_auth": "taslaklarınızı ve ayarlarınızı diğer cihazlarla paylaşmak",
   "settings_sync_add_once": "Bir kez, {arg1} saatine kadar geçerli. Kimde varsa hesabın içeriğini okuyabilir: yalnızca aygıtınıza verin.",
   "settings_sync_copy": "Kopyala",
   "settings_sync_copied": "Kopyalandı",

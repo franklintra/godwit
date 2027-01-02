@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Un programme, comme Hermes",
   "settings_sync_add_program_help": "Il voit vos brouillons, vos signatures et le nom de vos comptes, et prépare des brouillons que vous envoyez vous-même.",
   "settings_sync_add_make": "Créer une clé",
+  "settings_sync_auth": "partager vos brouillons et vos réglages avec d’autres appareils",
   "settings_sync_add_once": "Valable une fois, jusqu’à {arg1}. Qui l’a peut lire le contenu du compte : ne la donnez qu’à votre appareil.",
   "settings_sync_copy": "Copier",
   "settings_sync_copied": "Copié",

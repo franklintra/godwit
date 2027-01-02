@@ -5365,6 +5365,7 @@
   "settings_sync_add_program": "A program, such as Hermes",
   "settings_sync_add_program_help": "It sees your drafts, your signatures and your accounts’ names, and writes drafts that you send yourself.",
   "settings_sync_add_make": "Make a key",
+  "settings_sync_auth": "share your drafts and settings with other devices",
   "settings_sync_add_once": "Good once, until {arg1}. Whoever has it can read what the account holds: give it to your device only.",
   "@settings_sync_add_once": {
     "placeholders": {
