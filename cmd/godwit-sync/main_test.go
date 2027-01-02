@@ -36,7 +36,7 @@ func TestCommands(t *testing.T) {
 	require.Contains(t, errs, "one of them")
 	code, out, _ = call("devices")
 	require.Zero(t, code)
-	require.Contains(t, out, "mac")
+	require.Regexp(t, `^[a-z0-9]{26}  mac  joined \d{4}-\d\d-\d\d \d\d:\d\d  seen \d{4}-\d\d-\d\d \d\d:\d\d\n$`, out)
 	code, _, _ = call("reset", "--yes")
 	require.Zero(t, code)
 	code, _, _ = call("enrol")
