@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The margins of a row in the iPad's middle column. The column's title and its
 /// search field keep the system's margin, and the shape of the row chosen starts
@@ -23,7 +24,9 @@ private struct RowFrame: ViewModifier {
         if width == .regular {
             content
                 // A list with the keyboard's focus writes its chosen row in white, for a strong colour behind it: this shape is pale.
-                .environment(\.backgroundProminence, .standard)
+                // Color.primary is the label's colour itself; the styles .primary and .secondary follow what the list set.
+                .environment(\.backgroundProminence, .standard).foregroundStyle(Color.primary)
+                .background { NoFocusRing() }
                 .padding(.leading, leavesDot ? text : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .alignmentGuide(.listRowSeparatorLeading) { isMail ? $0[.leading] + text : $0[.listRowSeparatorLeading] }
@@ -37,6 +40,26 @@ private struct RowFrame: ViewModifier {
                 .onHover { isHovered = $0 }
         } else { content }
     }
+}
+
+/// Takes the blue frame of the keyboard's focus off the cell that this is in: the
+/// chosen row has its shape already, and the frame is as wide as the column. SwiftUI's focusEffectDisabled does not reach a list's cells.
+private struct NoFocusRing: UIViewRepresentable {
+    final class Probe: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var view: UIView? = self
+            while let now = view, !(now is UICollectionViewCell) { view = now.superview }
+            view?.focusEffect = nil
+        }
+        override func layoutSubviews() { super.layoutSubviews(); didMoveToWindow() }
+    }
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        return probe
+    }
+    func updateUIView(_ probe: Probe, context: Context) { probe.setNeedsLayout() }
 }
 
 extension View {
