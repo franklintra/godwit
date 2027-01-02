@@ -68,6 +68,12 @@ final class PairingFlow {
         let emails = preview.accounts.map(\.email).filter(chosen.contains)
         // Not `work`: once started, it ends whatever happens to the sheet.
         Task {
+            // A code can give a device in use other servers and another Godwit account: an unlocked phone in other
+            // hands is not enough for that. A new one has nothing to lose yet.
+            if !model.accounts.isEmpty, await !SharingFlow.isOwner("Changer les comptes et les serveurs de cet appareil") {
+                step = .preview(preview)
+                return
+            }
             do {
                 step = .done(try await model.engine.applyDeviceTransfer(id: preview.id, emails: emails))
                 // Another server took the place of the one that knows this device.
