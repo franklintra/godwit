@@ -274,17 +274,18 @@ type DeviceInfo struct {
 	Kind     string `json:"kind"`
 	Program  bool   `json:"program"`
 	LastSeen int64  `json:"last_seen"` // Unix seconds
+	Joined   int64  `json:"-"`         // the same, for the command line
 }
 
 // Devices are all devices, in the order they joined.
 func (s *Store) Devices(ctx context.Context) ([]DeviceInfo, error) {
-	rows, err := s.db.Query(ctx, "SELECT id, name, kind, program, seen_at FROM devices ORDER BY created_at, id")
+	rows, err := s.db.Query(ctx, "SELECT id, name, kind, program, seen_at, created_at FROM devices ORDER BY created_at, id")
 	if err != nil {
 		return nil, err
 	}
 	out := make([]DeviceInfo, 0, len(rows.Values))
 	for _, r := range rows.Values {
-		out = append(out, DeviceInfo{ID: str(r[0]), Name: str(r[1]), Kind: str(r[2]), Program: num(r[3]) != 0, LastSeen: num(r[4])})
+		out = append(out, DeviceInfo{ID: str(r[0]), Name: str(r[1]), Kind: str(r[2]), Program: num(r[3]) != 0, LastSeen: num(r[4]), Joined: num(r[5])})
 	}
 	return out, nil
 }

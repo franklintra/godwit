@@ -111,8 +111,8 @@ final class MailJobs {
             }
         } catch let error as EngineError where error.code != EngineError.closed.code {
             drop(job.id)
-            await tell("Action impossible", job.kind == .archive
-                ? "Godwit n'a pas pu archiver « \(job.mail.subject) »." : "Godwit n'a pas pu marquer « \(job.mail.subject) » comme lu.")
+            let which = showsContent ? "« \(job.mail.subject) »" : "un message"
+            await tell("Action impossible", job.kind == .archive ? "Godwit n'a pas pu archiver \(which)." : "Godwit n'a pas pu marquer \(which) comme lu.")
             return
         } catch { return }
         drop(job.id)
@@ -219,10 +219,10 @@ final class MailJobs {
 
     // MARK: Telling the user
 
-    private func who(_ job: Job) -> String {
-        let shows = (SharedStore.get(.preferences) ?? SharedPreferences()).showsContent
-        return shows && !job.mail.sender.isEmpty ? " à \(job.mail.sender)" : ""
-    }
+    /// Whether the user lets a notification say whom or what it is about: a locked screen shows it.
+    private var showsContent: Bool { (SharedStore.get(.preferences) ?? SharedPreferences()).showsContent }
+
+    private func who(_ job: Job) -> String { showsContent && !job.mail.sender.isEmpty ? " à \(job.mail.sender)" : "" }
 
     private func name(_ job: Job) -> String { "reply-" + job.id.uuidString }
 

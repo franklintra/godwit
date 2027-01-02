@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Một chương trình, như Hermes",
   "settings_sync_add_program_help": "Nó thấy thư nháp, chữ ký và tên các tài khoản của bạn, và soạn thư nháp để bạn tự gửi.",
   "settings_sync_add_make": "Tạo khóa",
+  "settings_sync_auth": "chia sẻ thư nháp và cài đặt của bạn với các thiết bị khác",
   "settings_sync_add_once": "Dùng một lần, đến {arg1}. Ai có khóa đều đọc được nội dung tài khoản: chỉ đưa cho thiết bị của bạn.",
   "settings_sync_copy": "Sao chép",
   "settings_sync_copied": "Đã sao chép",

@@ -245,6 +245,19 @@ private typealias Run = RichText.Run
     #expect(SendTime.next(after: at(30, 14, 20), calendar: c) == at(30, 15))
 }
 
+@Test func showsWhatADraftCarriesBesides() {
+    var draft = Core.Draft()
+    #expect(DraftExtras(draft) == nil)
+    draft.readReceipt = true
+    #expect(DraftExtras(draft)?.headers.isEmpty == true)
+    var header = Core.Header()
+    (header.name, header.value) = ("X-Example", "12345")
+    draft.headers = [header]
+    #expect(DraftExtras(draft)?.title == "1 en-tête ajouté (5 caractères)")
+    draft.headers = [header, header]
+    #expect(DraftExtras(draft)?.title == "2 en-têtes ajoutés (10 caractères)")
+}
+
 @Test func noticesAMissingAttachment() {
     for t in ["Vous trouverez ci-joint le devis.", "En pièce jointe :", "Les PIÈCES JOINTES", "See the attached file", "ci-jointe la facture", "Le contrat est en PJ."] {
         #expect(SendHints.mentionsAttachment(t), "\(t)")

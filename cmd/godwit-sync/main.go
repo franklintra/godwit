@@ -27,7 +27,7 @@ const usage = `usage: godwit-sync [--dir DIR] COMMAND
 
   serve [--listen 127.0.0.1:18453] [--max-mb 2048] [--verbose]   answer the devices
   enrol           print a key that the first device joins with, once, within 15 minutes
-  devices         list the devices: when each was last seen, never its name
+  devices         list the devices: when each joined and was last seen, never its name
   remove ID       take a device out
   backup FILE     write a copy of everything to FILE, while the server runs or not
   reset --yes     forget everything: the next device that joins starts the account again
@@ -96,7 +96,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				if d.Program {
 					kind = "program"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\n", d.ID, kind, time.Unix(d.LastSeen, 0).Format("2006-01-02 15:04"))
+				fmt.Fprintf(w, "%s\t%s\tjoined %s\tseen %s\n", d.ID, kind, minute(d.Joined), minute(d.LastSeen))
 			}
 			return errors.Join(err, w.Flush())
 		}},
@@ -124,6 +124,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+func minute(unix int64) string { return time.Unix(unix, 0).Format("2006-01-02 15:04") }
 
 func defaultDir() string {
 	for _, v := range []string{"GODWIT_SYNC_DIR", "STATE_DIRECTORY"} {

@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Ein Programm, etwa Hermes",
   "settings_sync_add_program_help": "Es sieht Ihre Entwürfe, Signaturen und Kontonamen und schreibt Entwürfe, die Sie selbst senden.",
   "settings_sync_add_make": "Schlüssel erstellen",
+  "settings_sync_auth": "Ihre Entwürfe und Einstellungen mit anderen Geräten teilen",
   "settings_sync_add_once": "Gilt einmal, bis {arg1}. Wer ihn hat, kann den Inhalt des Kontos lesen: Geben Sie ihn nur Ihrem Gerät.",
   "settings_sync_copy": "Kopieren",
   "settings_sync_copied": "Kopiert",

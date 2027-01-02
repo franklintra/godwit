@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Un programa, como Hermes",
   "settings_sync_add_program_help": "Ve sus borradores, sus firmas y los nombres de sus cuentas, y prepara borradores que usted mismo envía.",
   "settings_sync_add_make": "Crear una clave",
+  "settings_sync_auth": "compartir tus borradores y ajustes con otros dispositivos",
   "settings_sync_add_once": "Vale una vez, hasta {arg1}. Quien la tenga puede leer el contenido de la cuenta: désela solo a su dispositivo.",
   "settings_sync_copy": "Copiar",
   "settings_sync_copied": "Copiado",

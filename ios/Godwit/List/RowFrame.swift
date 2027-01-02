@@ -22,6 +22,8 @@ private struct RowFrame: ViewModifier {
         let text = dot + MailRowView.gap
         if width == .regular {
             content
+                // A list with the keyboard's focus writes its chosen row in white, for a strong colour behind it: this shape is pale.
+                .environment(\.backgroundProminence, .standard)
                 .padding(.leading, leavesDot ? text : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .alignmentGuide(.listRowSeparatorLeading) { isMail ? $0[.leading] + text : $0[.listRowSeparatorLeading] }

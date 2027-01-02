@@ -169,6 +169,17 @@ struct MailView: View {
         // Three columns where they fit; in a narrower window the sidebar comes over the list, when asked.
         // iOS brings back the columns of the last time, which can be of an iPad held the other way.
         .onChange(of: space > 0 ? isWide : nil, initial: true) { arrange() }
+        // The split view opens the sidebar by itself as it first lays out, whatever the binding says: once more after that.
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard width == .regular, !isWide, !router.hasWitColumn else { return }
+            // The same value again would change nothing: it takes another one in between, and a turn of the run loop.
+            if router.columns != .all {
+                router.columns = .all
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            arrange()
+        }
         // Wit takes its place from the sidebar, then from the list, and never from the mail.
         .onChange(of: router.hasWitColumn) { arrange() }
         .onChange(of: router.columns) { _, now in if isWide, !router.hasWitColumn, MailDrag.shared.load == nil { wantsSidebar = now == .all } }

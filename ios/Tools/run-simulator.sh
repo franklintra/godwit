@@ -11,8 +11,8 @@ bundle=org.tranie.godwit
 # The names are App/Demo.swift's, which has more: thread bill reply compose masked search sidebar accounts filters archive swipes storage
 # wit wit-answer wit-approval wit-cleanup wit-panel wit-summary wit-compose wit-settings wit-setup account prepared hermes connect.
 # Each costs about 7 s of a paid machine: at most 14 here and 8 for the iPad, each new screen in light and in dark on one of them.
-screens="sidebar account prepared hermes hermes:dark connect wit-answer wit-approval wit-cleanup wit-panel wit-compose foreign"
-pad_screens="foreign prepared wit-answer wit-panel:dark thread pad-mail pad-compose"
+screens="inbox wit-answer"
+pad_screens="inbox thread foreign prepared wit-panel pad-mail"
 mkdir -p build/shots
 rm -f build/shots/*
 # A debug app also looks for its frameworks where it was built, and would load

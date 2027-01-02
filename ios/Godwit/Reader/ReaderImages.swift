@@ -60,6 +60,25 @@ final class ReaderImages: NSObject, WKURLSchemeHandler {
 
     private struct Image: Sendable { var data: Data; var type: String; var pixels: Int }
 
+    /// One large image at a time: unpacked, each can take 400 MB, and a page asks for all of its own at once.
+    private actor Shrinker {
+        static let shared = Shrinker()
+
+        func small(_ data: Data) -> Image? {
+            autoreleasepool {
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2400,
+                ]
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+                let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(small.alphaInfo)
+                let image = UIImage(cgImage: small)
+                guard let out = opaque ? image.jpegData(compressionQuality: 0.85) : image.pngData() else { return nil }
+                return Image(data: out, type: opaque ? "image/jpeg" : "image/png", pixels: small.width * small.height)
+            }
+        }
+    }
+
     private func image(_ url: URL?) async -> Image? {
         guard let token = url?.lastPathComponent, let mail, let src = mail.body?.images[token] else { return nil }
         let revision = mail.revision
@@ -122,17 +141,11 @@ final class ReaderImages: NSObject, WKURLSchemeHandler {
                   let id = CGImageSourceGetType(source) as String?, let type = UTType(id),
                   [UTType.png, .jpeg, .gif, .webP, .heic, .heif].contains(type), let mime = type.preferredMIMEType,
                   let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+                  ReaderHTML.opensImage(width: width, height: height)
             else { return nil }
             if data.count <= maxBytes, width * height <= maxPixels { return Image(data: data, type: mime, pixels: width * height) }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2400,
-            ]
-            guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(small.alphaInfo)
-            let image = UIImage(cgImage: small)
-            guard let out = opaque ? image.jpegData(compressionQuality: 0.85) : image.pngData() else { return nil }
-            return Image(data: out, type: opaque ? "image/jpeg" : "image/png", pixels: small.width * small.height)
+            return await Shrinker.shared.small(data)
         }.value
     }
 }

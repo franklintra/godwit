@@ -22,6 +22,13 @@ import Testing
     #expect(!p.html.contains("https:"))
 }
 
+@Test func hugeImagesStayClosed() {
+    #expect(ReaderHTML.opensImage(width: 8064, height: 6048))
+    #expect(!ReaderHTML.opensImage(width: 60_000, height: 60_000))
+    #expect(!ReaderHTML.opensImage(width: .max, height: .max))
+    #expect(!ReaderHTML.opensImage(width: 0, height: 10))
+}
+
 @Test func untouchedBodiesStayAsTheyAre() {
     for s in ["", "a", "<", "<p", "<style>x", "<p>é</p>", #"<img src="x"#, #"<a data-href="https://x/?a=1&amp;b">y</a>"#] {
         #expect(ReaderHTML.prepare(s, key: 1).html == s)

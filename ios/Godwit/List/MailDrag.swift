@@ -163,8 +163,11 @@ enum MailExport {
         return parts.joined(separator: "\n\n———\n\n")
     }
 
-    /// Removes what the drags of an earlier run left.
-    static func sweep() { try? FileManager.default.removeItem(at: URL.temporaryDirectory.appending(path: "drag")) }
+    /// Removes the copies of mail and files that an earlier run made for a drag, a preview, a PDF or another app:
+    /// iOS empties this folder when it likes, and a mail that was deleted must not stay there.
+    static func sweep() {
+        for name in ["drag", "eml", "pdf", "compose", "attachments"] { try? FileManager.default.removeItem(at: URL.temporaryDirectory.appending(path: name)) }
+    }
 }
 
 /// What the finger holds: the mail, or how many.

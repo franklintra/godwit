@@ -42,11 +42,15 @@ trap cleanup EXIT
 # The app, from the workflow's artifact.
 if [ -z "$from" ]; then
   from="$WORK/build"
+  # Only a run that someone who may write to the repository started. A pull request runs the workflow it
+  # carries, under the same name, and this app would get the keychain of the one it replaces.
+  ours='select(.event == "push" or .event == "workflow_dispatch")'
   if [ -n "$run" ]; then
+    [ -n "$(gh run view "$run" -R "$REPO" --json databaseId,event -q "$ours | .databaseId")" ] || { echo "run $run was not started from $REPO itself" >&2; exit 1; }
     gh run download "$run" -R "$REPO" -p 'Godwit-iOS-*' -D "$WORK/artifact"
   else
     # A run whose simulator job failed can still hold a good device build.
-    for run in $(gh run list -R "$REPO" -w fork-ios.yml -s completed -L 10 --json databaseId -q '.[].databaseId'); do
+    for run in $(gh run list -R "$REPO" -w fork-ios.yml -s completed -L 20 --json databaseId,event -q ".[] | $ours | .databaseId"); do
       gh run download "$run" -R "$REPO" -p 'Godwit-iOS-*' -D "$WORK/artifact" 2>/dev/null && break
     done
   fi

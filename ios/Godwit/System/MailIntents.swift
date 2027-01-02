@@ -111,7 +111,7 @@ struct SummarizeMailIntent: AppIntent {
 
 struct AskWitIntent: AppIntent {
     static let title: LocalizedStringResource = "Demander à Wit"
-    static let description = IntentDescription("Pose une question sur votre courrier. Wit répond, et demande votre accord dans Godwit avant de changer quoi que ce soit. Il n'envoie aucun mail.")
+    static let description = IntentDescription("Pose une question sur votre courrier. Wit répond. Il peut aussi trier des mails, ce que vous pouvez annuler dans Godwit, et il demande votre accord avant d'écrire un brouillon. Il n'envoie aucun mail.")
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
     static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 

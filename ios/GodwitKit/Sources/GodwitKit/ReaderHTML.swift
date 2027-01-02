@@ -10,6 +10,10 @@ public enum ReaderHTML {
     /// imagefetch.MaxImages: a page loads every image at once.
     public static let maxImages = 50
 
+    /// Whether an image of that many pixels is worth opening. A small file can claim billions: to make it smaller,
+    /// the app itself would unpack them, and end each time the mail is opened. A photo of a phone has 50 million.
+    public static func opensImage(width: Int, height: Int) -> Bool { width > 0 && height > 0 && width <= 100_000_000 / height }
+
     static let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data: \(imageScheme):"
 
     // MARK: Images

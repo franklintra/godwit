@@ -125,7 +125,7 @@ func (p *settingsPage) syncJoin() {
 					live.Sync()
 					defer live.Bump()
 					url, key, name := strings.TrimSpace(f.url), strings.TrimSpace(f.key), strings.TrimSpace(f.name)
-					p.actSync(func(ctx context.Context) error { _, err := a.svc.JoinSyncAccount(ctx, url, key, name); return err }, nil)
+					p.actSync(p.asOwner(func(ctx context.Context) error { _, err := a.svc.JoinSyncAccount(ctx, url, key, name); return err }), nil)
 				})
 			})
 		})
@@ -239,20 +239,37 @@ func (p *settingsPage) syncToConnect() {
 	settingsSection(i18n.T("settings.sync.connect"), i18n.T("settings.sync.connect.help"), rows...)
 }
 
+// asOwner is call once the system has checked that the computer's user is
+// there, as for a set-up code (deviceDialog.allow): a key opens all that the
+// account holds, and a device that joins shares what it has.
+func (p *settingsPage) asOwner(call func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		ok, err := p.a.plat.Authenticate(i18n.T("settings.sync.auth"))
+		if err != nil || !ok {
+			return err
+		}
+		return call(ctx)
+	}
+}
+
+// makeSyncKey makes a key for another computer or a program to join with.
+func (p *settingsPage) makeSyncKey(program bool) {
+	f := &p.sync
+	var inv *core.SyncInvite // nil when the user gave up
+	f.invite = nil
+	p.actSync(p.asOwner(func(ctx context.Context) error {
+		i, err := p.a.svc.InviteSyncDevice(ctx, program)
+		if err == nil {
+			inv = &i
+		}
+		return err
+	}), func() { f.invite = inv })
+}
+
 func (p *settingsPage) syncAdd() {
 	t, th := theme.Of(), ui.Untrack(ui.Current().Theme)
 	f, a := &p.sync, p.a
-	invite := func(program bool) func() {
-		return func() {
-			defer live.Bump()
-			var inv core.SyncInvite
-			f.invite = nil
-			p.actSync(func(ctx context.Context) (err error) {
-				inv, err = a.svc.InviteSyncDevice(ctx, program)
-				return err
-			}, func() { f.invite = &inv })
-		}
-	}
+	invite := func(program bool) func() { return func() { defer live.Bump(); p.makeSyncKey(program) } }
 	rows := []func(){
 		func() {
 			settingRow(pageName("devices"), i18n.T("settings.sync.add.phone"), func() ui.Element {
