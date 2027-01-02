@@ -270,6 +270,7 @@ struct MailListView: View {
         .listStyle(.plain)
         .overlay { if visible.isEmpty, !isSearching { empty } }
         .focused($focused)
+        .focusEffectDisabled() // the chosen row's shape says where the keyboard is
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
             guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
             return step(press.key == .downArrow ? 1 : -1, extending: press.modifiers.contains(.shift), scroll)
