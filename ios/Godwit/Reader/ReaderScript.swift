@@ -869,8 +869,13 @@ enum ReaderScript {
     const [x, y] = [bare(a), bare(b)];
     return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
   };
+  var UNSEEN2 = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+  var AROUND = /^(?:(?![@#])[\p{P}\p{S}\s])+|(?:(?!\/)[\p{P}\p{S}\s])+$/gu;
   function otherSite(link, host) {
-    const shown = namedHost(renderedText(link).replace(/\p{Cf}/gu, ""));
+    const text = renderedText(link).normalize("NFKC").replace(UNSEEN2, "").trim();
+    if (text.length > 4096)
+      return "";
+    const shown = namedHost(text.replace(AROUND, ""));
     return shown && !sameSite(shown, host) ? shown : "";
   }
 

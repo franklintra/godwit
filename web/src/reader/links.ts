@@ -24,11 +24,19 @@ const sameSite = (a: string, b: string) => {
   return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
 };
 
+// Characters that show nothing, a blank of Braille among them.
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// Arrows, quotes and dots around an address. "@jane.doe" is a name, and "/" ends an address.
+const AROUND = /^(?:(?![@#])[\p{P}\p{S}\s])+|(?:(?!\/)[\p{P}\p{S}\s])+$/gu;
+
 /**
  * The other site that the text of a link to host names, "" when it names none. It reads what the
- * user does: hidden text and characters that show nothing are no part of the address.
+ * user does: hidden text, characters that show nothing and what stands around the address are no
+ * part of it, and a character that only looks like another counts as that one.
  */
 export function otherSite(link: Element, host: string): string {
-  const shown = namedHost(renderedText(link).replace(/\p{Cf}/gu, ""));
+  const text = renderedText(link).normalize("NFKC").replace(UNSEEN, "").trim();
+  if (text.length > 4096) return ""; // no address, and AROUND takes its time on 100,000 dots
+  const shown = namedHost(text.replace(AROUND, ""));
   return shown && !sameSite(shown, host) ? shown : "";
 }
