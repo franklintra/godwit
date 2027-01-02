@@ -253,7 +253,8 @@ How the phone does it:
   Text typed in a draft that was sent or deleted elsewhere meanwhile can go on as a draft of its own (`DraftSession.Clash`).
 - **Two versions** show as a section of their own at the top of Brouillons, until one of them is gone.
 - A mail account « À connecter » (`ToConnectRow`) leads to the scanner, from Boîtes and from the settings.
-- A key made on the phone (`InviteSyncDevice`) needs Face ID or the device's code, as the set-up code does.
+- A key made on the phone (`InviteSyncDevice`) needs Face ID or the device's code, as the set-up code does. So do joining an account by hand, and
+  taking over what a set-up code brings when the phone has accounts already: it can give it other servers. The Mac asks for a key and a join too.
 
 ### Invitations (contract; ADR 0079)
 

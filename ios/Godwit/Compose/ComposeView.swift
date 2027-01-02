@@ -225,6 +225,7 @@ struct ComposeView: View {
             .frame(minHeight: 44)
             Divider().padding(.leading)
         }
+        if let extras = DraftExtras(session.draft) { ExtraRows(extras: extras) }
         HStack(spacing: 8) {
             Text("Objet :").foregroundStyle(.secondary)
             TextField(text: $session.subject) { Text("Objet") }
@@ -316,6 +317,38 @@ struct ComposeView: View {
         }
         .opacity(0)
         .accessibilityHidden(true)
+    }
+}
+
+/// The header fields and the read receipt that a program put on the draft, as the desktop shows them: to read, not to change.
+private struct ExtraRows: View {
+    let extras: DraftExtras
+
+    var body: some View {
+        if extras.readReceipt {
+            Text("Demande un accusé de lecture")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal)
+            Divider().padding(.leading)
+        }
+        if !extras.headers.isEmpty {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Un programme les a ajoutés. Les destinataires peuvent les lire.").foregroundStyle(.secondary)
+                    ForEach(Array(extras.headers.enumerated()), id: \.offset) { _, header in
+                        Text(verbatim: "\(header.name): \(header.value)").monospaced().textSelection(.enabled)
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 8)
+            } label: {
+                Text(verbatim: extras.title).foregroundStyle(.secondary).frame(minHeight: 44)
+            }
+            .padding(.horizontal)
+            Divider().padding(.leading)
+        }
     }
 }
 

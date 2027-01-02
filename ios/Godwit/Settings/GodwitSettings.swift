@@ -239,6 +239,8 @@ private struct JoinForm: View {
     private func join() {
         busy = true
         Task {
+            // Who made the key reads what this device shares: an unlocked phone in other hands is not enough.
+            guard await SharingFlow.isOwner("Partager vos brouillons et vos réglages avec d'autres appareils") else { busy = false; return }
             do {
                 _ = try await model.engine.joinSyncAccount(
                     url: address.trimmingCharacters(in: .whitespacesAndNewlines), key: key.trimmingCharacters(in: .whitespacesAndNewlines), deviceName: UIDevice.current.name)

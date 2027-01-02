@@ -125,3 +125,33 @@ func TestProgramDraftsGroup(t *testing.T) {
 	require.NoError(t, h.env.Svc.DeleteDraft(hermes, d.ID))
 	shown("one again", func() bool { return h.app.mail.byProgram[0].Count == 1 && !h.tt.HasText("For you") })
 }
+
+// A key opens all that the account holds, and joining shares what this device
+// has: an unlocked computer in other hands is enough for neither.
+func TestSettingsSyncAsksForOwner(t *testing.T) {
+	url, key := accountFor(t)
+	h, _ := quietAccount(t)
+	p := h.openSettings("sync")
+	h.see(i18n.T("settings.sync.join"))
+	h.post(func() { p.sync.url, p.sync.key, p.sync.name = url, key, "My Mac" })
+	h.drain()
+	h.plat.stranger.Store(true)
+	h.clickEnabled(i18n.T("settings.sync.join"))
+	h.until("the system asked", func() bool { return h.callArg("Authenticate") != "" && !p.sync.busy })
+	acct, err := h.app.svc.GetSyncAccount(t.Context())
+	require.NoError(t, err)
+	require.False(t, acct.On, "joined without the user")
+	h.plat.stranger.Store(false)
+	h.clickEnabled(i18n.T("settings.sync.join"))
+	h.see("My Mac")
+
+	for _, program := range []bool{false, true} {
+		h.plat.stranger.Store(true)
+		h.post(func() { p.makeSyncKey(program) })
+		h.until("the system asked", func() bool { return !p.sync.busy })
+		require.Nil(t, p.sync.invite, "a key without the user")
+		h.plat.stranger.Store(false)
+		h.post(func() { p.makeSyncKey(program) })
+		h.until("the key", func() bool { return p.sync.invite != nil && h.tt.HasText(p.sync.invite.Key) })
+	}
+}

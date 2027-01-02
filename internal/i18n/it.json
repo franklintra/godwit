@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Un programma, come Hermes",
   "settings_sync_add_program_help": "Vede bozze, firme e nomi dei tuoi account, e prepara bozze che invii tu.",
   "settings_sync_add_make": "Crea una chiave",
+  "settings_sync_auth": "condividere le tue bozze e impostazioni con altri dispositivi",
   "settings_sync_add_once": "Vale una volta, fino a {arg1}. Chi ce l’ha può leggere il contenuto dell’account: dalla solo al tuo dispositivo.",
   "settings_sync_copy": "Copia",
   "settings_sync_copied": "Copiato",

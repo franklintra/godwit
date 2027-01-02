@@ -48,6 +48,9 @@ Each record is AES-256-GCM with a random nonce, bound to its scope, its id and i
 - **go back** to an older version: each device remembers the version it had, puts its own back, and says so
   (`Problem` "damaged").
 
+A device takes a record only in the scope that its kind belongs to. So a program's Godwit, which has the shared key, cannot write
+a setting or the address of a server, and a device never puts one where a program reads it.
+
 It can refuse, or keep silent about what is new. Nothing in a design with a server prevents that, and the page shows
 when it last answered.
 

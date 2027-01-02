@@ -160,7 +160,7 @@ const MEDIA_TAGS = new Set([
 // Visible text of root with <br>, block boundaries, and preserved newlines as "\n" (skipping hidden
 // subtrees, invisible or zero-size text, and normal source wraps). Not innerText: it keeps
 // font-size:0, opacity:0 and clipped preheader text, and jsdom has none.
-function renderedText(root: Element, keep: (n: Node) => boolean = () => true): string {
+export function renderedText(root: Element, keep: (n: Node) => boolean = () => true): string {
   let out = "";
   const walk = (n: Node) => {
     if (n.nodeType === Node.TEXT_NODE) {

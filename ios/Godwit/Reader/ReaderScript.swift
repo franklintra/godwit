@@ -852,14 +852,7 @@ enum ReaderScript {
     return html.slice(0, at).replace(UNSEEN, "") !== "";
   };
 
-  // ios/Tools/reader-js/page.ts
-  var MAX_HEIGHT = 1 << 20;
-  var MAX_WIDTH = 4000;
-  var root = document.documentElement;
-  var wrap = document.getElementById("godwit-body");
-  var viewport = document.querySelector("meta[name=viewport]");
-  var bridge = globalThis.webkit?.messageHandlers?.godwit;
-  var post = (m) => bridge?.postMessage(m);
+  // web/src/reader/links.ts
   var FILE = /\.(?:html?|js|ts|css|pdf|txt|csv|zip|docx?|xlsx?|pptx?|png|jpe?g|gif|md|json|xml|ics)$/i;
   function namedHost(text) {
     const m = /^(https?:\/\/)?((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})(?::\d+)?([/?#]\S*)?$/iu.exec(text.trim());
@@ -876,6 +869,24 @@ enum ReaderScript {
     const [x, y] = [bare(a), bare(b)];
     return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
   };
+  var UNSEEN2 = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+  var AROUND = /^(?:(?![@#])[\p{P}\p{S}\s])+|(?:(?!\/)[\p{P}\p{S}\s])+$/gu;
+  function otherSite(link, host) {
+    const text = renderedText(link).normalize("NFKC").replace(UNSEEN2, "").trim();
+    if (text.length > 4096)
+      return "";
+    const shown = namedHost(text.replace(AROUND, ""));
+    return shown && !sameSite(shown, host) ? shown : "";
+  }
+
+  // ios/Tools/reader-js/page.ts
+  var MAX_HEIGHT = 1 << 20;
+  var MAX_WIDTH = 4000;
+  var root = document.documentElement;
+  var wrap = document.getElementById("godwit-body");
+  var viewport = document.querySelector("meta[name=viewport]");
+  var bridge = globalThis.webkit?.messageHandlers?.godwit;
+  var post = (m) => bridge?.postMessage(m);
   function wireLinks(wrap) {
     const lies = [];
     for (const el of [...wrap.querySelectorAll("[data-href]")]) {
@@ -890,8 +901,8 @@ enum ReaderScript {
       link.setAttribute("href", href);
       if (!/^https?:$/.test(link.protocol))
         continue;
-      const shown = namedHost(link.textContent ?? "");
-      if (shown && !sameSite(shown, link.hostname))
+      const shown = otherSite(link, link.hostname);
+      if (shown)
         lies.push({ href: link.href, shown });
     }
     return lies;

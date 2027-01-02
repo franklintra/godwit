@@ -24,8 +24,13 @@ func TestProgramAttachesNoOwnFile(t *testing.T) {
 	t.Setenv("GODWIT_KEYRING_KEY_FILE", key)
 	token := filepath.Join(mac.s.opts.DataDir, "api-token")
 	require.NoError(t, os.WriteFile(token, []byte("x"), 0o600))
+	// Another name of the same file: what counts is what was opened, since a
+	// link can change between the look at its path and that.
+	other, swapped := filepath.Join(dir, "other"), filepath.Join(dir, "swapped")
+	require.NoError(t, os.Link(token, other))
+	require.NoError(t, os.Link(key, swapped))
 	program := WithExternalSource(bg, AuditMCP)
-	for _, p := range []string{key, link, token} {
+	for _, p := range []string{key, link, token, other, swapped} {
 		_, err := mac.s.AddAttachment(program, dr.ID, p, false)
 		assert.ErrorIs(t, err, ErrOwnFile, p)
 	}

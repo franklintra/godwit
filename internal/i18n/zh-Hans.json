@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "程序，例如 Hermes",
   "settings_sync_add_program_help": "它能看到草稿、签名和账户名称，并准备由你亲自发送的草稿。",
   "settings_sync_add_make": "生成密钥",
+  "settings_sync_auth": "与其他设备共享你的草稿和设置",
   "settings_sync_add_once": "仅可使用一次，{arg1} 前有效。持有者可以读取账户内容：只提供给你自己的设备。",
   "settings_sync_copy": "复制",
   "settings_sync_copied": "已复制",

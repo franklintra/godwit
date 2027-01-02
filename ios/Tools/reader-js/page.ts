@@ -4,6 +4,7 @@
 // height, so both readers show a mail alike. Built into ReaderScript.swift by build.ts.
 import { adaptDarkMode, guardDarkText } from "../../../web/src/reader/dark";
 import { foldQuotes, isTextHTML, opensWithText, plainHTML } from "../../../web/src/reader/frame";
+import { otherSite } from "../../../web/src/reader/links";
 
 type Options = {
   theme: Parameters<typeof adaptDarkMode>[1];
@@ -25,27 +26,6 @@ const viewport = document.querySelector<HTMLMetaElement>("meta[name=viewport]");
 const bridge = (globalThis as any).webkit?.messageHandlers?.godwit;
 const post = (m: object) => bridge?.postMessage(m);
 
-// What reads as a file name, not as a site, when it is all a link says.
-const FILE = /\.(?:html?|js|ts|css|pdf|txt|csv|zip|docx?|xlsx?|pptx?|png|jpe?g|gif|md|json|xml|ics)$/i;
-
-/** The host a link's text names when it reads as a web address; "" otherwise. */
-function namedHost(text: string): string {
-  const m = /^(https?:\/\/)?((?:[\p{L}\p{N}_-]+\.)+\p{L}{2,})(?::\d+)?([/?#]\S*)?$/iu.exec(text.trim());
-  if (!m || (!m[1] && !m[3] && FILE.test(m[2]))) return "";
-  try {
-    return new URL(`http://${m[2]}`).hostname;
-  } catch {
-    return "";
-  }
-}
-
-const bare = (h: string) => h.toLowerCase().replace(/^www\./, "");
-/** Whether two hosts are one site's: the same, or one under the other. */
-const sameSite = (a: string, b: string) => {
-  const [x, y] = [bare(a), bare(b)];
-  return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
-};
-
 /** Makes Go's data-href real links, which iOS taps, presses and reads aloud; returns the ones that lie. */
 function wireLinks(wrap: HTMLElement): { href: string; shown: string }[] {
   const lies: { href: string; shown: string }[] = [];
@@ -60,8 +40,8 @@ function wireLinks(wrap: HTMLElement): { href: string; shown: string }[] {
     }
     link.setAttribute("href", href);
     if (!/^https?:$/.test(link.protocol)) continue;
-    const shown = namedHost(link.textContent ?? "");
-    if (shown && !sameSite(shown, link.hostname)) lies.push({ href: link.href, shown });
+    const shown = otherSite(link, link.hostname);
+    if (shown) lies.push({ href: link.href, shown });
   }
   return lies;
 }

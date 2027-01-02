@@ -164,7 +164,10 @@ struct ReaderMessage: View {
             }
         }
         if mail.summary.invitation { ReaderInvitation(mail: mail) { actions.openLink($0, mail) } }
-        ForEach(model.codes.filter { $0.messageID == mail.id }, id: \.self) { ReaderCode(code: $0, openLink: { actions.openLink($0, nil) }) }
+        // As over the lists (CodeBanner): a link that must not open is not offered.
+        ForEach(model.codes.filter { $0.messageID == mail.id && (!$0.code.isEmpty || ListText.safeLink($0.link) != nil) }, id: \.self) {
+            ReaderCode(code: $0, openLink: { actions.openLink($0, mail) })
+        }
         if mail.hasBlockedImages {
             ReaderNotice(icon: "photo", color: .secondary) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -270,9 +273,14 @@ private struct ReaderCode: View {
     var body: some View {
         ReaderNotice(icon: "key.fill", color: .accentColor) {
             if code.code.isEmpty {
-                Text(verbatim: title).font(.subheadline)
+                let link = ListText.safeLink(code.link)
+                VStack(alignment: .leading) {
+                    Text(verbatim: title).font(.subheadline)
+                    // Anyone can write a mail that asks to sign in: the site says who did.
+                    Text(verbatim: link?.host ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                }
                 Spacer()
-                if let url = URL(string: code.link) { Button("Ouvrir") { openLink(url) }.buttonStyle(.borderedProminent) }
+                if let link { Button("Ouvrir") { openLink(link.url) }.buttonStyle(.borderedProminent) }
             } else {
                 VStack(alignment: .leading) {
                     Text("Code de connexion").font(.footnote).foregroundStyle(.secondary)

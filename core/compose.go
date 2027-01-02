@@ -1012,11 +1012,29 @@ func (s *Service) ownSecret(path string) bool {
 	})
 }
 
+// isOwnSecret is ownSecret for an open file, whatever name it was opened by: a
+// link can change between a look at its path and the opening.
+func (s *Service) isOwnSecret(st os.FileInfo) bool {
+	own := []string{os.Getenv("GODWIT_KEYRING_FILE"), os.Getenv("GODWIT_KEYRING_KEY_FILE")}
+	entries, err := os.ReadDir(s.opts.DataDir)
+	if err != nil {
+		return true
+	}
+	for _, e := range entries {
+		own = append(own, filepath.Join(s.opts.DataDir, e.Name()))
+	}
+	return slices.ContainsFunc(own, func(p string) bool {
+		o, err := os.Stat(p)
+		return err == nil && os.SameFile(o, st)
+	})
+}
+
 // addAttachmentFile is AddAttachment; a rev >= 0 adds only to that revision
 // (else ErrStaleDraft). It returns the draft's revision after it. For the mcp
 // role a networkPath is ErrNetworkPath, before anything opens it.
 func (s *Service) addAttachmentFile(ctx context.Context, draftID, rev int64, srcPath string, inline bool) (DraftAttachment, int64, error) {
-	if e, _ := apiAudit(ctx, "", 0); e.Source == AuditMCP && networkPath(srcPath) {
+	e, _ := apiAudit(ctx, "", 0)
+	if e.Source == AuditMCP && networkPath(srcPath) {
 		return DraftAttachment{}, 0, ErrNetworkPath
 	} else if e.Source == AuditMCP && s.ownSecret(srcPath) {
 		return DraftAttachment{}, 0, ErrOwnFile
@@ -1029,6 +1047,9 @@ func (s *Service) addAttachmentFile(ctx context.Context, draftID, rev int64, src
 	st, err := f.Stat()
 	if err != nil {
 		return DraftAttachment{}, 0, err
+	}
+	if e.Source == AuditMCP && s.isOwnSecret(st) {
+		return DraftAttachment{}, 0, ErrOwnFile
 	}
 	if !st.Mode().IsRegular() { // a device or pipe has no size to check: /dev/zero never ends
 		return DraftAttachment{}, 0, fmt.Errorf("%s is not a regular file", filepath.Base(srcPath))

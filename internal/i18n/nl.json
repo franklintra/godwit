@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Een programma, zoals Hermes",
   "settings_sync_add_program_help": "Het ziet uw concepten, handtekeningen en accountnamen, en schrijft concepten die u zelf verstuurt.",
   "settings_sync_add_make": "Sleutel maken",
+  "settings_sync_auth": "je concepten en instellingen met andere apparaten delen",
   "settings_sync_add_once": "Eenmalig geldig, tot {arg1}. Wie hem heeft, kan de inhoud van het account lezen: geef hem alleen aan uw apparaat.",
   "settings_sync_copy": "Kopiëren",
   "settings_sync_copied": "Gekopieerd",

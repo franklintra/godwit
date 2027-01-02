@@ -15,7 +15,7 @@ Build one static file (11 MB, no other file needed):
 |---|---|
 | `godwit-sync serve [--listen 127.0.0.1:18453] [--max-mb 2048] [--verbose]` | Answers the devices. Loopback addresses only |
 | `godwit-sync enrol` | Prints the first device's key, good once, for 15 minutes. Refuses once the account has a device: later keys come from a device |
-| `godwit-sync devices` | Lists ids, kinds and when each was last seen. Names are sealed |
+| `godwit-sync devices` | Lists ids, kinds and when each joined and was last seen. Names are sealed |
 | `godwit-sync remove ID` | Takes a device out, and voids the keys to join with that nobody used yet |
 | `godwit-sync backup FILE` | Copies everything to FILE, which must not exist. The server may run |
 | `godwit-sync reset --yes` | Empties the account. Each device then has to join again |

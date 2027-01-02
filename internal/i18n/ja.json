@@ -3151,6 +3151,7 @@
   "settings_sync_add_program": "Hermes などのプログラム",
   "settings_sync_add_program_help": "下書き、署名、アカウント名を見て、あなたが送信する下書きを作成します。",
   "settings_sync_add_make": "キーを作成",
+  "settings_sync_auth": "下書きと設定をほかのデバイスと共有",
   "settings_sync_add_once": "1 回のみ、{arg1} まで有効です。キーを持つ人はアカウントの内容を読めるため、自分のデバイスだけに渡してください。",
   "settings_sync_copy": "コピー",
   "settings_sync_copied": "コピーしました",
