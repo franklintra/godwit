@@ -172,7 +172,12 @@ struct MailView: View {
         // The split view opens the sidebar by itself as it first lays out, whatever the binding says: once more after that.
         .task {
             try? await Task.sleep(for: .milliseconds(300))
-            if !isWide { router.columns = .all }
+            guard width == .regular, !isWide, !router.hasWitColumn else { return }
+            // The same value again would change nothing: it takes another one in between, and a turn of the run loop.
+            if router.columns != .all {
+                router.columns = .all
+                try? await Task.sleep(for: .milliseconds(30))
+            }
             arrange()
         }
         // Wit takes its place from the sidebar, then from the list, and never from the mail.
