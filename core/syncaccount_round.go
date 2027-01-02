@@ -301,7 +301,7 @@ func (r *syncRound) lookAt(ctx context.Context, k *syncKind) error {
 	if err != nil {
 		return err
 	}
-	rows, err := r.s.syncRows(ctx, "kind = ? AND NOT (gone = 1 AND applied = 1 AND base = version AND local_id = 0 AND changed IN (seen, '')) ORDER BY changed_at, id", k.name)
+	rows, err := r.s.syncRows(ctx, "scope = ? AND kind = ? AND NOT (gone = 1 AND applied = 1 AND base = version AND local_id = 0 AND changed IN (seen, '')) ORDER BY changed_at, id", k.scope, k.name)
 	if err != nil {
 		return err
 	}
@@ -492,6 +492,14 @@ func (r *syncRound) pull(ctx context.Context) error {
 	}
 }
 
+// inScope is whether scope is that of kind, or kind one that this build does
+// not know. Whoever has the shared key alone, a program's Godwit, must not
+// write what is for the user's own devices to say.
+func inScope(kind, scope string) bool {
+	i := slices.IndexFunc(syncKinds, func(k *syncKind) bool { return k.name == kind })
+	return i < 0 || syncKinds[i].scope == scope
+}
+
 // take notes a record of the server's. One that this device's own is made
 // from says nothing new: the server lost the later one, and gets it again.
 func (r *syncRound) take(ctx context.Context, rec wireRecord) (*syncRow, error) {
@@ -508,7 +516,7 @@ func (r *syncRound) take(ctx context.Context, rec wireRecord) (*syncRow, error) 
 	if err == nil {
 		err = json.Unmarshal(raw, env)
 	}
-	if err == nil && (env.Gone != rec.Deleted || key.id(env.Kind, env.Name) != rec.ID) {
+	if err == nil && (env.Gone != rec.Deleted || key.id(env.Kind, env.Name) != rec.ID || !inScope(env.Kind, rec.Scope)) {
 		err = errSealed
 	}
 	if err != nil {
@@ -570,7 +578,7 @@ func (r *syncRound) applyKind(ctx context.Context, k *syncKind) (again bool, err
 	var save []sqlite.Statement
 	var drop []*syncRow
 	for _, row := range r.rows[k.name] {
-		if row.applied || row.env == nil {
+		if row.applied || row.env == nil || row.scope != k.scope { // kept by a build that did not know the kind
 			continue
 		}
 		ch := &syncChange{row: row}
