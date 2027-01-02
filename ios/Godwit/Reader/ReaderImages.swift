@@ -122,7 +122,8 @@ final class ReaderImages: NSObject, WKURLSchemeHandler {
                   let id = CGImageSourceGetType(source) as String?, let type = UTType(id),
                   [UTType.png, .jpeg, .gif, .webP, .heic, .heif].contains(type), let mime = type.preferredMIMEType,
                   let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int
+                  let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+                  ReaderHTML.opensImage(width: width, height: height)
             else { return nil }
             if data.count <= maxBytes, width * height <= maxPixels { return Image(data: data, type: mime, pixels: width * height) }
             let options: [CFString: Any] = [
